@@ -1,6 +1,7 @@
 package quote
 
 import (
+	"bytes"
 	"encoding/binary"
 	"math"
 	"testing"
@@ -12,9 +13,11 @@ func TestQuote_Key(t *testing.T) {
 	quote := Quote{Time: NewTime(7, 0)}
 	key := quote.Key()
 	require.Len(t, key, 8)
-	require.Equal(t, uint64(7), binary.NativeEndian.Uint64(key))
-	binary.NativeEndian.PutUint64(key, 9)
+	require.Equal(t, uint64(7), binary.BigEndian.Uint64(key))
+	binary.BigEndian.PutUint64(key, 9)
 	require.Equal(t, uint64(9), quote.Time.Microsecond())
+	source, target := Quote{Time: NewTime(255, 0)}, Quote{Time: NewTime(256, 0)}
+	require.Negative(t, bytes.Compare(source.Key(), target.Key()))
 }
 
 func TestQuote_Value(t *testing.T) {
