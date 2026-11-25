@@ -8,6 +8,9 @@ LDFLAGS :=
 metabox: cmd/metabox/metabox.go
 	$(GO) build -ldflags "$(LDFLAGS)" $<
 
+test:
+	$(GO) test -cover ./...
+
 clean:
 	find . -type d -empty -delete
 	$(RM) metabox
@@ -19,4 +22,4 @@ tidy:
 vendor:
 	$(GO) mod vendor
 
-.PHONY: metabox clean tidy vendor
+.PHONY: metabox test clean tidy vendor
