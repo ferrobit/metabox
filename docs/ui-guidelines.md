@@ -101,6 +101,13 @@ exception.
 
 - Two own themes: Dark Modern (default) and Light Modern. Eight dockview themes stay as a
   choice; a screen must be readable in all ten.
+- A color theme of Visual Studio Code (a `.json` file) is a theme too: Arc+ and Arc+ (Light) are
+  shipped in `web/themes`, the user adds and removes own files in Settings → Appearance. Its
+  colors are mapped to the same tokens (`web/themes.js`), so a component that uses only tokens
+  needs nothing to support it. A component with its own hex value breaks in such a theme.
+- The status bar may be colored by a theme. Inside it use `--status-text`, `--status-muted`,
+  `--status-up`, `--status-down`, `--status-hover`, `--status-remote-background` and
+  `--status-remote-text`, never `--text-secondary`, `--up` or `--hover`.
 - Never tell two states apart by color alone: add an arrow, an icon, a word or a sign.
 - A real account is marked with a `real` pill in the warning tone wherever a terminal is shown.
 

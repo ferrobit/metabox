@@ -137,12 +137,226 @@ function settingsSelect(options, value, onChange) {
   return select;
 }
 
+const THEME_ORIGINS = { builtin: "built-in theme", bundled: "VS Code theme shipped with metabox",
+  user: "VS Code theme added by you" };
+const THEME_QUOTES = [["EURUSD", "1.08398", "+0.12%", "up"], ["XAUUSD", "2644.19", `${MINUS}0.57%`, "down"],
+  ["BTCUSDT", "94856.4", "+0.08%", "up"], ["US500", "5985.1", "+0.40%", "up"], ["EURJPY", "164.020", `${MINUS}0.07%`,
+    "down"]];
+const THEME_DEALS = [["EURUSD", "Buy", "0.10", "+20.60", "up"], ["XAUUSD", "Sell", "0.05", `${MINUS}28.95`, "down"]];
+const THEME_CANDLE_COUNT = 44;
+
+function themeSwatch(entry) {
+  const box = element("span", "theme-swatch");
+  for (const [name, value] of Object.entries(themes.preview(entry))) {
+    box.style.setProperty(`--swatch-${name}`, value);
+  }
+  const main = element("span", "theme-swatch-main");
+  main.append(element("span", "theme-swatch-tab"), element("span", "theme-swatch-line"),
+    element("span", "theme-swatch-line short"), element("span", "theme-swatch-accent"));
+  box.append(element("span", "theme-swatch-side"), main, element("span", "theme-swatch-status"));
+  return box;
+}
+
+// NOTE: The same candles on every start: the preview must not jump when a theme is clicked.
+function themeCandles() {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", `0 0 ${THEME_CANDLE_COUNT * 10} 100`);
+  svg.setAttribute("preserveAspectRatio", "none");
+  svg.classList.add("theme-window-candles");
+  const shape = (name, attributes, className) => {
+    const node = document.createElementNS("http://www.w3.org/2000/svg", name);
+    for (const [key, value] of Object.entries(attributes)) {
+      node.setAttribute(key, String(value));
+    }
+    node.setAttribute("class", className);
+    svg.append(node);
+  };
+  for (const level of [25, 50, 75]) {
+    shape("line", { x1: 0, x2: THEME_CANDLE_COUNT * 10, y1: level, y2: level }, "grid");
+  }
+  let seed = 7;
+  let price = 0;
+  const closes = [];
+  for (let index = 0; index < THEME_CANDLE_COUNT; index++) {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    price += seed / 2147483648 - 0.5 + Math.sin(index / 6) * 0.3;
+    closes.push(price);
+  }
+  const [low, high] = [Math.min(0, ...closes), Math.max(0, ...closes)];
+  const level = (value) => 90 - (value - low) / (high - low) * 80;
+  let smooth = level(0);
+  const average = [];
+  closes.forEach((close, index) => {
+    const [open, last] = [level(index === 0 ? 0 : closes[index - 1]), level(close)];
+    const [top, bottom] = [Math.min(open, last), Math.max(open, last)];
+    const kind = last <= open ? "up" : "down";
+    shape("line", { x1: index * 10 + 5, x2: index * 10 + 5, y1: top - 4, y2: bottom + 4 }, kind);
+    shape("rect", { x: index * 10 + 2, y: top, width: 6, height: Math.max(1.5, bottom - top) }, kind);
+    smooth = smooth * 0.8 + last * 0.2;
+    average.push(`${index * 10 + 5},${smooth.toFixed(1)}`);
+  });
+  shape("polyline", { points: average.join(" ") }, "average");
+  return svg;
+}
+
+function themeWindow() {
+  const box = element("div", "theme-window");
+  box.setAttribute("aria-hidden", "true");
+  box.inert = true;
+  const cells = (className, values) => {
+    const row = element("div", className);
+    for (const [text, kind] of values) {
+      row.append(element("span", kind || "", text));
+    }
+    return row;
+  };
+  const title = element("div", "theme-window-title");
+  const search = element("span", "theme-window-search");
+  search.append(icon("search"), "Search commands");
+  title.append(icon("graph-line", "theme-window-brand"), element("strong", "", "metabox"), element("span", "", "File"),
+    element("span", "", "View"), element("span", "", "Trade"), search);
+  const activity = element("div", "theme-window-activity");
+  ["graph-line", "robot", "beaker", "database"].forEach((name, index) =>
+    activity.append(icon(name, index === 0 ? "active" : "")));
+  const side = element("div", "theme-window-side");
+  side.append(element("div", "theme-window-caption", "Market Watch"));
+  THEME_QUOTES.forEach(([symbol, bid, change, kind], index) => side.append(cells(
+    index === 1 ? "theme-window-row selected" : "theme-window-row",
+    [[symbol], [bid, "number"], [change, `number ${kind}`]])));
+  const actions = element("div", "theme-window-actions");
+  const input = element("input", "input compact");
+  input.value = "0.10";
+  input.tabIndex = -1;
+  actions.append(input, actionButton("Buy", "arrow-up", () => {}, "compact primary"),
+    actionButton("Close", "", () => {}, "compact"));
+  side.append(actions);
+  const tabs = element("div", "theme-window-tabs");
+  const tab = element("span", "theme-window-tab active");
+  tab.append(icon("graph-line"), "EURUSD · M15");
+  tabs.append(element("span", "theme-window-tab", "Home"), tab, element("span", "theme-window-tab", "Robots"));
+  const chart = element("div", "theme-window-chart");
+  const legend = cells("theme-window-legend", [["EURUSD", "strong"], ["M15"], ["1.08398", "number"],
+    ["+0.12%", "number up"]]);
+  legend.append(pill("ticks"), pill("running", "ok"), pill("error", "bad"));
+  chart.append(themeCandles(), legend);
+  const panel = element("div", "theme-window-panel");
+  panel.append(cells("theme-window-deal head", [["Symbol"], ["Type"], ["Volume"], ["Profit"]]));
+  for (const [symbol, type, volume, profit, kind] of THEME_DEALS) {
+    panel.append(cells("theme-window-deal", [[symbol, "strong"], [type, kind], [volume, "number"],
+      [profit, `number ${kind}`]]));
+  }
+  const main = element("div", "theme-window-main");
+  main.append(tabs, chart, panel);
+  const status = element("div", "theme-window-status");
+  const remote = element("span", "remote");
+  remote.append(icon("plug"), "3 of 4 terminals");
+  const name = element("span", "name");
+  status.append(remote, element("span", "", "Equity 45,921.97"), element("span", "up", "+221.97"), name);
+  box.append(title, activity, side, main, status);
+  box.setName = (text) => {
+    name.textContent = text;
+  };
+  return box;
+}
+
 function buildAppearanceSettings(page) {
-  page.append(settingsRow("Color Theme", "Colors of the window, panels, menus and charts.",
-    settingsSelect(THEMES.map(([label, key]) => [key, label]), state.theme, (key) => {
-      applyTheme(key);
-      drawSettingsPreview();
-    })));
+  const zone = element("div", "theme-zone");
+  const picker = element("input", "");
+  picker.type = "file";
+  picker.accept = ".json,.jsonc,application/json";
+  picker.multiple = true;
+  picker.hidden = true;
+  const notice = element("div", "theme-notice");
+  const grid = element("div", "theme-grid");
+  const about = element("div", "settings-description theme-about");
+  const preview = themeWindow();
+  const choose = (key) => {
+    applyTheme(key);
+    render();
+  };
+  const remove = (entry) => {
+    const active = state.theme === entry.key;
+    const removed = themes.remove(entry.key);
+    if (!removed) {
+      return;
+    }
+    const undo = element("button", "link-button", "Undo");
+    undo.type = "button";
+    undo.addEventListener("click", () => {
+      const key = removed.restore();
+      notice.replaceChildren();
+      if (active) {
+        choose(key);
+      }
+    });
+    notice.replaceChildren(alertBox("info", `Theme “${removed.label}” is removed.`, undo));
+  };
+  const card = (entry) => {
+    const box = element("div", state.theme === entry.key ? "theme-card active" : "theme-card");
+    const pick = element("button", "theme-pick");
+    pick.type = "button";
+    pick.title = `${entry.label}: ${entry.scheme}, ${THEME_ORIGINS[entry.origin]}`;
+    pick.setAttribute("aria-pressed", String(state.theme === entry.key));
+    const label = element("span", "theme-name");
+    label.append(icon(state.theme === entry.key ? "pass-filled" : entry.origin === "builtin" ? "circle-large-outline" :
+      "json"), element("span", "", entry.label));
+    pick.append(themeSwatch(entry), label);
+    pick.addEventListener("click", () => choose(entry.key));
+    box.append(pick);
+    if (entry.origin === "user") {
+      box.append(iconButton("trash", `Remove ${entry.label}`, () => remove(entry)));
+    }
+    return box;
+  };
+  const render = () => {
+    const list = themes.list();
+    const current = themes.find(state.theme) || list[0];
+    grid.replaceChildren(...list.map(card));
+    const active = grid.querySelector(".theme-card.active");
+    if (active && grid.scrollHeight > grid.clientHeight) {
+      grid.scrollTop = Math.max(0, active.offsetTop - grid.offsetTop - active.offsetHeight);
+    }
+    preview.setName(current.label);
+    about.textContent = `${current.label}: ${current.scheme}, ${THEME_ORIGINS[current.origin]}` +
+      (current.file ? ` (${current.file}, ${current.colors} colors).` : ".");
+  };
+  const addFiles = async (files) => {
+    const errors = [];
+    let last = null;
+    for (const file of files) {
+      try {
+        last = await themes.addFile(file);
+      } catch (error) {
+        errors.push(error.message);
+      }
+    }
+    notice.replaceChildren(...errors.map((text) => alertBox("error", text)));
+    if (last) {
+      choose(last.key);
+    }
+  };
+  picker.addEventListener("change", () => {
+    addFiles([...picker.files]);
+    picker.value = "";
+  });
+  zone.addEventListener("dragover", (event) => {
+    event.preventDefault();
+    zone.classList.add("drop");
+  });
+  zone.addEventListener("dragleave", () => zone.classList.remove("drop"));
+  zone.addEventListener("drop", (event) => {
+    event.preventDefault();
+    zone.classList.remove("drop");
+    addFiles([...event.dataTransfer.files]);
+  });
+  const add = actionButton("Add Theme…", "add", () => picker.click(), "settings-button");
+  add.title = "A color theme of Visual Studio Code: the .json file from the folder “themes” of its extension";
+  zone.append(settingsRow("Color Theme", "Colors of the window, panels, menus and charts. A color theme file of " +
+    "VS Code (.json) can be added with the button or dropped here.", add), picker, grid, notice,
+  settingsCaption("eye", "Preview"), preview, about);
+  page.append(zone);
+  settings.watch.push(themes.on(render));
+  render();
 }
 
 function buildChartSettings(page) {

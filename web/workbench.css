@@ -182,6 +182,12 @@ body {
   --mb-menu-separator: var(--border-strong);
   --status-background: var(--mb-chrome);
   --status-text: var(--text);
+  --status-muted: var(--text-secondary);
+  --status-up: var(--up);
+  --status-down: var(--down);
+  --status-hover: var(--hover);
+  --status-remote-background: var(--mb-accent);
+  --status-remote-text: var(--mb-accent-text);
   --tab-active-border: var(--mb-accent);
 }
 
@@ -589,17 +595,17 @@ button {
 }
 
 .status-click:hover {
-  background: var(--hover);
+  background: var(--status-hover);
 }
 
 .status-remote {
-  background: var(--mb-accent);
-  color: var(--mb-accent-text);
+  background: var(--status-remote-background);
+  color: var(--status-remote-text);
   padding: 0 var(--space-12);
 }
 
 .status-remote:hover {
-  background: var(--mb-accent);
+  background: var(--status-remote-background);
   filter: brightness(1.12);
 }
 
@@ -608,13 +614,13 @@ button {
   display: block;
   min-width: 0;
   overflow: hidden;
-  color: var(--text-secondary);
+  color: var(--status-muted);
   line-height: var(--status-bar-height);
   text-overflow: ellipsis;
 }
 
 .status-demo {
-  color: var(--text-secondary);
+  color: var(--status-muted);
 }
 
 .status-main.error {
@@ -625,11 +631,11 @@ button {
 }
 
 .status-up {
-  color: var(--up);
+  color: var(--status-up);
 }
 
 .status-down {
-  color: var(--down);
+  color: var(--status-down);
 }
 
 /* Window controls in desktop mode (metabox --gui). */

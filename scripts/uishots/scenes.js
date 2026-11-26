@@ -150,6 +150,15 @@ const desk = steps(chart(LIVE, 'm5'), indicators('sma', 'macd'));
 const workspace = steps(chart(LIVE, 'm15'), indicators('ema', 'bands', 'rsi'),
   open('quotes', EURUSD, { fresh: true, side: 'right' }));
 
+// NOTE: A made-up VS Code color theme with comments left out: the loader must fill what it does not set.
+const USER_THEME = { name: 'Night Owl', type: 'dark', colors: { 'editor.background': '#011627',
+  'editor.foreground': '#d6deeb', 'sideBar.background': '#01111d', 'activityBar.background': '#011627',
+  'titleBar.activeBackground': '#011627', 'editorGroupHeader.tabsBackground': '#01111d',
+  'tab.inactiveBackground': '#01111d', 'tab.activeBackground': '#0b2942', 'statusBar.background': '#011627',
+  'statusBar.foreground': '#5f7e97', 'focusBorder': '#7e57c2', 'button.background': '#7e57c2',
+  'list.activeSelectionBackground': '#234d70', 'list.hoverBackground': '#011d32', 'input.background': '#0b253a',
+  'editorWidget.background': '#021320', 'charts.green': '#22da6e', 'charts.red': '#ef5350' } };
+
 const scenes = [
   { group: 'Workbench', name: 'main-home', title: 'First start: home page of the trading desk' },
   { group: 'Workbench', name: 'main-home-tall', title: 'Home page, tall window', size: TALL },
@@ -397,6 +406,21 @@ const scenes = [
     messages: [mock.MESSAGES.info, mock.MESSAGES.console] },
 
   { group: 'Settings', name: 'settings-appearance', title: 'Settings: appearance', run: settings('appearance') },
+  { group: 'Settings', name: 'settings-appearance-arc', title: 'Settings: appearance, VS Code theme Arc+',
+    theme: 'vscode:bundled/arcplus', run: settings('appearance') },
+  { group: 'Settings', name: 'settings-appearance-arc-light', title: 'Settings: appearance, VS Code theme Arc+ (Light)',
+    theme: 'vscode:bundled/arcplus-light', run: settings('appearance') },
+  { group: 'Settings', name: 'settings-appearance-added', title: 'Settings: a theme file is added, another one is broken',
+    run: steps(settings('appearance'), (page) => page.setInputFiles('.theme-zone input[type=file]', [
+      { name: 'night-owl.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(USER_THEME)) },
+      { name: 'notes.json', mimeType: 'application/json', buffer: Buffer.from('{ "name": "Notes" }') }])) },
+  { group: 'Settings', name: 'settings-appearance-removed', title: 'Settings: an added theme is removed, undo is offered',
+    storage: { 'metabox.themes.user': JSON.stringify([{ id: 'night-owl', name: 'Night Owl', type: 'dark',
+      file: 'night-owl.json', colors: USER_THEME.colors }]) },
+    run: steps(settings('appearance'), async (page) => {
+      await page.locator('.theme-card', { hasText: 'Night Owl' }).hover();
+      await page.locator('.theme-card', { hasText: 'Night Owl' }).locator('.icon-button').click();
+    }) },
   { group: 'Settings', name: 'settings-charts', title: 'Settings: charts', run: settings('charts') },
   { group: 'Settings', name: 'settings-providers', title: 'Settings: provider catalog', run: settings('providers') },
   { group: 'Settings', name: 'settings-providers-live', title: 'Settings: providers with live trading', run: steps(
@@ -431,6 +455,17 @@ const scenes = [
   { group: 'Themes', name: 'theme-modernlight-home', title: 'Theme ModernLight: home page', theme: 'themeModernLight' },
   { group: 'Themes', name: 'theme-modernlight-robot', title: 'Theme ModernLight: robot page', theme: 'themeModernLight',
     run: steps(side('robots'), firstRobot) },
+  ...[['arcplus', 'Arc+'], ['arcplus-light', 'Arc+ (Light)']].flatMap(([id, label]) => [
+    { group: 'Themes', name: `theme-${id}-desk`, title: `VS Code theme ${label}: chart and side bar`,
+      theme: `vscode:bundled/${id}`, run: steps(side('data'), desk) },
+    { group: 'Themes', name: `theme-${id}-home`, title: `VS Code theme ${label}: home page`,
+      theme: `vscode:bundled/${id}` },
+    { group: 'Themes', name: `theme-${id}-order`, title: `VS Code theme ${label}: new order`,
+      theme: `vscode:bundled/${id}`, run: (page) =>
+        page.evaluate(() => openOrderDialog({ terminal: 'mt5-main', symbol: 'EURUSD' })) },
+    { group: 'Themes', name: `theme-${id}-menu`, title: `VS Code theme ${label}: menu`,
+      theme: `vscode:bundled/${id}`, run: menu('View') },
+  ]),
   { group: 'Themes', name: 'theme-modernlight-data', title: 'Theme ModernLight: test data with an opened symbol',
     theme: 'themeModernLight', run: steps(side('data'), (page) =>
       page.locator('.tree-row.symbol', { hasText: 'btcusdt' }).last().click()) },

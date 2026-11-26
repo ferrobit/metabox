@@ -38,19 +38,6 @@ const BOTTOM_PANELS = [["positions", "Positions"], ["orders", "Orders"], ["histo
 const BOTTOM_IDS = BOTTOM_PANELS.map(([id]) => id);
 const TAB_ICONS = { home: "home", chart: "graph-line", quotes: "table", robot: "robot", run: "beaker" };
 
-const THEMES = [
-  ["Dark Modern", "themeModernDark"],
-  ["Light Modern", "themeModernLight"],
-  ["Abyss", "themeAbyss"],
-  ["Dracula", "themeDracula"],
-  ["Nord", "themeNord"],
-  ["Monokai", "themeMonokai"],
-  ["Catppuccin Mocha", "themeCatppuccinMocha"],
-  ["GitHub Dark", "themeGithubDark"],
-  ["GitHub Light", "themeGithubLight"],
-  ["Solarized Light", "themeSolarizedLight"],
-].filter(([, key]) => dockview[key]);
-
 const ACCENTS = [
   ["None", ""],
   ["Blue", "#3794ff"],
@@ -1676,16 +1663,22 @@ function resetLayout() {
 }
 
 function themeLabel(key) {
-  const found = THEMES.find(([, themeKey]) => themeKey === key);
-  return found ? found[0] : key;
+  const found = themes.find(key);
+  return found ? found.label : key;
 }
 
+// NOTE: A key that is not known yet (a shipped VS Code theme on the first start) stays stored:
+// it is applied when the theme files are read.
 function applyTheme(key) {
-  const theme = dockview[key] || dockview[DEFAULT_THEME];
-  state.theme = dockview[key] ? key : DEFAULT_THEME;
-  document.body.className = `${theme.className} scheme-${theme.colorScheme || "dark"}`;
-  byId("status-theme-label").textContent = themeLabel(state.theme);
-  storageSet(THEME_KEY, state.theme);
+  const entry = themes.find(key) || themes.find(DEFAULT_THEME);
+  const theme = entry.dock;
+  state.theme = entry.key;
+  themes.paint(entry);
+  document.body.className = themes.bodyClass(entry);
+  byId("status-theme-label").textContent = entry.label;
+  if (entry.key === key) {
+    storageSet(THEME_KEY, state.theme);
+  }
   if (dock) {
     dock.updateOptions({ theme });
     requestAnimationFrame(() => {
@@ -1831,7 +1824,29 @@ function candleStyleItems() {
 }
 
 function themeItems() {
-  return THEMES.map(([label, key]) => ({ label, checked: state.theme === key, action: () => applyTheme(key) }));
+  const item = (entry) => ({ label: entry.label, checked: state.theme === entry.key,
+    action: () => applyTheme(entry.key) });
+  const list = themes.list();
+  const added = list.filter((entry) => entry.origin === "user");
+  return [...list.filter((entry) => entry.origin !== "user").map(item), ...(added.length ? ["-"] : []),
+    ...added.map(item), "-", { label: "Manage Themes…", action: () => openSettings("appearance") }];
+}
+
+function themeCommands() {
+  return themes.list().map((entry) => ({ id: `theme.${entry.key}`, category: "Theme", label: entry.label,
+    run: () => applyTheme(entry.key) }));
+}
+
+// NOTE: Runs when the list of themes changes: a shipped theme file is read, a theme is added or removed.
+function syncThemes() {
+  const wanted = storageGet(THEME_KEY);
+  for (let index = commands.length - 1; index >= 0; index--) {
+    if (commands[index].category === "Theme") {
+      commands.splice(index, 1);
+    }
+  }
+  commands.push(...themeCommands());
+  applyTheme(themes.find(wanted) ? wanted : themes.find(state.theme) ? state.theme : DEFAULT_THEME);
 }
 
 function openProviderDialog() {
@@ -2842,8 +2857,8 @@ const commands = [
   { id: "view.home", category: "View", label: "Home", shortcut: "Ctrl+Alt+H", run: () => showUnique("home") },
   { id: "view.resetLayout", category: "View", label: "Reset Layout", run: resetLayout },
   { id: "view.nextTheme", category: "View", label: "Next Theme", shortcut: "Ctrl+Alt+K", run: () => {
-    const index = THEMES.findIndex(([, key]) => key === state.theme);
-    applyTheme(THEMES[(index + 1) % THEMES.length][1]);
+    const list = themes.list();
+    applyTheme(list[(list.findIndex((entry) => entry.key === state.theme) + 1) % list.length].key);
   } },
   { id: "chart.addIndicator", category: "Chart", label: "Add Indicator…", shortcut: "Ctrl+Alt+G", run: () => {
     const view = activeChart();
@@ -2878,7 +2893,7 @@ const commands = [
   { id: "tools.dictionary", category: "Tools", label: "Symbol Dictionary…", shortcut: "Ctrl+Alt+D",
     run: openDictionaryDialog },
   { id: "tools.database", category: "Tools", label: "Database Settings…", run: () => openSettings("database") },
-  ...THEMES.map(([label, key]) => ({ id: `theme.${key}`, category: "Theme", label, run: () => applyTheme(key) })),
+  { id: "view.themes", category: "View", label: "Color Themes…", run: () => openSettings("appearance") },
   { id: "help.formats", category: "Help", label: "Supported Import Formats…", run: openFormatsDialog },
   { id: "help.keyboard", category: "Help", label: "Keyboard Shortcuts…", run: () => openSettings("keyboard") },
   { id: "help.about", category: "Help", label: "About metabox", run: () =>
@@ -3120,7 +3135,7 @@ function paletteKeys(event) {
 function createDock() {
   const container = byId("dock");
   const component = new dockview.DockviewComponent(container, {
-    theme: dockview[state.theme] || dockview[DEFAULT_THEME],
+    theme: (themes.find(state.theme) || themes.find(DEFAULT_THEME)).dock,
     defaultTabComponent: "tab",
     createComponent: (options) => {
       switch (options.name) {
@@ -3173,8 +3188,10 @@ function renderStatus() {
 }
 
 function start() {
-  const stored = storageGet(THEME_KEY);
-  state.theme = THEMES.some(([, key]) => key === stored) ? stored : DEFAULT_THEME;
+  themes.start();
+  themes.on(syncThemes);
+  commands.push(...themeCommands());
+  state.theme = storageGet(THEME_KEY) || DEFAULT_THEME;
   state.candleStyle = CANDLE_STYLES.some(([key]) => key === storageGet(CANDLE_STYLE_KEY)) ?
     storageGet(CANDLE_STYLE_KEY) : DEFAULT_CANDLE_STYLE;
   applyTheme(state.theme);

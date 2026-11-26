@@ -16,7 +16,7 @@ before the first change.
   `api(...)` for test data, or reads the desk through `desk.*` and its events.
 - **Text is English**, sentence case for sentences, Title Case for commands and buttons.
 - **Look at the result.** A change is not done until its scenes are shot and looked at
-  (section 9).
+  (section 10).
 
 ## 2. Files and load order
 
@@ -39,6 +39,7 @@ Scripts, in this order:
 | --- | --- |
 | `menu.js` | menu engine: `menus.context`, `menus.dropdown` |
 | `workbench.js` | own dockview themes, activity bar, window buttons of the desktop window |
+| `themes.js` | `themes`: the list of color themes, the loader of VS Code theme files |
 | `desk.js` | `desk`: the demo model of the trading desk and its events |
 | `deskviews.js` | helpers (`icon`, `pill`, `money`, `listRow`, `emptyState`), side views, bottom tables, pages |
 | `dialogs.js` | the dialog kit: `dialogs`, `formDialog`, `confirmDialog`, `group`, `field`, `optionCards`, … |
@@ -47,6 +48,9 @@ Scripts, in this order:
 | `app.js` | `element`, `api`, `state`, dock layout, `SymbolView`, commands, menus, import, dictionary |
 | `settings.js` | the Settings dialog and its pages |
 | `messages.js` | long poll of server messages |
+
+The folder `themes/` holds the VS Code color themes shipped with the program (`*.json`) and
+their license; it is embedded as a whole.
 
 A function may use anything from a file loaded later, as long as it is called after the page is
 loaded. Code that runs while the file is loaded may use only what is above it.
@@ -186,7 +190,48 @@ A page of Settings is `{ id, label, icon, build }` in `SETTINGS_SECTIONS` of `we
 - A subscription or a timer of a page goes into `settings.watch`, so that it stops when the page
   or the dialog is left.
 
-## 9. Check
+## 9. Color themes
+
+`themes` (`web/themes.js`) knows three kinds of themes; `themes.list()` returns them in this order.
+
+| Origin | Where it lives | Key |
+| --- | --- | --- |
+| `builtin` | a dockview theme object and CSS classes (`web/workbench.css`, the vendor file) | `themeModernDark`, … |
+| `bundled` | a VS Code color theme in `web/themes/*.json`, named in `BUNDLED_FILES` | `vscode:bundled/<id>` |
+| `user` | a VS Code color theme added in Settings → Appearance, kept in the storage of the browser (`metabox.themes.user`) | `vscode:user/<id>` |
+
+- A VS Code theme is JSON with `name`, `type` (`dark` or `light`) and `colors`; comments and
+  trailing commas are allowed. `tokenColors` (syntax colors) are not used. The id is made from
+  the name: a theme added again under the same name replaces the old one.
+- `compile(record)` maps `colors` to the tokens: it starts from Dark Modern or Light Modern (by
+  `type`) and overrides what the file sets. The main pairs:
+
+  | Token | VS Code colors, first found wins |
+  | --- | --- |
+  | content (`--dv-group-view-background-color`) | `editor.background` |
+  | tab strip (`--bar`) | `editorGroupHeader.tabsBackground`, `tab.inactiveBackground`, `sideBar.background` |
+  | `--mb-sidebar`, `--mb-chrome`, `--mb-panel` | `sideBar.background`; `titleBar.activeBackground`, `activityBar.background`; `panel.background` |
+  | `--text` | `foreground`, `sideBar.foreground`, else a softened `editor.foreground` |
+  | `--border` | `editorGroup.border`, `panel.border`, `sideBar.border`, `tab.border`, else derived from the text |
+  | `--mb-accent` | the first saturated one of `focusBorder`, `textLink.foreground`, `button.background`, `tab.activeBorderTop`, `progressBar.background`, `statusBar.background` |
+  | `--mb-input`, `--mb-card`, `--dialog-background`, `--mb-menu` | `input.background`; `editorWidget.background`; `quickInput.background`; `menu.background`, `dropdown.background` |
+  | `--hover`, `--selected` | `list.hoverBackground`; `list.activeSelectionBackground`, `list.focusBackground`, `editor.selectionBackground` (the first one that is seen on the side bar) |
+  | `--status-background`, `--status-text` | `statusBar.background`, `statusBar.foreground` |
+  | `--up`, `--down`, `--bid`, `--ask` | `charts.green`, `charts.red`, `charts.blue`, `charts.orange`, else the `terminal.ansi*` colors, else the base theme |
+
+  A color that would not be seen (a border equal to the surface, a gray "accent") is skipped and
+  derived instead. A new token of `workbench.css` that depends on the theme gets a line in
+  `compile`.
+- The result is one `<style id="theme-custom">` rule for `body.theme-custom`; the dock keeps the
+  class of the base theme. `applyTheme(key)` in `web/app.js` is the only way to switch; a view
+  that draws on a canvas has `recolor()`.
+- To ship one more theme: put the file into `web/themes`, add its name to `BUNDLED_FILES`, keep
+  the license of its author next to it (`<name>.license.md`) and add a scene with
+  `theme: 'vscode:bundled/<id>'`.
+- Settings → Appearance shows every theme as a card with a swatch (`themes.preview(entry)`) and,
+  under the cards, a small window drawn with the tokens of the page: it shows the applied theme.
+
+## 10. Check
 
 ```
 node --check web/<file>.js                 syntax of the changed script
@@ -213,7 +258,7 @@ node scripts/uiaudit.js                    heights, paddings, radii, font sizes 
 - Look at the dark and the light theme and at 1000×640. Then go through the review checklist of
   `docs/ui-guidelines.md`.
 
-## 10. Mistakes that were made here already
+## 11. Mistakes that were made here already
 
 - A value typed into CSS instead of a token: the next dialog gets a different height. Add a
   token to `:root` and to the guidelines, or use an existing one.
@@ -221,5 +266,7 @@ node scripts/uiaudit.js                    heights, paddings, radii, font sizes 
 - A chart or a canvas drawn before its host has a size: draw from a `ResizeObserver`.
 - An object returned from `page.evaluate` in a scene: return nothing or plain data.
 - A handler left on `desk` after the view is closed.
+- A color of the page used inside the status bar (`--up`, `--text-secondary`): unreadable when a
+  theme paints the status bar blue. The status bar has its own tokens.
 - A file added to `web/` and not to `web/web.go`: it works on the stand and is missing in the
   program.
