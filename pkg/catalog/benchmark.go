@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
-	"math/rand/v2"
 	"os"
 	"runtime"
 	"slices"
@@ -14,8 +12,7 @@ import (
 
 	"orion.io/tools/metabox/pkg/config"
 	"orion.io/tools/metabox/pkg/database/sequence"
-	"orion.io/tools/metabox/pkg/market/quote"
-	"orion.io/tools/metabox/pkg/utils"
+	"orion.io/tools/metabox/pkg/market/synthetic"
 )
 
 type BenchmarkRequest struct {
@@ -43,29 +40,17 @@ type benchmarkJob struct {
 	cancel context.CancelFunc
 }
 
-type tickGenerator struct {
-	source *rand.PCG
-	random *rand.Rand
-	tick   quote.Tick
-	time   uint64
-	price  float64
-}
-
 const (
-	DefaultBenchmarkData = 1 << 30
+	DefaultBenchmarkData = 2 << 30
 	MinBenchmarkData     = 1 << 20
 	MaxBenchmarkData     = 4 << 30
-	GeneratorSeed        = 20240101
-	GeneratorStart       = 1704067200000000
-	GeneratorPrice       = 1.1
-	GeneratorSpread      = 0.00012
-	GeneratorDigits      = 1e5
 )
 
 var ErrBenchmarkBusy = errors.New("benchmark is already running")
 
 func BenchmarkPageSizes() []int {
-	return append([]int{sequence.DefaultFileSize / 8}, sequence.BenchmarkFileSizes()...)
+	return append([]int{sequence.DefaultFileSize / 16, sequence.DefaultFileSize / 8},
+		sequence.BenchmarkFileSizes()...)
 }
 
 func (self *Catalog) StartBenchmark(request BenchmarkRequest) (BenchmarkStatus, error) {
@@ -85,6 +70,10 @@ func (self *Catalog) internalStartBenchmark(request BenchmarkRequest) (Benchmark
 	} else if request.DataSize < MinBenchmarkData || request.DataSize > MaxBenchmarkData {
 		return BenchmarkStatus{}, fmt.Errorf("%w: data size (%v) is out of range",
 			ErrInvalidName, request.DataSize)
+	}
+	generator, err := synthetic.NewGenerator(synthetic.DefaultOptions())
+	if err != nil {
+		return BenchmarkStatus{}, fmt.Errorf("failed to create tick generator: %w", err)
 	}
 	self.mutex.Lock()
 	defer self.mutex.Unlock()
@@ -110,7 +99,7 @@ func (self *Catalog) internalStartBenchmark(request BenchmarkRequest) (Benchmark
 	self.benchmark = job
 	options := sequence.BenchmarkOptions{Config: request.Database.Create(TickSize),
 		DataSize: request.DataSize, FileSizes: job.status.PageSizes,
-		MaxPrefetch: job.status.MaxPrefetch, Generate: makeTickGenerator().generate}
+		MaxPrefetch: job.status.MaxPrefetch, Generate: generator.Fill}
 	self.running.Add(1)
 	go func() {
 		defer self.running.Done()
@@ -179,25 +168,4 @@ func (self *benchmarkJob) progress(step sequence.BenchmarkStep) {
 	self.mutex.Lock()
 	defer self.mutex.Unlock()
 	self.status.Steps = append(self.status.Steps, step)
-}
-
-func makeTickGenerator() *tickGenerator {
-	source := rand.NewPCG(GeneratorSeed, GeneratorSeed)
-	return &tickGenerator{source: source, random: rand.New(source)}
-}
-
-func (self *tickGenerator) generate(index int, record []byte) {
-	if index == 0 || self.time == 0 {
-		self.source.Seed(GeneratorSeed, GeneratorSeed)
-		self.time, self.price = GeneratorStart, GeneratorPrice
-	}
-	self.time += 1000 + self.random.Uint64N(500000)
-	self.price += (self.random.Float64() - 0.5) * 0.0002
-	self.price += (GeneratorPrice - self.price) * 0.0001
-	bid := math.Round(self.price*GeneratorDigits) / GeneratorDigits
-	self.tick.Time = quote.NewTime(self.time, 0)
-	self.tick.Price.Bid = quote.Double(bid)
-	self.tick.Price.Ask = quote.Double(math.Round((bid+GeneratorSpread)*GeneratorDigits) /
-		GeneratorDigits)
-	copy(record, utils.MakeSlice(&self.tick))
 }

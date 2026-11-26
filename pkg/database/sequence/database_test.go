@@ -657,6 +657,18 @@ func TestBenchmark_Cancel(t *testing.T) {
 	_, err = Benchmark(context.Background(), t.TempDir(),
 		BenchmarkOptions{Config: Config{RecordSize: QuoteSize, Compression: "lz4"}}, nil)
 	require.Error(t, err)
+	{
+		path := t.TempDir()
+		require.NoError(t, os.MkdirAll(filepath.Join(path, BenchmarkPrefix+"old", "4096"), 0o755))
+		_, err = Benchmark(context.Background(), path,
+			BenchmarkOptions{Config: Config{RecordSize: QuoteSize, Compression: "lz4"}}, nil)
+		require.Error(t, err)
+		_, err = Benchmark(ctx, path, BenchmarkOptions{Config: Config{RecordSize: QuoteSize}}, nil)
+		require.Error(t, err)
+		entries, err := os.ReadDir(path)
+		require.NoError(t, err)
+		require.Empty(t, entries)
+	}
 	_, err = Benchmark(context.Background(), filepath.Join(t.TempDir(), "missing"),
 		BenchmarkOptions{Config: Config{RecordSize: QuoteSize}}, nil)
 	require.Error(t, err)

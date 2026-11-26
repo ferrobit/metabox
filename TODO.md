@@ -287,11 +287,21 @@
       `data_path`, switched at runtime), defaults for new databases (page
       size, cache, prefetch, compression, level, delay, journal) in
       `~/.config/metabox/database.toml`; Save and Reset to Defaults.
-- [x] Run Benchmark (`sequence.Benchmark` in the database folder, test ticks
-      as a random walk): pages 2, 4 and 8 MB, prefetch up to 2 × cores,
-      live chart of MB/s per prefetch, Cancel, Apply Result (cache =
-      2 × prefetch). API: `GET/PUT /api/settings/database`,
-      `GET/POST /api/database/benchmark`, `POST .../benchmark/cancel`.
+- [x] Run Benchmark (`sequence.Benchmark` in the database folder, 2 GiB of
+      synthetic ticks by default): pages 128 KB to 8 MB, prefetch a third
+      of the steps past the fastest one, live chart of MB/s per prefetch,
+      Cancel, Apply Result (cache = 2 × prefetch). Each page size's test
+      database is removed right after it is measured. API:
+      `GET/PUT /api/settings/database`, `GET/POST /api/database/benchmark`,
+      `POST .../benchmark/cancel`.
+- [x] Synthetic ticks (`pkg/market/synthetic`): fixed seed, so every run
+      writes byte-identical data; Hawkes arrivals with intraday activity
+      and weekend gaps, millisecond timestamps, 5-digit prices, one-sided
+      quote updates, bid-ask bounce, volatility clustering, spread that
+      widens at the 21:00 UTC rollover. About 150 ns per tick, no
+      allocations.
+- [ ] Synthetic ticks: news spikes, other symbols (JPY pairs, gold, crypto)
+      and checking their compression against real MT5 exports.
 - [x] Import dialogs have a New Database tab with the same fields; it is
       shown only when a database will be created and overrides the
       defaults for that import (`database` in the import request).

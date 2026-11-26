@@ -262,12 +262,12 @@ function disposeSettingsPreview() {
 }
 
 const MEGABYTE = 1 << 20;
-const DATABASE_PAGE_SIZES = [256 << 10, 512 << 10, MEGABYTE, 2 * MEGABYTE, 4 * MEGABYTE, 8 * MEGABYTE, 16 * MEGABYTE,
+const DATABASE_PAGE_SIZES = [128 << 10, 256 << 10, 512 << 10, MEGABYTE, 2 * MEGABYTE, 4 * MEGABYTE, 8 * MEGABYTE, 16 * MEGABYTE,
   32 * MEGABYTE, 64 * MEGABYTE];
 const DATABASE_JOURNAL_SIZES = [16, 32, 64, 128, 256, 512, 1024].map((size) => size * MEGABYTE);
 const BENCHMARK_DATA_SIZES = [64, 256, 1024, 2048].map((size) => size * MEGABYTE);
 const BENCHMARK_POLL = 300;
-const BENCHMARK_COLORS = ["#9b7cf0", "#4e9af1", "#3fb6c8", "#3fb68b", "#f0a33a", "#d0587e"];
+const BENCHMARK_COLORS = ["#c77ce0", "#9b7cf0", "#4e9af1", "#3fb6c8", "#3fb68b", "#f0a33a", "#d0587e"];
 const COMPRESSION_LABELS = { none: "None", s2: "S2 (fast)", zstd: "Zstandard (compact)" };
 
 const databaseSettings = { record: null, benchmark: null };
@@ -448,7 +448,7 @@ function buildBenchmarkPanel(record, form, saveStatus) {
   const head = element("div", "benchmark-head");
   head.append(element("h4", "settings-subtitle", "Benchmark"));
   const size = settingsSelect(BENCHMARK_DATA_SIZES.map((value) => [String(value), `${formatMegabytes(value)} test data`]),
-    String(BENCHMARK_DATA_SIZES[2]), () => {});
+    String(BENCHMARK_DATA_SIZES[3]), () => {});
   const run = element("button", "settings-button primary", "Run Benchmark");
   run.type = "button";
   const cancel = element("button", "settings-button", "Cancel");
@@ -460,8 +460,8 @@ function buildBenchmarkPanel(record, form, saveStatus) {
   const controls = element("div", "settings-inline");
   controls.append(size, run, cancel, apply);
   head.append(controls);
-  const description = element("p", "settings-description", "Writes test ticks into the database folder with " +
-    "pages of 256 KB, 512 KB, 1, 2, 4 and 8 MB, then reads them back raising prefetch a third of the steps past " +
+  const description = element("p", "settings-description", "Writes realistic synthetic EURUSD ticks (the same ones every run) into the database folder with " +
+    "pages of 128 KB, 256 KB, 512 KB, 1, 2, 4 and 8 MB, then reads them back raising prefetch a third of the steps past " +
     "the fastest one. The best page size " +
     "and prefetch win, the cache becomes twice the prefetch. Compression settings above are used.");
   const progress = element("progress", "benchmark-progress");
@@ -608,8 +608,8 @@ function drawBenchmarkChart(bench, status) {
     backgroundColor: "transparent",
     animation: false,
     textStyle: { fontFamily: colors.font, color: colors.text, fontSize: 11 },
-    grid: { left: 52, right: 16, top: 30, bottom: 34 },
-    legend: { top: 2, textStyle: { color: colors.text } },
+    grid: { left: 52, right: 16, top: 46, bottom: 34 },
+    legend: { type: "scroll", top: 2, textStyle: { color: colors.text } },
     tooltip: { trigger: "axis", backgroundColor: colors.background, borderColor: colors.border,
       textStyle: { color: colors.text, fontFamily: colors.mono, fontSize: 12 },
       valueFormatter: (value) => `${Number(value).toFixed(0)} MB/s` },

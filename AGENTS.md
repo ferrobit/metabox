@@ -51,6 +51,11 @@
   `make mql5` formats the generated files itself.
 - Rules and the exchange are described in `docs/architecture.md`.
 
+## User interface
+
+- Follow `docs/ui-guidelines.md` for every change in `web/`: spacing ramp, control
+  heights, radius tiers, button order, colors. Values outside it are bugs.
+
 ## Mistakes
 
 - When you notice your own mistake (wrong file, stray output, broken command,

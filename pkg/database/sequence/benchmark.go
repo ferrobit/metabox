@@ -49,6 +49,7 @@ const (
 	DefaultBenchmarkExtra  = 1.0 / 3
 	BenchmarkPhaseFill     = "fill"
 	BenchmarkPhaseMeasure  = "measure"
+	BenchmarkPrefix        = ".benchmark-"
 	DefaultBenchmarkData   = 256 << 20
 	DefaultBenchmarkPasses = 3
 )
@@ -83,14 +84,19 @@ func internalBenchmark(ctx context.Context, path string, options BenchmarkOption
 		return Config{}, fmt.Errorf("record size is less than key size (%v)",
 			state.options.Config.RecordSize)
 	}
-	root, err := os.MkdirTemp(path, ".benchmark-")
+	if err := removeStale(path); err != nil {
+		return Config{}, fmt.Errorf("failed to remove stale benchmark directories: %w", err)
+	}
+	root, err := os.MkdirTemp(path, BenchmarkPrefix)
 	if err != nil {
 		return Config{}, fmt.Errorf("failed to create benchmark directory in '%v': %w", path, err)
 	}
 	defer os.RemoveAll(root)
 	for _, fileSize := range state.options.FileSizes {
 		target := filepath.Join(root, strconv.Itoa(fileSize))
-		if err = state.measureFileSize(target, fileSize); err != nil {
+		// NOTE: Only one test database stays on disk at a time.
+		err = errors.Join(state.measureFileSize(target, fileSize), os.RemoveAll(target))
+		if err != nil {
 			return Config{}, fmt.Errorf("failed to measure file size %v: %w", fileSize, err)
 		}
 	}
@@ -139,6 +145,20 @@ func dropDirectoryCache(path string) error {
 			continue
 		} else if err = dropCache(filepath.Join(path, entry.Name())); err != nil {
 			return fmt.Errorf("failed to drop cache of '%v': %w", entry.Name(), err)
+		}
+	}
+	return nil
+}
+
+func removeStale(path string) error {
+	// NOTE: A killed process leaves its test database behind; one benchmark runs per folder.
+	names, err := filepath.Glob(filepath.Join(path, BenchmarkPrefix+"*"))
+	if err != nil {
+		return fmt.Errorf("failed to list '%v': %w", path, err)
+	}
+	for _, name := range names {
+		if err = os.RemoveAll(name); err != nil {
+			return fmt.Errorf("failed to remove '%v': %w", name, err)
 		}
 	}
 	return nil
