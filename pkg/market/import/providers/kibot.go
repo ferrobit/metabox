@@ -1,8 +1,9 @@
-package imports
+package providers
 
 import (
 	"fmt"
 
+	imports "orion.io/tools/metabox/pkg/market/import"
 	"orion.io/tools/metabox/pkg/market/quote"
 )
 
@@ -13,12 +14,12 @@ type kibotDecoder struct {
 }
 
 var (
-	_ TickImporter = kibotImporter{}
-	_ Decoder      = &kibotDecoder{}
+	_ imports.TickImporter = kibotImporter{}
+	_ imports.Decoder      = &kibotDecoder{}
 )
 
-func (self kibotImporter) Info() Info {
-	return Info{Format: quote.FormatKibot, Version: quote.VersionV1,
+func (self kibotImporter) Info() imports.Info {
+	return imports.Info{Format: quote.FormatKibot, Version: quote.VersionV1,
 		Title: "Kibot tick data", Provider: "Kibot", Website: "http://www.kibot.com",
 		Markets: "US stocks, ETFs, futures, FX",
 		Kinds:   []quote.Kind{quote.KindTrades, quote.KindQuotes}, Delimiter: ",",
@@ -29,7 +30,7 @@ func (self kibotImporter) Info() Info {
 		Documents: []string{"http://www.kibot.com/support.aspx"}}
 }
 
-func (self kibotImporter) NewDecoder(source Source) Decoder {
+func (self kibotImporter) NewDecoder(source imports.Source) imports.Decoder {
 	result := &kibotDecoder{decoder: makeDecoder(ZoneNewYork)}
 	result.symbol = fileSymbol(source.Name, `(?i)^([a-z0-9.]+)(_|\.)`)
 	return result

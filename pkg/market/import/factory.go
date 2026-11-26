@@ -47,34 +47,8 @@ const (
 	ProbeRates = 64
 )
 
-func NewFactory() *Factory {
-	return &Factory{importers: []Importer{
-		dukascopyImporter{},
-		histDataImporter{},
-		trueFXImporter{},
-		metaTrader5Importer{},
-		ninjaTraderImporter{},
-		leanImporter{},
-		kibotImporter{},
-		polygonTradesImporter{},
-		polygonQuotesImporter{},
-		databentoImporter{},
-		binanceImporter{},
-		bybitImporter{},
-		krakenImporter{},
-		tardisTradesImporter{},
-		tardisQuotesImporter{},
-		finamImporter{},
-		moexOrderLogImporter{},
-		metaTrader5BarsImporter{},
-		metaTrader4BarsImporter{},
-		histDataBarsImporter{},
-		finamBarsImporter{},
-		dukascopyBarsImporter{},
-		binanceKlinesImporter{},
-		kibotBarsImporter{},
-		ohlcImporter{},
-	}}
+func NewFactory(importers []Importer) *Factory {
+	return &Factory{importers: importers}
 }
 
 func (self *Factory) Importers() []Importer {

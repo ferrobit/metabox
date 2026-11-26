@@ -3,15 +3,19 @@
 const SETTINGS_SECTIONS = [
   { id: "appearance", label: "Appearance", build: buildAppearanceSettings },
   { id: "charts", label: "Charts", build: buildChartSettings },
+  { id: "providers", label: "Providers", build: buildProviderSettings },
+  { id: "terminals", label: "Terminals", build: buildTerminalSettings },
   { id: "database", label: "Database", build: buildDatabaseSettings },
   { id: "keyboard", label: "Keyboard", build: buildKeyboardSettings },
 ];
+const PROVIDER_FILTERS = [["all", "All"], ["data", "With test data"], ["live", "Live trading"], ["user", "Added by you"]];
 const SETTINGS_SECTION_KEY = "metabox.settings.section";
 const BENCHMARK_SIZE_KEY = "metabox.benchmark.size";
 const PREVIEW_CANDLES = 140;
 const PREVIEW_VISIBLE = 48;
 
-const settings = { dialog: null, nav: null, page: null, section: "", preview: null, observer: null, seed: 1 };
+const settings = { dialog: null, nav: null, page: null, section: "", preview: null, observer: null, seed: 1,
+  formats: null, providerFilter: "all", providerQuery: "", watch: [] };
 
 function openSettings(section) {
   if (!settings.dialog) {
@@ -65,6 +69,7 @@ function createSettingsDialog() {
   form.append(header, body, menu);
   dialog.append(form);
   dialog.addEventListener("close", disposeSettingsPreview);
+  dialog.addEventListener("close", stopSettingsWatch);
   document.body.append(dialog);
   Object.assign(settings, { dialog, nav, page });
 }
@@ -80,8 +85,27 @@ function showSettingsSection(id) {
     button.tabIndex = active ? 0 : -1;
   }
   disposeSettingsPreview();
+  stopSettingsWatch();
   settings.page.replaceChildren(element("h3", "settings-title", section.label));
   section.build(settings.page);
+}
+
+function stopSettingsWatch() {
+  for (const stop of settings.watch.splice(0)) {
+    stop();
+  }
+}
+
+function settingsButton(label, action, className) {
+  const button = element("button", `settings-button${className ? ` ${className}` : ""}`, label);
+  button.type = "button";
+  button.addEventListener("click", action);
+  return button;
+}
+
+function leaveSettings(action) {
+  settings.dialog.close();
+  action();
 }
 
 function settingsRow(title, description, control) {
@@ -127,18 +151,32 @@ function buildChartSettings(page) {
     applyCandleStyle(next);
     drawSettingsPreview();
   };
-  const previous = element("button", "settings-button", "‹");
-  previous.type = "button";
-  previous.title = "Previous style";
-  previous.addEventListener("click", () => cycle(-1));
-  const next = element("button", "settings-button", "›");
-  next.type = "button";
-  next.title = "Next style";
-  next.addEventListener("click", () => cycle(1));
+  const previous = iconButton("previous", "Previous style", () => cycle(-1));
+  const next = iconButton("next", "Next style", () => cycle(1));
   const control = element("div", "settings-inline");
   control.append(previous, styles, next);
   page.append(settingsRow("Candle Style", "How candles are drawn on every chart. The change applies at once.",
     control));
+  const check = (name) => {
+    const control = element("button", "switch");
+    control.type = "button";
+    control.setAttribute("role", "switch");
+    control.setAttribute("aria-checked", String(chartOptions[name]));
+    control.addEventListener("click", () => {
+      setChartOption(name, !chartOptions[name]);
+      control.setAttribute("aria-checked", String(chartOptions[name]));
+    });
+    return control;
+  };
+  page.append(settingsRow("Smoothing", "Ticks are averaged, candles become Heikin-Ashi, indicator lines are rounded.",
+    settingsSelect(SMOOTHING_LABELS.map((label, level) => [String(level), label]), String(chartOptions.smoothing),
+      (level) => setChartOption("smoothing", Number(level)))),
+  settingsRow("Animation", "Lines and marks appear and move smoothly.", check("animation")),
+  settingsRow("Fill Areas and Bands", "The area under the tick line, channel bands and oscillator zones.",
+    check("fill")),
+  settingsRow("Follow the Latest Price", "A live chart keeps its right edge on the newest tick.", check("follow")),
+  settingsRow("Tooltip near the Cursor", "The legend in the corner shows the same values without it.",
+    check("tooltip")));
   const preview = element("div", "settings-preview");
   const toolbar = element("div", "settings-preview-bar");
   const caption = element("span", "settings-description", "Preview with random M15 candles. Wheel to zoom, drag to move.");
@@ -430,21 +468,22 @@ function renderDatabaseSettings(body, record) {
     });
     return queue;
   };
-  const browse = element("button", "settings-button", "Browse…");
-  browse.type = "button";
-  browse.addEventListener("click", async () => {
-    const gui = window.metaboxGui;
-    const path = gui && gui.chooseFolder ? await gui.chooseFolder(folder.value) : await chooseFolder(folder.value);
+  const gui = window.metaboxGui;
+  const system = !!(gui && gui.chooseFolder);
+  const browse = settingsButton("Browse…", async () => {
+    const path = await gui.chooseFolder(folder.value);
     if (path && path !== folder.value) {
       folder.value = path;
       save();
     }
   });
+  browse.hidden = !system;
   folder.addEventListener("change", save);
   const folderControl = element("div", "settings-inline settings-wide");
   folderControl.append(folder, browse);
-  const folderRow = settingsRow("Database Folder", "Where all databases are stored. The benchmark runs there too.",
-    folderControl);
+  const folderRow = settingsRow("Database Folder", "Where all databases are stored. The benchmark runs there too. " +
+    (system ? "Browse opens the system folder dialog." : "Type the full path and press Enter. The system folder " +
+      "dialog is available in the desktop window."), folderControl);
   folderRow.classList.add("settings-row-stacked");
   const form = databaseForm(record, record.database, save);
   const reset = element("button", "settings-button", "Reset");
@@ -562,7 +601,7 @@ function benchmarkSeries(status) {
   return status.pageSizes.map((pageSize, index) => ({
     pageSize,
     color: BENCHMARK_COLORS[index % BENCHMARK_COLORS.length],
-    points: status.steps.filter((step) => step.phase === "measure" && step.fileSize === pageSize),
+    points: (status.steps || []).filter((step) => step.phase === "measure" && step.fileSize === pageSize),
     fill: status.steps.find((step) => step.phase === "fill" && step.fileSize === pageSize),
   }));
 }
@@ -637,14 +676,15 @@ function drawBenchmarkChart(bench, status) {
     bench.chart = echarts.init(bench.host, null, { renderer: "canvas", devicePixelRatio: window.devicePixelRatio || 1 });
   }
   const colors = SymbolView.prototype.palette.call({ element: bench.host });
-  const series = status ? benchmarkSeries(status) : [];
-  const maxPrefetch = status ? status.maxPrefetch : Math.max(1, Math.min(bench.cores || 8, 256));
+  const series = status && status.pageSizes ? benchmarkSeries(status) : [];
+  const maxPrefetch = status && status.maxPrefetch ? status.maxPrefetch :
+    Math.max(1, Math.min(bench.cores || 8, 256));
   const empty = !series.some((item) => item.points.length);
   bench.chart.setOption({
     backgroundColor: "transparent",
     animation: false,
     textStyle: { fontFamily: colors.font, color: colors.text, fontSize: 11 },
-    grid: { left: 52, right: 16, top: 46, bottom: 34 },
+    grid: { left: 52, right: 16, top: 60, bottom: 34 },
     legend: { type: "scroll", top: 2, textStyle: { color: colors.text } },
     tooltip: { show: !empty, trigger: "axis", backgroundColor: colors.background, borderColor: colors.border,
       textStyle: { color: colors.text, fontFamily: colors.mono, fontSize: 12 },
@@ -680,72 +720,6 @@ function disposeBenchmark() {
     bench.chart.dispose();
   }
   databaseSettings.benchmark = null;
-}
-
-function chooseFolder(start) {
-  return new Promise((resolve) => {
-    const dialog = element("dialog", "folder-dialog");
-    const form = element("form", "folder-form");
-    form.method = "dialog";
-    const bar = element("div", "disk-bar");
-    const up = element("button", "", "Up");
-    up.type = "button";
-    const home = element("button", "", "Home");
-    home.type = "button";
-    const path = element("input");
-    path.type = "text";
-    path.spellcheck = false;
-    path.setAttribute("aria-label", "Folder");
-    bar.append(up, home, path);
-    const list = element("div", "disk-list folder-list");
-    list.setAttribute("role", "listbox");
-    const error = element("p", "error");
-    const menu = element("menu");
-    const cancel = element("button", "", "Cancel");
-    cancel.value = "cancel";
-    const create = element("button", "primary", "Select Folder");
-    create.value = "ok";
-    menu.append(cancel, create);
-    form.append(element("h2", "", "Choose Database Folder"), bar, list, error, menu);
-    dialog.append(form);
-    document.body.append(dialog);
-    let folder = null;
-    const load = async (target) => {
-      try {
-        folder = await api("GET", `/api/files?path=${encodeURIComponent(target)}`);
-        path.value = folder.path;
-        error.textContent = "";
-        list.replaceChildren();
-        const directories = folder.entries.filter((entry) => entry.kind === "directory");
-        if (directories.length === 0) {
-          list.append(element("p", "hint disk-empty", "No subfolders."));
-        }
-        for (const entry of directories) {
-          const row = element("div", "disk-entry disk-directory");
-          row.setAttribute("role", "option");
-          row.append(element("span", "disk-icon", "▸"), element("span", "disk-name", entry.name));
-          row.addEventListener("click", () => load(joinPath(folder.path, entry.name)));
-          list.append(row);
-        }
-      } catch (reason) {
-        error.textContent = reason.message;
-      }
-    };
-    up.addEventListener("click", () => folder && folder.parent && load(folder.parent));
-    home.addEventListener("click", () => load(folder ? folder.home : ""));
-    path.addEventListener("keydown", (event) => {
-      if (event.key === "Enter") {
-        event.preventDefault();
-        load(path.value.trim());
-      }
-    });
-    dialog.addEventListener("close", () => {
-      dialog.remove();
-      resolve(dialog.returnValue === "ok" && folder ? folder.path : null);
-    });
-    dialog.showModal();
-    load(start || "");
-  });
 }
 
 const importDatabase = {};
@@ -841,3 +815,192 @@ installDatabaseTab("import-dialog", "import-error");
 installDatabaseTab("disk-dialog", "disk-error");
 byId("disk-groups").addEventListener("input", updateDiskDatabaseTab);
 byId("disk-groups").addEventListener("change", updateDiskDatabaseTab);
+
+async function loadSettingsFormats() {
+  if (!settings.formats) {
+    try {
+      settings.formats = await api("GET", "/api/import/formats");
+    } catch (error) {
+      settings.formats = [];
+    }
+  }
+  return settings.formats;
+}
+
+function providerKey(name) {
+  return String(name || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+function providerData(item) {
+  return state.providers.find((provider) => providerKey(provider.name) === providerKey(item.id));
+}
+
+function providerFormats(item) {
+  const key = providerKey(item.id);
+  return (settings.formats || []).filter((info) => providerKey(info.provider) === key ||
+    providerKey(info.provider) === providerKey(item.name));
+}
+
+function providerTerminals(item) {
+  return desk.model.terminals.filter((terminal) => terminal.provider === item.id);
+}
+
+function providerMatches(item) {
+  const query = settings.providerQuery.trim().toLowerCase();
+  const text = [item.id, item.name, item.website, item.description, desk.PROVIDER_KINDS[item.kind], ...item.markets]
+    .join(" ").toLowerCase();
+  if (query && !text.includes(query)) {
+    return false;
+  } else if (settings.providerFilter === "data") {
+    return !!providerData(item);
+  } else if (settings.providerFilter === "live") {
+    return item.live !== "" || providerTerminals(item).length > 0;
+  } else if (settings.providerFilter === "user") {
+    return item.origin === "user";
+  }
+  return true;
+}
+
+function providerFact(list, label, ...content) {
+  const value = element("dd");
+  value.append(...content);
+  list.append(element("dt", "", label), value);
+}
+
+function providerCard(item) {
+  const card = element("article", "provider-card");
+  card.dataset.provider = item.id;
+  const head = element("div", "provider-head");
+  const site = document.createElement("a");
+  site.className = "link";
+  site.href = item.website;
+  site.target = "_blank";
+  site.rel = "noopener";
+  site.textContent = item.website.replace(/^https?:\/\//, "");
+  head.append(element("span", "provider-name", item.name), pill(desk.PROVIDER_KINDS[item.kind] || item.kind),
+    ...item.markets.map((market) => pill(market, "accent")));
+  if (item.origin === "user") {
+    head.append(pill("added by you", "warn"));
+  }
+  head.append(site);
+  const facts = element("dl", "provider-facts");
+  const data = providerData(item);
+  const symbols = data ? (data.symbols || []) : [];
+  providerFact(facts, "Test data", data ? `${symbols.length} ${symbols.length === 1 ? "symbol" : "symbols"} on disk` +
+    (symbols.length ? `: ${symbols.slice(0, 6).map((symbol) => symbol.name || symbol).join(", ")}` +
+      `${symbols.length > 6 ? "…" : ""}` : "") : "nothing imported yet");
+  const formats = providerFormats(item);
+  providerFact(facts, "File formats", formats.length ? formats.map((info) => info.title).join(" · ") :
+    "no decoder yet, files are recognised by content");
+  const terminals = providerTerminals(item);
+  providerFact(facts, "Live trading", item.live === "bridge" ? "through the metabox bridge (DLL in the terminal or UDP)" :
+    "connector is planned", terminals.length ? ` · ${terminals.map((terminal) => terminal.name).join(", ")}` : "");
+  providerFact(facts, "Identifier", element("code", "mono", item.id));
+  const actions = element("div", "provider-actions");
+  actions.append(settingsButton("Import Data…", () => leaveSettings(() => openDiskDialog(item.id))));
+  if (item.kind !== "vendor") {
+    actions.append(settingsButton("Add Terminal…", () => leaveSettings(() => openTerminalDialog("", { provider: item.id }))));
+  }
+  if (item.origin === "user") {
+    actions.append(settingsButton("Edit…", () => openProviderEditor(item.id)),
+      settingsButton("Remove", () => confirmDialog("Remove provider", `Remove “${item.name}” from the catalog? ` +
+        "Imported data and terminals stay as they are.", "Remove", () => desk.removeProvider(item.id))));
+  }
+  card.append(head, element("p", "provider-text", item.description || "No description."), facts, actions);
+  return card;
+}
+
+function buildProviderSettings(page) {
+  const intro = element("p", "settings-description", "Everything metabox knows about the sources of quotes: brokers, " +
+    "exchanges, data vendors and trading platforms. A provider gives test data for the tester, a live connection " +
+    "through a terminal, or both.");
+  const toolbar = element("div", "provider-toolbar");
+  const search = element("input", "input");
+  search.type = "search";
+  search.placeholder = "Filter by name, market or website";
+  search.value = settings.providerQuery;
+  search.setAttribute("aria-label", "Filter providers");
+  const filters = element("div", "segmented compact");
+  for (const [key, label] of PROVIDER_FILTERS) {
+    const button = element("button", "segment", label);
+    button.type = "button";
+    button.dataset.filter = key;
+    button.addEventListener("click", () => {
+      settings.providerFilter = key;
+      paint();
+    });
+    filters.append(button);
+  }
+  toolbar.append(search, filters, settingsButton("Add Provider…", () => openProviderEditor(), "primary"));
+  const count = element("p", "settings-description");
+  const list = element("div", "provider-list");
+  const paint = () => {
+    for (const button of filters.children) {
+      button.classList.toggle("active", button.dataset.filter === settings.providerFilter);
+    }
+    const items = desk.model.catalog.filter(providerMatches);
+    count.textContent = `${items.length} of ${desk.model.catalog.length} providers`;
+    list.replaceChildren(...items.map(providerCard));
+    if (items.length === 0) {
+      list.append(element("p", "hint", "No provider matches the filter."));
+    }
+  };
+  search.addEventListener("input", () => {
+    settings.providerQuery = search.value;
+    paint();
+  });
+  page.append(intro, toolbar, count, list);
+  paint();
+  loadSettingsFormats().then(() => list.isConnected && paint());
+  settings.watch.push(desk.on("providers", paint), desk.on("terminals", paint));
+}
+
+function terminalCard(item) {
+  const card = element("article", "provider-card");
+  card.dataset.terminal = item.id;
+  const connected = item.status === "connected";
+  const [kind, title] = TERMINAL_STATUS[item.status];
+  const provider = desk.provider(item.provider);
+  const account = desk.account(item.id);
+  const head = element("div", "provider-head");
+  head.append(statusDot(kind, title), element("span", "provider-name", item.name),
+    pill(item.mode === "demo" ? "demo" : "real", item.mode === "demo" ? "" : "warn"),
+    pill(title, connected ? "ok" : ""));
+  const facts = element("dl", "provider-facts");
+  providerFact(facts, "Provider", provider ? provider.name : item.provider);
+  providerFact(facts, "Connection", `${TERMINAL_LINKS[item.link][0]} · ${item.address}`);
+  providerFact(facts, "Server", `${item.server} · account ${item.account}`);
+  providerFact(facts, "Symbols", `${item.symbols.length} in the market watch`);
+  providerFact(facts, "State", connected ? `${money(account.equity)} ${item.currency} equity · ping ${item.ping} ms` :
+    "offline, robots on this terminal wait");
+  const actions = element("div", "provider-actions");
+  actions.append(settingsButton(connected ? "Disconnect" : "Connect", () =>
+    desk.setTerminalStatus(item.id, connected ? "disconnected" : "connected"), connected ? "" : "primary"),
+    settingsButton("Edit…", () => openTerminalDialog(item.id)),
+    settingsButton("Remove…", () => confirmRemoveTerminal(item.id)));
+  card.append(head, facts, actions);
+  return card;
+}
+
+function buildTerminalSettings(page) {
+  const intro = element("p", "settings-description", "A terminal is one live connection to a provider: a MetaTrader 5 " +
+    "instance, an exchange account or a broker gateway. Robots and manual orders trade through terminals.");
+  const toolbar = element("div", "provider-toolbar");
+  const count = element("span", "settings-description");
+  const spacer = element("span", "toolbar-spacer");
+  toolbar.append(count, spacer, settingsButton("Connect All", () => setAllTerminals("connected")),
+    settingsButton("Add Terminal…", () => openTerminalDialog(), "primary"));
+  const list = element("div", "provider-list");
+  const paint = () => {
+    const terminals = desk.model.terminals;
+    const online = terminals.filter((item) => item.status === "connected").length;
+    count.textContent = `${online} of ${terminals.length} connected`;
+    list.replaceChildren(...terminals.map(terminalCard));
+    if (terminals.length === 0) {
+      list.append(element("p", "hint", "No terminals yet. Add the first one to see live quotes and to trade."));
+    }
+  };
+  page.append(intro, toolbar, list);
+  paint();
+  settings.watch.push(desk.on("terminals", paint));
+}

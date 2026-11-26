@@ -1,9 +1,10 @@
-package imports
+package providers
 
 import (
 	"fmt"
 	"time"
 
+	imports "orion.io/tools/metabox/pkg/market/import"
 	"orion.io/tools/metabox/pkg/market/quote"
 )
 
@@ -16,12 +17,12 @@ type histDataDecoder struct {
 const HistDataOffset = -5 * 60 * 60
 
 var (
-	_ TickImporter = histDataImporter{}
-	_ Decoder      = &histDataDecoder{}
+	_ imports.TickImporter = histDataImporter{}
+	_ imports.Decoder      = &histDataDecoder{}
 )
 
-func (self histDataImporter) Info() Info {
-	return Info{Format: quote.FormatHistData, Version: quote.VersionV1,
+func (self histDataImporter) Info() imports.Info {
+	return imports.Info{Format: quote.FormatHistData, Version: quote.VersionV1,
 		Title: "HistData.com Generic ASCII ticks", Provider: "HistData.com",
 		Website: "https://www.histdata.com", Markets: "FX, metals, some indices",
 		Kinds: []quote.Kind{quote.KindQuotes}, Delimiter: ",", Header: false,
@@ -34,7 +35,7 @@ func (self histDataImporter) Info() Info {
 		}}
 }
 
-func (self histDataImporter) NewDecoder(source Source) Decoder {
+func (self histDataImporter) NewDecoder(source imports.Source) imports.Decoder {
 	result := &histDataDecoder{decoder: makeDecoder(ZoneUTC)}
 	result.location = time.FixedZone("EST", HistDataOffset)
 	result.symbol = fileSymbol(source.Name, `(?i)DAT_ASCII_([a-z0-9]+)_T_`)

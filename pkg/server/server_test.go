@@ -18,8 +18,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"orion.io/tools/metabox/pkg/catalog"
 	"orion.io/tools/metabox/pkg/config"
-	"orion.io/tools/metabox/pkg/market/imports"
-	"orion.io/tools/metabox/pkg/market/imports/symbols"
+	imports "orion.io/tools/metabox/pkg/market/import"
+	"orion.io/tools/metabox/pkg/market/import/symbols"
 	"orion.io/tools/metabox/pkg/market/quote"
 )
 

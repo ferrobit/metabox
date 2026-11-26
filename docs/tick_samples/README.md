@@ -1142,7 +1142,7 @@ Synthetic rows are for parser tests only: prices and IDs are illustrative.
 
 ## 11. Importers and format versions
 
-metabox reads these files with the importers in `pkg/market/imports`.
+metabox reads these files with the importers in `pkg/market/import/providers`.
 The `quote.Format` constants (`pkg/market/quote/import.go`) name the
 formats. Every importer also has a `quote.Version`: a provider can change a
 layout, and a new layout gets a new version (`v2`, ...) next to the old one.

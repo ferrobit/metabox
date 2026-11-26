@@ -11,7 +11,7 @@ import (
 
 	"orion.io/tools/metabox/pkg/config"
 	"orion.io/tools/metabox/pkg/database/sequence"
-	"orion.io/tools/metabox/pkg/market/imports"
+	imports "orion.io/tools/metabox/pkg/market/import"
 	"orion.io/tools/metabox/pkg/market/quote"
 	"orion.io/tools/metabox/pkg/utils"
 )

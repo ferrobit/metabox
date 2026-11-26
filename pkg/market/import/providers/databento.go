@@ -1,4 +1,4 @@
-package imports
+package providers
 
 import (
 	"errors"
@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	imports "orion.io/tools/metabox/pkg/market/import"
 	"orion.io/tools/metabox/pkg/market/quote"
 )
 
@@ -21,12 +22,12 @@ type databentoDecoder struct {
 const DatabentoPriceScale = 1e9
 
 var (
-	_ TickImporter = databentoImporter{}
-	_ Decoder      = &databentoDecoder{}
+	_ imports.TickImporter = databentoImporter{}
+	_ imports.Decoder      = &databentoDecoder{}
 )
 
-func (self databentoImporter) Info() Info {
-	return Info{Format: quote.FormatDatabento, Version: quote.VersionV1,
+func (self databentoImporter) Info() imports.Info {
+	return imports.Info{Format: quote.FormatDatabento, Version: quote.VersionV1,
 		Title: "Databento trades schema (CSV)", Provider: "Databento, Inc.",
 		Website: "https://databento.com", Markets: "CME Globex, US equities, OPRA, ICE, Eurex",
 		Kinds: []quote.Kind{quote.KindTrades}, Delimiter: ",", Header: true,
@@ -40,7 +41,7 @@ func (self databentoImporter) Info() Info {
 		}}
 }
 
-func (self databentoImporter) NewDecoder(source Source) Decoder {
+func (self databentoImporter) NewDecoder(source imports.Source) imports.Decoder {
 	return &databentoDecoder{decoder: makeDecoder(ZoneUTC)}
 }
 

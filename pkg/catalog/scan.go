@@ -11,9 +11,9 @@ import (
 	"slices"
 	"strings"
 
-	"orion.io/tools/metabox/pkg/market/imports"
-	"orion.io/tools/metabox/pkg/market/imports/symbols"
-	"orion.io/tools/metabox/pkg/market/imports/walker"
+	imports "orion.io/tools/metabox/pkg/market/import"
+	"orion.io/tools/metabox/pkg/market/import/symbols"
+	"orion.io/tools/metabox/pkg/market/import/walker"
 	"orion.io/tools/metabox/pkg/market/quote"
 )
 

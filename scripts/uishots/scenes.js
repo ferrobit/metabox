@@ -1,0 +1,422 @@
+'use strict';
+
+// NOTE: One scene = one screenshot. Every scene starts from a freshly loaded page, so scenes do
+// not depend on each other and can run in parallel. Add a scene here to cover a new screen.
+// The trading desk (terminals, robots, runs, live quotes) is the in-browser demo model of
+// web/desk.js with a frozen clock; test data providers and import come from the mock server.
+
+const mock = require('./mock');
+
+const EURUSD = { kind: 'test', provider: 'dukascopy', symbol: 'eurusd' };
+const GBPUSD = { kind: 'test', provider: 'dukascopy', symbol: 'gbpusd' };
+const NATIVE = { kind: 'test', provider: 'histdata', symbol: 'eurusd.m1' };
+const LIVE = { kind: 'live', provider: 'mt5-main', symbol: 'EURUSD' };
+const GOLD = { kind: 'live', provider: 'mt5-main', symbol: 'XAUUSD' };
+const THEMES = ['themeModernDark', 'themeModernLight', 'themeAbyss', 'themeDracula', 'themeNord', 'themeMonokai',
+  'themeCatppuccinMocha', 'themeGithubDark', 'themeGithubLight', 'themeSolarizedLight'];
+const TALL = [1400, 1000];
+// NOTE: A chart is laid out again one frame after its panel changes size: marks are asked after that.
+const LAYOUT_PAUSE = 300;
+
+const call = (name, ...values) => (page) => page.evaluate(([name, values]) => {
+  window[name](...values);
+}, [name, values]);
+const command = (id) => call('runCommand', id);
+const settings = (section) => call('openSettings', section);
+const side = (view) => call('showSide', view);
+const bottom = (id) => call('showBottom', id);
+const menu = (label) => (page) => page.locator('.menubar-item', { hasText: label }).click();
+const item = (page, label) => page.locator('.menu-item', { hasText: label }).last().hover();
+const steps = (...list) => async (page) => {
+  let result;
+  for (const step of list) {
+    const value = await step(page, result);
+    result = value === undefined ? result : value;
+  }
+  return result;
+};
+
+const open = (name, params, options) => (page) => page.evaluate(([name, params, options]) => {
+  const panel = openSymbol(name, params, options);
+  return panel && panel.id;
+}, [name, params, options || {}]);
+
+const chart = (params, timeframe, options) => async (page) => {
+  const id = await open('chart', params, options)(page);
+  await page.waitForFunction((id) => views.get(id) && views.get(id).info && views.get(id).count > 0, id);
+  if (timeframe) {
+    await page.evaluate(([id, timeframe]) => {
+      const view = views.get(id);
+      view.setMode('candles');
+      view.setTimeframe(timeframe);
+    }, [id, timeframe]);
+    await page.waitForFunction((id) => views.get(id).candles && views.get(id).count > 0 && !views.get(id).loading, id);
+  }
+  await page.waitForFunction((id) => !!views.get(id).chart, id);
+  return id;
+};
+
+const indicators = (...keys) => (page, id) => page.evaluate(([id, keys]) => {
+  const study = views.get(id).study;
+  study.clear();
+  for (const key of keys) {
+    const [name, placement] = key.split('@');
+    const added = study.add(name);
+    if (placement) {
+      study.change(added.id, { placement });
+    }
+  }
+  return id;
+}, [id, keys]);
+
+// NOTE: Clicks a mark of the chart like a user does: the position of the mark is asked from the chart.
+const clickMark = (type, level) => async (page, id) => {
+  await page.waitForTimeout(LAYOUT_PAUSE);
+  const point = await page.evaluate(([id, type, level]) => {
+    const view = views.get(id);
+    const study = view.study;
+    const box = view.host.getBoundingClientRect();
+    const found = study.markSeries(study.colors).data.map((entry) => {
+      const pixel = view.chart.convertToPixel({ xAxisIndex: 0, yAxisIndex: 0 }, entry.value);
+      const offset = entry.symbolOffset || [0, 0];
+      return { mark: entry.mark, x: pixel[0] + offset[0], y: pixel[1] + offset[1] };
+    }).filter((entry) => entry.mark.type === type && (!level || entry.mark.level === level) && entry.x > 120 &&
+      entry.x < box.width - study.info.right - 360 && entry.y > 70 && entry.y < study.info.grids[0].height - 10);
+    const chosen = found[found.length >> 1];
+    return chosen ? { x: box.left + chosen.x, y: box.top + chosen.y } : null;
+  }, [id, type, level || '']);
+  if (!point) {
+    throw new Error(`no ${level || ''} ${type} mark in the visible part of the chart`);
+  }
+  await page.mouse.click(point.x, point.y);
+  await page.locator('.popover').waitFor();
+  return id;
+};
+
+const clickLine = () => async (page, id) => {
+  await page.waitForTimeout(LAYOUT_PAUSE);
+  const point = await page.evaluate((id) => {
+    const view = views.get(id);
+    const box = view.host.getBoundingClientRect();
+    const entry = view.study.lines.find((line) => line.kind === 'position');
+    return entry ? { x: box.left + 260, y: box.top + view.chart.convertToPixel({ yAxisIndex: 0 }, entry.price) } : null;
+  }, id);
+  if (!point) {
+    throw new Error('no position line on the chart');
+  }
+  await page.mouse.click(point.x, point.y);
+  await page.locator('.popover').waitFor();
+  return id;
+};
+
+const hover = (x, y) => async (page, id) => {
+  const box = await page.locator('.chart-canvas').first().boundingBox();
+  await page.mouse.move(box.x + box.width * x, box.y + box.height * y);
+  return id;
+};
+
+const chooseFile = (name) => async (page) => {
+  await command('file.importSymbol')(page);
+  await page.setInputFiles('#import-file', { name, mimeType: 'text/csv',
+    buffer: Buffer.from('Time,Bid,Ask\n2024.01.02 00:00:00.123,1.08501,1.08507\n') });
+};
+
+const disk = (source, path) => async (page) => {
+  await page.evaluate(() => openDiskDialog('dukascopy'));
+  await page.locator('#disk-sources .segment', { hasText: source }).click();
+  if (path) {
+    await page.locator('#disk-path').fill(path);
+  }
+};
+
+const firstRobot = (page) => page.evaluate(() => openRobot(desk.model.instances[0].id).id);
+const robotWith = (status) => (page) => page.evaluate((status) =>
+  openRobot(desk.model.instances.find((item) => item.status === status).id).id, status);
+const runWith = (status) => (page) => page.evaluate((status) =>
+  openRun(desk.model.runs.find((item) => item.status === status).id).id, status);
+
+const desk = steps(chart(LIVE, 'm5'), indicators('sma', 'macd'));
+const workspace = steps(chart(LIVE, 'm15'), indicators('ema', 'bands', 'rsi'),
+  open('quotes', EURUSD, { fresh: true, side: 'right' }));
+
+const scenes = [
+  { group: 'Workbench', name: 'main-home', title: 'First start: home page of the trading desk' },
+  { group: 'Workbench', name: 'main-home-tall', title: 'Home page, tall window', size: TALL },
+  { group: 'Workbench', name: 'main-desk', title: 'Market watch, live chart with indicators, positions', run: desk },
+  { group: 'Workbench', name: 'main-market-filter', title: 'Market watch with a filter', run: (page) =>
+    page.locator('.market .input').fill('usd') },
+  { group: 'Workbench', name: 'main-market-hover', title: 'Market watch: actions of a symbol', run: (page) =>
+    page.locator('.quote-row', { hasText: 'XAUUSD' }).first().hover() },
+  { group: 'Workbench', name: 'main-robots', title: 'Robots: instances and the library', run: side('robots') },
+  { group: 'Workbench', name: 'main-robot-page', title: 'Robot page', run: steps(side('robots'), firstRobot) },
+  { group: 'Workbench', name: 'main-robot-page-tall', title: 'Robot page, tall window', size: TALL,
+    run: steps(side('robots'), firstRobot) },
+  { group: 'Workbench', name: 'main-robot-error', title: 'Robot page: the robot needs attention',
+    run: steps(side('robots'), robotWith('error')) },
+  { group: 'Workbench', name: 'main-tester', title: 'Tester: test runs', run: side('tester') },
+  { group: 'Workbench', name: 'main-run-page', title: 'Test run: results', run: steps(side('tester'), runWith('done')) },
+  { group: 'Workbench', name: 'main-run-page-tall', title: 'Test run: results, tall window', size: TALL,
+    run: steps(side('tester'), runWith('done')) },
+  { group: 'Workbench', name: 'main-run-running', title: 'Test run: in progress',
+    run: steps(side('tester'), runWith('running')) },
+  { group: 'Workbench', name: 'main-run-failed', title: 'Test run: failed', run: steps(side('tester'), runWith('failed')) },
+  { group: 'Workbench', name: 'main-data', title: 'Test data: providers and symbols', run: side('data') },
+  { group: 'Workbench', name: 'main-data-empty', title: 'Test data: nothing imported yet',
+    mock: { 'GET /api/test/providers$': [] }, run: side('data') },
+  { group: 'Workbench', name: 'main-terminals', title: 'Terminals and the provider catalog', run: side('terminals') },
+  { group: 'Workbench', name: 'main-terminals-offline', title: 'All terminals disconnected', run: steps(
+    side('terminals'), command('terminals.disconnectAll')) },
+  { group: 'Workbench', name: 'main-orders', title: 'Panel: pending orders', run: steps(desk, bottom('orders')) },
+  { group: 'Workbench', name: 'main-history', title: 'Panel: history of deals', run: steps(desk, bottom('history')) },
+  { group: 'Workbench', name: 'main-journal', title: 'Panel: journal', run: steps(desk, bottom('journal')) },
+  { group: 'Workbench', name: 'main-journal-filter', title: 'Panel: journal with a filter', run: steps(desk,
+    bottom('journal'), (page) => page.locator('.journal-toolbar .segment', { hasText: 'Errors' }).click()) },
+  { group: 'Workbench', name: 'main-output', title: 'Panel: output with many lines', run: steps(desk, bottom('output'),
+    (page) => page.evaluate(() => {
+      for (let index = 0; index < 40; index++) {
+        log(`Import line ${index + 1}: histdata/eurusd/DAT_ASCII_EURUSD_T_2024${String(index % 12 + 1)
+          .padStart(2, '0')}.csv, 1,234,567 ticks.`, index % 9 === 4 ? 'error' : undefined);
+      }
+    })) },
+  { group: 'Workbench', name: 'main-split', title: 'Chart, quotes table and a second chart', run: steps(workspace,
+    chart(GOLD, 'h1', { fresh: true, side: 'down' })) },
+  { group: 'Workbench', name: 'main-floating', title: 'Floating window',
+    run: steps(desk, open('chart', GBPUSD, { fresh: true, floating: true })) },
+  { group: 'Workbench', name: 'main-maximized', title: 'Maximized group', run: steps(desk, command('window.maximize')) },
+  { group: 'Workbench', name: 'main-no-panels', title: 'All editors closed', run: command('window.closeAll') },
+  { group: 'Workbench', name: 'main-bare', title: 'Side bar and panel hidden', run: steps(desk, command('view.sidebar'),
+    command('view.panel')) },
+  { group: 'Workbench', name: 'main-error', title: 'Server error while opening a symbol',
+    mock: { 'GET /api/test/providers/dukascopy/symbols/eurusd$':
+      { status: 500, json: { error: 'failed to open database: lock is held by another process' } } },
+    run: open('chart', EURUSD) },
+
+  { group: 'Chart', name: 'chart-live-ticks', title: 'Live ticks with the trade buttons', run: chart(LIVE) },
+  { group: 'Chart', name: 'chart-live-candles', title: 'Live candles: position lines, signals, notes',
+    run: steps(chart(LIVE, 'm5'), command('view.panel')) },
+  { group: 'Chart', name: 'chart-test-ticks', title: 'Test data: ticks', run: chart(EURUSD) },
+  { group: 'Chart', name: 'chart-test-candles', title: 'Test data: candles with the preview of a robot',
+    run: steps(chart(EURUSD, 'm5'), command('view.panel')) },
+  { group: 'Chart', name: 'chart-native', title: 'Candle database (M1)', run: chart(NATIVE) },
+  { group: 'Chart', name: 'chart-panes', title: 'Indicators on the price and in linked panes', size: TALL,
+    run: steps(chart(LIVE, 'm5'), indicators('ema', 'bands', 'macd', 'rsi', 'cycle'), command('view.panel')) },
+  { group: 'Chart', name: 'chart-panes-more', title: 'Fourier trend, channel, momentum, range and ATR', size: TALL,
+    run: steps(chart(EURUSD, 'm15'), indicators('fourier', 'channel', 'momentum', 'range', 'atr'),
+      command('view.panel')) },
+  { group: 'Chart', name: 'chart-nested', title: 'An oscillator inside the price chart, an average in its own pane',
+    run: steps(chart(LIVE, 'm5'), indicators('rsi@main', 'sma@pane', 'cycle@main'), command('view.panel')) },
+  { group: 'Chart', name: 'chart-hover', title: 'Crosshair across all panes with the tooltip',
+    run: steps(chart(LIVE, 'm5'), indicators('sma', 'bands', 'macd'), command('view.panel'), hover(0.55, 0.4)) },
+  { group: 'Chart', name: 'chart-heikin', title: 'Strong smoothing: Heikin-Ashi candles',
+    storage: { 'metabox.chart.options': '{"smoothing":2}' }, run: steps(chart(LIVE, 'm5'), command('view.panel')) },
+  { group: 'Chart', name: 'chart-smooth-ticks', title: 'Light smoothing of ticks',
+    storage: { 'metabox.chart.options': '{"smoothing":1}' }, run: steps(chart(LIVE), command('view.panel')) },
+  { group: 'Chart', name: 'chart-plain', title: 'No marks, no fills, no indicators',
+    storage: { 'metabox.chart.options': '{"trades":false,"signals":false,"notes":false,"lines":false,"fill":false,' +
+      '"last":false}' }, run: steps(chart(LIVE, 'm5'), indicators(), command('view.panel')) },
+  { group: 'Chart', name: 'chart-note-warning', title: 'Robot note: warning with a switch and the way to the journal',
+    run: steps(chart(LIVE, 'm5'), command('view.panel'), clickMark('note', 'warning')) },
+  { group: 'Chart', name: 'chart-note-error', title: 'Robot note: error',
+    run: steps(chart(EURUSD, 'm5'), command('view.panel'), clickMark('note', 'error')) },
+  { group: 'Chart', name: 'chart-signal', title: 'Signal of a robot',
+    run: steps(chart(LIVE, 'm5'), command('view.panel'), clickMark('signal')) },
+  { group: 'Chart', name: 'chart-trade', title: 'Trade of the robot preview on test data',
+    run: steps(chart(EURUSD, 'm5'), command('view.panel'), clickMark('trade')) },
+  { group: 'Chart', name: 'chart-position', title: 'Position line: profit and Close Position',
+    run: steps(chart(LIVE, 'm5'), command('view.panel'), clickLine()) },
+  { group: 'Chart', name: 'chart-journal', title: 'From a mark to its journal entry', run: steps(chart(LIVE, 'm5'),
+    clickMark('note'), (page) => page.locator('.popover button', { hasText: 'Show in Journal' }).click(),
+    (page) => page.locator('.output-line.focus').waitFor()) },
+  { group: 'Chart', name: 'chart-picker', title: 'Indicator picker', run: steps(chart(LIVE, 'm5'), (page) =>
+    page.locator('.view-toolbar .text-button', { hasText: 'Indicators' }).click()) },
+  { group: 'Chart', name: 'chart-picker-filter', title: 'Indicator picker completes the typed name',
+    run: steps(chart(LIVE, 'm5'), (page) => page.locator('.view-toolbar .text-button', { hasText: 'Indicators' }).click(),
+      (page) => page.locator('.picker-popover input').fill('fou')) },
+  { group: 'Chart', name: 'chart-indicator', title: 'Indicator settings', run: steps(chart(LIVE, 'm5'),
+    indicators('bands', 'macd'), (page) => page.locator('.chart-chip-name', { hasText: 'MACD' }).click()) },
+  { group: 'Chart', name: 'chart-options', title: 'Chart options menu', run: steps(chart(LIVE, 'm5'), async (page) => {
+    await page.locator('.view-toolbar .icon-button[title="Chart options"]').click();
+    await item(page, 'Smoothing');
+  }) },
+  { group: 'Chart', name: 'chart-marks-menu', title: 'Marks menu', run: steps(chart(LIVE, 'm5'), (page) =>
+    page.locator('.view-toolbar .icon-button[title^="Marks"]').click()) },
+  { group: 'Chart', name: 'chart-light', title: 'Chart in the light theme', theme: 'themeModernLight', size: TALL,
+    run: steps(chart(LIVE, 'm5'), indicators('ema', 'bands', 'macd', 'rsi'), command('view.panel')) },
+  { group: 'Chart', name: 'quotes-ticks', title: 'Quotes table: ticks', run: open('quotes', EURUSD) },
+  { group: 'Chart', name: 'quotes-candles', title: 'Quotes table: candles', run: open('quotes', NATIVE) },
+
+  { group: 'Menus', name: 'menu-file', title: 'File menu', run: menu('File') },
+  { group: 'Menus', name: 'menu-view-chart', title: 'View menu with the Chart submenu', run: steps(desk, menu('View'),
+    (page) => item(page, 'Chart')) },
+  { group: 'Menus', name: 'menu-view-theme', title: 'View menu with the Theme submenu', run: steps(menu('View'),
+    (page) => item(page, 'Theme')) },
+  { group: 'Menus', name: 'menu-trade', title: 'Trade menu', run: menu('Trade') },
+  { group: 'Menus', name: 'menu-robots', title: 'Robots menu', run: menu('Robots') },
+  { group: 'Menus', name: 'menu-tester', title: 'Tester menu', run: menu('Tester') },
+  { group: 'Menus', name: 'menu-terminals', title: 'Terminals menu', run: menu('Terminals') },
+  { group: 'Menus', name: 'menu-tools', title: 'Tools menu', run: menu('Tools') },
+  { group: 'Menus', name: 'menu-window-color', title: 'Window menu with the Color submenu', run: steps(desk,
+    menu('Window'), (page) => item(page, 'Color')) },
+  { group: 'Menus', name: 'menu-help', title: 'Help menu', run: menu('Help') },
+  { group: 'Menus', name: 'menu-context-quote', title: 'Context menu of a live symbol', run: (page) =>
+    page.locator('.quote-row', { hasText: 'GBPUSD' }).first().click({ button: 'right' }) },
+  { group: 'Menus', name: 'menu-context-robot', title: 'Context menu of a robot', run: steps(side('robots'), (page) =>
+    page.locator('.list-row', { hasText: 'Grid Master' }).first().click({ button: 'right' })) },
+  { group: 'Menus', name: 'menu-context-run', title: 'Context menu of a test run', run: steps(side('tester'), (page) =>
+    page.locator('.list-row').first().click({ button: 'right' })) },
+  { group: 'Menus', name: 'menu-context-terminal', title: 'Context menu of a terminal', run: steps(side('terminals'),
+    (page) => page.locator('.list-row', { hasText: 'MT5 Hedge' }).first().click({ button: 'right' })) },
+  { group: 'Menus', name: 'menu-context-symbol', title: 'Context menu of a test symbol', run: steps(side('data'),
+    async (page) => {
+      await page.locator('.tree-row.symbol').nth(1).click({ button: 'right' });
+      await item(page, 'Open Chart to the Side');
+    }) },
+  { group: 'Menus', name: 'menu-context-tab', title: 'Tab context menu', run: steps(desk, (page) =>
+    page.locator('.mb-tab', { hasText: 'EURUSD' }).click({ button: 'right' })) },
+  { group: 'Menus', name: 'menu-context-chart', title: 'Chart context menu', run: steps(desk, (page) =>
+    page.locator('.chart-canvas').click({ button: 'right', position: { x: 300, y: 150 } })) },
+  { group: 'Menus', name: 'menu-status-theme', title: 'Theme menu of the status bar', run: (page) =>
+    page.locator('#status-theme').click() },
+  { group: 'Menus', name: 'palette', title: 'Command palette', run: command('view.palette') },
+  { group: 'Menus', name: 'palette-filter', title: 'Command palette with a filter', run: async (page) => {
+    await command('view.palette')(page);
+    await page.locator('#palette-input').fill('robot');
+  } },
+
+  { group: 'Dialogs', name: 'dialog-order', title: 'New order: market', run: (page) =>
+    page.evaluate(() => openOrderDialog({ terminal: 'mt5-main', symbol: 'EURUSD' })) },
+  { group: 'Dialogs', name: 'dialog-order-limit', title: 'New order: limit with stop loss and take profit',
+    run: async (page) => {
+      await page.evaluate(() => openOrderDialog({ terminal: 'mt5-main', symbol: 'XAUUSD' }));
+      await page.locator('dialog[open] select').nth(2).selectOption('limit');
+    } },
+  { group: 'Dialogs', name: 'dialog-order-offline', title: 'New order without a connected terminal', run: steps(
+    command('terminals.disconnectAll'), command('trade.newOrder')) },
+  { group: 'Dialogs', name: 'dialog-attach', title: 'Attach a robot to a symbol', run: (page) =>
+    page.evaluate(() => openAttachDialog({ robot: 'grid-master', terminal: 'mt5-main', symbol: 'XAUUSD' })) },
+  { group: 'Dialogs', name: 'dialog-run', title: 'New test run', run: (page) =>
+    page.evaluate(() => openRunDialog({ robot: 'ma-cross', provider: 'dukascopy', symbol: 'eurusd' })) },
+  { group: 'Dialogs', name: 'dialog-terminal', title: 'Add a terminal', run: command('terminals.add') },
+  { group: 'Dialogs', name: 'dialog-terminal-edit', title: 'Edit a terminal', run: (page) =>
+    page.evaluate(() => openTerminalDialog('binance-futures')) },
+  { group: 'Dialogs', name: 'dialog-provider-add', title: 'Add a provider to the catalog', run: (page) =>
+    page.evaluate(() => openProviderEditor()) },
+  { group: 'Dialogs', name: 'dialog-close-all', title: 'Confirmation: close all positions',
+    run: command('trade.closeAll') },
+  { group: 'Dialogs', name: 'dialog-provider', title: 'New data provider', run: command('file.newProvider') },
+  { group: 'Dialogs', name: 'dialog-provider-error', title: 'New data provider: server error',
+    mock: { 'POST /api/test/providers$': { status: 409, json: { error: 'provider "dukascopy" already exists' } } },
+    run: async (page) => {
+      await command('file.newProvider')(page);
+      await page.locator('#provider-name').fill('dukascopy');
+      await page.locator('#provider-form button.primary').click();
+    } },
+  { group: 'Dialogs', name: 'dialog-disk-folder', title: 'Import test data: a folder', run: disk('Folder',
+    '/home/user/quotes') },
+  { group: 'Dialogs', name: 'dialog-disk-file', title: 'Import test data: one file', run: disk('File',
+    '/home/user/quotes/EURUSD_ticks_2024.csv') },
+  { group: 'Dialogs', name: 'dialog-disk-archive', title: 'Import test data: an archive', run: disk('Archive',
+    '/home/user/quotes/histdata_2002_2024.zip') },
+  { group: 'Dialogs', name: 'dialog-disk-download', title: 'Import test data: download (not ready yet)',
+    run: disk('Download') },
+  { group: 'Dialogs', name: 'dialog-disk-catalog', title: 'Import test data: a provider from the catalog',
+    run: steps(disk('Folder', '/home/user/quotes'), (page) => page.locator('#disk-provider').selectOption('kibot')) },
+  { group: 'Dialogs', name: 'dialog-disk-plan', title: 'Import test data: preview', run: steps(disk('Folder',
+    '/home/user/quotes'), async (page) => {
+    await page.locator('#disk-scan').click();
+    await page.locator('#disk-groups tbody tr').first().waitFor();
+  }) },
+  { group: 'Dialogs', name: 'dialog-disk-progress', title: 'Import test data: running', run: steps(disk('Folder',
+    '/home/user/quotes'), async (page) => {
+    await page.locator('#disk-scan').click();
+    await page.locator('#disk-run').click();
+    await page.locator('#disk-status:not(:empty)').waitFor();
+  }) },
+  { group: 'Dialogs', name: 'dialog-disk-done', title: 'Import test data: finished with errors',
+    mock: { 'GET /api/import/jobs/1$': mock.jobStatus('done') }, run: steps(disk('Folder', '/home/user/quotes'),
+      async (page) => {
+        await page.locator('#disk-scan').click();
+        await page.locator('#disk-run').click();
+        await page.waitForFunction(() => /^done/i.test(document.getElementById('disk-status').textContent));
+      }) },
+  { group: 'Dialogs', name: 'dialog-import', title: 'Upload a quotes file: empty', run: command('file.importSymbol') },
+  { group: 'Dialogs', name: 'dialog-import-detected', title: 'Upload a quotes file: one format detected',
+    run: chooseFile('EURUSD_ticks_2024.csv') },
+  { group: 'Dialogs', name: 'dialog-import-ambiguous', title: 'Upload a quotes file: several formats fit',
+    run: chooseFile('GBPUSD_M1_2024.csv') },
+  { group: 'Dialogs', name: 'dialog-import-unknown', title: 'Upload a quotes file: unknown format',
+    run: chooseFile('unknown.csv') },
+  { group: 'Dialogs', name: 'dialog-formats', title: 'Supported import formats', run: command('help.formats') },
+  { group: 'Dialogs', name: 'dialog-dictionary', title: 'Symbol dictionary: currencies',
+    run: command('tools.dictionary') },
+  { group: 'Dialogs', name: 'dialog-dictionary-crypto', title: 'Symbol dictionary: downloadable list',
+    run: async (page) => {
+      await command('tools.dictionary')(page);
+      await page.locator('.dictionary-tab', { hasText: 'Crypto' }).click();
+    } },
+  { group: 'Dialogs', name: 'dialog-dictionary-rules', title: 'Symbol dictionary: rules', run: async (page) => {
+    await command('tools.dictionary')(page);
+    await page.locator('.dictionary-tab', { hasText: 'Rules' }).click();
+  } },
+  { group: 'Dialogs', name: 'dialog-dictionary-check', title: 'Symbol dictionary: path check', run: async (page) => {
+    await command('tools.dictionary')(page);
+    await page.locator('#dictionary-check').fill('audjpy/DAT_ASCII_EURUSD_T_200208.csv');
+    await page.locator('.dictionary-candidate').first().waitFor();
+  } },
+  { group: 'Dialogs', name: 'dialog-message-error', title: 'Server message: error with details',
+    messages: [mock.MESSAGES.error] },
+  { group: 'Dialogs', name: 'dialog-message-info', title: 'Server message: information',
+    messages: [mock.MESSAGES.info, mock.MESSAGES.console] },
+
+  { group: 'Settings', name: 'settings-appearance', title: 'Settings: appearance', run: settings('appearance') },
+  { group: 'Settings', name: 'settings-charts', title: 'Settings: charts', run: settings('charts') },
+  { group: 'Settings', name: 'settings-providers', title: 'Settings: provider catalog', run: settings('providers') },
+  { group: 'Settings', name: 'settings-providers-live', title: 'Settings: providers with live trading', run: steps(
+    settings('providers'), (page) => page.locator('.provider-toolbar .segment', { hasText: 'Live trading' }).click()) },
+  { group: 'Settings', name: 'settings-providers-filter', title: 'Settings: providers found by a market', run: steps(
+    settings('providers'), (page) => page.locator('.provider-toolbar input').fill('futures')) },
+  { group: 'Settings', name: 'settings-terminals', title: 'Settings: terminals', run: settings('terminals') },
+  { group: 'Settings', name: 'settings-database', title: 'Settings: database', run: settings('database') },
+  { group: 'Settings', name: 'settings-database-running', title: 'Settings: benchmark is running',
+    mock: { 'GET /api/database/benchmark$': mock.benchmarkStatus('running') }, run: async (page) => {
+      await settings('database')(page);
+      await page.locator('.benchmark-panel').scrollIntoViewIfNeeded();
+      await page.evaluate(() => document.querySelector('.settings-page').scrollTo(0, 1e6));
+    } },
+  { group: 'Settings', name: 'settings-database-done', title: 'Settings: benchmark result',
+    mock: { 'GET /api/database/benchmark$': mock.benchmarkStatus('done') }, run: async (page) => {
+      await settings('database')(page);
+      await page.locator('.benchmark-panel').waitFor();
+      await page.evaluate(() => document.querySelector('.settings-page').scrollTo(0, 1e6));
+    } },
+  { group: 'Settings', name: 'settings-keyboard', title: 'Settings: keyboard', run: settings('keyboard') },
+
+  ...THEMES.map((theme) => ({ group: 'Themes', name: `theme-${theme.replace(/^theme/, '').toLowerCase()}`,
+    title: `Theme ${theme.replace(/^theme/, '')}: workbench`, theme, run: workspace })),
+  ...['themeModernLight', 'themeGithubLight', 'themeDracula'].map((theme) => ({ group: 'Themes',
+    name: `theme-${theme.replace(/^theme/, '').toLowerCase()}-settings`,
+    title: `Theme ${theme.replace(/^theme/, '')}: settings`, theme, run: settings('providers') })),
+  ...['themeModernLight', 'themeNord'].map((theme) => ({ group: 'Themes',
+    name: `theme-${theme.replace(/^theme/, '').toLowerCase()}-order`,
+    title: `Theme ${theme.replace(/^theme/, '')}: new order`, theme, run: (page) =>
+      page.evaluate(() => openOrderDialog({ terminal: 'mt5-main', symbol: 'EURUSD' })) })),
+  { group: 'Themes', name: 'theme-modernlight-home', title: 'Theme ModernLight: home page', theme: 'themeModernLight' },
+  { group: 'Themes', name: 'theme-modernlight-robot', title: 'Theme ModernLight: robot page', theme: 'themeModernLight',
+    run: steps(side('robots'), firstRobot) },
+  { group: 'Themes', name: 'theme-modernlight-disk', title: 'Theme ModernLight: import test data',
+    theme: 'themeModernLight', run: disk('Folder', '/home/user/quotes') },
+
+  { group: 'Sizes', name: 'size-small-workbench', title: '1000×640: workbench', size: [1000, 640], run: workspace },
+  { group: 'Sizes', name: 'size-small-home', title: '1000×640: home page', size: [1000, 640] },
+  { group: 'Sizes', name: 'size-small-settings', title: '1000×640: settings', size: [1000, 640],
+    run: settings('providers') },
+  { group: 'Sizes', name: 'size-small-disk', title: '1000×640: import test data', size: [1000, 640],
+    run: disk('Folder', '/home/user/quotes') },
+  { group: 'Sizes', name: 'size-small-order', title: '1000×640: new order', size: [1000, 640], run: (page) =>
+    page.evaluate(() => openOrderDialog({ terminal: 'mt5-main', symbol: 'EURUSD' })) },
+  { group: 'Sizes', name: 'size-tiny-workbench', title: '760×520: workbench', size: [760, 520], run: desk },
+  { group: 'Sizes', name: 'size-large-workbench', title: '1920×1080: workbench', size: [1920, 1080], run: workspace },
+  { group: 'Sizes', name: 'size-large-home', title: '1920×1080: home page', size: [1920, 1080] },
+];
+
+module.exports = { scenes };

@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"orion.io/tools/metabox/pkg/catalog"
-	"orion.io/tools/metabox/pkg/market/imports/walker"
+	"orion.io/tools/metabox/pkg/market/import/walker"
 )
 
 type fileRecord struct {

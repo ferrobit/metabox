@@ -1,9 +1,10 @@
-package imports
+package providers
 
 import (
 	"errors"
 	"fmt"
 
+	imports "orion.io/tools/metabox/pkg/market/import"
 	"orion.io/tools/metabox/pkg/market/quote"
 )
 
@@ -14,12 +15,12 @@ type dukascopyDecoder struct {
 }
 
 var (
-	_ TickImporter = dukascopyImporter{}
-	_ Decoder      = &dukascopyDecoder{}
+	_ imports.TickImporter = dukascopyImporter{}
+	_ imports.Decoder      = &dukascopyDecoder{}
 )
 
-func (self dukascopyImporter) Info() Info {
-	return Info{Format: quote.FormatDukascopy, Version: quote.VersionV1,
+func (self dukascopyImporter) Info() imports.Info {
+	return imports.Info{Format: quote.FormatDukascopy, Version: quote.VersionV1,
 		Title: "Dukascopy historical tick data", Provider: "Dukascopy Bank SA",
 		Website: "https://www.dukascopy.com", Markets: "FX, metals, CFDs, crypto",
 		Kinds: []quote.Kind{quote.KindQuotes}, Delimiter: ",", Header: true,
@@ -33,7 +34,7 @@ func (self dukascopyImporter) Info() Info {
 		}}
 }
 
-func (self dukascopyImporter) NewDecoder(source Source) Decoder {
+func (self dukascopyImporter) NewDecoder(source imports.Source) imports.Decoder {
 	result := &dukascopyDecoder{decoder: makeDecoder(ZoneUTC)}
 	result.symbol = fileSymbol(source.Name, `(?i)^([a-z0-9.]+)_ticks`)
 	return result

@@ -5,23 +5,35 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>metabox</title>
 <link rel="icon" href="icon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="vendor/codicon.css">
 <link rel="stylesheet" href="workbench.css">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="desk.css">
+<link rel="stylesheet" href="chart.css">
 <link rel="stylesheet" href="settings.css">
 <link rel="stylesheet" href="messages.css">
 </head>
-<body class="dockview-theme-arc-plus scheme-dark">
+<body class="dockview-theme-mb-dark scheme-dark">
 <header class="titlebar">
-  <span class="brand"><img class="brand-icon" src="icon.svg" alt="">metabox</span>
-  <nav id="menubar" class="menubar" role="menubar"></nav>
-  <button id="palette-button" class="palette-button" title="Command palette (Ctrl+Shift+P)">Search commands…</button>
+  <div class="titlebar-left">
+    <button id="brand" class="brand" type="button" title="Home (Ctrl+Alt+H)"><img class="brand-icon" src="icon.svg" alt=""><span class="brand-name">metabox</span></button>
+    <nav id="menubar" class="menubar" role="menubar"></nav>
+  </div>
+  <button id="palette-button" class="palette-button" type="button" title="Command Palette (F1)"><span class="codicon codicon-search"></span><span>Search commands</span></button>
+  <div class="titlebar-right">
+    <button id="toggle-sidebar" class="icon-button title-action" type="button" title="Toggle Side Bar (Ctrl+B)" aria-label="Toggle Side Bar"><span class="codicon codicon-layout-sidebar-left"></span></button>
+    <button id="toggle-panel" class="icon-button title-action" type="button" title="Toggle Panel (Ctrl+J)" aria-label="Toggle Panel"><span class="codicon codicon-layout-panel"></span></button>
+  </div>
 </header>
 <nav id="activitybar" class="activitybar" aria-label="Activity bar"></nav>
 <div id="dock" class="dock"></div>
 <footer class="statusbar">
-  <span id="status-kind" class="status-item"></span>
+  <button id="status-remote" class="status-item status-click status-remote" type="button" title="Terminals"><span class="codicon codicon-plug"></span><span id="status-remote-label"></span></button>
+  <button id="status-robots" class="status-item status-click" type="button" title="Robots"><span class="codicon codicon-robot"></span><span id="status-robots-label"></span></button>
+  <button id="status-account" class="status-item status-click" type="button" title="Equity and floating profit of the connected terminals, USD"><span class="codicon codicon-credit-card"></span><span id="status-equity"></span><span id="status-profit"></span></button>
   <span id="status" class="status-item status-main"></span>
-  <span id="status-theme" class="status-item status-click" title="Change theme"></span>
+  <span class="status-item status-demo" title="Terminals, quotes, robots, test runs and trades are generated in this window. Test data, charts and import work with the real server."><span class="codicon codicon-beaker"></span>Demo desk</span>
+  <button id="status-theme" class="status-item status-click" type="button" title="Color Theme"><span class="codicon codicon-color-mode"></span><span id="status-theme-label"></span></button>
 </footer>
 <div id="palette" class="palette" hidden>
   <input id="palette-input" type="text" placeholder="Type a command" autocomplete="off" spellcheck="false">
@@ -29,22 +41,24 @@
 </div>
 <dialog id="provider-dialog">
   <form method="dialog" id="provider-form">
-    <h2>New provider</h2>
-    <label>Name <input id="provider-name" required pattern="[A-Za-z0-9][A-Za-z0-9._\-]{0,63}" placeholder="dukascopy"></label>
-    <p class="hint">Letters, digits, dot, dash and underscore. Stored in lowercase.</p>
+    <h2>New data provider</h2>
+    <label>Name <input id="provider-name" required pattern="[A-Za-z0-9][A-Za-z0-9._\-]{0,63}" placeholder="dukascopy" list="provider-catalog" autocomplete="off" spellcheck="false"></label>
+    <datalist id="provider-catalog"></datalist>
+    <p class="hint">A folder for test data of one source. Pick a provider of the catalog or type a new name: letters, digits, dot, dash and underscore, stored in lowercase.</p>
     <p id="provider-error" class="error"></p>
     <menu><button value="cancel" formnovalidate>Cancel</button><button value="ok" class="primary">Create</button></menu>
   </form>
 </dialog>
 <dialog id="import-dialog" class="wide">
   <form method="dialog" id="import-form">
-    <h2>Import symbol</h2>
+    <h2>Upload quotes file</h2>
+    <p class="hint">Sends one file from this computer to the server. For big files, archives and folders use Import Test Data: it reads them on the server and never loads them into the window.</p>
     <label>Quotes file (ticks or candles) <input id="import-file" type="file" accept=".csv,.txt,.tsv" required></label>
     <div id="import-formats" class="format-list"></div>
     <label>Provider <select id="import-provider" required></select></label>
     <label>Symbol <input id="import-name" required pattern="[A-Za-z0-9][A-Za-z0-9._\-]{0,63}" placeholder="EURUSD"></label>
     <p id="import-error" class="error"></p>
-    <menu><button value="cancel" formnovalidate>Cancel</button><button value="ok" class="primary">Import</button></menu>
+    <menu><button value="cancel" formnovalidate>Cancel</button><button value="ok" class="primary">Upload</button></menu>
   </form>
 </dialog>
 <dialog id="formats-dialog" class="wide">
@@ -57,14 +71,28 @@
 </dialog>
 <dialog id="disk-dialog" class="huge">
   <form method="dialog" id="disk-form">
-    <h2>Import from disk</h2>
-    <label class="disk-provider">Provider <select id="disk-provider"></select></label>
-    <p class="hint">Choose a folder or an archive (zip, 7z, rar, tar, gz, bz2, xz, zst and other formats). Files are read on the server in one pass; symbols are recognized by the dictionary. Existing symbols of the provider are extended, new ones are created.</p>
+    <h2>Import test data</h2>
+    <div class="form-grid">
+      <label class="field"><span class="field-label">Provider</span><span class="input-row"><select id="disk-provider"></select><button type="button" id="disk-provider-new" class="button" title="Open the provider catalog in Settings">Catalog…</button></span></label>
+      <div class="field"><span class="field-label">Source</span><div id="disk-sources" class="segmented" role="tablist"></div></div>
+    </div>
+    <div id="disk-provider-info" class="provider-info"></div>
     <section id="disk-browse" class="disk-step">
-      <div class="disk-bar"><button type="button" id="disk-up" title="Parent folder">Up</button><button type="button" id="disk-home" title="Home folder">Home</button><input id="disk-path" type="text" spellcheck="false" autocomplete="off" aria-label="Folder"></div>
-      <div id="disk-crumbs" class="disk-crumbs"></div>
-      <div id="disk-list" class="disk-list" role="listbox"></div>
-      <p id="disk-selection" class="hint"></p>
+      <div id="disk-local" class="disk-source">
+        <label class="field"><span id="disk-path-label" class="field-label">Path</span><span class="input-row"><input id="disk-path" type="text" spellcheck="false" autocomplete="off" list="disk-path-list"><button type="button" id="disk-browse-button" class="button"><span class="codicon codicon-folder-opened"></span>Browse…</button></span></label>
+        <datalist id="disk-path-list"></datalist>
+        <p id="disk-hint" class="hint"></p>
+        <p id="disk-typing" class="hint">Type or paste the path as the server sees it: the system file dialog works in the desktop window (metabox --gui).</p>
+        <button type="button" id="disk-upload" class="link-button"><span class="codicon codicon-cloud-upload"></span>Upload a file from this computer instead…</button>
+      </div>
+      <div id="disk-download" class="disk-source" hidden>
+        <div class="form-grid three">
+          <label class="field"><span class="field-label">Symbols</span><input type="text" placeholder="EURUSD, GBPUSD" spellcheck="false" disabled></label>
+          <label class="field"><span class="field-label">From (UTC)</span><input type="text" placeholder="2025-01-01" disabled></label>
+          <label class="field"><span class="field-label">To (UTC)</span><input type="text" placeholder="2026-01-01" disabled></label>
+        </div>
+        <div class="alert"><span class="codicon codicon-info"></span><span>Downloading from providers is not implemented yet. Download the files from the provider's site and import them as a file, an archive or a folder.</span></div>
+      </div>
     </section>
     <section id="disk-plan" class="disk-step" hidden>
       <p id="disk-summary" class="hint"></p>
@@ -98,6 +126,10 @@
 <script src="vendor/echarts.min.js"></script>
 <script src="menu.js"></script>
 <script src="workbench.js"></script>
+<script src="desk.js"></script>
+<script src="deskviews.js"></script>
+<script src="deskdialogs.js"></script>
+<script src="chart.js"></script>
 <script src="app.js"></script>
 <script src="settings.js"></script>
 <script src="messages.js"></script>

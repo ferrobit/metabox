@@ -1,10 +1,11 @@
-package imports
+package providers
 
 import (
 	"errors"
 	"fmt"
 	"strconv"
 
+	imports "orion.io/tools/metabox/pkg/market/import"
 	"orion.io/tools/metabox/pkg/market/quote"
 )
 
@@ -21,12 +22,12 @@ const (
 )
 
 var (
-	_ TickImporter = leanImporter{}
-	_ Decoder      = &leanDecoder{}
+	_ imports.TickImporter = leanImporter{}
+	_ imports.Decoder      = &leanDecoder{}
 )
 
-func (self leanImporter) Info() Info {
-	return Info{Format: quote.FormatLean, Version: quote.VersionV1,
+func (self leanImporter) Info() imports.Info {
+	return imports.Info{Format: quote.FormatLean, Version: quote.VersionV1,
 		Title: "QuantConnect LEAN US equity trade ticks", Provider: "QuantConnect Corporation",
 		Website: "https://www.quantconnect.com", Markets: "US equities",
 		Kinds: []quote.Kind{quote.KindTrades}, Delimiter: ",", Header: false,
@@ -41,7 +42,7 @@ func (self leanImporter) Info() Info {
 		}}
 }
 
-func (self leanImporter) NewDecoder(source Source) Decoder {
+func (self leanImporter) NewDecoder(source imports.Source) imports.Decoder {
 	result := &leanDecoder{decoder: makeDecoder(ZoneNewYork)}
 	result.symbol = fileSymbol(source.Name, `(?i)(?:^|_)\d{8}_([a-z0-9.]+)_trade_tick`)
 	if date, ok := fileDate(source.Name); !ok {

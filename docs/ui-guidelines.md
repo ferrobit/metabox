@@ -1,354 +1,225 @@
 # UI guidelines
 
-Rules for the metabox web UI (`web/`). The look follows VS Code. Every new or changed
-element must use the tokens below; a value that is not in this file is a bug.
+The rules of the metabox interface (`web/`). They describe the product as it is built now, not a
+wish list: every value below is a token in `web/workbench.css` or a class in the style sheets.
+A value that is not listed here is a bug. When a rule and the code disagree, fix one of them in
+the same change.
 
-Sources: VS Code design philosophy and CSS layout skills (microsoft/vscode), Fluent 2
-layout, GNOME HIG layout, Visual Studio control patterns, Atlassian spacing. Values marked
-*(project)* are our own choice where the sources give no number.
+The interface is a trading desk in the style of an IDE (VS Code is the reference): dense, flat,
+quiet. Color means something (direction of the price, state, the primary action) and is never
+decoration.
 
-## 1. Spacing
+## 1. What the window is made of
 
-- Base unit: 4px. Allowed values for padding, margin and gap:
-  `0 2 4 6 8 12 16 20 24 32 40`. Snap anything else (3, 5, 7, 10, 14) to the nearest step.
-- 2 and 6 are only for icon padding and optical alignment.
-- Use by role, not by eye:
+```
+title bar     brand · menus · command center · side bar and panel toggles · window buttons   36 px
+activity bar  one icon per side view, settings at the bottom                                 48 px
+side bar      one view at a time: Market Watch, Robots, Tester, Test Data, Terminals        304 px
+editor area   tabs: Home, charts, quotes tables, robot pages, test run pages
+panel         tabs: Positions, Orders, History, Journal, Output                             232 px
+status bar    terminals · robots · equity · last message · demo mark · theme                 22 px
+```
 
-| Role | Value |
-|---|---|
-| Icon to its text, items inside a toolbar | 4 |
-| Label to its control (horizontal), related controls in a row | 8 |
-| Control padding (horizontal), list row padding | 8 |
-| Between fields of a form (vertical) | 12 |
-| Dialog and panel padding | 16 |
-| Between groups / sections | 24 |
-| Dialog buttons from the content above | 16 |
+- The activity bar only switches side views. A click on the active icon hides the side bar.
+- The side bar shows lists and trees: what exists and what state it is in. It never holds forms.
+- The editor area shows one thing in detail: a chart, a robot, a test run. A page is opened from
+  a list row and gets a tab.
+- The panel shows what changes all the time: trades and logs.
+- The status bar is the summary of the desk. The first item has the accent background and tells
+  how many terminals are connected. An error replaces the message with a red item.
+- Every action has one command (`commands` in `web/app.js`). Menus, the palette, shortcuts and
+  buttons run commands, they do not own logic. A new action starts with a command.
+- Nine menus in this order: File, View, Trade, Robots, Tester, Terminals, Tools, Window, Help.
 
-- Group with whitespace, not with frames. Indent subordinate controls by 16.
-- Keep the number of alignment lines low: in a form all labels share one left edge and
-  all controls share one left edge.
+## 2. Tokens
 
-## 2. Sizes
+### Spacing
 
-| Element | Height | Notes |
-|---|---|---|
-| Button, text input, select, date input | 26 | one height for all form controls *(project)* |
-| Compact control (toolbar input, inline select) | 22 | *(project)* |
-| Icon button | 22 x 22 | icon 16 |
-| List / tree / table row | 22 | *(project, VS Code lists)* |
-| Tab bar / part title | 35 | VS Code part title |
-| Title bar | 32 | |
-| Status bar | 22 | |
-| Activity bar button | 48 x 48 | icon 24 |
+Only these steps: `2, 4, 6, 8, 12, 16, 20, 24, 32, 40` (`--space-N`).
 
-- A button and an input that stand in one row have the same height, always.
-- Button width: at least 72 in a dialog button row, otherwise text + 2 x 12 padding.
-- Inputs size to the expected content, not to the window. Full width only for paths.
-- Border: 1px everywhere. Focus ring: 1px accent outline, `:focus-visible` only.
+| Use | Step |
+| --- | --- |
+| icon to its label, pill to pill | 4–6 |
+| controls in one row | 8 |
+| fields of one form, cards in a list | 12 |
+| padding of a dialog, a card, a page section | 16 |
+| sections of a page | 16–24 |
 
-## 3. Corner radius
-
-| Tier | Radius | Where |
-|---|---|---|
-| Control | 4 | buttons, inputs, selects, list rows, tabs, badges |
-| Inner | 6 | cards and containers inside a surface; context menus and dropdowns |
-| Outer | 8 | dialogs, command palette, panels (dock groups) |
-| Pill | height / 2 | counters, chips |
-
-Never mix tiers inside one component and never use other radii.
-
-## 4. Typography
-
-- Font: system UI 13px for everything by default; monospace 12px for numbers, prices,
-  times, paths and code.
-- Ramp: 26 (page title), 13 semibold (dialog title, section heading), 13 (body),
-  12 (secondary, hints, table header), 11 (badges, captions).
-- Weights: 400 and 600 only.
-- Line height 1.4. Numbers in tables use `font-variant-numeric: tabular-nums` and are
-  right-aligned.
-- Casing: Title Case for commands, menu items and buttons; sentence case for labels,
-  hints and messages. Labels of fields end without a colon when they sit above the field.
-
-## 5. Icons
-
-- 16px for actions and list items, 12px only inside dense rows, 24px only in the
-  activity bar. 14px is a bug.
-- One stroke style (1.5px line icons). Color from text color, never hard-coded, except
-  semantic accents (provider, symbol).
-- Prefer a text label to a lone icon. Every icon-only button has a tooltip with its name
-  and shortcut.
-
-## 6. Buttons and dialogs
-
-- Dialog layout: title bar, content, then the button row at the bottom right.
-- The dialog title bar looks like the window title bar: height 32, title-bar background
-  (`--mb-chrome`), bottom border, title 13 semibold, a close icon button (X) at the right.
-  `web/workbench.js` adds the X to every dialog, also to dialogs created later; it presses
-  the Cancel or Close button of the dialog, so the dialog's own logic runs.
-- Order in the button row (left to right): secondary actions, then Cancel, then the
-  primary action last (rightmost). Exactly one primary button per dialog.
-- The primary button is filled with the accent color; all others are neutral.
-- Destructive primary actions use the error color and a verb ("Delete Provider").
-- Button text is a verb or verb phrase, at most two words: "Import", "Create", "Close".
-- Enter triggers the primary button, Escape triggers Cancel/Close.
-- Dialog width from a fixed set: 440 (simple form), 620 (wide), 960 (huge).
-- Disabled controls keep their size and use opacity 0.45.
-
-## 7. Forms
-
-- Label above the control (stacked) in dialogs; label left of the control only in
-  toolbars. Gap 4 (stacked) or 8 (inline).
-- Hint text under the control, 12px muted, gap 4.
-- Settings rows are two equal flexible columns: name and description on the left, the
-  control on the right, gap 16. Every control fills the right column, so all selects, number
-  fields and a path with Browse share one left edge and one width; the column is at least
-  `--settings-control-min-width` (240). Never size a control by its text: widths then jump.
-  Below 640px the row becomes one column.
-- Error text under the control in the error color, replacing the hint.
-- A "Browse" button follows its field directly in the same row.
-- Check boxes and radio buttons align to the first text line, gap 8 to their label.
-
-### Settings pages
-
-- The page title (`.settings-title`) stays pinned at the top while the page scrolls: sticky,
-  dialog background, a 1px `--title-divider` line under it. Every Settings page has it.
-- Scroll shadows of a Settings page lie above the content (inputs, selects, charts), not in
-  the page background: the top one is `.settings-title::after`, the bottom one is a sticky
-  `.settings-page::after`. `workbench.js` sets `.scrolled` (content hidden above) and `.more`
-  (content hidden below) on every `.settings-page` on scroll, resize and content change.
-- A chart that waits for data (the benchmark) is drawn empty at once: axes, grid and units
-  with a placeholder range, never a blank box. Results of an earlier run are not shown when
-  the dialog is opened again; a running benchmark is.
-- Settings are saved at once on every change (select: on change, number and text field:
-  on Enter or leaving the field). There is no Save button and no "saved automatically" text:
-  the missing button says it. Only a failed save shows a message (error color) under the form.
-- A command that changes settings is a settings row too: name and a clear description of
-  what it changes on the left, the button on the right ("Restore Defaults" → Reset).
-- Order inside a block: heading, description, result box (if any), option rows, action
-  buttons (right-aligned) at the very bottom. Buttons never sit in the heading.
-- Each block of a settings page is a `section.settings-section`; blocks are split by one thin
-  line (1px `--grid`) with 16 above and below. Nothing else draws lines between blocks.
-- A path field stands under its name and description at full width, Browse right after it.
-- Output of a command (progress, live text, chart) sits in a result box: rounded (6),
-  input background, border; the command's options and buttons go under that box.
-- Progress bars are 4px, rounded, accent value on a `--hover` track.
-- Browse for a folder opens the system folder dialog in the desktop window
-  (`metaboxGui.chooseFolder`, GTK file chooser through the desktop portal, so KDE shows its
-  own dialog); in a plain browser it falls back to the built-in folder dialog.
-
-## 8. Lists, trees, tables
-
-- Row height 22, selection spans the full row width, hover uses the hover color.
-- Tree indent 16 per level; chevron 16, icon 16, gap 4.
-- Tables: sticky header, header 12px semibold muted, cells 22 high with padding 0 x 8,
-  numbers right.
-- A navigation list inside a dialog (Settings sections) uses the control height 26.
-- Truncate long text with `overflow: hidden; white-space: nowrap; text-overflow: ellipsis`
-  plus `min-width: 0` on flex children, and show the full text in a tooltip.
-
-## 9. Scrolling
-
-- Scrollbars are always visible when content overflows: 10px, grey thumb, never overlay
-  scrollbars that hide while idle (`::-webkit-scrollbar` in `workbench.css`).
-- A scroll area inside a dialog also shows a scroll shadow at the edge where content is
-  hidden (class `.scroll-shadow`; database options and format lists have it). This shadow is
-  the area background, so opaque content covers it; Settings pages use overlay shadows
-  (section 7) instead.
-  The area needs `--scroll-surface` set to its own background (default `--bar`).
-
-## 10. Color
-
-- Use theme variables only (`--text`, `--muted`, `--border`, `--hover`, `--selected`,
-  `--mb-accent`, `--error-color`, ...). No hex values in component CSS.
-- Accent is for focus, primary buttons, the active activity-bar item and progress.
-  Not for tabs, menus or selection backgrounds (those are neutral grey).
-- Menus and popups use the title bar background.
-
-### Dialog colors (Arc+, sampled from VS Code Settings)
-
-| Token | Arc+ | Use |
-|---|---|---|
-| `--dialog-background` | #262a2f | dialog body, same as the editor |
-| `--dialog-border` | #4b4f58 | dialog outline |
-| `--title-divider` | #1b1e21 | line under a dialog title bar |
-| `--mb-input`, `--input-border` | #232428, #232428 | input, select and number field (no visible border) |
-| `--button-background`, `--button-border` | #424955 | neutral buttons |
-| `--text-secondary` | #c3c8cf | descriptions and hints: readable, not grey |
-| `--row-hover` | #292c32 | settings row and navigation hover |
-
-Other themes fall back to `--bar`, `--border`, `--muted` and `--hover`.
-
-- Descriptions and hints use `--text-secondary`; `--muted` is only for captions, counters
-  and disabled-looking text.
-- Settings navigation: active item is bold text, not a filled block; a settings row gets
-  the `--row-hover` background under the mouse.
-- Native control look is off (`appearance: none`): WebKitGTK otherwise paints selects and
-  number fields with the GTK theme, so they get other colors than text fields. Selects draw
-  their own chevron in the text color; number fields have no spin buttons.
-
-## 11. Implementation rules
-
-- Put sizes into CSS custom properties in one place (`web/workbench.css`, block `:root`):
-  `--space-*`, `--control-height`, `--control-height-compact`, `--radius-control`,
-  `--radius-inner`, `--radius-outer`. Components reference the variables, never numbers.
-- One shared class per control kind: `.button`, `.button.primary`, `.input`, `.select`,
-  `.icon-button`. Do not style controls per dialog. The full list is in section 12.
-- Do not add new `!important`.
-- Check every change at 100% and 125% zoom and in a light and a dark theme.
-
-## 12. Tokens and templates
-
-All tokens live in `web/workbench.css` (`:root`). Theme files only set colors.
+### Sizes
 
 | Token | Value | Use |
-|---|---|---|
-| `--space-2` ... `--space-40` | 2 4 6 8 12 16 20 24 32 40 | every padding, margin and gap |
-| `--control-height` | 26 | buttons, inputs, selects, dialog tabs, dialog nav rows |
-| `--control-height-compact` | 22 | toolbar inputs and buttons, menubar items |
-| `--row-height` | 22 | tree, list, table and palette rows |
-| `--icon-button-size` / `--icon-size` | 22 / 16 | icon buttons and their glyphs |
-| `--icon-size-dense` / `--icon-size-large` | 12 / 24 | dense rows / activity bar |
-| `--control-padding` / `--button-padding` | 8 / 12 | inside inputs / inside buttons |
-| `--button-min-width` | 72 | buttons in a dialog button row |
-| `--settings-control-min-width` | 240 | minimum width of the control column in settings rows |
-| `--radius-control` / `--radius-inner` / `--radius-outer` / `--radius-pill` | 4 / 6 / 8 / pill | section 3 |
-| `--font-size` / `--font-size-small` / `--font-size-caption` | 13 / 12 / 11 | body / secondary / badges |
-| `--font-size-page-title` | 26 | welcome `h1` |
-| `--scrollbar-size`, `--scrollbar-thumb`, `--scroll-shadow` | 10 / grey / black 45% | scrollbars and scroll shadows |
-| `--line-height` | 1.4 | body text |
-| `--disabled-opacity` | 0.45 | every disabled control |
-| `--dialog-width`, `--dialog-width-wide`, `--dialog-width-huge` | 440 / 620 / 960 | `dialog`, `.wide`, `.huge` |
-| `--title-bar-height`, `--status-bar-height`, `--tab-height`, `--activity-size` | 32 / 22 / 35 / 48 | workbench parts |
-| `--button-background`, `--mb-input`, `--mb-popup-border` | per theme | neutral button, input field, popup border |
+| --- | --- | --- |
+| `--control-height` | 26 | buttons, fields, selects in dialogs and pages |
+| `--control-height-compact` | 22 | the same in toolbars and popovers |
+| `--control-height-large` | 36 | the two order buttons, nothing else |
+| `--row-height` | 22 | rows of trees and lists |
+| `--table-row-height` | 24 | rows of tables |
+| `--tab-height`, `--side-header-height` | 35 | tabs and the header of the side bar |
+| `--icon-size` / `--icon-button-size` | 16 / 22 | an icon and its hit area |
+| `--dialog-width`, `-wide`, `-huge` | 440 / 620 / 960 | the only dialog widths |
 
-Shared control classes (the legacy selectors in brackets get the same rule, so old markup
-needs no change):
+### Radius
 
-| Class | Height | Legacy selectors |
-|---|---|---|
-| `.button` | 26 | `dialog menu button`, `.disk-bar button`, `.settings-button` |
-| `.button.primary` | 26 | `dialog menu button.primary`, `.settings-button.primary`, `.dictionary-update` |
-| `.button.danger` | 26 | none yet |
-| `.button.compact` | 22 | `.text-button` |
-| `.input`, `.select` | 26 | `dialog input`, `dialog select`, `.palette input` |
-| `.input.compact`, `.select.compact` | 22 | `.view-toolbar input`, `.series-interval`, `.disk-groups input` |
-| `.icon-button` | 22 x 22 | none |
-| `.segmented` + `.segment` | 26 (22 in a toolbar) | none |
+`--radius-control` 4 for controls and rows, `--radius-inner` 6 for cards, menus and popovers,
+`--radius-outer` 8 for dialogs, `--radius-pill` for pills. Panels of the dock have no radius.
 
-A `hidden` attribute always wins over the control `display`.
+### Type
 
-### Template: simple dialog (440)
+- UI font Inter (`--font`), numbers and paths JetBrains Mono (`--mono`). Both are vendored in
+  `web/vendor/fonts`, nothing is loaded from the network.
+- Sizes: 13 base, 12 small (toolbars, tables, popovers), 11 caption (table heads, hints),
+  15 title of a section, 20 title of a page, 22 the number of a tile.
+- Weights: 400 text, 600 titles and the active item. No other weight, no italics.
+- Every number that can be compared with another one is mono with `tabular-nums` and is aligned
+  to the right in a table.
+- Sentence case for texts, Title Case for commands, menu items and buttons
+  (`Attach Robot…`). An ellipsis means "a dialog follows". Captions of table heads and of side
+  bar sections are upper case 11 px.
+- The interface language is English. Prices never get a thousands separator, money always
+  gets two decimals and a sign when it is a result (`+1,843.20`, `−412.60`).
 
-```html
-<dialog id="example-dialog">
-  <form method="dialog">
-    <h2>Rename Symbol</h2>
-    <label>Name <input id="example-name" required></label>
-    <p class="hint">Letters, digits, dot, dash and underscore.</p>
-    <label>Provider <select id="example-provider"></select></label>
-    <p id="example-error" class="error"></p>
-    <menu><button value="cancel" formnovalidate>Cancel</button><button value="ok" class="primary">Rename</button></menu>
-  </form>
-</dialog>
-```
+### Color
 
-`dialog > form` is a column with gap 12; a `.hint` right after a `label` moves up to gap 4;
-an empty `p.error` is hidden; `menu` adds 4 more, so the buttons stand 16 below the content.
+Colors come from the theme: use the derived tokens of `body` (`--background`, `--mb-chrome`,
+`--mb-sidebar`, `--mb-card`, `--mb-input`, `--text`, `--text-strong`, `--text-secondary`,
+`--muted`, `--border`, `--border-strong`, `--mb-accent`, `--row-hover`, `--mb-menu`). A hex value
+in a component style is a bug; the palette of indicator lines in `web/chart.js` is the only
+exception.
 
-### Template: field with Browse
+| Meaning | Token | Where |
+| --- | --- | --- |
+| price went up, buy, profit | `--up` (`--up-soft` as a background) | quotes, candles, order buttons, results |
+| price went down, sell, loss | `--down` (`--down-soft`) | the same |
+| primary action, selection, focus | `--mb-accent` | one primary button per view, active tab line, focus ring |
+| needs attention | `--warning-color` | pills, notes on a chart |
+| failed | `--error-color` | messages, pills, notes on a chart |
+| done, running | `--success-color` | state dots and pills |
 
-```html
-<label>Database folder
-  <div class="settings-inline"><input class="settings-path" type="text"><button type="button" class="button">Browse…</button></div>
-</label>
-```
+- Two own themes: Dark Modern (default) and Light Modern. Eight dockview themes stay as a
+  choice; a screen must be readable in all ten.
+- Never tell two states apart by color alone: add an arrow, an icon, a word or a sign.
+- A real account is marked with a `real` pill in the warning tone wherever a terminal is shown.
 
-### Template: toolbar row (compact)
+## 3. Controls
 
-```html
-<div class="view-toolbar">
-  <span class="view-caption">From</span>
-  <input type="datetime-local">
-  <button type="button" class="text-button">Go</button>
-  <button type="button" class="icon-button" title="Refresh (Ctrl+Alt+R)"><svg>…</svg></button>
-</div>
-```
+- Classes, not ad hoc styles: `.button` (+ `.primary`, `.danger`, `.buy`, `.sell`, `.ghost`,
+  `.compact`, `.large`), `.text-button` (toolbar), `.icon-button`, `.link-button`, `.input`,
+  `.select`, `.segmented` + `.segment`, `.switch`, `.pill`, `.dot`, `.field` + `.field-label`,
+  `.form-grid`, `.check`.
+- One primary button per dialog or page. Destructive actions are `.danger` and never primary.
+- A choice of two to four exclusive options is a segmented control. More options are a select.
+- A setting that applies at once is a switch (`switchControl` in `web/chart.js`). A checkbox
+  lives only inside a form that has a submit button.
+- Icons are Codicons (`web/vendor/codicon.css`), 16 px, the color of the text. An icon-only button
+  has a `title` and an `aria-label`. No emoji and no letters instead of icons.
+- Disabled controls keep their place and get `--disabled-opacity`. Tell why in a hint or a title.
+- Every interactive element is reachable by Tab and shows the focus ring.
 
-### Template: settings row
+## 4. Dialogs
 
-```html
-<div class="settings-row">
-  <div class="settings-text">
-    <div class="settings-label">Page Size</div>
-    <div class="settings-description">Size of one database file.</div>
-  </div>
-  <select class="settings-select">…</select>
-</div>
-```
+- A dialog is `dialog > form > h2 … menu`: a 40 px title row with the close button, the body with
+  16 px padding and 12 px between fields, a footer band with the buttons.
+- Buttons in the footer: secondary actions on the left (`.menu-left`), then Cancel, then the
+  primary button on the right. The primary button names the action (`Attach`, `Start Test`,
+  `Import`), never `OK`.
+- The first field or the primary button gets the focus. Escape closes. An error is shown above
+  the footer in `p.error` and keeps the dialog open.
+- Build forms with `formDialog` and `field` (`web/deskdialogs.js`) and confirmations with
+  `confirmDialog`. Deleting something asks first and says what stays.
+- **Files and folders are chosen with the system dialog**, through `window.metaboxGui.chooseFile`
+  and `chooseFolder` of the desktop window. In a plain browser the path is typed into a mono
+  field with completion; a Browse button is hidden there. Never build an own file browser.
+- A dialog does one job. If it needs steps, they replace each other inside the same dialog
+  (the import: source → preview → progress), the footer keeps Back and the action.
 
-### Template: list row and table
+## 5. Popovers and menus
 
-```html
-<div class="disk-list" role="listbox">
-  <div class="disk-entry" role="option"><span class="disk-icon">▸</span><span class="disk-name">quotes</span><span class="disk-size"></span><span class="disk-date">10/1/2026</span></div>
-</div>
-<div class="dictionary-table-wrap"><table class="dictionary-table"><tr><th>Code</th></tr><tr><td>EURUSD</td></tr></table></div>
-```
+- A menu lists commands. A popover (`popover.open` in `web/chart.js`) explains one thing and lets
+  the user act on it: title with an icon, one line "what and from whom", text, facts, switches,
+  buttons. It is 328 px wide, opens next to its anchor and closes on Escape, on a click outside
+  and when the chart moves.
+- A popover is the answer to "what is this mark?". It always offers the way further: the journal
+  entry, the robot page, the dialog of the next action.
+- Context menus repeat the actions of the row or of the view, with the same labels as elsewhere.
 
-### Recipe for a new component
+## 6. Lists, trees, tables, pages
 
-1. Use a shared control class; add a new one only for a new control kind.
-2. Write spacing as `var(--space-N)` by the role table in section 1.
-3. Pick the radius tier from section 3, the font size from section 4.
-4. Colors only from theme variables.
-5. Run the measurement script (section 13) and the review checklist.
+- Side bar lists use `listRow`: a state mark, a title with pills, a value on the right, a
+  secondary line under it. Actions appear on hover and are repeated in the context menu.
+  A double click or Enter opens the page of the row.
+- An empty list tells what to do and gives the button for it (`emptyState`).
+- Tables use `.grid-table` / `.quotes-table`: sticky head, 24 px rows, numbers to the right,
+  symbols in the strong color, no zebra. Totals live in a footer row under the table.
+- A page (`.page`) is at most 1180 px wide: a header with an icon, title, subtitle and actions;
+  a row of tiles with the key numbers; then cards. A card has a title and at most one link.
+- Live values flash once when they change (`flash-up`, `flash-down`) and show the direction
+  with an arrow. Nothing else animates in a list.
 
-## 13. How the restyle was done (November 2026)
+## 7. Charts
 
-What changed:
+One chart is one price plot with linked panes below it. The code is `ChartStudy` in
+`web/chart.js`; `SymbolView` in `web/app.js` only loads the data.
 
-1. Added the token block to `web/workbench.css` and one rule per control kind (section 12).
-2. Replaced raw sizes in `style.css`, `settings.css` and `messages.css` with tokens; removed
-   per-dialog button and input styles (`dialog menu button`, `.disk-bar button`,
-   `.dictionary-update`, `.settings-button`, `.text-button`, `.series-interval`, ...).
-3. Dialogs: padding 16, radius 8, title bar like the window with an X, form gap 12, hint gap 4, buttons 16
-   below the content. Disk dialog buttons reordered: Preview, Close, Import.
-4. Lists and tables: rows 22, cells padding 0 x 8, numbers in tabular monospace.
-5. Activity bar: 48 x 48 buttons, 2px full-height accent indicator, no hover fill (VS Code).
-6. Tree: indent 16, chevron 16 (was 14), icon 16, gap 4.
-7. Focus: 1px accent outline on `:focus-visible`; the old `!important` focus rule is gone.
-8. Accent removed from selection fills: segments, palette rows and Settings sections use
-   the neutral selection colors; dictionary tab underline uses the text color.
+- **Legend instead of a readout.** The top left corner of every pane names what is drawn and
+  shows the values under the cursor (the last visible bar without it). The floating tooltip
+  repeats it and can be turned off.
+- **Indicators** are added with the picker (type a name, Enter adds the first match). An
+  indicator is a chip in the legend: a click opens its settings, hover shows hide and remove.
+- **Where an indicator lives.** Averages and channels are drawn on the price. Oscillators open a
+  pane below, tied to the same time axis, crosshair and zoom. Any indicator can be moved: an
+  oscillator into the price plot (it gets its own hidden scale), an average into its own pane.
+  Panes are resized by dragging the line between them and never take more than 58% of the chart.
+- **Direction is color.** A line that can rise and fall is painted in `--up` while it rises and
+  in `--down` while it falls; bars grow from zero, bright while growing and pale while fading.
+  Parts that have no direction use the indicator palette. The switch "Color by direction" turns
+  it off for one indicator.
+- **Smoothing** has three levels for every chart: ticks are averaged, candles become Heikin-Ashi,
+  lines are rounded. The legend and the tooltip always show the real prices.
+- **Fills** carry meaning: the area under the tick line, the band of a channel, the zone of an
+  oscillator. One switch turns them all off.
+- **Animation** is short (450 ms on load, 120 ms on update) and is one switch. Candles are never
+  animated.
+- **Marks.** A trade is a triangle at its price (entry) or a diamond (exit), joined by a dotted
+  line in the color of the result. A signal is a small triangle under or over the bar. A robot
+  note is a round icon over the bar in the tone of its level: info, warning, error, success.
+  Positions and orders are price lines with a label; the last price is a dashed line with a tag
+  on the scale.
+- **Every mark is clickable** and opens a popover: what happened, from which robot, when, the
+  facts, switches that act at once (pause the robot, a filter of that robot, hide the marks of
+  this source) and buttons that lead further (Show in Journal, Open Robot, New Order…).
+- The scale stretches to the lines of positions that are near the visible prices; far lines stay
+  out of sight instead of flattening the candles.
+- Chart colors are read from the theme in `SymbolView.palette()`. Redraw on a theme change.
 
-Measure with `node scripts/uiaudit.js after` (needs Node and Playwright; it serves `web/`
-with a mocked `/api`, writes screenshots and `report.json` to `/tmp/metabox-ui/after`, and
-prints the control heights per dialog). Measured on every dialog (provider, import, formats, disk, dictionary,
-all Settings pages), heights of buttons, inputs and selects:
+## 8. Demo data and the real server
 
-| | Before | After |
-|---|---|---|
-| Distinct heights | 11 (17, 20, 21, 22, 24, 26, 27, 28, 30, 32, 33) | 2 (26 controls, 22 compact) |
-| Dialog padding | 22 / 24 / 20 | 16 |
-| Radii in use | 0, 3, 4, 5, 6, 8, 10 | 4, 6, 8, pill |
+- `web/desk.js` is the demo model of the desk (terminals, quotes, robots, runs, trades, journal,
+  provider catalog, chart marks). Views read it only through `desk.*` and its events, so that
+  the server can replace it without touching the views.
+- Everything that is not real yet says so where the user would trust it: the `Demo desk` mark
+  in the status bar, the subtitle of the home page, the hint in the order dialog, the alert of
+  the download source.
+- Test data (providers, symbols, import, database settings) is real and comes from the server
+  API. Never mix it with demo values in one list.
 
-Known exceptions left on purpose: the welcome watermark (40px decorative logo), window
-control width 46 (Windows/VS Code caption buttons), chart canvases.
+## 9. How to check a change
 
-Open items for the owners of the code:
+1. `make shots` (or `node scripts/uishots.js <filter>`) shoots every scene with a mocked API
+   into `/tmp/metabox-ui/shots` and builds a gallery. Shoot `--tag before` first; keys 1–9 in the
+   gallery switch between the sets. The demo desk is frozen on the stand, screenshots repeat.
+2. A new screen, dialog, popover or state gets a scene in `scripts/uishots/scenes.js`; a new
+   endpoint gets a mock in `scripts/uishots/mock.js`.
+3. Look at the screenshots, not at the code: dark and light theme, 1000×640 and 1920×1080.
 
-- Settings → Database has two primary buttons (Save, Run Benchmark) on one page; make
-  Run Benchmark a normal button.
-- The candle style arrows `‹` `›` in Settings → Charts should become `.icon-button` with
-  tooltips.
-- New markup should use `.button`, `.input`, `.select` instead of bare elements.
+### Review checklist
 
-## Review checklist
-
-1. All controls in a row have the same height.
-2. Every spacing value is on the ramp.
-3. Radius matches the tier of the element.
-4. One primary button, at the right end of the button row.
-5. Labels share one alignment line.
-6. No icon is 14px; every icon-only button has a tooltip.
-7. No hard-coded color in component CSS.
-8. Every dialog has the title bar with an X; every overflowing area shows a scrollbar.
+- [ ] Only tokens: no new spacing, size, radius, font size or hex color.
+- [ ] Existing control classes and builders are used; nothing is restyled in place.
+- [ ] One primary button; the footer order is secondary · Cancel · primary.
+- [ ] Numbers are mono, right aligned, with a sign and a direction mark where they are results.
+- [ ] State is told by more than color.
+- [ ] Empty, loading, error and offline states exist and say what to do.
+- [ ] The action is a command and is in a menu and in the palette.
+- [ ] Files and folders go through the system dialog.
+- [ ] Demo values are marked as demo.
+- [ ] Scenes are added and the stand reports no errors.

@@ -1,10 +1,11 @@
-package imports
+package providers
 
 import (
 	"errors"
 	"fmt"
 	"strings"
 
+	imports "orion.io/tools/metabox/pkg/market/import"
 	"orion.io/tools/metabox/pkg/market/quote"
 )
 
@@ -20,12 +21,12 @@ type moexOrderLogDecoder struct {
 const MoexActionTrade = "2"
 
 var (
-	_ TickImporter = moexOrderLogImporter{}
-	_ Decoder      = &moexOrderLogDecoder{}
+	_ imports.TickImporter = moexOrderLogImporter{}
+	_ imports.Decoder      = &moexOrderLogDecoder{}
 )
 
-func (self moexOrderLogImporter) Info() Info {
-	return Info{Format: quote.FormatMoexOrderLog, Version: quote.VersionV1,
+func (self moexOrderLogImporter) Info() imports.Info {
+	return imports.Info{Format: quote.FormatMoexOrderLog, Version: quote.VersionV1,
 		Title: "MOEX Full Orders Log (type A)", Provider: "Moscow Exchange (Московская биржа)",
 		Website: "https://www.moex.com", Markets: "MOEX stocks, bonds, FX",
 		Kinds: []quote.Kind{quote.KindOrders, quote.KindTrades}, Delimiter: ",", Header: true,
@@ -39,7 +40,7 @@ func (self moexOrderLogImporter) Info() Info {
 		}}
 }
 
-func (self moexOrderLogImporter) NewDecoder(source Source) Decoder {
+func (self moexOrderLogImporter) NewDecoder(source imports.Source) imports.Decoder {
 	result := &moexOrderLogDecoder{decoder: makeDecoder(ZoneMoscow), filter: source.Symbol}
 	if date, ok := fileDate(source.Name); !ok {
 		result.err = errors.Join(result.err, fmt.Errorf("date does not exist in file name '%v'",

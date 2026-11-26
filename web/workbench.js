@@ -1,55 +1,26 @@
 "use strict";
 
-dockview.themeArcPlus = {
-  name: "arcPlus",
-  className: "dockview-theme-arc-plus",
-  colorScheme: "dark",
-  gap: 4,
-  dndOverlayMounting: "absolute",
-  dndPanelOverlay: "group",
-  dndTabIndicator: "line",
-  dndOverlayBorder: "2px solid var(--dv-active-sash-color)",
-};
+const MODERN_THEME = { gap: 0, dndOverlayMounting: "absolute", dndPanelOverlay: "group", dndTabIndicator: "line",
+  dndOverlayBorder: "2px solid var(--dv-active-sash-color)" };
+
+dockview.themeModernDark = { name: "modernDark", className: "dockview-theme-mb-dark", colorScheme: "dark",
+  ...MODERN_THEME };
+dockview.themeModernLight = { name: "modernLight", className: "dockview-theme-mb-light", colorScheme: "light",
+  ...MODERN_THEME };
 
 const workbench = (() => {
-  const icons = {
-    navigator: '<path d="M3 5.5h6l2 2h10v12H3z"/><path d="M3 9.5h18"/>',
-    search: '<circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l6 6"/>',
-    importDisk: '<path d="M12 3v11M7.5 9.5L12 14l4.5-4.5"/><path d="M4 15v5h16v-5"/>',
-    importSymbol: '<path d="M14 3H6v18h12V7z"/><path d="M14 3v4h4"/><path d="M12 10v7M9 14l3 3 3-3"/>',
-    dictionary: '<path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h11"/>' +
-      '<path d="M9 8h6"/>',
-    output: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M12 15h5"/>',
-    theme: '<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v17A8.5 8.5 0 0 0 12 3.5z" fill="currentColor"/>',
-    welcome: '<circle cx="12" cy="12" r="8.5"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.5v.7"/>' +
-      '<path d="M12 17v.5"/>',
-  };
   const items = [
-    { id: "navigator", icon: "navigator", title: "Navigator (Ctrl+B)", panel: "navigator" },
-    { id: "search", icon: "search", title: "Command Palette (F1)", command: "view.palette" },
-    { id: "importDisk", icon: "importDisk", title: "Import from Disk (Ctrl+Alt+F)", command: "file.importDisk" },
-    { id: "importSymbol", icon: "importSymbol", title: "Import Symbol (Ctrl+Alt+I)", command: "file.importSymbol" },
-    { id: "dictionary", icon: "dictionary", title: "Symbol Dictionary (Ctrl+Alt+D)", command: "tools.dictionary" },
-    { id: "output", icon: "output", title: "Output (Ctrl+Alt+O)", panel: "output" },
+    { id: "market", icon: "graph-line", title: "Market Watch (Ctrl+Alt+1)", side: "market" },
+    { id: "robots", icon: "robot", title: "Robots (Ctrl+Alt+2)", side: "robots" },
+    { id: "tester", icon: "beaker", title: "Tester (Ctrl+Alt+3)", side: "tester" },
+    { id: "data", icon: "database", title: "Test Data (Ctrl+Alt+4)", side: "data" },
+    { id: "terminals", icon: "plug", title: "Terminals (Ctrl+Alt+5)", side: "terminals" },
     { id: "spacer" },
-    { id: "welcome", icon: "welcome", title: "Welcome and Shortcuts", command: "view.welcome" },
-    { id: "theme", icon: "theme", title: "Color Theme", menu: true },
+    { id: "theme", icon: "color-mode", title: "Color Theme", menu: true },
+    { id: "settings", icon: "settings-gear", title: "Settings (Ctrl+,)", command: "file.settings" },
   ];
   const buttons = new Map();
-
-  function svg(name) {
-    return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" ` +
-      `stroke-linecap="round" stroke-linejoin="round">${icons[name]}</svg>`;
-  }
-
-  function togglePanel(id) {
-    const panel = dock.getPanel(id);
-    if (panel) {
-      panel.api.close();
-    } else {
-      showUnique(id);
-    }
-  }
+  const badges = new Map();
 
   function openThemeMenu(button) {
     const rect = button.getBoundingClientRect();
@@ -58,10 +29,24 @@ const workbench = (() => {
   }
 
   function refresh() {
+    if (typeof dock === "undefined" || !dock || typeof sideView !== "function") {
+      return;
+    }
+    const current = sideView();
     for (const item of items) {
-      if (item.panel && buttons.has(item.id)) {
-        buttons.get(item.id).classList.toggle("active", !!dock.getPanel(item.panel));
+      if (item.side && buttons.has(item.id)) {
+        buttons.get(item.id).classList.toggle("active", item.side === current);
       }
+    }
+    const side = document.getElementById("toggle-sidebar");
+    const panel = document.getElementById("toggle-panel");
+    if (side && panel) {
+      side.classList.toggle("active", current !== "");
+      panel.classList.toggle("active", !!bottomGroup());
+    }
+    if (badges.has("robots")) {
+      const running = desk.model.instances.filter((worker) => worker.status === "running").length;
+      badges.get("robots").textContent = running ? String(running) : "";
     }
   }
 
@@ -78,11 +63,17 @@ const workbench = (() => {
       const button = element("button", "activity-button");
       button.type = "button";
       button.title = item.title;
+      button.dataset.view = item.id;
       button.setAttribute("aria-label", item.title);
-      button.innerHTML = svg(item.icon);
+      button.append(element("span", `codicon codicon-${item.icon}`));
+      if (item.id === "robots") {
+        const badge = element("span", "activity-badge");
+        badges.set(item.id, badge);
+        button.append(badge);
+      }
       button.addEventListener("click", () => {
-        if (item.panel) {
-          togglePanel(item.panel);
+        if (item.side) {
+          toggleSide(item.side);
         } else if (item.menu) {
           openThemeMenu(button);
         } else {
@@ -93,24 +84,20 @@ const workbench = (() => {
       buttons.set(item.id, button);
       bar.append(button);
     }
-    dock.onDidLayoutChange(refresh);
     dock.onDidAddPanel(refresh);
     dock.onDidRemovePanel(refresh);
+    desk.on("robots", refresh);
     refresh();
   }
 
-  const windowIcons = {
-    minimize: '<path d="M3 8.5h10"/>',
-    maximize: '<rect x="3.5" y="3.5" width="9" height="9"/>',
-    restore: '<rect x="3.5" y="5.5" width="7" height="7"/><path d="M5.5 5.5v-2h7v7h-2"/>',
-    close: '<path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/>',
-  };
+  const windowIcons = { minimize: "chrome-minimize", maximize: "chrome-maximize", restore: "chrome-restore",
+    close: "chrome-close" };
   const edgeSize = 5;
   const noDrag = "button, input, select, textarea, a, [data-window-nodrag]";
   let region = "none";
 
-  function windowSvg(name) {
-    return `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1">${windowIcons[name]}</svg>`;
+  function windowIcon(button, name) {
+    button.replaceChildren(element("span", `codicon codicon-${windowIcons[name]}`));
   }
 
   function edgeAt(event, gui) {
@@ -159,15 +146,15 @@ const workbench = (() => {
       button.type = "button";
       button.title = title;
       button.setAttribute("aria-label", title);
-      button.innerHTML = windowSvg(name);
+      windowIcon(button, name);
       button.addEventListener("click", () => gui.post(name));
       controlButtons[name] = button;
       controls.append(button);
     }
-    titlebar.append(controls);
+    titlebar.querySelector(".titlebar-right").append(controls);
     gui.listeners.push((maximized) => {
       document.documentElement.classList.toggle("maximized", maximized);
-      controlButtons.maximize.innerHTML = windowSvg(maximized ? "restore" : "maximize");
+      windowIcon(controlButtons.maximize, maximized ? "restore" : "maximize");
       controlButtons.maximize.title = maximized ? "Restore" : "Maximize";
     });
     document.addEventListener("mousemove", (event) => trackRegion(gui, event), { passive: true });
@@ -195,13 +182,33 @@ const workbench = (() => {
       button.type = "button";
       button.title = "Close (Escape)";
       button.setAttribute("aria-label", "Close");
-      button.innerHTML = windowSvg("close");
+      button.append(element("span", "codicon codicon-close"));
       button.addEventListener("click", () => closeDialog(dialog));
     }
     if (dialog.lastElementChild !== button) {
       dialog.append(button);
     }
   }
+
+  // NOTE: A modal dialog starts in its first field, or on its main button when it has no fields:
+  // the browser default (first focusable element) lands on tabs, links and the close button.
+  function focusDialog(dialog) {
+    const scope = dialog.querySelector(".database-pane:not([hidden])") || dialog;
+    const target = dialog.querySelector("[autofocus]") ||
+      [...scope.querySelectorAll("input:not([type=hidden], [type=file], [type=checkbox], [type=radio]), textarea")]
+        .find((control) => !control.disabled && control.offsetParent !== null) ||
+      dialog.querySelector("form > menu button.primary:not([hidden], :disabled)") ||
+      dialog.querySelector("form > menu button:not([hidden], :disabled)");
+    if (target) {
+      target.focus({ preventScroll: true });
+    }
+  }
+
+  const showModal = HTMLDialogElement.prototype.showModal;
+  HTMLDialogElement.prototype.showModal = function showModalFocused() {
+    showModal.call(this);
+    focusDialog(this);
+  };
 
   function watchDialogs() {
     document.querySelectorAll("dialog").forEach(addDialogClose);

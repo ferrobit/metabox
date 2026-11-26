@@ -7,7 +7,7 @@ import (
 	"net/http"
 
 	"orion.io/tools/metabox/pkg/catalog"
-	"orion.io/tools/metabox/pkg/market/imports/symbols"
+	"orion.io/tools/metabox/pkg/market/import/symbols"
 )
 
 func Serve(ctx context.Context, address string, catalog *catalog.Catalog,

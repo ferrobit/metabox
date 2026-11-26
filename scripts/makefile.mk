@@ -76,6 +76,12 @@ mt5expert:
 test:
 	$(GO) test -cover ./...
 
+NODE := node
+SHOTS :=
+
+shots:
+	$(NODE) scripts/uishots.js $(SHOTS)
+
 STRESS_DURATION := 24h
 STRESS_DIR := /dev/shm
 
@@ -107,4 +113,5 @@ tidy:
 vendor:
 	$(GO) mod vendor
 
-.PHONY: all metabox metabox.exe commit run serve mql5 format mt5expert test stress profile clean tidy vendor
+.PHONY: all metabox metabox.exe commit run serve mql5 format mt5expert test shots stress profile clean tidy \
+	vendor

@@ -1,8 +1,9 @@
-package imports
+package providers
 
 import (
 	"fmt"
 
+	imports "orion.io/tools/metabox/pkg/market/import"
 	"orion.io/tools/metabox/pkg/market/quote"
 )
 
@@ -13,12 +14,12 @@ type ninjaTraderDecoder struct {
 }
 
 var (
-	_ TickImporter = ninjaTraderImporter{}
-	_ Decoder      = &ninjaTraderDecoder{}
+	_ imports.TickImporter = ninjaTraderImporter{}
+	_ imports.Decoder      = &ninjaTraderDecoder{}
 )
 
-func (self ninjaTraderImporter) Info() Info {
-	return Info{Format: quote.FormatNinjaTrader, Version: quote.VersionV1,
+func (self ninjaTraderImporter) Info() imports.Info {
+	return imports.Info{Format: quote.FormatNinjaTrader, Version: quote.VersionV1,
 		Title: "NinjaTrader 8 tick export", Provider: "NinjaTrader Group LLC",
 		Website: "https://ninjatrader.com", Markets: "futures, FX, stocks",
 		Kinds: []quote.Kind{quote.KindTrades, quote.KindQuotes}, Delimiter: ";",
@@ -34,7 +35,7 @@ func (self ninjaTraderImporter) Info() Info {
 		}}
 }
 
-func (self ninjaTraderImporter) NewDecoder(source Source) Decoder {
+func (self ninjaTraderImporter) NewDecoder(source imports.Source) imports.Decoder {
 	result := &ninjaTraderDecoder{decoder: makeDecoder(ZoneUTC)}
 	result.symbol = fileSymbol(source.Name, `(?i)^(.+)\.(last|bid|ask)\.txt$`)
 	return result

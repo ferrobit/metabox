@@ -1,10 +1,11 @@
-package imports
+package providers
 
 import (
 	"errors"
 	"fmt"
 	"strings"
 
+	imports "orion.io/tools/metabox/pkg/market/import"
 	"orion.io/tools/metabox/pkg/market/quote"
 )
 
@@ -20,13 +21,13 @@ type polygonDecoder struct {
 }
 
 var (
-	_ TickImporter = polygonTradesImporter{}
-	_ TickImporter = polygonQuotesImporter{}
-	_ Decoder      = &polygonDecoder{}
+	_ imports.TickImporter = polygonTradesImporter{}
+	_ imports.TickImporter = polygonQuotesImporter{}
+	_ imports.Decoder      = &polygonDecoder{}
 )
 
-func (self polygonTradesImporter) Info() Info {
-	return Info{Format: quote.FormatPolygonTrades, Version: quote.VersionV1,
+func (self polygonTradesImporter) Info() imports.Info {
+	return imports.Info{Format: quote.FormatPolygonTrades, Version: quote.VersionV1,
 		Title: "Polygon.io / Massive flat files: stocks trades", Provider: "Massive (Polygon.io)",
 		Website: "https://massive.com", Markets: "US stocks (all exchanges and the SIP)",
 		Kinds: []quote.Kind{quote.KindTrades}, Delimiter: ",", Header: true,
@@ -40,12 +41,12 @@ func (self polygonTradesImporter) Info() Info {
 		}}
 }
 
-func (self polygonTradesImporter) NewDecoder(source Source) Decoder {
+func (self polygonTradesImporter) NewDecoder(source imports.Source) imports.Decoder {
 	return &polygonDecoder{decoder: makeDecoder(ZoneUTC), filter: source.Symbol}
 }
 
-func (self polygonQuotesImporter) Info() Info {
-	return Info{Format: quote.FormatPolygonQuotes, Version: quote.VersionV1,
+func (self polygonQuotesImporter) Info() imports.Info {
+	return imports.Info{Format: quote.FormatPolygonQuotes, Version: quote.VersionV1,
 		Title: "Polygon.io / Massive flat files: stocks quotes", Provider: "Massive (Polygon.io)",
 		Website: "https://massive.com", Markets: "US stocks, NBBO quotes",
 		Kinds: []quote.Kind{quote.KindQuotes}, Delimiter: ",", Header: true,
@@ -56,7 +57,7 @@ func (self polygonQuotesImporter) Info() Info {
 		Documents: []string{"https://massive.com/docs/flat-files/stocks/quotes.md"}}
 }
 
-func (self polygonQuotesImporter) NewDecoder(source Source) Decoder {
+func (self polygonQuotesImporter) NewDecoder(source imports.Source) imports.Decoder {
 	return &polygonDecoder{decoder: makeDecoder(ZoneUTC), quotes: true, filter: source.Symbol}
 }
 

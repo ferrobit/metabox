@@ -18,8 +18,9 @@ import (
 
 	"orion.io/tools/metabox/pkg/catalog"
 	"orion.io/tools/metabox/pkg/config"
-	"orion.io/tools/metabox/pkg/market/imports"
-	"orion.io/tools/metabox/pkg/market/imports/symbols"
+	imports "orion.io/tools/metabox/pkg/market/import"
+	"orion.io/tools/metabox/pkg/market/import/providers"
+	"orion.io/tools/metabox/pkg/market/import/symbols"
 	"orion.io/tools/metabox/pkg/market/quote"
 	"orion.io/tools/metabox/web"
 )
@@ -92,7 +93,7 @@ const (
 )
 
 func NewHandler(catalog *catalog.Catalog, dictionary *symbols.Database) http.Handler {
-	api := &apiHandler{catalog: catalog, factory: imports.NewFactory(), dictionary: dictionary,
+	api := &apiHandler{catalog: catalog, factory: providers.NewFactory(), dictionary: dictionary,
 		client: &http.Client{Timeout: symbols.UpdateTimeout}}
 	mux := http.NewServeMux()
 	mux.Handle("GET /", http.FileServerFS(web.Files))

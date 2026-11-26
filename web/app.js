@@ -26,17 +26,21 @@ const CANDLE_STYLES = [
   ["mono", "Monochrome"],
 ];
 const LITTLE_ENDIAN = new Uint8Array(new Float64Array([1]).buffer)[7] === 0x3f;
-const LAYOUT_KEY = "metabox.layout.v1";
+const LAYOUT_KEY = "metabox.layout.v2";
 const THEME_KEY = "metabox.theme";
-const NAVIGATOR_WIDTH = 260;
-const OUTPUT_HEIGHT = 150;
+const DEFAULT_THEME = "themeModernDark";
+const SIDEBAR_WIDTH = 304;
+const PANEL_HEIGHT = 232;
 const LOG_LIMIT = 500;
+const SIDE_ID = "sidebar";
+const BOTTOM_PANELS = [["positions", "Positions"], ["orders", "Orders"], ["history", "History"],
+  ["journal", "Journal"], ["output", "Output"]];
+const BOTTOM_IDS = BOTTOM_PANELS.map(([id]) => id);
+const TAB_ICONS = { home: "home", chart: "graph-line", quotes: "table", robot: "robot", run: "beaker" };
 
 const THEMES = [
-  ["Arc+", "themeArcPlus"],
-  ["Dark", "themeDark"],
-  ["Light", "themeLight"],
-  ["Visual Studio", "themeVisualStudio"],
+  ["Dark Modern", "themeModernDark"],
+  ["Light Modern", "themeModernLight"],
   ["Abyss", "themeAbyss"],
   ["Dracula", "themeDracula"],
   ["Nord", "themeNord"],
@@ -45,8 +49,6 @@ const THEMES = [
   ["GitHub Dark", "themeGithubDark"],
   ["GitHub Light", "themeGithubLight"],
   ["Solarized Light", "themeSolarizedLight"],
-  ["Light (spaced)", "themeLightSpaced"],
-  ["Abyss (spaced)", "themeAbyssSpaced"],
 ].filter(([, key]) => dockview[key]);
 
 const ACCENTS = [
@@ -67,27 +69,16 @@ const SIDES = {
   up: { label: "Split Up", direction: "above", position: "top" },
 };
 
-const ICONS = {
-  split: '<svg viewBox="0 0 16 16"><path d="M2 2.5h12v11H2zM8 2.5v11" fill="none" stroke="currentColor"/></svg>',
-  maximize: '<svg viewBox="0 0 16 16"><path d="M3 3h10v10H3z" fill="none" stroke="currentColor"/></svg>',
-  restore: '<svg viewBox="0 0 16 16"><path d="M3 5h8v8H3zM5 5V3h8v8h-2" fill="none" stroke="currentColor"/></svg>',
-  more: '<svg viewBox="0 0 16 16"><circle cx="3.5" cy="8" r="1.2"/><circle cx="8" cy="8" r="1.2"/>' +
-    '<circle cx="12.5" cy="8" r="1.2"/></svg>',
-  close: '<svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.3"/></svg>',
-  add: '<svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.3"/></svg>',
-  import: '<svg viewBox="0 0 16 16"><path d="M8 2v8M4.5 6.5L8 10l3.5-3.5M3 13h10" fill="none" stroke="currentColor"' +
-    ' stroke-width="1.3"/></svg>',
-  refresh: '<svg viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.5-3.5M13 2.5v3h-3" fill="none" stroke="currentColor"' +
-    ' stroke-width="1.3"/></svg>',
-  chevron: '<svg viewBox="0 0 16 16"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>',
-};
+const ICONS = { split: "split-horizontal", maximize: "chrome-maximize", restore: "chrome-restore",
+  more: "ellipsis", close: "close", add: "add", import: "desktop-download", refresh: "refresh",
+  chevron: "chevron-right" };
 
 const state = {
   kind: "test",
   providers: [],
   collapsed: new Set(),
   selected: null,
-  theme: "themeArcPlus",
+  theme: DEFAULT_THEME,
   candleStyle: DEFAULT_CANDLE_STYLE,
   logs: [],
 };
@@ -129,10 +120,17 @@ function element(tag, className, text) {
   return result;
 }
 
+function setIcon(button, icon) {
+  const glyph = element("span", `codicon codicon-${ICONS[icon] || icon}`);
+  button.replaceChildren(glyph);
+}
+
 function iconButton(icon, title, action) {
   const button = element("button", "icon-button");
-  button.innerHTML = ICONS[icon];
+  button.type = "button";
+  setIcon(button, icon);
   button.title = title;
+  button.setAttribute("aria-label", title);
   button.addEventListener("click", (event) => {
     event.stopPropagation();
     action(event);
@@ -141,6 +139,9 @@ function iconButton(icon, title, action) {
 }
 
 async function api(method, path, body, contentType) {
+  if (desk.handles(path)) {
+    return desk.request(method, path);
+  }
   const options = { method, headers: {} };
   if (body !== undefined) {
     options.body = body;
@@ -188,7 +189,9 @@ function priceDigits(data, stride, first) {
 }
 
 async function apiSeries(path) {
-  if (!LITTLE_ENDIAN) {
+  if (desk.handles(path)) {
+    return desk.series(path);
+  } else if (!LITTLE_ENDIAN) {
     throw new Error("binary quotes need a little-endian browser");
   }
   const response = await fetch(path);
@@ -218,6 +221,7 @@ function log(text, level) {
   }
   const status = byId("status");
   status.textContent = text;
+  status.title = text;
   status.classList.toggle("error", level === "error");
   eachView("output", (view) => view.render());
 }
@@ -267,52 +271,34 @@ async function loadProviders() {
 
 function renderNavigators() {
   eachView("navigator", (view) => view.render());
-  byId("status-kind").textContent = state.kind === "test" ? "Test data" : "Real-time";
-}
-
-function switchKind(kind) {
-  state.kind = kind;
-  loadProviders();
 }
 
 class NavigatorView {
   constructor() {
-    this.name = "navigator";
-    this.element = element("div", "view navigator");
-    this.kinds = element("div", "segmented");
-    for (const [kind, label] of [["test", "Test data"], ["realtime", "Real-time"]]) {
-      const button = element("button", "segment", label);
-      button.dataset.kind = kind;
-      button.addEventListener("click", () => switchKind(kind));
-      this.kinds.append(button);
-    }
-    this.toolbar = element("div", "view-toolbar");
-    this.addButton = iconButton("add", "New provider…", () => runCommand("file.newProvider"));
-    this.importButton = iconButton("import", "Import symbol…", () => runCommand("file.importSymbol"));
-    this.toolbar.append(element("span", "view-caption", "Providers"), this.addButton, this.importButton,
-      iconButton("refresh", "Refresh", () => loadProviders()));
+    this.element = element("div", "side-body navigator");
     this.tree = element("ul", "tree");
-    this.empty = element("p", "empty");
-    this.element.append(this.kinds, this.toolbar, this.tree, this.empty);
+    this.empty = element("div", "empty-state");
+    const importButton = element("button", "button primary", "Import Test Data…");
+    importButton.type = "button";
+    importButton.addEventListener("click", () => runCommand("file.importDisk"));
+    this.empty.append(element("p", "", "No test data yet. Import quotes from a file, an archive or a folder: " +
+      "they are stored per provider and feed the charts and the tester."), importButton);
+    this.element.append(this.tree, this.empty);
+    this.actions = [
+      iconButton("import", "Import Test Data… (Ctrl+Alt+F)", () => runCommand("file.importDisk")),
+      iconButton("new-folder", "New Provider… (Ctrl+Alt+N)", () => runCommand("file.newProvider")),
+      iconButton("refresh", "Refresh (Ctrl+Alt+R)", () => loadProviders()),
+      iconButton("collapse-all", "Collapse All", () => {
+        state.providers.forEach((provider) => state.collapsed.add(`${state.kind}/${provider.name}`));
+        renderNavigators();
+      }),
+    ];
     this.element.addEventListener("contextmenu", (event) => menus.context(event, () => navigatorMenu()));
-  }
-
-  init(parameters) {
-    this.id = parameters.api.id;
-    views.set(this.id, this);
     this.render();
   }
 
   render() {
-    const realtime = state.kind === "realtime";
-    for (const button of this.kinds.children) {
-      button.classList.toggle("active", button.dataset.kind === state.kind);
-    }
-    this.addButton.disabled = realtime;
-    this.importButton.disabled = realtime || state.providers.length === 0;
-    this.empty.textContent = state.providers.length !== 0 ? "" :
-      realtime ? "Real-time quotes are not implemented yet." :
-      "No providers yet. Right-click here or use File → New provider.";
+    this.empty.hidden = state.providers.length !== 0;
     this.tree.replaceChildren();
     for (const provider of state.providers) {
       const key = `${state.kind}/${provider.name}`;
@@ -320,15 +306,22 @@ class NavigatorView {
       const item = element("li", collapsed ? "collapsed" : "");
       const row = element("div", "tree-row provider");
       const chevron = element("span", "chevron");
-      chevron.innerHTML = ICONS.chevron;
-      row.append(chevron, element("span", "tree-label", provider.name),
+      chevron.append(icon("chevron-right"));
+      const known = desk.provider(provider.name);
+      const actions = element("span", "tree-actions");
+      actions.append(iconButton("import", "Import Test Data…", () => openDiskDialog(provider.name)));
+      row.title = known ? `${known.name} · ${known.markets.join(", ")}` : provider.name;
+      row.append(chevron, icon("database", "tree-icon"), element("span", "tree-label", provider.name), actions,
         element("span", "tree-count", String(provider.symbols.length)));
       row.addEventListener("click", () => toggleProvider(key));
       row.addEventListener("contextmenu", (event) => menus.context(event, () => providerMenu(provider.name, key)));
       const list = element("ul");
       for (const symbol of provider.symbols) {
         const params = { kind: state.kind, provider: provider.name, symbol };
-        const entry = element("li", "tree-row symbol", symbol);
+        const candles = /\.[a-z]+\d+$/.test(symbol);
+        const entry = element("li", "tree-row symbol");
+        entry.append(icon(candles ? "graph" : "graph-line", "tree-icon"), element("span", "tree-label", symbol),
+          element("span", "tree-note", candles ? "candles" : "ticks"));
         entry.tabIndex = 0;
         if (sameSymbol(state.selected, params)) {
           entry.classList.add("selected");
@@ -343,7 +336,7 @@ class NavigatorView {
         list.append(entry);
       }
       if (provider.symbols.length === 0) {
-        list.append(element("li", "tree-row none", "no symbols"));
+        list.append(element("li", "tree-row none", "no symbols yet"));
       }
       item.append(row, list);
       this.tree.append(item);
@@ -351,7 +344,6 @@ class NavigatorView {
   }
 
   dispose() {
-    views.delete(this.id);
   }
 }
 
@@ -365,16 +357,10 @@ function toggleProvider(key) {
 }
 
 function navigatorMenu() {
-  const realtime = state.kind === "realtime";
   return [
-    { label: "New Provider…", action: () => runCommand("file.newProvider"), disabled: realtime },
-    { label: "Import Symbol…", action: () => runCommand("file.importSymbol"),
-      disabled: realtime || state.providers.length === 0 },
-    { label: "Import from Disk…", action: () => runCommand("file.importDisk"),
-      disabled: realtime || state.providers.length === 0 },
-    "-",
-    { label: "Test Data", checked: !realtime, action: () => switchKind("test") },
-    { label: "Real-time", checked: realtime, action: () => switchKind("realtime") },
+    { label: "Import Test Data…", action: () => runCommand("file.importDisk") },
+    { label: "Upload Quotes File…", action: () => runCommand("file.importSymbol") },
+    { label: "New Provider…", action: () => runCommand("file.newProvider") },
     "-",
     { label: "Collapse All", action: () => {
       state.providers.forEach((provider) => state.collapsed.add(`${state.kind}/${provider.name}`));
@@ -390,11 +376,12 @@ function navigatorMenu() {
 
 function providerMenu(provider, key) {
   return [
-    { label: "Import Symbol…", action: () => openImportDialog(provider), disabled: state.kind === "realtime" },
-    { label: "Import from Disk…", action: () => openDiskDialog(provider), disabled: state.kind === "realtime" },
-    { label: "New Provider…", action: () => runCommand("file.newProvider"), disabled: state.kind === "realtime" },
+    { label: "Import Test Data…", action: () => openDiskDialog(provider) },
+    { label: "Upload Quotes File…", action: () => openImportDialog(provider) },
+    { label: "New Test Run…", action: () => openRunDialog({ provider }) },
     "-",
     { label: state.collapsed.has(key) ? "Expand" : "Collapse", action: () => toggleProvider(key) },
+    { label: "Provider Details…", action: () => openSettings("providers") },
     { label: "Copy Name", action: () => copyText(provider) },
     "-",
     { label: "Refresh", action: () => loadProviders() },
@@ -405,6 +392,7 @@ function symbolMenu(params) {
   return [
     { label: "Open Chart", action: () => openSymbol("chart", params) },
     { label: "Open Quotes Table", action: () => openSymbol("quotes", params) },
+    { label: "New Test Run…", action: () => openRunDialog({ provider: params.provider, symbol: params.symbol }) },
     "-",
     { label: "Open Chart to the Side", submenu: Object.entries(SIDES).map(([side, info]) => ({
       label: info.label.replace("Split ", ""),
@@ -451,10 +439,11 @@ class SymbolView {
     this.interval = element("select", "series-interval");
     this.interval.title = "Candle interval";
     this.interval.addEventListener("change", () => this.setTimeframe(this.interval.value));
-    this.from = element("input");
-    this.from.type = "datetime-local";
-    this.from.step = "0.001";
-    this.from.title = "First record time (UTC)";
+    this.from = element("input", "series-from");
+    this.from.type = "text";
+    this.from.spellcheck = false;
+    this.from.placeholder = "YYYY-MM-DD HH:MM:SS";
+    this.from.title = "Time of the first record to show, UTC";
     this.from.addEventListener("keydown", (event) => {
       if (event.key === "Enter") {
         this.load(this.fromValue());
@@ -462,17 +451,46 @@ class SymbolView {
     });
     const go = element("button", "text-button", "Go");
     go.addEventListener("click", () => this.load(this.fromValue()));
-    this.next = element("button", "text-button", "Next page");
+    go.type = "button";
+    this.next = element("button", "text-button", "Next Page");
+    this.next.type = "button";
     this.next.addEventListener("click", () => this.load(this.nextKey(), this.nextIndex()));
     this.badge = element("span", "series-badge");
     this.readout = element("span", "readout");
-    toolbar.append(this.modes, this.interval, element("span", "view-caption", "From"), this.from, go,
-      this.next, this.badge, this.readout);
+    toolbar.append(this.modes, this.interval);
+    if (name === "chart") {
+      this.indicatorButton = element("button", "text-button");
+      this.indicatorButton.type = "button";
+      this.indicatorButton.title = "Add an indicator to the chart or to a pane below it";
+      this.indicatorButton.append(icon("pulse"), "Indicators");
+      this.indicatorButton.addEventListener("click", () => openIndicatorPicker(this.study, this.indicatorButton));
+      this.smoothing = element("select", "series-smoothing");
+      this.smoothing.title = "Smoothing of prices and indicator lines";
+      SMOOTHING_LABELS.forEach((label, level) => {
+        const option = element("option", "", label);
+        option.value = String(level);
+        this.smoothing.append(option);
+      });
+      this.smoothing.value = String(chartOptions.smoothing);
+      this.smoothing.addEventListener("change", () => setChartOption("smoothing", Number(this.smoothing.value)));
+      const marks = iconButton("eye", "Marks: trades, signals, robot notes", () => menus.dropdown(marks, chartMarkItems));
+      const options = iconButton("settings-gear", "Chart options",
+        () => menus.dropdown(options, () => chartOptionItems(this.study)));
+      toolbar.append(this.indicatorButton, this.smoothing, marks, options, element("span", "toolbar-spacer"));
+    }
+    toolbar.append(element("span", "view-caption", "From UTC"), this.from, go, this.next, this.badge);
+    if (name !== "chart") {
+      toolbar.append(this.readout);
+    }
     this.element.append(toolbar);
     if (name === "chart") {
       this.host = element("div", "chart-canvas");
       this.element.append(this.host);
-      this.observer = new ResizeObserver(() => this.chart && this.chart.resize());
+      this.study = new ChartStudy(this);
+      this.observer = new ResizeObserver(() => {
+        cancelAnimationFrame(this.resizeFrame);
+        this.resizeFrame = requestAnimationFrame(() => this.study.resize());
+      });
       this.observer.observe(this.host);
     } else {
       const wrap = element("div", "table-wrap");
@@ -485,6 +503,9 @@ class SymbolView {
       if (event.target.closest("input, select")) {
         return;
       }
+      if (this.chart) {
+        this.chart.dispatchAction({ type: "hideTip" });
+      }
       menus.context(event, () => this.menu());
     });
     this.updateControls();
@@ -496,7 +517,37 @@ class SymbolView {
     this.params = parameters.params;
     views.set(this.id, this);
     applyAccent(this.element, this.params.accent);
+    if (this.params.kind === "live") {
+      this.stopLive = desk.on("quotes", (changed) => this.onLive(changed));
+    }
+    if (this.study) {
+      this.study.restore(this.params.indicators);
+      this.stopMarks = [desk.on("trade", () => this.draw(false)), desk.on("robots", () => this.draw(false))];
+    }
     this.open();
+  }
+
+  syncOptions() {
+    this.smoothing.value = String(chartOptions.smoothing);
+    this.draw(false);
+  }
+
+  onLive(changed) {
+    const quote = changed.find((item) => item.terminal === this.params.provider &&
+      item.symbol === this.params.symbol);
+    if (!quote || !this.info || this.candles || this.loading || !this.done) {
+      return;
+    }
+    let data = joinSeries(this.data, new Float64Array([quote.time, quote.bid, quote.ask]));
+    if (data.length > MAX_RECORDS * TICK_STRIDE) {
+      data = data.subarray(data.length - MAX_RECORDS * TICK_STRIDE);
+    }
+    this.data = data;
+    const zoom = this.chart && !chartOptions.follow ? this.chart.getOption().dataZoom[0] : null;
+    this.render(false);
+    if (zoom && this.chart) {
+      this.chart.dispatchAction({ type: "dataZoom", startValue: zoom.startValue, endValue: zoom.endValue });
+    }
   }
 
   update(event) {
@@ -595,8 +646,11 @@ class SymbolView {
     this.interval.hidden = !this.info || !this.candles;
     this.interval.disabled = this.interval.options.length < 2;
     this.interval.value = this.timeframe;
+    this.badge.classList.toggle("live", !!this.info && this.params.kind === "live" && !this.candles);
     if (!this.info) {
       this.badge.textContent = "";
+    } else if (this.params.kind === "live") {
+      this.badge.textContent = this.candles ? "candles from ticks" : "live ticks";
     } else if (stored === "candles") {
       this.badge.textContent = `candles ${this.info.timeframe.toUpperCase()}`;
     } else {
@@ -605,10 +659,11 @@ class SymbolView {
   }
 
   fromValue() {
-    if (!this.from.value) {
+    const text = this.from.value.trim().replace(" ", "T");
+    if (!text) {
       return 0;
     }
-    const millis = Date.parse(this.from.value + "Z");
+    const millis = Date.parse(/T/.test(text) ? `${text}Z` : `${text}T00:00:00Z`);
     if (Number.isNaN(millis)) {
       return 0;
     }
@@ -752,7 +807,10 @@ class SymbolView {
       text: value("--muted", "#8b8b8b"), grid: value("--grid", "rgba(128,128,128,0.15)"),
       bid: value("--bid", "#4fc1ff"), ask: value("--ask", "#f48771"),
       up: value("--up", "#26a69a"), down: value("--down", "#ef5350"),
-      background: value("--bar", "#252526"), border: value("--border", "#444"),
+      background: value("--mb-card", "#252526"), border: value("--border-strong", "#444"),
+      strong: value("--text", "#cccccc"), accent: value("--mb-accent", "#0078d4"),
+      warning: value("--warning-color", "#cca700"), error: value("--error-color", "#f14c4c"),
+      success: value("--success-color", "#2ea043"),
       font: value("--font", "system-ui, sans-serif"), mono: value("--mono", "monospace"),
     };
   }
@@ -767,114 +825,9 @@ class SymbolView {
   }
 
   draw(reset = true) {
-    if (!this.host || !this.host.isConnected || typeof echarts === "undefined") {
-      return;
+    if (this.study) {
+      this.study.draw(reset);
     }
-    if (!this.chart) {
-      this.chart = echarts.init(this.host, null, { renderer: "canvas",
-        devicePixelRatio: window.devicePixelRatio || 1 });
-      this.chart.on("datazoom", () => {
-        const zoom = this.chart.getOption().dataZoom[0];
-        if (zoom.end >= 99.5) {
-          this.append();
-        }
-      });
-    }
-    const colors = this.palette();
-    const candles = this.candles;
-    const axisLine = { lineStyle: { color: colors.grid } };
-    const option = {
-      backgroundColor: "transparent",
-      animation: true,
-      animationDuration: 300,
-      animationDurationUpdate: 0,
-      textStyle: { fontFamily: colors.font, color: colors.text, fontSize: 11 },
-      grid: { left: 8, right: 64, top: 12, bottom: 44 },
-      tooltip: {
-        trigger: "axis",
-        axisPointer: { type: "cross", animation: false, label: { backgroundColor: colors.border,
-          formatter: (params) => params.axisDimension === "x" && candles ?
-            this.candleLabel(params.value) : params.axisDimension === "x" ?
-            this.formatKey(params.value) : Number(params.value).toFixed(this.digits) } },
-        backgroundColor: colors.background,
-        borderColor: colors.border,
-        textStyle: { color: colors.text, fontFamily: colors.mono, fontSize: 12 },
-        formatter: (items) => this.tooltip(items),
-      },
-      xAxis: candles ? {
-        type: "value",
-        scale: true,
-        minInterval: 1,
-        min: (extent) => extent.min - 0.5,
-        max: (extent) => extent.max + 0.5,
-        axisLine,
-        axisLabel: { color: colors.text, hideOverlap: true, formatter: (value) => this.candleLabel(value) },
-        splitLine: { show: false },
-      } : {
-        type: "time",
-        axisLine,
-        axisLabel: { color: colors.text, hideOverlap: true },
-        splitLine: { show: true, lineStyle: { color: colors.grid } },
-      },
-      yAxis: {
-        type: "value",
-        scale: true,
-        position: "right",
-        axisLabel: { color: colors.text, formatter: (value) => value.toFixed(this.digits) },
-        splitLine: { lineStyle: { color: colors.grid } },
-      },
-      dataZoom: [
-        { type: "inside", xAxisIndex: 0, filterMode: "filter", zoomOnMouseWheel: true,
-          moveOnMouseMove: true, preventDefaultMouseMove: true, minValueSpan: candles ? 10 : undefined },
-        { type: "slider", xAxisIndex: 0, height: 18, bottom: 8, borderColor: colors.border,
-          textStyle: { color: colors.text }, showDetail: false },
-      ],
-      series: candles ? [{
-        name: "candles",
-        type: "custom",
-        dimensions: CANDLE_FIELDS,
-        encode: { x: "index", y: ["open", "close", "low", "high"], tooltip: ["open", "close", "low", "high"] },
-        data: this.data,
-        renderItem: candleRenderer(state.candleStyle, colors),
-        clip: true,
-        animation: false,
-      }] : [
-        { name: "bid", type: "line", showSymbol: false, sampling: "minmax", dimensions: TICK_FIELDS,
-          encode: { x: "time", y: "bid" }, data: this.data, animation: false,
-          lineStyle: { width: 1.25, color: colors.bid }, itemStyle: { color: colors.bid } },
-        { name: "ask", type: "line", showSymbol: false, sampling: "minmax", dimensions: TICK_FIELDS,
-          encode: { x: "time", y: "ask" }, data: this.data, animation: false,
-          lineStyle: { width: 1.25, color: colors.ask }, itemStyle: { color: colors.ask } },
-      ],
-      graphic: this.count === 0 ? [{ type: "text", left: 12, top: 12,
-        style: { text: this.info ? "No records" : "Symbol is not available", fill: colors.text } }] : [],
-    };
-    if (reset && candles && this.count > INITIAL_CANDLES) {
-      const first = this.data[1];
-      option.dataZoom[0].startValue = first;
-      option.dataZoom[0].endValue = first + INITIAL_CANDLES - 1;
-    }
-    this.chart.setOption(option, { notMerge: reset, lazyUpdate: false });
-  }
-
-  tooltip(items) {
-    if (!items.length || items[0].dataIndex >= this.count) {
-      return "";
-    }
-    const record = this.record(items[0].dataIndex);
-    const digits = this.digits;
-    const time = this.formatKey(record.time);
-    if (this.candles) {
-      const change = record.close - record.open;
-      this.readout.textContent = `${time}  O ${record.open.toFixed(digits)}  ` +
-        `H ${record.high.toFixed(digits)}  L ${record.low.toFixed(digits)}  C ${record.close.toFixed(digits)}`;
-      return `${time}<br>Open ${record.open.toFixed(digits)}<br>` +
-        `High ${record.high.toFixed(digits)}<br>Low ${record.low.toFixed(digits)}<br>` +
-        `Close ${record.close.toFixed(digits)}<br>Change ${change >= 0 ? "+" : ""}${change.toFixed(digits)}`;
-    }
-    const spread = Math.round((record.ask - record.bid) * 10 ** digits);
-    this.readout.textContent = `${time}  bid ${record.bid.toFixed(digits)}  ask ${record.ask.toFixed(digits)}`;
-    return `${time}<br>Bid ${record.bid.toFixed(digits)}<br>Ask ${record.ask.toFixed(digits)}<br>Spread ${spread}`;
   }
 
   menu() {
@@ -883,6 +836,14 @@ class SymbolView {
       { label: "Reload", action: () => this.open() },
       { label: other === "chart" ? "Open Chart" : "Open Quotes Table", action: () => openSymbol(other, this.params) },
     ];
+    if (this.params.kind === "live") {
+      const target = { terminal: this.params.provider, symbol: this.params.symbol };
+      items.unshift({ label: "New Order…", shortcut: "F9", action: () => openOrderDialog(target) },
+        { label: "Attach Robot…", action: () => openAttachDialog(target) }, "-");
+    } else {
+      items.push({ label: "New Test Run…", action: () => openRunDialog({ provider: this.params.provider,
+        symbol: this.params.symbol }) });
+    }
     if (this.info && this.info.data === "ticks") {
       items.push({ label: this.candles ? "Show Ticks" : "Show Candles",
         action: () => this.setMode(this.candles ? "ticks" : "candles") });
@@ -890,18 +851,28 @@ class SymbolView {
     if (this.candles) {
       items.push({ label: "Candle Style", submenu: candleStyleItems });
     }
+    if (this.study) {
+      items.push("-", { label: "Add Indicator…", action: () => openIndicatorPicker(this.study, this.indicatorButton) },
+        { label: "Chart Options", submenu: () => chartOptionItems(this.study) });
+    }
     items.push("-", ...panelLayoutItems(dock.getPanel(this.id)));
     return items;
   }
 
   dispose() {
+    if (this.stopLive) {
+      this.stopLive();
+    }
     if (this.observer) {
       this.observer.disconnect();
     }
-    if (this.chart) {
-      this.chart.dispose();
-      this.chart = null;
+    for (const stop of this.stopMarks || []) {
+      stop();
     }
+    if (this.study) {
+      this.study.dispose();
+    }
+    this.chart = null;
     views.delete(this.id);
   }
 }
@@ -944,58 +915,15 @@ class OutputView {
   }
 }
 
-class WelcomeView {
-  constructor() {
-    this.name = "welcome";
-    this.element = element("div", "view welcome");
-    const box = element("div", "welcome-box");
-    box.append(element("h1", "", "metabox"), element("p", "welcome-lead", "Quotes database viewer"));
-    const start = element("div", "welcome-section");
-    start.append(element("h2", "", "Start"));
-    for (const [label, command] of [["New provider…", "file.newProvider"], ["Import symbol…", "file.importSymbol"],
-        ["Show all commands", "view.palette"]]) {
-      const link = element("button", "link-button", label);
-      link.addEventListener("click", () => runCommand(command));
-      start.append(link);
-    }
-    const keys = element("div", "welcome-section");
-    keys.append(element("h2", "", "Keyboard"));
-    const table = element("table", "keys");
-    for (const command of commands.filter((item) => item.shortcut)) {
-      const row = element("tr");
-      row.append(element("td", "", `${command.category}: ${command.label}`), element("td", "", command.shortcut));
-      table.append(row);
-    }
-    keys.append(table);
-    const tips = element("div", "welcome-section");
-    tips.append(element("h2", "", "Layout"),
-      element("p", "", "Drag a tab to any edge of a panel to split it, or onto the tab strip to stack it."),
-      element("p", "", "Right-click a tab for split, maximize, floating window and color commands."),
-      element("p", "", "The layout and theme are saved in this browser."));
-    box.append(start, keys, tips);
-    this.element.append(box);
-    this.element.addEventListener("contextmenu", (event) => menus.context(event, () =>
-      panelLayoutItems(dock.getPanel(this.id))));
-  }
-
-  init(parameters) {
-    this.id = parameters.api.id;
-    views.set(this.id, this);
-  }
-
-  dispose() {
-    views.delete(this.id);
-  }
-}
-
 class TabView {
   constructor() {
     this.element = element("div", "mb-tab");
+    this.icon = element("span", "mb-tab-icon codicon");
     this.label = element("span", "mb-tab-label");
     this.close = iconButton("close", "Close (Ctrl+Alt+W)", () => this.api.close());
     this.close.classList.add("mb-tab-close");
     this.close.addEventListener("pointerdown", (event) => event.stopPropagation());
-    this.element.append(this.label, this.close);
+    this.element.append(this.icon, this.label, this.close);
     this.element.addEventListener("contextmenu", (event) => menus.context(event, () => tabMenu(dock.getPanel(this.api.id))));
     this.element.addEventListener("auxclick", (event) => {
       if (event.button === 1) {
@@ -1006,6 +934,11 @@ class TabView {
 
   init(parameters) {
     this.api = parameters.api;
+    const glyph = TAB_ICONS[parameters.api.id.split(":")[0]];
+    this.icon.hidden = !glyph;
+    if (glyph) {
+      this.icon.classList.add(`codicon-${glyph}`);
+    }
     this.label.textContent = parameters.title || parameters.api.title || "";
     this.subscription = parameters.api.onDidTitleChange((event) => {
       this.label.textContent = event.title;
@@ -1053,7 +986,7 @@ class HeaderActions {
 
   refresh() {
     const maximized = this.group.api.isMaximized();
-    this.maximize.innerHTML = maximized ? ICONS.restore : ICONS.maximize;
+    setIcon(this.maximize, maximized ? "restore" : "maximize");
     this.maximize.title = maximized ? "Restore group" : "Maximize group";
   }
 
@@ -1067,9 +1000,13 @@ class HeaderActions {
 class Watermark {
   constructor() {
     this.element = element("div", "watermark");
-    this.element.append(element("div", "watermark-title", "metabox"),
-      element("div", "", "Ctrl+B  Navigator"), element("div", "", "F1  Command palette"),
-      element("div", "", "Ctrl+Alt+O  Output"));
+    this.element.append(element("div", "watermark-title", "metabox"));
+    for (const id of ["view.palette", "view.home", "view.sidebar", "view.panel", "trade.newOrder"]) {
+      const item = command(id);
+      const row = element("div", "watermark-row");
+      row.append(element("span", "", item.label.replace("…", "")), element("span", "keycap", item.shortcut || ""));
+      this.element.append(row);
+    }
   }
 
   init() {
@@ -1213,20 +1150,25 @@ function splitPanel(panel, side) {
   }
 }
 
+function isChromePanel(panel) {
+  return panel.id === SIDE_ID || BOTTOM_IDS.includes(panel.id);
+}
+
+function bottomGroup() {
+  return dock.groups.find((group) => group.api.location.type === "grid" &&
+    group.panels.some((panel) => BOTTOM_IDS.includes(panel.id))) || null;
+}
+
+function isEditorGroup(group) {
+  return group.api.location.type === "grid" && !group.panels.some(isChromePanel);
+}
+
 function editorGroup(exclude) {
   const active = dock.activePanel;
-  const preferred = ["chart", "quotes", "welcome"];
-  if (active && preferred.includes(panelName(active)) && active.group !== exclude &&
-      active.api.location.type === "grid") {
+  if (active && active.group !== exclude && isEditorGroup(active.group)) {
     return active.group;
   }
-  for (const group of dock.groups) {
-    if (group !== exclude && group.api.location.type === "grid" &&
-        group.panels.some((panel) => preferred.includes(panelName(panel)))) {
-      return group;
-    }
-  }
-  return null;
+  return dock.groups.find((group) => group !== exclude && isEditorGroup(group)) || null;
 }
 
 function editorPosition() {
@@ -1234,14 +1176,19 @@ function editorPosition() {
   if (group) {
     return { referenceGroup: group };
   }
-  if (dock.getPanel("navigator")) {
-    return { referencePanel: "navigator", direction: "right" };
+  const bottom = bottomGroup();
+  if (bottom) {
+    return { referenceGroup: bottom, direction: "above" };
+  }
+  if (dock.getPanel(SIDE_ID)) {
+    return { referencePanel: SIDE_ID, direction: "right" };
   }
   return undefined;
 }
 
 function symbolTitle(name, params) {
-  return name === "chart" ? `${params.symbol} · ${params.provider}` : `${params.symbol} quotes`;
+  const owner = params.kind === "live" ? terminalName(params.provider) : params.provider;
+  return name === "chart" ? `${params.symbol} · ${owner}` : `${params.symbol} quotes`;
 }
 
 function addSymbolPanel(name, params, position, floating) {
@@ -1280,26 +1227,106 @@ function openSymbol(name, params, options) {
   return addSymbolPanel(name, params, editorPosition());
 }
 
-function showUnique(id) {
+function openPage(id, component, title, params) {
   const existing = dock.getPanel(id);
   if (existing) {
     existing.api.setActive();
     return existing;
   }
-  if (id === "navigator") {
-    const panel = dock.addPanel({ id, component: "navigator", tabComponent: "tab", title: "Navigator",
-      position: { direction: "left" } });
-    panel.api.group.api.setSize({ width: NAVIGATOR_WIDTH });
-    return panel;
-  }
-  if (id === "output") {
-    const panel = dock.addPanel({ id, component: "output", tabComponent: "tab", title: "Output",
-      position: { direction: "below" } });
-    panel.api.group.api.setSize({ height: OUTPUT_HEIGHT });
-    return panel;
-  }
-  return dock.addPanel({ id, component: "welcome", tabComponent: "tab", title: "Welcome",
+  return dock.addPanel({ id, component, tabComponent: "tab", title, params: params || {},
     position: editorPosition() });
+}
+
+function openRobot(id) {
+  const worker = desk.instance(id);
+  return worker ? openPage(`robot:${id}`, "robot", desk.instanceTitle(worker), { instance: id }) : null;
+}
+
+function openRun(id) {
+  return openPage(`run:${id}`, "run", `Run #${id}`, { run: id });
+}
+
+function showUnique(id) {
+  return BOTTOM_IDS.includes(id) ? showBottom(id) : openPage("home", "home", "Home");
+}
+
+function sideView() {
+  const view = views.get(SIDE_ID);
+  return view ? view.view : "";
+}
+
+function showSide(name) {
+  const wanted = SIDE_VIEWS[name] ? name : SIDE_VIEWS[storageGet(SIDE_VIEW_KEY)] ? storageGet(SIDE_VIEW_KEY) :
+    "market";
+  const view = views.get(SIDE_ID);
+  if (view) {
+    if (view.view !== wanted) {
+      view.show(wanted);
+    }
+    return;
+  }
+  const panel = dock.addPanel({ id: SIDE_ID, component: "sidebar", title: "Side Bar", params: { view: wanted },
+    position: { direction: "left" } });
+  panel.api.group.api.setSize({ width: SIDEBAR_WIDTH });
+  syncGroups();
+}
+
+function toggleSide(name) {
+  const view = views.get(SIDE_ID);
+  if (view && (!name || view.view === name)) {
+    dock.getPanel(SIDE_ID).api.close();
+  } else {
+    showSide(name);
+  }
+}
+
+function addBottomPanel(id, position) {
+  const title = BOTTOM_PANELS.find(([key]) => key === id)[1];
+  return dock.addPanel({ id, component: id, tabComponent: "tab", title, position });
+}
+
+function showBottom(id) {
+  const existing = dock.getPanel(id);
+  if (existing) {
+    existing.api.setActive();
+    return existing;
+  }
+  const group = bottomGroup();
+  if (group) {
+    return addBottomPanel(id, { referenceGroup: group });
+  }
+  // NOTE: The panel must lie under every editor column but not under the side bar: the side bar
+  // is taken out, the panel is added at the bottom edge, then the side bar comes back at the left edge.
+  const side = dock.getPanel(SIDE_ID);
+  const view = sideView();
+  const width = side ? side.group.api.width : 0;
+  if (side) {
+    side.api.close();
+  }
+  const panel = addBottomPanel(id, dock.panels.length === 0 ? undefined : { direction: "below" });
+  panel.api.group.api.setSize({ height: PANEL_HEIGHT });
+  if (side) {
+    showSide(view);
+    dock.getPanel(SIDE_ID).group.api.setSize({ width: width || SIDEBAR_WIDTH });
+  }
+  syncGroups();
+  return panel;
+}
+
+function toggleBottom() {
+  const group = bottomGroup();
+  if (group) {
+    for (const panel of [...group.panels]) {
+      if (BOTTOM_IDS.includes(panel.id)) {
+        panel.api.close();
+      }
+    }
+    return;
+  }
+  for (const [id] of BOTTOM_PANELS) {
+    showBottom(id);
+  }
+  dock.getPanel("positions").api.setActive();
 }
 
 function toggleUnique(id) {
@@ -1311,15 +1338,34 @@ function toggleUnique(id) {
   }
 }
 
+function syncGroups() {
+  for (const group of dock.groups) {
+    const side = group.panels.some((panel) => panel.id === SIDE_ID);
+    const bottom = !side && group.panels.some((panel) => BOTTOM_IDS.includes(panel.id));
+    group.element.classList.toggle("side-group", side);
+    group.element.classList.toggle("bottom-group", bottom);
+    const locked = side ? "no-drop-target" : false;
+    if (group.locked !== locked) {
+      group.locked = locked;
+    }
+  }
+  if (typeof workbench !== "undefined") {
+    workbench.refresh();
+  }
+}
+
 function defaultLayout() {
   dock.clear();
-  dock.addPanel({ id: "navigator", component: "navigator", tabComponent: "tab", title: "Navigator" });
-  dock.addPanel({ id: "welcome", component: "welcome", tabComponent: "tab", title: "Welcome",
-    position: { referencePanel: "navigator", direction: "right" } });
-  dock.addPanel({ id: "output", component: "output", tabComponent: "tab", title: "Output",
-    position: { referencePanel: "welcome", direction: "below" } });
-  dock.getPanel("navigator").api.group.api.setSize({ width: NAVIGATOR_WIDTH });
-  dock.getPanel("output").api.group.api.setSize({ height: OUTPUT_HEIGHT });
+  dock.addPanel({ id: SIDE_ID, component: "sidebar", title: "Side Bar", params: { view: "market" } });
+  dock.addPanel({ id: "home", component: "home", tabComponent: "tab", title: "Home",
+    position: { referencePanel: SIDE_ID, direction: "right" } });
+  BOTTOM_PANELS.forEach(([id], index) => addBottomPanel(id, index === 0 ?
+    { referencePanel: "home", direction: "below" } : { referencePanel: BOTTOM_IDS[0] }));
+  dock.getPanel(SIDE_ID).api.group.api.setSize({ width: SIDEBAR_WIDTH });
+  dock.getPanel(BOTTOM_IDS[0]).api.group.api.setSize({ height: PANEL_HEIGHT });
+  dock.getPanel(BOTTOM_IDS[0]).api.setActive();
+  dock.getPanel("home").api.setActive();
+  syncGroups();
 }
 
 function restoreLayout() {
@@ -1328,6 +1374,7 @@ function restoreLayout() {
     try {
       dock.fromJSON(JSON.parse(saved));
       if (dock.panels.length !== 0) {
+        syncGroups();
         return;
       }
     } catch (error) {
@@ -1360,14 +1407,21 @@ function themeLabel(key) {
 }
 
 function applyTheme(key) {
-  const theme = dockview[key] || dockview.themeArcPlus;
-  state.theme = dockview[key] ? key : "themeArcPlus";
+  const theme = dockview[key] || dockview[DEFAULT_THEME];
+  state.theme = dockview[key] ? key : DEFAULT_THEME;
   document.body.className = `${theme.className} scheme-${theme.colorScheme || "dark"}`;
-  byId("status-theme").textContent = themeLabel(state.theme);
+  byId("status-theme-label").textContent = themeLabel(state.theme);
   storageSet(THEME_KEY, state.theme);
   if (dock) {
     dock.updateOptions({ theme });
-    requestAnimationFrame(() => eachView("chart", (view) => view.draw(false)));
+    requestAnimationFrame(() => {
+      eachView("chart", (view) => view.draw(false));
+      for (const view of views.values()) {
+        if (view.recolor) {
+          view.recolor();
+        }
+      }
+    });
   }
 }
 
@@ -1507,27 +1561,41 @@ function themeItems() {
 }
 
 function openProviderDialog() {
-  if (state.kind === "realtime") {
-    log("Providers for real-time data are not supported yet.", "error");
-    return;
-  }
   byId("provider-name").value = "";
   byId("provider-error").textContent = "";
+  byId("provider-catalog").replaceChildren(...desk.model.catalog
+    .filter((item) => !state.providers.some((provider) => provider.name === item.id))
+    .map((item) => new Option(item.name, item.id)));
   byId("provider-dialog").showModal();
 }
 
+function fillImportProviders(select, wanted) {
+  const existing = state.providers.map((item) => item.name);
+  const catalog = desk.model.catalog.filter((item) => !existing.includes(item.id));
+  const stored = document.createElement("optgroup");
+  stored.label = "With test data";
+  stored.append(...existing.map((name) => new Option(name)));
+  const other = document.createElement("optgroup");
+  other.label = "From the catalog, created on import";
+  other.append(...catalog.map((item) => new Option(`${item.id} (${item.name})`, item.id)));
+  select.replaceChildren(...[stored, other].filter((group) => group.children.length !== 0));
+  const selected = typeof wanted === "string" ? wanted : state.selected && state.selected.kind === state.kind ?
+    state.selected.provider : "";
+  if (selected && [...select.options].some((option) => option.value === selected)) {
+    select.value = selected;
+  }
+}
+
+async function ensureDataProvider(name) {
+  if (!state.providers.some((item) => item.name === name)) {
+    await api("POST", `/api/${state.kind}/providers`, JSON.stringify({ name }));
+    log(`Provider ${name} created.`);
+    await loadProviders();
+  }
+}
+
 function openImportDialog(provider) {
-  if (state.kind === "realtime" || state.providers.length === 0) {
-    log("Create a test data provider first.", "error");
-    return;
-  }
-  const select = byId("import-provider");
-  select.replaceChildren(...state.providers.map((item) => new Option(item.name)));
-  if (typeof provider === "string") {
-    select.value = provider;
-  } else if (state.selected && state.selected.kind === state.kind) {
-    select.value = state.selected.provider;
-  }
+  fillImportProviders(byId("import-provider"), provider);
   byId("import-name").value = "";
   byId("import-file").value = "";
   byId("import-error").textContent = "";
@@ -1734,6 +1802,7 @@ async function submitImport(event) {
   try {
     button.disabled = true;
     byId("import-error").textContent = "Importing…";
+    await ensureDataProvider(provider);
     const query = new URLSearchParams({ name, file: file.name, format: match.info.format,
       version: match.info.version });
     const database = importDatabaseSettings("import-dialog");
@@ -2019,10 +2088,26 @@ async function classifyFileName(name) {
 }
 
 const DISK_PATH_KEY = "metabox.import.path";
+const DISK_SOURCE_KEY = "metabox.import.source";
 const DISK_POLL = 500;
+const DISK_COMPLETE_DELAY = 150;
 const SYMBOL_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+const DISK_SOURCES = {
+  file: { label: "File", icon: "file", choose: "chooseFile", placeholder: "/home/user/quotes/EURUSD_Ticks.csv",
+    hint: "One file with ticks or candles: CSV or text, plain or compressed (gz, bz2, xz, zst). " +
+      "The format is detected from the first kilobyte, the symbol from the file name." },
+  archive: { label: "Archive", icon: "file-zip", choose: "chooseFile", placeholder: "/home/user/quotes.zip",
+    hint: "A zip, 7z, rar or tar archive. It may hold many symbols and nested archives: it is read on the " +
+      "server in one pass, symbols are recognized by the dictionary." },
+  folder: { label: "Folder", icon: "folder", choose: "chooseFolder", placeholder: "/home/user/quotes",
+    hint: "A folder with files and archives of many symbols, read recursively on the server. Existing " +
+      "symbols of the provider are extended, new ones are created." },
+  download: { label: "Download", icon: "cloud-download", choose: "", placeholder: "",
+    hint: "Fetch history straight from the provider. Not implemented yet: this page only shows the plan." },
+};
 
-const disk = { folder: null, selected: null, plan: null, rows: [], job: 0, timer: 0, auto: false };
+const disk = { source: "folder", plan: null, rows: [], job: 0, timer: 0, auto: false, completeTimer: 0,
+  completeToken: 0 };
 
 function formatBytes(value) {
   const units = ["B", "KB", "MB", "GB", "TB"];
@@ -2038,119 +2123,137 @@ function joinPath(folder, name) {
   return folder.endsWith("/") ? folder + name : `${folder}/${name}`;
 }
 
+function parentPath(path) {
+  const index = path.lastIndexOf("/");
+  return index <= 0 ? "/" : path.slice(0, index);
+}
+
 function showDiskStep(step) {
   byId("disk-browse").hidden = step !== "browse";
   byId("disk-plan").hidden = step !== "plan";
   byId("disk-progress").hidden = step !== "progress";
-  byId("disk-scan").hidden = step !== "browse";
+  byId("disk-scan").hidden = step !== "browse" || disk.source === "download";
   byId("disk-auto").hidden = step !== "browse";
   byId("disk-back").hidden = step !== "plan";
   byId("disk-run").hidden = step !== "plan";
   byId("disk-stop").hidden = step !== "progress";
   byId("disk-provider").disabled = step !== "browse";
+  byId("disk-provider-new").disabled = step !== "browse";
   byId("disk-error").textContent = "";
   if (typeof updateDiskDatabaseTab === "function") {
     updateDiskDatabaseTab();
   }
 }
 
+function renderDiskProvider() {
+  const name = byId("disk-provider").value;
+  const known = desk.provider(name);
+  const info = byId("disk-provider-info");
+  if (known) {
+    info.replaceChildren(...providerFacts(known));
+  } else {
+    info.replaceChildren(element("strong", "", name), pill("Custom"),
+      element("span", "provider-about", "This provider is not in the catalog. Add it in Settings → Providers " +
+        "to keep its website and markets."));
+  }
+}
+
+function setDiskSource(source) {
+  disk.source = DISK_SOURCES[source] ? source : "folder";
+  storageSet(DISK_SOURCE_KEY, disk.source);
+  const info = DISK_SOURCES[disk.source];
+  const gui = window.metaboxGui;
+  for (const button of byId("disk-sources").children) {
+    button.classList.toggle("active", button.dataset.source === disk.source);
+  }
+  const download = disk.source === "download";
+  byId("disk-local").hidden = download;
+  byId("disk-download").hidden = !download;
+  byId("disk-hint").textContent = info.hint;
+  byId("disk-path").placeholder = info.placeholder;
+  byId("disk-path-label").textContent = `${info.label} on the server`;
+  byId("disk-browse-button").hidden = !(gui && gui[info.choose]);
+  byId("disk-upload").hidden = disk.source !== "file";
+  byId("disk-typing").hidden = !!(gui && gui[info.choose]);
+  byId("disk-auto").textContent = download ? "Download" : "Import";
+  byId("disk-scan").hidden = download || byId("disk-browse").hidden;
+  byId("disk-error").textContent = "";
+}
+
 function openDiskDialog(provider) {
-  if (state.kind === "realtime" || state.providers.length === 0) {
-    log("Create a test data provider first.", "error");
-    return;
-  }
-  const select = byId("disk-provider");
-  select.replaceChildren(...state.providers.map((item) => new Option(item.name)));
-  if (typeof provider === "string") {
-    select.value = provider;
-  } else if (state.selected && state.selected.kind === state.kind) {
-    select.value = state.selected.provider;
-  }
+  fillImportProviders(byId("disk-provider"), provider);
+  renderDiskProvider();
   resetImportDatabase("disk-dialog");
   byId("disk-dialog").showModal();
   if (disk.job && disk.timer) {
     showDiskStep("progress");
     return;
   }
+  byId("disk-path").value = storageGet(DISK_PATH_KEY) || "";
   showDiskStep("browse");
-  loadDiskFolder(storageGet(DISK_PATH_KEY) || "");
+  setDiskSource(storageGet(DISK_SOURCE_KEY) || "folder");
 }
 
-async function loadDiskFolder(path) {
-  try {
-    const folder = await api("GET", `/api/files?path=${encodeURIComponent(path)}`);
-    disk.folder = folder;
-    disk.selected = null;
-    storageSet(DISK_PATH_KEY, folder.path);
-    byId("disk-path").value = folder.path;
+async function browseDiskPath() {
+  const gui = window.metaboxGui;
+  const choose = DISK_SOURCES[disk.source].choose;
+  if (!gui || !gui[choose]) {
+    return;
+  }
+  const current = byId("disk-path").value.trim();
+  const path = await gui[choose](choose === "chooseFolder" || !current ? current : parentPath(current));
+  if (path) {
+    byId("disk-path").value = path;
     byId("disk-error").textContent = "";
-    renderDiskFolder();
-  } catch (error) {
-    if (path && !disk.folder) {
-      storageSet(DISK_PATH_KEY, null);
-      await loadDiskFolder("");
-      return;
-    }
-    byId("disk-error").textContent = error.message;
   }
 }
 
-function renderDiskFolder() {
-  const folder = disk.folder;
-  const crumbs = byId("disk-crumbs");
-  crumbs.replaceChildren();
-  const parts = folder.path.split("/").filter(Boolean);
-  const root = element("button", "disk-crumb", "/");
-  root.type = "button";
-  root.addEventListener("click", () => loadDiskFolder("/"));
-  crumbs.append(root);
-  parts.forEach((part, index) => {
-    const button = element("button", "disk-crumb", part);
-    button.type = "button";
-    button.addEventListener("click", () => loadDiskFolder(`/${parts.slice(0, index + 1).join("/")}`));
-    crumbs.append(button);
-  });
-  const list = byId("disk-list");
-  list.replaceChildren();
-  if (folder.entries.length === 0) {
-    list.append(element("p", "hint disk-empty", "This folder is empty."));
+function scheduleDiskComplete() {
+  clearTimeout(disk.completeTimer);
+  disk.completeTimer = setTimeout(completeDiskPath, DISK_COMPLETE_DELAY);
+}
+
+async function completeDiskPath() {
+  const value = byId("disk-path").value;
+  const token = ++disk.completeToken;
+  if (!value.startsWith("/")) {
+    return;
   }
-  folder.entries.forEach((entry) => {
-    const path = joinPath(folder.path, entry.name);
-    const row = element("div", `disk-entry disk-${entry.kind}`);
-    row.setAttribute("role", "option");
-    row.append(element("span", "disk-icon", entry.kind === "directory" ? "▸" : entry.kind === "archive" ? "▣" : "·"));
-    row.append(element("span", "disk-name", entry.name));
-    row.append(element("span", "disk-size", entry.kind === "directory" ? "" : formatBytes(entry.size)));
-    row.append(element("span", "disk-date", new Date(entry.modified).toLocaleDateString()));
-    if (disk.selected && disk.selected.path === path) {
-      row.classList.add("selected");
+  try {
+    const folder = await api("GET", `/api/files?path=${encodeURIComponent(value.endsWith("/") ? value :
+      parentPath(value))}`);
+    if (token === disk.completeToken) {
+      byId("disk-path-list").replaceChildren(...folder.entries.slice(0, 200).map((entry) =>
+        new Option(entry.kind === "directory" ? "folder" : formatBytes(entry.size), joinPath(folder.path, entry.name))));
     }
-    row.addEventListener("click", () => {
-      disk.selected = { path, kind: entry.kind };
-      renderDiskFolder();
-    });
-    row.addEventListener("dblclick", () => {
-      if (entry.kind === "directory") {
-        loadDiskFolder(path);
-      } else {
-        disk.selected = { path, kind: entry.kind };
-        renderDiskFolder();
-      }
-    });
-    list.append(row);
-  });
-  byId("disk-selection").textContent = disk.selected ?
-    `Import: ${disk.selected.path}` : `Import: ${folder.path} (the whole folder)`;
+  } catch (error) {
+    return;
+  }
 }
 
 function diskSource() {
-  return disk.selected ? disk.selected.path : disk.folder && disk.folder.path;
+  const path = byId("disk-path").value.trim();
+  if (disk.source === "download") {
+    byId("disk-error").textContent = "Downloading from providers is not implemented yet.";
+    return "";
+  } else if (!path) {
+    byId("disk-error").textContent = `Enter the path of the ${DISK_SOURCES[disk.source].label.toLowerCase()}.`;
+    byId("disk-path").focus();
+    return "";
+  }
+  storageSet(DISK_PATH_KEY, path);
+  return path;
 }
 
 async function startDiskAuto() {
   const path = diskSource();
   if (path) {
+    try {
+      await ensureDataProvider(byId("disk-provider").value);
+    } catch (error) {
+      byId("disk-error").textContent = error.message;
+      return;
+    }
     await runDiskJob({ kind: state.kind, provider: byId("disk-provider").value, root: path, auto: true }, path);
   }
 }
@@ -2165,6 +2268,7 @@ async function scanDiskPath() {
   button.textContent = "Reading…";
   byId("disk-error").textContent = "";
   try {
+    await ensureDataProvider(byId("disk-provider").value);
     disk.plan = await api("POST", "/api/import/scan", JSON.stringify({ kind: state.kind,
       provider: byId("disk-provider").value, path }));
     showDiskStep("plan");
@@ -2338,7 +2442,8 @@ function renderDiskJob(status) {
   const skipped = status.skipped ? `, ${status.skipped} skipped` : "";
   const failed = status.failed ? `, ${status.failed} failed` : "";
   const symbols = status.symbols.length ? ` Symbols: ${status.symbols.join(", ")}.` : "";
-  byId("disk-status").textContent = `${status.state}: ${counts}${skipped}${failed}, ` +
+  const title = status.state.charAt(0).toUpperCase() + status.state.slice(1);
+  byId("disk-status").textContent = `${title}: ${counts}${skipped}${failed}, ` +
     `${formatBytes(status.bytes)} read, ${status.ticks.toLocaleString()} ticks, ` +
     `${status.candles.toLocaleString()} candles.${symbols}`;
   byId("disk-current").textContent = status.current || (status.error ? status.error : "");
@@ -2355,26 +2460,79 @@ async function stopDiskImport() {
   }
 }
 
+function setAllTerminals(status) {
+  for (const item of [...desk.model.terminals]) {
+    desk.setTerminalStatus(item.id, status);
+  }
+}
+
+function confirmCloseAll() {
+  if (desk.model.positions.length === 0) {
+    log("There are no open positions.");
+    return;
+  }
+  confirmDialog("Close all positions", `Close ${desk.model.positions.length} open positions at market on every ` +
+    "terminal? Robots keep running and may open new ones.", "Close All", () => desk.closeAll());
+}
+
 const commands = [
-  { id: "file.newProvider", category: "File", label: "New Provider…", shortcut: "Ctrl+Alt+N",
-    run: openProviderDialog },
-  { id: "file.importSymbol", category: "File", label: "Import Symbol…", shortcut: "Ctrl+Alt+I",
-    run: openImportDialog },
-  { id: "file.importDisk", category: "File", label: "Import from Disk…", shortcut: "Ctrl+Alt+F",
+  { id: "trade.newOrder", category: "Trade", label: "New Order…", shortcut: "F9", run: () => openOrderDialog() },
+  { id: "trade.closeAll", category: "Trade", label: "Close All Positions…", run: confirmCloseAll },
+  { id: "robots.attach", category: "Robots", label: "Attach Robot…", shortcut: "Ctrl+Alt+A",
+    run: () => openAttachDialog() },
+  { id: "robots.startAll", category: "Robots", label: "Start All Robots", run: () => desk.setAllRobots("running") },
+  { id: "robots.stopAll", category: "Robots", label: "Stop All Robots", run: () => desk.setAllRobots("stopped") },
+  { id: "tester.newRun", category: "Tester", label: "New Test Run…", shortcut: "Ctrl+Alt+T",
+    run: () => openRunDialog() },
+  { id: "terminals.add", category: "Terminals", label: "Add Terminal…", run: () => openTerminalDialog() },
+  { id: "terminals.connectAll", category: "Terminals", label: "Connect All Terminals",
+    run: () => setAllTerminals("connected") },
+  { id: "terminals.disconnectAll", category: "Terminals", label: "Disconnect All Terminals",
+    run: () => setAllTerminals("disconnected") },
+  { id: "terminals.providers", category: "Terminals", label: "Provider Catalog…",
+    run: () => openSettings("providers") },
+  { id: "file.importDisk", category: "Data", label: "Import Test Data…", shortcut: "Ctrl+Alt+F",
     run: openDiskDialog },
-  { id: "file.refresh", category: "File", label: "Refresh Providers", shortcut: "Ctrl+Alt+R",
+  { id: "file.importSymbol", category: "Data", label: "Upload Quotes File…", shortcut: "Ctrl+Alt+I",
+    run: openImportDialog },
+  { id: "file.newProvider", category: "Data", label: "New Data Provider…", shortcut: "Ctrl+Alt+N",
+    run: openProviderDialog },
+  { id: "file.refresh", category: "Data", label: "Refresh Test Data", shortcut: "Ctrl+Alt+R",
     run: loadProviders },
   { id: "file.settings", category: "File", label: "Settings…", shortcut: "Ctrl+,", run: () => openSettings() },
   { id: "view.palette", category: "View", label: "Command Palette…", shortcut: "F1", run: openPalette },
-  { id: "view.navigator", category: "View", label: "Toggle Navigator", shortcut: "Ctrl+B",
-    run: () => toggleUnique("navigator") },
-  { id: "view.output", category: "View", label: "Toggle Output", shortcut: "Ctrl+Alt+O",
-    run: () => toggleUnique("output") },
-  { id: "view.welcome", category: "View", label: "Welcome", run: () => showUnique("welcome") },
+  { id: "view.sidebar", category: "View", label: "Toggle Side Bar", shortcut: "Ctrl+B", run: () => toggleSide() },
+  { id: "view.panel", category: "View", label: "Toggle Panel", shortcut: "Ctrl+J", run: toggleBottom },
+  { id: "view.market", category: "View", label: "Show Market Watch", shortcut: "Ctrl+Alt+1",
+    run: () => showSide("market") },
+  { id: "view.robots", category: "View", label: "Show Robots", shortcut: "Ctrl+Alt+2", run: () => showSide("robots") },
+  { id: "view.tester", category: "View", label: "Show Tester", shortcut: "Ctrl+Alt+3", run: () => showSide("tester") },
+  { id: "view.data", category: "View", label: "Show Test Data", shortcut: "Ctrl+Alt+4", run: () => showSide("data") },
+  { id: "view.terminals", category: "View", label: "Show Terminals", shortcut: "Ctrl+Alt+5",
+    run: () => showSide("terminals") },
+  ...BOTTOM_PANELS.map(([id, title]) => ({ id: `view.${id}`, category: "View", label: `Show ${title}`,
+    shortcut: id === "output" ? "Ctrl+Alt+O" : "", run: () => showBottom(id) })),
+  { id: "view.home", category: "View", label: "Home", shortcut: "Ctrl+Alt+H", run: () => showUnique("home") },
   { id: "view.resetLayout", category: "View", label: "Reset Layout", run: resetLayout },
-  { id: "view.nextTheme", category: "View", label: "Next Theme", shortcut: "Ctrl+Alt+T", run: () => {
+  { id: "view.nextTheme", category: "View", label: "Next Theme", shortcut: "Ctrl+Alt+K", run: () => {
     const index = THEMES.findIndex(([, key]) => key === state.theme);
     applyTheme(THEMES[(index + 1) % THEMES.length][1]);
+  } },
+  { id: "chart.addIndicator", category: "Chart", label: "Add Indicator…", shortcut: "Ctrl+Alt+G", run: () => {
+    const view = activeChart();
+    if (view) {
+      openIndicatorPicker(view.study, view.indicatorButton);
+    } else {
+      log("Open a chart first: indicators are added to the active chart.", "error");
+    }
+  } },
+  { id: "chart.smoothing", category: "Chart", label: "Next Smoothing Level",
+    run: () => setChartOption("smoothing", (chartOptions.smoothing + 1) % SMOOTHING_LABELS.length) },
+  { id: "chart.marks", category: "Chart", label: "Toggle Marks on Charts", run: () => {
+    const shown = chartOptions.trades || chartOptions.signals || chartOptions.notes;
+    for (const name of ["trades", "signals", "notes"]) {
+      setChartOption(name, !shown);
+    }
   } },
   { id: "window.splitRight", category: "Window", label: "Split Right", shortcut: "Ctrl+\\",
     run: () => splitPanel(dock.activePanel, "right") },
@@ -2386,17 +2544,37 @@ const commands = [
     run: () => toggleMaximize(dock.activePanel) },
   { id: "window.float", category: "Window", label: "Move to Floating Window", run: () => floatPanel(dock.activePanel) },
   { id: "window.close", category: "Window", label: "Close Panel", shortcut: "Ctrl+Alt+W",
-    run: () => dock.activePanel && dock.activePanel.api.close() },
+    run: () => dock.activePanel && dock.activePanel.id !== SIDE_ID && dock.activePanel.api.close() },
   { id: "window.closeOthers", category: "Window", label: "Close Other Panels in Group",
     run: () => dock.activePanel && closeOthers(dock.activePanel) },
-  { id: "window.closeAll", category: "Window", label: "Close All Panels", run: () => dock.closeAllGroups() },
+  { id: "window.closeAll", category: "Window", label: "Close All Editors", run: closeEditors },
   { id: "tools.dictionary", category: "Tools", label: "Symbol Dictionary…", shortcut: "Ctrl+Alt+D",
     run: openDictionaryDialog },
+  { id: "tools.database", category: "Tools", label: "Database Settings…", run: () => openSettings("database") },
   ...THEMES.map(([label, key]) => ({ id: `theme.${key}`, category: "Theme", label, run: () => applyTheme(key) })),
   { id: "help.formats", category: "Help", label: "Supported Import Formats…", run: openFormatsDialog },
+  { id: "help.keyboard", category: "Help", label: "Keyboard Shortcuts…", run: () => openSettings("keyboard") },
   { id: "help.about", category: "Help", label: "About metabox", run: () =>
-    log("metabox: quotes database viewer. UI layout by dockview 8.8.3 (MIT).") },
+    log("metabox: trading robots desk and quotes database. Layout by dockview 8.8.3, charts by ECharts 6.1.0, " +
+      "icons by Codicons, fonts Inter and JetBrains Mono.") },
 ];
+
+function activeChart() {
+  const active = dock.activePanel ? views.get(dock.activePanel.id) : null;
+  let found = active && active.study ? active : null;
+  eachView("chart", (view) => {
+    found = found || view;
+  });
+  return found;
+}
+
+function closeEditors() {
+  for (const panel of [...dock.panels]) {
+    if (!isChromePanel(panel)) {
+      panel.api.close();
+    }
+  }
+}
 
 function command(id) {
   return commands.find((item) => item.id === id);
@@ -2415,33 +2593,80 @@ function commandItem(id, label) {
 }
 
 function menubarEntries() {
+  const side = (id, view) => ({ label: SIDE_VIEWS[view].title, shortcut: command(id).shortcut,
+    checked: sideView() === view, action: () => showSide(view) });
   return [
     { label: "File", items: () => [
-      commandItem("file.newProvider"),
-      commandItem("file.importSymbol"),
-      commandItem("file.importDisk"),
+      commandItem("trade.newOrder"),
+      commandItem("robots.attach"),
+      commandItem("tester.newRun"),
       "-",
-      commandItem("file.refresh"),
+      commandItem("file.importDisk"),
+      commandItem("file.importSymbol"),
+      commandItem("file.newProvider"),
       "-",
       commandItem("file.settings"),
     ] },
     { label: "View", items: () => [
       commandItem("view.palette"),
       "-",
-      { label: "Navigator", shortcut: "Ctrl+B", checked: !!dock.getPanel("navigator"),
-        action: () => toggleUnique("navigator") },
-      { label: "Output", shortcut: "Ctrl+Alt+O", checked: !!dock.getPanel("output"),
-        action: () => toggleUnique("output") },
-      commandItem("view.welcome"),
+      { label: "Side Bar", shortcut: "Ctrl+B", checked: !!dock.getPanel(SIDE_ID), action: () => toggleSide() },
+      { label: "Panel", shortcut: "Ctrl+J", checked: !!bottomGroup(), action: toggleBottom },
+      "-",
+      side("view.market", "market"),
+      side("view.robots", "robots"),
+      side("view.tester", "tester"),
+      side("view.data", "data"),
+      side("view.terminals", "terminals"),
+      "-",
+      commandItem("view.home"),
       "-",
       { label: "Theme", submenu: themeItems },
       { label: "Candle Style", submenu: candleStyleItems },
-      commandItem("view.nextTheme"),
+      { label: "Chart", submenu: () => [commandItem("chart.addIndicator"), "-",
+        ...chartOptionItems(activeChart() ? activeChart().study : null)] },
       "-",
       commandItem("view.resetLayout"),
     ] },
+    { label: "Trade", items: () => [
+      commandItem("trade.newOrder"),
+      commandItem("trade.closeAll"),
+      "-",
+      ...BOTTOM_PANELS.slice(0, 4).map(([id, title]) => ({ label: title, checked: !!dock.getPanel(id),
+        action: () => showBottom(id) })),
+    ] },
+    { label: "Robots", items: () => [
+      commandItem("robots.attach"),
+      "-",
+      commandItem("robots.startAll"),
+      commandItem("robots.stopAll"),
+      "-",
+      commandItem("view.robots", "Show Robots"),
+    ] },
+    { label: "Tester", items: () => [
+      commandItem("tester.newRun"),
+      commandItem("file.importDisk"),
+      "-",
+      commandItem("view.tester", "Show Tester"),
+      commandItem("view.data", "Show Test Data"),
+    ] },
+    { label: "Terminals", items: () => [
+      commandItem("terminals.add"),
+      "-",
+      commandItem("terminals.connectAll"),
+      commandItem("terminals.disconnectAll"),
+      "-",
+      commandItem("terminals.providers"),
+      commandItem("view.terminals", "Show Terminals"),
+    ] },
     { label: "Tools", items: () => [
       commandItem("tools.dictionary"),
+      commandItem("help.formats"),
+      "-",
+      commandItem("tools.database"),
+      commandItem("file.refresh"),
+      { label: "Output", shortcut: "Ctrl+Alt+O", checked: !!dock.getPanel("output"),
+        action: () => showBottom("output") },
     ] },
     { label: "Window", items: () => [
       ...["window.splitRight", "window.splitDown", "window.splitLeft", "window.splitUp"].map((id) => commandItem(id)),
@@ -2458,7 +2683,8 @@ function menubarEntries() {
       commandItem("window.closeAll"),
     ] },
     { label: "Help", items: () => [
-      commandItem("view.welcome", "Welcome and Shortcuts"),
+      commandItem("view.home"),
+      commandItem("help.keyboard"),
       commandItem("help.formats"),
       "-",
       commandItem("help.about"),
@@ -2479,6 +2705,9 @@ function matchShortcut(event, text) {
   }
   if (shortcut.key.length === 1 && /[A-Z]/.test(shortcut.key)) {
     return event.code === `Key${shortcut.key}`;
+  }
+  if (/^[0-9]$/.test(shortcut.key)) {
+    return event.code === `Digit${shortcut.key}`;
   }
   if (shortcut.key === "\\") {
     return event.code === "Backslash" || event.key === "\\";
@@ -2564,12 +2793,21 @@ function paletteKeys(event) {
 function createDock() {
   const container = byId("dock");
   const component = new dockview.DockviewComponent(container, {
-    theme: dockview[state.theme] || dockview.themeArcPlus,
+    theme: dockview[state.theme] || dockview[DEFAULT_THEME],
     defaultTabComponent: "tab",
     createComponent: (options) => {
       switch (options.name) {
-        case "navigator":
-          return new NavigatorView();
+        case "sidebar":
+          return new SideBarView();
+        case "positions":
+        case "orders":
+        case "history":
+        case "journal":
+          return new TradeView(options.name);
+        case "robot":
+          return new RobotView();
+        case "run":
+          return new RunView();
         case "chart":
           return new SymbolView("chart");
         case "quotes":
@@ -2577,7 +2815,7 @@ function createDock() {
         case "output":
           return new OutputView();
         default:
-          return new WelcomeView();
+          return new HomeView();
       }
     },
     createTabComponent: () => new TabView(),
@@ -2592,18 +2830,31 @@ function createDock() {
   dock.onDidLayoutChange(() => {
     scheduleSave();
     refreshHeaders();
+    syncGroups();
   });
   dock.onDidActivePanelChange(() => refreshHeaders());
 }
 
+function renderStatus() {
+  const summary = desk.summary();
+  byId("status-remote-label").textContent = `${summary.connected} of ${summary.terminals} terminals`;
+  byId("status-robots-label").textContent = `${summary.running} of ${summary.robots} robots running`;
+  byId("status-equity").textContent = `Equity ${money(summary.equity)}`;
+  const profit = byId("status-profit");
+  profit.textContent = money(summary.profit, true);
+  profit.className = summary.profit >= 0 ? "status-up" : "status-down";
+}
+
 function start() {
-  state.theme = storageGet(THEME_KEY) || "themeArcPlus";
+  const stored = storageGet(THEME_KEY);
+  state.theme = THEMES.some(([, key]) => key === stored) ? stored : DEFAULT_THEME;
   state.candleStyle = CANDLE_STYLES.some(([key]) => key === storageGet(CANDLE_STYLE_KEY)) ?
     storageGet(CANDLE_STYLE_KEY) : DEFAULT_CANDLE_STYLE;
   applyTheme(state.theme);
   createMenubar(byId("menubar"), menubarEntries());
   createDock();
   restoreLayout();
+  byId("brand").addEventListener("click", () => showUnique("home"));
   byId("palette-button").addEventListener("click", openPalette);
   byId("palette-input").addEventListener("input", () => {
     palette.active = 0;
@@ -2611,22 +2862,47 @@ function start() {
   });
   byId("palette-input").addEventListener("keydown", paletteKeys);
   byId("palette-input").addEventListener("blur", () => setTimeout(closePalette, 100));
+  byId("toggle-sidebar").addEventListener("click", () => toggleSide());
+  byId("toggle-panel").addEventListener("click", toggleBottom);
   byId("status-theme").addEventListener("click", (event) => {
     const rect = event.currentTarget.getBoundingClientRect();
     menus.context({ preventDefault() {}, stopPropagation() {}, clientX: rect.left, clientY: rect.top - 4 },
       themeItems);
   });
-  byId("status-kind").addEventListener("click", () => switchKind(state.kind === "test" ? "realtime" : "test"));
+  byId("status-remote").addEventListener("click", () => showSide("terminals"));
+  byId("status-robots").addEventListener("click", () => showSide("robots"));
+  byId("status-account").addEventListener("click", () => showBottom("positions"));
+  for (const name of ["quotes", "trade", "robots", "terminals"]) {
+    desk.on(name, renderStatus);
+  }
+  renderStatus();
   byId("provider-form").addEventListener("submit", submitProvider);
   byId("import-form").addEventListener("submit", submitImport);
   byId("import-file").addEventListener("change", detectImportFormat);
-  byId("disk-up").addEventListener("click", () => disk.folder && disk.folder.parent &&
-    loadDiskFolder(disk.folder.parent));
-  byId("disk-home").addEventListener("click", () => loadDiskFolder(disk.folder ? disk.folder.home : ""));
+  for (const [source, info] of Object.entries(DISK_SOURCES)) {
+    const button = element("button", "segment");
+    button.type = "button";
+    button.dataset.source = source;
+    button.append(icon(info.icon), element("span", "", info.label));
+    button.addEventListener("click", () => setDiskSource(source));
+    byId("disk-sources").append(button);
+  }
+  byId("disk-provider").addEventListener("change", renderDiskProvider);
+  byId("disk-provider-new").addEventListener("click", () => {
+    byId("disk-dialog").close();
+    openSettings("providers");
+  });
+  byId("disk-browse-button").addEventListener("click", browseDiskPath);
+  byId("disk-upload").addEventListener("click", () => {
+    const provider = byId("disk-provider").value;
+    byId("disk-dialog").close();
+    openImportDialog(provider);
+  });
+  byId("disk-path").addEventListener("input", scheduleDiskComplete);
   byId("disk-path").addEventListener("keydown", (event) => {
     if (event.key === "Enter") {
       event.preventDefault();
-      loadDiskFolder(byId("disk-path").value.trim());
+      startDiskAuto();
     }
   });
   byId("disk-scan").addEventListener("click", scanDiskPath);
@@ -2648,7 +2924,7 @@ function start() {
       event.preventDefault();
     }
   });
-  log("metabox started.");
+  log("metabox started. The trading desk shows demo data.");
   loadProviders();
 }
 

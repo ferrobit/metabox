@@ -1,4 +1,4 @@
-package imports
+package providers
 
 import (
 	"fmt"
@@ -10,16 +10,18 @@ import (
 	"unicode/utf16"
 
 	"github.com/stretchr/testify/require"
+	imports "orion.io/tools/metabox/pkg/market/import"
 	"orion.io/tools/metabox/pkg/market/quote"
 )
 
 const (
-	samplePath       = "../../../docs/tick_samples"
-	candleSamplePath = "../../../docs/candle_samples"
+	samplePath       = "../../../../docs/tick_samples"
+	candleSamplePath = "../../../../docs/candle_samples"
 )
 
-func readAll(t *testing.T, importer Importer, source Source, data string) []quote.Tick {
-	stream, err := Open(importer, source, strings.NewReader(data))
+func readAll(t *testing.T, importer imports.Importer, source imports.Source,
+	data string) []quote.Tick {
+	stream, err := imports.Open(importer, source, strings.NewReader(data))
 	require.NoError(t, err)
 	result, buffer := []quote.Tick{}, make([]quote.Tick, 3)
 	for {
@@ -41,8 +43,9 @@ func readSample(t *testing.T, prefix string) (string, []byte) {
 	return filepath.Base(matches[0]), data
 }
 
-func readRates(t *testing.T, importer Importer, source Source, data string) []quote.MqlRate {
-	stream, err := Open(importer, source, strings.NewReader(data))
+func readRates(t *testing.T, importer imports.Importer, source imports.Source,
+	data string) []quote.MqlRate {
+	stream, err := imports.Open(importer, source, strings.NewReader(data))
 	require.NoError(t, err)
 	require.Equal(t, quote.DataCandles, stream.Data())
 	result, buffer := []quote.MqlRate{}, make([]quote.MqlRate, 2)
@@ -65,8 +68,8 @@ func readCandleSample(t *testing.T, prefix string) (string, []byte) {
 	return filepath.Base(matches[0]), data
 }
 
-func detectOne(t *testing.T, factory *Factory, name string, data []byte) Match {
-	matches := factory.Detect(name, data[:min(len(data), HeadSize)])
+func detectOne(t *testing.T, factory *imports.Factory, name string, data []byte) imports.Match {
+	matches := factory.Detect(name, data[:min(len(data), imports.HeadSize)])
 	require.Len(t, matches, 1, name)
 	return matches[0]
 }
@@ -94,15 +97,15 @@ func TestFactory_Detect(t *testing.T) {
 		match := detectOne(t, factory, name, data)
 		require.Equal(t, item.format, match.Importer.Info().Format, name)
 		require.Equal(t, item.symbol, match.Symbol, name)
-		ticks := readAll(t, match.Importer, Source{Name: name}, string(data))
+		ticks := readAll(t, match.Importer, imports.Source{Name: name}, string(data))
 		require.Len(t, ticks, item.count, name)
 		for offset := 1; offset < len(ticks); offset++ {
-			require.Greater(t, TickKey(&ticks[offset]), TickKey(&ticks[offset-1]), name)
+			require.Greater(t, imports.TickKey(&ticks[offset]), imports.TickKey(&ticks[offset-1]), name)
 		}
 	}
 	require.Empty(t, factory.Detect("empty.csv", nil))
 	require.Empty(t, factory.Detect("text.txt", []byte("hello world\n")))
-	require.Empty(t, factory.Detect("long.csv", []byte(strings.Repeat("x", HeadSize))))
+	require.Empty(t, factory.Detect("long.csv", []byte(strings.Repeat("x", imports.HeadSize))))
 }
 
 func TestFactory_DetectCandles(t *testing.T) {
@@ -131,22 +134,22 @@ func TestFactory_DetectCandles(t *testing.T) {
 		match := detectOne(t, factory, name, data)
 		require.Equal(t, item.format, match.Importer.Info().Format, name)
 		require.Equal(t, quote.DataCandles, match.Importer.Info().Data, name)
-		require.Equal(t, quote.DataCandles, DataOf(match.Importer), name)
+		require.Equal(t, quote.DataCandles, imports.DataOf(match.Importer), name)
 		require.Equal(t, item.symbol, match.Symbol, name)
 		require.Equal(t, item.timeframe, match.Timeframe, name)
-		rates := readRates(t, match.Importer, Source{Name: name}, string(data))
+		rates := readRates(t, match.Importer, imports.Source{Name: name}, string(data))
 		require.Len(t, rates, item.count, name)
-		require.Equal(t, item.timeframe, Timeframe(rates), name)
+		require.Equal(t, item.timeframe, imports.Timeframe(rates), name)
 		require.Equal(t, item.time, rates[0].Time, name)
 		require.Equal(t, item.open, rates[0].Open, name)
 		require.Equal(t, item.tickVol, rates[0].TickVol, name)
 		require.Equal(t, item.vol, rates[0].Vol, name)
 		require.GreaterOrEqual(t, rates[0].High, rates[0].Low, name)
 		for offset := 1; offset < len(rates); offset++ {
-			require.Greater(t, RateKey(&rates[offset]), RateKey(&rates[offset-1]), name)
+			require.Greater(t, imports.RateKey(&rates[offset]), imports.RateKey(&rates[offset-1]), name)
 		}
 	}
-	require.Equal(t, quote.DataTicks, DataOf(dukascopyImporter{}))
+	require.Equal(t, quote.DataTicks, imports.DataOf(dukascopyImporter{}))
 }
 
 func TestFactory_Find(t *testing.T) {
@@ -166,7 +169,7 @@ func TestFactory_Find(t *testing.T) {
 		require.True(t, strings.HasPrefix(info.Website, "http"))
 		require.NotEmpty(t, info.Kinds)
 		require.NotEmpty(t, info.Documents)
-		if DataOf(importer) == quote.DataCandles {
+		if imports.DataOf(importer) == quote.DataCandles {
 			require.FileExists(t, filepath.Join(candleSamplePath, info.Sample))
 		} else {
 			require.FileExists(t, filepath.Join(samplePath, info.Sample))
@@ -179,7 +182,7 @@ func TestFactory_Find(t *testing.T) {
 
 func TestOpen_Candles(t *testing.T) {
 	factory := NewFactory()
-	find := func(format quote.Format) Importer {
+	find := func(format quote.Format) imports.Importer {
 		importer, err := factory.Find(format, "")
 		require.NoError(t, err)
 		return importer
@@ -187,37 +190,37 @@ func TestOpen_Candles(t *testing.T) {
 	{
 		data := "<DATE>\t<OPEN>\t<HIGH>\t<LOW>\t<CLOSE>\t<TICKVOL>\t<VOL>\t<SPREAD>\n" +
 			"2024.01.02\t1\t2\t0.5\t1.5\t10\t0\t2\n2024.01.03\t1\t2\t0.5\t1.5\t10\t0\t2\n"
-		rates := readRates(t, find(quote.FormatMetaTrader5Bars), Source{}, data)
+		rates := readRates(t, find(quote.FormatMetaTrader5Bars), imports.Source{}, data)
 		require.Len(t, rates, 2)
 		require.Equal(t, quote.Datetime(1704153600), rates[0].Time)
 		require.Equal(t, quote.Int(2), rates[0].Spread)
-		require.Equal(t, "d1", Timeframe(rates))
+		require.Equal(t, "d1", imports.Timeframe(rates))
 	}
 	{
 		data := "<DATETIME>\t<OPEN>\t<HIGH>\t<LOW>\t<CLOSE>\t<TICKVOL>\t<VOL>\t<SPREAD>\n" +
 			"2024.01.02 00:01\t1\t2\t0.5\t1.5\t0\t0\t10\n2024.01.02 00:02:00\t1\t2\t0.5\t1.5\t0\t0\t9\n"
-		rates := readRates(t, find(quote.FormatMetaTrader5Bars), Source{}, data)
+		rates := readRates(t, find(quote.FormatMetaTrader5Bars), imports.Source{}, data)
 		require.Len(t, rates, 2)
 		require.Equal(t, quote.Datetime(1704153660), rates[0].Time)
-		require.Equal(t, "m1", Timeframe(rates))
+		require.Equal(t, "m1", imports.Timeframe(rates))
 	}
 	{
 		data := "Local time,Open,High,Low,Close,Volume\n" +
 			"02.01.2024 02:00:00.000 GMT+0200,1,2,0.5,1.5,10\n" +
 			"02.01.2024 00:00:00.000 GMT-0100,1,2,0.5,1.5,10\n"
-		rates := readRates(t, find(quote.FormatDukascopyBars), Source{}, data)
+		rates := readRates(t, find(quote.FormatDukascopyBars), imports.Source{}, data)
 		require.Len(t, rates, 2)
 		require.Equal(t, quote.Datetime(1704153600), rates[0].Time)
-		require.Equal(t, "h1", Timeframe(rates))
+		require.Equal(t, "h1", imports.Timeframe(rates))
 	}
 	{
 		data := "datetime,open,high,low,close\n2024-01-02T00:00:00Z,1,2,0.5,1.5\n" +
 			"2024-01-02T02:00:00+01:00,1,2,0.5,1.5\n2024-01-02T00:30:00-01:00,1,2,0.5,1.5\n"
-		rates := readRates(t, find(quote.FormatOHLC), Source{}, data)
+		rates := readRates(t, find(quote.FormatOHLC), imports.Source{}, data)
 		require.Len(t, rates, 3)
 		require.Equal(t, quote.Datetime(1704153600), rates[0].Time)
 		require.Equal(t, quote.Datetime(1704157200), rates[1].Time)
-		require.Equal(t, "m30", Timeframe(rates))
+		require.Equal(t, "m30", imports.Timeframe(rates))
 	}
 	{
 		data := "Ticker;Date;Time;Open;High;Low;Close;Volume\n" +
@@ -225,7 +228,7 @@ func TestOpen_Candles(t *testing.T) {
 		match := detectOne(t, factory, "spy.csv", []byte(data))
 		require.Equal(t, quote.FormatOHLC, match.Importer.Info().Format)
 		require.Equal(t, "SPY", match.Symbol)
-		rates := readRates(t, match.Importer, Source{}, data)
+		rates := readRates(t, match.Importer, imports.Source{}, data)
 		require.Len(t, rates, 2)
 		require.Equal(t, quote.Datetime(1704153900), rates[0].Time)
 		require.Equal(t, quote.Double(0.5), rates[0].Low)
@@ -233,37 +236,37 @@ func TestOpen_Candles(t *testing.T) {
 	}
 	{
 		data := "timestamp,open,high,low,close\n1704153600000,1,2,0.5,1.5\n1704153660,1,2,0.5,1.5\n"
-		rates := readRates(t, find(quote.FormatOHLC), Source{}, data)
+		rates := readRates(t, find(quote.FormatOHLC), imports.Source{}, data)
 		require.Len(t, rates, 2)
 		require.Equal(t, quote.Datetime(1704153600), rates[0].Time)
-		require.Equal(t, "m1", Timeframe(rates))
+		require.Equal(t, "m1", imports.Timeframe(rates))
 	}
 	{
 		data := "open_time,open,high,low,close,volume,close_time,quote_volume,count," +
 			"taker_buy_volume,taker_buy_quote_volume,ignore\n" +
 			"1704153600000,1,2,0.5,1.5,3.6,1704153659999,5,6,1,1,0\n"
-		rates := readRates(t, find(quote.FormatBinanceKlines), Source{}, data)
+		rates := readRates(t, find(quote.FormatBinanceKlines), imports.Source{}, data)
 		require.Len(t, rates, 1)
 		require.Equal(t, quote.Datetime(1704153600), rates[0].Time)
 		require.Equal(t, quote.Long(4), rates[0].Vol)
 		require.Equal(t, quote.Long(6), rates[0].TickVol)
-		require.Empty(t, Timeframe(rates))
+		require.Empty(t, imports.Timeframe(rates))
 	}
 	{
 		data := "01/02/2024,1,2,0.5,1.5,100\n01/03/2024,1,2,0.5,1.5,100\n"
-		rates := readRates(t, find(quote.FormatKibotBars), Source{}, data)
+		rates := readRates(t, find(quote.FormatKibotBars), imports.Source{}, data)
 		require.Len(t, rates, 2)
 		require.Equal(t, quote.Datetime(1704171600), rates[0].Time)
 	}
 	{
 		data := "20240101 170100;1;2;0.5;1.5;0\n20240101 170100;1;2;0.5;1.5;0\n" +
 			"20240101 170000;1;2;0.5;1.5;0\n20240101 170200;1;2;0.5;1.5;0\n"
-		rates := readRates(t, find(quote.FormatHistDataBars), Source{}, data)
+		rates := readRates(t, find(quote.FormatHistDataBars), imports.Source{}, data)
 		require.Len(t, rates, 2)
-		require.Equal(t, "m1", Timeframe(rates))
+		require.Equal(t, "m1", imports.Timeframe(rates))
 	}
 	{
-		stream, err := Open(find(quote.FormatHistDataBars), Source{},
+		stream, err := imports.Open(find(quote.FormatHistDataBars), imports.Source{},
 			strings.NewReader("19691231 170000;1;2;0.5;1.5;0\n"))
 		require.NoError(t, err)
 		_, err = stream.Read(make([]quote.Tick, 1))
@@ -272,14 +275,14 @@ func TestOpen_Candles(t *testing.T) {
 		require.Error(t, err)
 	}
 	{
-		stream, err := Open(find(quote.FormatHistDataBars), Source{},
+		stream, err := imports.Open(find(quote.FormatHistDataBars), imports.Source{},
 			strings.NewReader("20240101 170000;1;2;x;1.5;0\n"))
 		require.NoError(t, err)
 		_, err = stream.ReadRates(make([]quote.MqlRate, 1))
 		require.ErrorContains(t, err, "failed to decode line 1")
 	}
 	{
-		stream, err := Open(histDataImporter{}, Source{}, strings.NewReader("x\n"))
+		stream, err := imports.Open(histDataImporter{}, imports.Source{}, strings.NewReader("x\n"))
 		require.NoError(t, err)
 		require.Equal(t, quote.DataTicks, stream.Data())
 		_, err = stream.ReadRates(make([]quote.MqlRate, 1))
@@ -289,7 +292,7 @@ func TestOpen_Candles(t *testing.T) {
 		for _, header := range []string{"<DATE>\t<TIME>\t<BID>\t<ASK>", "DATE\tTIME\tOPEN",
 			"<DATE>\t<TIME>\t<OPEN>\t<HIGH>\t<LOW>\t<CLOSE>\t<SPREAD>\n2024.01.02\t00:00\t1\t2\t1\t1\tx",
 			"<TIME>\t<OPEN>\t<HIGH>\t<LOW>\t<CLOSE>"} {
-			stream, err := Open(find(quote.FormatMetaTrader5Bars), Source{},
+			stream, err := imports.Open(find(quote.FormatMetaTrader5Bars), imports.Source{},
 				strings.NewReader(header+"\n2024.01.02\t00:00\t1\t2\t1\t1\n"))
 			require.NoError(t, err)
 			_, err = stream.ReadRates(make([]quote.MqlRate, 1))
@@ -297,7 +300,7 @@ func TestOpen_Candles(t *testing.T) {
 		}
 		for _, header := range []string{"Date,Open,High,Low", "<DATE>,<OPEN>,<HIGH>,<LOW>,<CLOSE>",
 			"Open High Low Close", "Name,Open,High,Low,Close"} {
-			stream, err := Open(find(quote.FormatOHLC), Source{},
+			stream, err := imports.Open(find(quote.FormatOHLC), imports.Source{},
 				strings.NewReader(header+"\nx,1,2,1,1\n"))
 			require.NoError(t, err)
 			_, err = stream.ReadRates(make([]quote.MqlRate, 1))
@@ -314,19 +317,19 @@ func TestOpen_Encoding(t *testing.T) {
 	{
 		source := append([]byte{0xEF, 0xBB, 0xBF}, data...)
 		require.Len(t, factory.Detect("ticks.csv", source), 1)
-		require.Len(t, readAll(t, importer, Source{}, string(source)), 7)
+		require.Len(t, readAll(t, importer, imports.Source{}, string(source)), 7)
 	}
 	{
 		source := []byte{0xFF, 0xFE}
 		for _, char := range utf16.Encode([]rune(string(data))) {
 			source = append(source, byte(char), byte(char>>8))
 		}
-		require.Len(t, factory.Detect("ticks.csv", source[:min(len(source), HeadSize)]), 1)
-		require.Len(t, readAll(t, importer, Source{}, string(source)), 7)
+		require.Len(t, factory.Detect("ticks.csv", source[:min(len(source), imports.HeadSize)]), 1)
+		require.Len(t, readAll(t, importer, imports.Source{}, string(source)), 7)
 	}
 	{
 		source := string([]byte{0xFF, 0xFE, 'a', 0x04})
-		stream, err := Open(importer, Source{}, strings.NewReader(source))
+		stream, err := imports.Open(importer, imports.Source{}, strings.NewReader(source))
 		require.NoError(t, err)
 		_, err = stream.Read(make([]quote.Tick, 1))
 		require.Error(t, err)
@@ -338,14 +341,14 @@ func TestOpen_Errors(t *testing.T) {
 	{
 		importer, err := factory.Find(quote.FormatMoexOrderLog, quote.VersionV1)
 		require.NoError(t, err)
-		_, err = Open(importer, Source{Name: "orderlog.txt"}, strings.NewReader(""))
+		_, err = imports.Open(importer, imports.Source{Name: "orderlog.txt"}, strings.NewReader(""))
 		require.ErrorContains(t, err, "date does not exist")
 	}
 	{
 		importer, err := factory.Find(quote.FormatKraken, quote.VersionV1)
 		require.NoError(t, err)
 		data := "timestamp,price,volume,type,order_type,misc,trade_id\n1,bad,1,b,m,,1\n"
-		stream, err := Open(importer, Source{}, strings.NewReader(data))
+		stream, err := imports.Open(importer, imports.Source{}, strings.NewReader(data))
 		require.NoError(t, err)
 		_, err = stream.Read(make([]quote.Tick, 1))
 		require.ErrorContains(t, err, "line 2")
@@ -353,8 +356,8 @@ func TestOpen_Errors(t *testing.T) {
 	{
 		importer, err := factory.Find(quote.FormatHistData, quote.VersionV1)
 		require.NoError(t, err)
-		data := strings.Repeat("1", LineSize+1)
-		stream, err := Open(importer, Source{}, strings.NewReader(data))
+		data := strings.Repeat("1", imports.LineSize+1)
+		stream, err := imports.Open(importer, imports.Source{}, strings.NewReader(data))
 		require.NoError(t, err)
 		_, err = stream.Read(make([]quote.Tick, 1))
 		require.ErrorContains(t, err, "longer than")
@@ -366,17 +369,17 @@ func TestOpen_Filter(t *testing.T) {
 	{
 		name, data := readSample(t, "13")
 		match := detectOne(t, factory, name, data)
-		require.Len(t, readAll(t, match.Importer, Source{Symbol: "aapl"}, string(data)), 3)
-		require.Len(t, readAll(t, match.Importer, Source{Symbol: "msft"}, string(data)), 1)
-		require.Empty(t, readAll(t, match.Importer, Source{Symbol: "ibm"}, string(data)))
+		require.Len(t, readAll(t, match.Importer, imports.Source{Symbol: "aapl"}, string(data)), 3)
+		require.Len(t, readAll(t, match.Importer, imports.Source{Symbol: "msft"}, string(data)), 1)
+		require.Empty(t, readAll(t, match.Importer, imports.Source{Symbol: "ibm"}, string(data)))
 	}
 	{
 		name, data := readSample(t, "18")
 		name = strings.Replace(name, "orderlog", "orderlog20251124", 1)
 		match := detectOne(t, factory, name, data)
-		require.Len(t, readAll(t, match.Importer, Source{Name: name, Symbol: "gazp"},
+		require.Len(t, readAll(t, match.Importer, imports.Source{Name: name, Symbol: "gazp"},
 			string(data)), 1)
-		require.Empty(t, readAll(t, match.Importer, Source{Name: name, Symbol: "nlmk"},
+		require.Empty(t, readAll(t, match.Importer, imports.Source{Name: name, Symbol: "nlmk"},
 			string(data)))
 	}
 }
@@ -387,7 +390,7 @@ func TestStream_Allocations(t *testing.T) {
 		name, data := readSample(t, fmt.Sprintf("%02d", index+1))
 		name = strings.Replace(name, "orderlog", "orderlog20251124", 1)
 		match := detectOne(t, factory, name, data)
-		decoder := match.Importer.(TickImporter).NewDecoder(Source{Name: name})
+		decoder := match.Importer.(imports.TickImporter).NewDecoder(imports.Source{Name: name})
 		lines := strings.Split(strings.TrimSpace(string(data)), "\n")
 		var tick quote.Tick
 		for _, line := range lines {
@@ -403,7 +406,7 @@ func TestStream_Allocations(t *testing.T) {
 	for index := range 8 {
 		name, data := readCandleSample(t, fmt.Sprintf("%02d", index+1))
 		match := detectOne(t, factory, name, data)
-		decoder := match.Importer.(RateImporter).NewRateDecoder(Source{Name: name})
+		decoder := match.Importer.(imports.RateImporter).NewRateDecoder(imports.Source{Name: name})
 		lines := strings.Split(strings.TrimSpace(string(data)), "\n")
 		var rate quote.MqlRate
 		for _, line := range lines {
@@ -423,8 +426,8 @@ func TestTimeframeName(t *testing.T) {
 		3600: "h1", 14400: "h4", 86400: "d1", 172800: "d2", 604800: "w1", 2592000: "mn1",
 		2419200: "mn1", 90061: "s90061"}
 	for seconds, name := range expected {
-		require.Equal(t, name, TimeframeName(seconds), seconds)
+		require.Equal(t, name, imports.TimeframeName(seconds), seconds)
 	}
-	require.Empty(t, Timeframe(nil))
-	require.Empty(t, Timeframe(make([]quote.MqlRate, 3)))
+	require.Empty(t, imports.Timeframe(nil))
+	require.Empty(t, imports.Timeframe(make([]quote.MqlRate, 3)))
 }

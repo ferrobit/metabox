@@ -1,8 +1,9 @@
-package imports
+package providers
 
 import (
 	"fmt"
 
+	imports "orion.io/tools/metabox/pkg/market/import"
 	"orion.io/tools/metabox/pkg/market/quote"
 )
 
@@ -13,12 +14,12 @@ type binanceDecoder struct {
 }
 
 var (
-	_ TickImporter = binanceImporter{}
-	_ Decoder      = &binanceDecoder{}
+	_ imports.TickImporter = binanceImporter{}
+	_ imports.Decoder      = &binanceDecoder{}
 )
 
-func (self binanceImporter) Info() Info {
-	return Info{Format: quote.FormatBinance, Version: quote.VersionV1,
+func (self binanceImporter) Info() imports.Info {
+	return imports.Info{Format: quote.FormatBinance, Version: quote.VersionV1,
 		Title: "Binance public data: trades", Provider: "Binance",
 		Website: "https://data.binance.vision", Markets: "crypto spot, USD-M and COIN-M futures",
 		Kinds: []quote.Kind{quote.KindTrades}, Delimiter: ",", Header: false,
@@ -32,7 +33,7 @@ func (self binanceImporter) Info() Info {
 		}}
 }
 
-func (self binanceImporter) NewDecoder(source Source) Decoder {
+func (self binanceImporter) NewDecoder(source imports.Source) imports.Decoder {
 	result := &binanceDecoder{decoder: makeDecoder(ZoneUTC)}
 	result.symbol = fileSymbol(source.Name, `^([A-Za-z0-9]+)-trades-`)
 	return result

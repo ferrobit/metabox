@@ -327,14 +327,6 @@ dialog.settings-dialog {
   padding-right: var(--space-4);
 }
 
-dialog.folder-dialog {
-  width: min(var(--dialog-width-wide), calc(100vw - 2 * var(--space-16)));
-}
-
-.folder-list {
-  height: 320px;
-}
-
 @media (max-width: 640px) {
   .settings-body {
     grid-template-columns: 1fr;
@@ -350,4 +342,12 @@ dialog.folder-dialog {
   .settings-row {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+.settings-page > p {
+  margin: 0;
+}
+
+.settings-page > .provider-toolbar {
+  margin: var(--space-8) 0 var(--space-4);
 }

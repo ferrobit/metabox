@@ -1,10 +1,11 @@
-package imports
+package providers
 
 import (
 	"errors"
 	"fmt"
 	"strings"
 
+	imports "orion.io/tools/metabox/pkg/market/import"
 	"orion.io/tools/metabox/pkg/market/quote"
 )
 
@@ -18,12 +19,12 @@ type metaTrader5Decoder struct {
 }
 
 var (
-	_ TickImporter = metaTrader5Importer{}
-	_ Decoder      = &metaTrader5Decoder{}
+	_ imports.TickImporter = metaTrader5Importer{}
+	_ imports.Decoder      = &metaTrader5Decoder{}
 )
 
-func (self metaTrader5Importer) Info() Info {
-	return Info{Format: quote.FormatMetaTrader5, Version: quote.VersionV1,
+func (self metaTrader5Importer) Info() imports.Info {
+	return imports.Info{Format: quote.FormatMetaTrader5, Version: quote.VersionV1,
 		Title: "MetaTrader 5 tick export", Provider: "MetaQuotes Ltd.",
 		Website: "https://www.metatrader5.com", Markets: "any broker symbol: FX, CFDs, exchanges",
 		Kinds: []quote.Kind{quote.KindQuotes, quote.KindTrades}, Delimiter: "TAB",
@@ -37,7 +38,7 @@ func (self metaTrader5Importer) Info() Info {
 		}}
 }
 
-func (self metaTrader5Importer) NewDecoder(source Source) Decoder {
+func (self metaTrader5Importer) NewDecoder(source imports.Source) imports.Decoder {
 	result := &metaTrader5Decoder{decoder: makeDecoder(ZoneUTC), separator: '\t'}
 	result.symbol = fileSymbol(source.Name, `(?i)^([a-z0-9.]+)_ticks`)
 	return result

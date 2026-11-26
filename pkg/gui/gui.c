@@ -12,6 +12,7 @@
 #define GDK_2BUTTON_PRESS 5
 #define GTK_WINDOW_TOPLEVEL 0
 #define GDK_WINDOW_STATE_MAXIMIZED 4
+#define GTK_FILE_CHOOSER_ACTION_OPEN 0
 #define GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER 2
 #define GTK_RESPONSE_ACCEPT -3
 
@@ -121,11 +122,13 @@ static const char *script =
     "maximized: false, listeners: [],"
     "onState(maximized) { this.maximized = !!maximized;"
     " for (const listener of this.listeners) { listener(this.maximized); } },"
-    "folderResolve: null,"
-    "chooseFolder(start) { return new Promise((resolve) => {"
-    " if (this.folderResolve) { this.folderResolve(null); }"
-    " this.folderResolve = resolve; this.post('folder:' + (start || '')); }); },"
-    "onFolder(path) { const resolve = this.folderResolve; this.folderResolve = null;"
+    "pathResolve: null,"
+    "choosePath(kind, start) { return new Promise((resolve) => {"
+    " if (this.pathResolve) { this.pathResolve(null); }"
+    " this.pathResolve = resolve; this.post(kind + ':' + (start || '')); }); },"
+    "chooseFolder(start) { return this.choosePath('folder', start); },"
+    "chooseFile(start) { return this.choosePath('file', start); },"
+    "onPath(path) { const resolve = this.pathResolve; this.pathResolve = null;"
     " if (resolve) { resolve(path); } } };";
 
 #define LOAD(handle, name)                                                                         \
@@ -228,11 +231,10 @@ static char *json_string(const char *text) {
     return result;
 }
 
-static int choose_folder(void *data) {
-    char *start = data;
-    void *chooser = api.gtk_file_chooser_native_new("Choose Folder", state.window,
-                                                    GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER, "_Select",
-                                                    "_Cancel");
+// NOTE: Shows the system dialog and answers the page with the chosen path or null.
+// start is the folder to open the dialog in; it is freed here.
+static void choose_path(char *start, int action, const char *title, const char *accept) {
+    void *chooser = api.gtk_file_chooser_native_new(title, state.window, action, accept, "_Cancel");
     if (start && *start) {
         api.gtk_file_chooser_set_current_folder(chooser, start);
     }
@@ -246,7 +248,7 @@ static int choose_folder(void *data) {
     if (path) {
         api.g_free(path);
     }
-    const char *prefix = "window.metaboxGui && metaboxGui.onFolder(";
+    const char *prefix = "window.metaboxGui && metaboxGui.onPath(";
     size_t size = strlen(prefix) + (value ? strlen(value) : 4) + 2;
     char *source = malloc(size);
     if (source) {
@@ -255,6 +257,15 @@ static int choose_folder(void *data) {
         free(source);
     }
     free(value);
+}
+
+static int choose_folder(void *data) {
+    choose_path(data, GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER, "Choose Folder", "_Select");
+    return 0;
+}
+
+static int choose_file(void *data) {
+    choose_path(data, GTK_FILE_CHOOSER_ACTION_OPEN, "Choose File", "_Open");
     return 0;
 }
 
@@ -288,6 +299,11 @@ static void on_message(void *manager, void *result, void *data) {
         char *start = strdup(text + 7);
         if (start) {
             api.g_idle_add(choose_folder, start);
+        }
+    } else if (strncmp(text, "file:", 5) == 0) {
+        char *start = strdup(text + 5);
+        if (start) {
+            api.g_idle_add(choose_file, start);
         }
     }
     api.g_free(text);

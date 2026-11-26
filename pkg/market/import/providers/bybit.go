@@ -1,9 +1,10 @@
-package imports
+package providers
 
 import (
 	"errors"
 	"fmt"
 
+	imports "orion.io/tools/metabox/pkg/market/import"
 	"orion.io/tools/metabox/pkg/market/quote"
 )
 
@@ -14,12 +15,12 @@ type bybitDecoder struct {
 }
 
 var (
-	_ TickImporter = bybitImporter{}
-	_ Decoder      = &bybitDecoder{}
+	_ imports.TickImporter = bybitImporter{}
+	_ imports.Decoder      = &bybitDecoder{}
 )
 
-func (self bybitImporter) Info() Info {
-	return Info{Format: quote.FormatBybit, Version: quote.VersionV1,
+func (self bybitImporter) Info() imports.Info {
+	return imports.Info{Format: quote.FormatBybit, Version: quote.VersionV1,
 		Title: "Bybit public trading history", Provider: "Bybit",
 		Website: "https://public.bybit.com", Markets: "crypto derivatives",
 		Kinds: []quote.Kind{quote.KindTrades}, Delimiter: ",", Header: true,
@@ -33,7 +34,7 @@ func (self bybitImporter) Info() Info {
 		}}
 }
 
-func (self bybitImporter) NewDecoder(source Source) Decoder {
+func (self bybitImporter) NewDecoder(source imports.Source) imports.Decoder {
 	return &bybitDecoder{decoder: makeDecoder(ZoneUTC)}
 }
 

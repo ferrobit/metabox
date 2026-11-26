@@ -53,8 +53,24 @@
 
 ## User interface
 
-- Follow `docs/ui-guidelines.md` for every change in `web/`: spacing ramp, control
-  heights, radius tiers, button order, colors. Values outside it are bugs.
+- Follow `docs/ui-guidelines.md` for every change in `web/`: window anatomy, tokens, control
+  classes, dialogs, popovers, charts. Values outside it are bugs.
+- Every action is a command (`commands` in `web/app.js`); menus, the palette, shortcuts and
+  buttons only run commands.
+- `web/desk.js` is the demo model of the trading desk (terminals, quotes, robots, runs, trades,
+  journal, chart marks). Views read it only through `desk.*` and its events; the server replaces
+  it later. Test data (providers, symbols, import, database) is real and comes from the API.
+- Charts are built by `ChartStudy` in `web/chart.js` (indicators, linked panes, marks, popovers);
+  `SymbolView` in `web/app.js` only loads the data.
+- Files and folders are chosen with the system dialog of the desktop window
+  (`metaboxGui.chooseFile`, `chooseFolder` in `pkg/gui/gui.c`). Never build an own file browser.
+- Look at the result before reporting a change in `web/`: `make shots` (or
+  `node scripts/uishots.js <filter>`) shoots every screen with a mocked API into
+  `/tmp/metabox-ui/shots` and builds a gallery there (`index.html`). Shoot a set before the
+  change with `--tag before`; keys 1-9 in the gallery switch between the sets. A new screen,
+  dialog or state gets a scene in `scripts/uishots/scenes.js`, a new endpoint a mock in
+  `scripts/uishots/mock.js`. `node scripts/uishots.js --serve` opens the UI with mocked data.
+  `node scripts/uiaudit.js` prints the heights, paddings, radii and font sizes of the controls.
 
 ## Mistakes
 

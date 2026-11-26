@@ -1,0 +1,1548 @@
+"use strict";
+
+// NOTE: The study layer of a chart. It adds indicators (on the price or in linked panes below it),
+// smoothing, marks of trades, signals and robot notes, and the popover that a mark opens.
+// SymbolView in app.js loads the data; ChartStudy turns it into one ECharts option.
+
+const CHART_OPTIONS_KEY = "metabox.chart.options";
+const CHART_STUDY_KEY = "metabox.chart.study";
+const CHART_OPTION_DEFAULTS = { smoothing: 0, animation: true, fill: true, follow: true, tooltip: true,
+  trades: true, signals: true, notes: true, lines: true, last: true, muted: [] };
+const CHART_OPTION_LABELS = [["trades", "Trades"], ["signals", "Signals"], ["notes", "Robot Notes"],
+  ["lines", "Position and Order Lines"], ["last", "Last Price Line"]];
+const SMOOTHING_LABELS = ["No smoothing", "Light smoothing", "Strong smoothing"];
+const SMOOTHING_TICKS = [0, 6, 24];
+const DEFAULT_STUDY = [{ key: "sma", inputs: { period: 20 } }, { key: "rsi", inputs: { period: 14 } }];
+const STUDY_COLORS = ["#e2b93d", "#b388ff", "#4fc1ff", "#ff8a65", "#4dd0b1", "#f06292"];
+const PANE_HEIGHT = 104;
+const PANE_MIN = 48;
+const PANE_GAP = 8;
+const MAIN_MIN = 140;
+const PANE_SHARE = 0.58;
+const CHART_TOP = 8;
+const CHART_BOTTOM = 50;
+const CHART_LEFT = 8;
+const AXIS_MIN = 56;
+const FOURIER_SCAN = 48;
+const FOURIER_SKIP = 2;
+const MARK_ICONS = { info: "info", warning: "warning", error: "error", success: "pass" };
+const MARK_GLYPHS = { info: "", warning: "", error: "", success: "" };
+const MARK_TYPES = { trade: "trades", signal: "signals", note: "notes" };
+
+const chartOptions = (() => {
+  const values = { ...CHART_OPTION_DEFAULTS };
+  try {
+    Object.assign(values, JSON.parse(localStorage.getItem(CHART_OPTIONS_KEY) || "{}"));
+  } catch (error) {
+    console.warn("metabox: chart options ignored", error);
+  }
+  return values;
+})();
+
+function chartStore(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch (error) {
+    return;
+  }
+}
+
+function setChartOption(name, value) {
+  chartOptions[name] = value;
+  chartStore(CHART_OPTIONS_KEY, chartOptions);
+  eachView("chart", (view) => view.syncOptions());
+}
+
+function resetChartOptions() {
+  Object.assign(chartOptions, CHART_OPTION_DEFAULTS, { muted: [] });
+  chartStore(CHART_OPTIONS_KEY, chartOptions);
+  eachView("chart", (view) => view.syncOptions());
+}
+
+function muteSource(source, muted) {
+  const list = chartOptions.muted.filter((item) => item !== source);
+  setChartOption("muted", muted ? [...list, source] : list);
+}
+
+function emptySeries(count) {
+  return new Float64Array(count).fill(NaN);
+}
+
+function firstValid(values) {
+  let index = 0;
+  while (index < values.length && Number.isNaN(values[index])) {
+    index++;
+  }
+  return index;
+}
+
+function smaOf(values, period) {
+  const result = emptySeries(values.length);
+  const start = firstValid(values);
+  let sum = 0;
+  for (let index = start; index < values.length; index++) {
+    sum += values[index] - (index - start >= period ? values[index - period] : 0);
+    if (index - start >= period - 1) {
+      result[index] = sum / period;
+    }
+  }
+  return result;
+}
+
+function emaOf(values, period, warm = true) {
+  const result = emptySeries(values.length);
+  const start = firstValid(values);
+  const factor = 2 / (period + 1);
+  let value = values[start];
+  for (let index = start; index < values.length; index++) {
+    value += (values[index] - value) * factor;
+    if (!warm || index - start >= period - 1) {
+      result[index] = value;
+    }
+  }
+  return result;
+}
+
+function deviationOf(values, period) {
+  const result = emptySeries(values.length);
+  let sum = 0;
+  let squares = 0;
+  for (let index = 0; index < values.length; index++) {
+    const leaving = index >= period ? values[index - period] : 0;
+    sum += values[index] - leaving;
+    squares += values[index] * values[index] - leaving * leaving;
+    if (index >= period - 1) {
+      const mean = sum / period;
+      result[index] = Math.sqrt(Math.max(0, squares / period - mean * mean));
+    }
+  }
+  return result;
+}
+
+function extremeOf(values, period, pick) {
+  const result = emptySeries(values.length);
+  for (let index = period - 1; index < values.length; index++) {
+    let value = values[index];
+    for (let offset = 1; offset < period; offset++) {
+      value = pick(value, values[index - offset]);
+    }
+    result[index] = value;
+  }
+  return result;
+}
+
+function rsiOf(values, period) {
+  const result = emptySeries(values.length);
+  let gain = 0;
+  let loss = 0;
+  for (let index = 1; index < values.length; index++) {
+    const change = values[index] - values[index - 1];
+    const up = Math.max(change, 0);
+    const down = Math.max(-change, 0);
+    if (index <= period) {
+      gain += up / period;
+      loss += down / period;
+    } else {
+      gain = (gain * (period - 1) + up) / period;
+      loss = (loss * (period - 1) + down) / period;
+    }
+    if (index >= period) {
+      result[index] = loss === 0 ? 100 : 100 - 100 / (1 + gain / loss);
+    }
+  }
+  return result;
+}
+
+function atrOf(source, period) {
+  const result = emptySeries(source.count);
+  let value = 0;
+  for (let index = 1; index < source.count; index++) {
+    const range = Math.max(source.high[index], source.close[index - 1]) -
+      Math.min(source.low[index], source.close[index - 1]);
+    value = index <= period ? value + range / period : (value * (period - 1) + range) / period;
+    if (index >= period) {
+      result[index] = value;
+    }
+  }
+  return result;
+}
+
+// NOTE: The price is split into a straight trend line and harmonics, block by block of `window` bars
+// counted from the newest bar. "trend" keeps the line and the slowest harmonics, "cycle" keeps only
+// the strongest harmonics. The newest block is refitted when new data arrives, so its tail can change.
+function fourierOf(values, harmonics, window, mode) {
+  const result = emptySeries(values.length);
+  for (let end = values.length; end >= 32; end -= window) {
+    fourierBlock(values, result, Math.max(0, end - window), end, harmonics, mode);
+  }
+  return result;
+}
+
+function fourierBlock(values, result, start, end, harmonics, mode) {
+  const size = end - start;
+  let sumIndex = 0;
+  let sumValue = 0;
+  let sumCross = 0;
+  let sumSquare = 0;
+  for (let index = 0; index < size; index++) {
+    sumIndex += index;
+    sumValue += values[start + index];
+    sumCross += index * values[start + index];
+    sumSquare += index * index;
+  }
+  const slope = (size * sumCross - sumIndex * sumValue) / (size * sumSquare - sumIndex * sumIndex);
+  const level = (sumValue - slope * sumIndex) / size;
+  const limit = Math.min(mode === "trend" ? harmonics : FOURIER_SCAN, Math.floor(size / 4));
+  const waves = [];
+  for (let wave = mode === "trend" ? 1 : 1 + FOURIER_SKIP; wave <= limit; wave++) {
+    const step = 2 * Math.PI * wave / size;
+    let real = 0;
+    let imaginary = 0;
+    for (let index = 0; index < size; index++) {
+      const rest = values[start + index] - level - slope * index;
+      real += rest * Math.cos(step * index);
+      imaginary += rest * Math.sin(step * index);
+    }
+    waves.push({ step, real: 2 * real / size, imaginary: 2 * imaginary / size });
+  }
+  const chosen = mode === "trend" ? waves : waves.sort((left, right) =>
+    Math.hypot(right.real, right.imaginary) - Math.hypot(left.real, left.imaginary)).slice(0, harmonics);
+  for (let index = 0; index < size; index++) {
+    let value = mode === "trend" ? level + slope * index : 0;
+    for (const wave of chosen) {
+      value += wave.real * Math.cos(wave.step * index) + wave.imaginary * Math.sin(wave.step * index);
+    }
+    result[start + index] = value;
+  }
+}
+
+function toneOf(values) {
+  const result = new Float64Array(values.length);
+  for (let index = 0; index < values.length; index++) {
+    const value = values[index];
+    const growing = index === 0 || Number.isNaN(values[index - 1]) || Math.abs(value) >= Math.abs(values[index - 1]);
+    result[index] = (value >= 0 ? 1 : -1) * (growing ? 2 : 1);
+  }
+  return result;
+}
+
+function line(name, values, extra) {
+  return { kind: "line", name, values, ...extra };
+}
+
+const INDICATORS = [
+  { key: "sma", short: "SMA", title: "Simple Moving Average", group: "price", format: "price",
+    about: "The average of the last N prices. Rising parts take the up color, falling parts the down color.",
+    inputs: [["period", "Period", 20, 2, 2000, 1]],
+    compute: (source, inputs) => ({ parts: [line("SMA", smaOf(source.close, inputs.period), { colored: true })] }) },
+  { key: "ema", short: "EMA", title: "Exponential Moving Average", group: "price", format: "price",
+    about: "An average that follows fresh prices faster than the simple one.",
+    inputs: [["period", "Period", 50, 2, 2000, 1]],
+    compute: (source, inputs) => ({ parts: [line("EMA", emaOf(source.close, inputs.period), { colored: true })] }) },
+  { key: "bands", short: "BB", title: "Bollinger Bands", group: "price", format: "price",
+    about: "A middle average with a band of N standard deviations around it. The band is filled.",
+    inputs: [["period", "Period", 20, 2, 2000, 1], ["deviation", "Deviations", 2, 0.5, 6, 0.5]],
+    compute: (source, inputs) => {
+      const middle = smaOf(source.close, inputs.period);
+      const spread = deviationOf(source.close, inputs.period);
+      return { parts: [{ kind: "band", name: "Band", values: middle.map((value, index) => value -
+        inputs.deviation * spread[index]), upper: middle.map((value, index) => value + inputs.deviation *
+        spread[index]) }, line("Middle", middle, { colored: true })] };
+    } },
+  { key: "channel", short: "DC", title: "Donchian Channel", group: "price", format: "price",
+    about: "The highest high and the lowest low of the last N bars.",
+    inputs: [["period", "Period", 20, 2, 500, 1]],
+    compute: (source, inputs) => ({ parts: [{ kind: "band", name: "Channel",
+      values: extremeOf(source.low, inputs.period, Math.min),
+      upper: extremeOf(source.high, inputs.period, Math.max) }] }) },
+  { key: "fourier", short: "FT", title: "Fourier Trend", group: "price", format: "price",
+    about: "A smooth curve: the trend line plus the slowest harmonics, fitted to blocks of N bars. The newest " +
+      "block is refitted when new data arrives.",
+    inputs: [["harmonics", "Harmonics", 8, 1, 40, 1], ["window", "Bars", 512, 64, 8192, 64]],
+    compute: (source, inputs) => ({ parts: [line("Trend", fourierOf(source.close, inputs.harmonics, inputs.window,
+      "trend"), { colored: true })] }) },
+  { key: "rsi", short: "RSI", title: "Relative Strength Index", group: "pane", format: "number",
+    about: "The strength of rises against falls, from 0 to 100. Above 70 is overbought, below 30 is oversold.",
+    inputs: [["period", "Period", 14, 2, 500, 1]], levels: [30, 70], bounds: [0, 100], zone: [30, 70],
+    compute: (source, inputs) => ({ parts: [line("RSI", rsiOf(source.close, inputs.period), { colored: true })] }) },
+  { key: "macd", short: "MACD", title: "MACD", group: "pane", format: "price",
+    about: "The difference of two averages with its signal line. The histogram grows from zero: bright bars " +
+      "are growing, pale bars are fading.",
+    inputs: [["fast", "Fast", 12, 2, 500, 1], ["slow", "Slow", 26, 3, 1000, 1], ["signal", "Signal", 9, 2, 500, 1]],
+    levels: [0],
+    compute: (source, inputs) => {
+      const fast = emaOf(source.close, inputs.fast);
+      const slow = emaOf(source.close, inputs.slow);
+      const main = slow.map((value, index) => fast[index] - value);
+      const signal = emaOf(main, inputs.signal);
+      const histogram = main.map((value, index) => value - signal[index]);
+      return { parts: [{ kind: "bars", name: "Histogram", values: histogram, tone: toneOf(histogram) },
+        line("MACD", main, { color: 2 }), line("Signal", signal, { color: 3 })] };
+    } },
+  { key: "momentum", short: "MOM", title: "Momentum", group: "pane", format: "price",
+    about: "The price now minus the price N bars ago, as bars that grow up or down from zero.",
+    inputs: [["period", "Period", 10, 1, 500, 1]], levels: [0],
+    compute: (source, inputs) => {
+      const values = emptySeries(source.count);
+      for (let index = inputs.period; index < source.count; index++) {
+        values[index] = source.close[index] - source.close[index - inputs.period];
+      }
+      return { parts: [{ kind: "bars", name: "Momentum", values, tone: toneOf(values) }] };
+    } },
+  { key: "range", short: "RNG", title: "Bar Range", group: "pane", format: "points",
+    about: "High minus low of every bar in points (the spread for ticks). Bars are painted by the direction " +
+      "of the price.",
+    inputs: [], levels: [],
+    compute: (source) => {
+      const values = new Float64Array(source.count);
+      const tone = new Float64Array(source.count);
+      for (let index = 0; index < source.count; index++) {
+        values[index] = (source.top[index] - source.bottom[index]) / source.point;
+        tone[index] = source.close[index] >= source.open[index] ? 2 : -2;
+      }
+      return { parts: [{ kind: "bars", name: "Range", values, tone }] };
+    } },
+  { key: "cycle", short: "FC", title: "Fourier Cycle", group: "pane", format: "price",
+    about: "The strongest harmonics without the trend, fitted to blocks of N bars: a wave that shows the rhythm " +
+      "of the market. The newest block is refitted when new data arrives.",
+    inputs: [["harmonics", "Harmonics", 8, 1, 40, 1], ["window", "Bars", 512, 64, 8192, 64]], levels: [0],
+    compute: (source, inputs) => ({ parts: [line("Cycle", fourierOf(source.close, inputs.harmonics, inputs.window,
+      "cycle"), { colored: true })] }) },
+  { key: "atr", short: "ATR", title: "Average True Range", group: "pane", format: "price",
+    about: "The average size of a bar with gaps: how far the price usually moves.",
+    inputs: [["period", "Period", 14, 2, 500, 1]],
+    compute: (source, inputs) => ({ parts: [line("ATR", atrOf(source, inputs.period))] }) },
+];
+const INDICATOR_GROUPS = { price: "On the price", pane: "In a pane below" };
+
+function indicatorOf(key) {
+  return INDICATORS.find((item) => item.key === key);
+}
+
+function packSeries(...columns) {
+  const stride = columns.length;
+  const count = columns[0].length;
+  const result = new Float64Array(count * stride);
+  for (let index = 0; index < count; index++) {
+    for (let column = 0; column < stride; column++) {
+      result[index * stride + column] = columns[column][index];
+    }
+  }
+  return result;
+}
+
+// NOTE: A line painted by its direction is two lines: one keeps the rising segments, the other
+// the falling ones, the rest of each is a gap.
+function splitDirection(x, values) {
+  const count = values.length;
+  const up = new Float64Array(count * 2);
+  const down = new Float64Array(count * 2);
+  for (let index = 0; index < count; index++) {
+    const rises = index > 0 && values[index] >= values[index - 1];
+    const falls = index > 0 && values[index] < values[index - 1];
+    const risesNext = index + 1 < count && values[index + 1] >= values[index];
+    const fallsNext = index + 1 < count && values[index + 1] < values[index];
+    up[index * 2] = x[index];
+    down[index * 2] = x[index];
+    up[index * 2 + 1] = rises || risesNext ? values[index] : NaN;
+    down[index * 2 + 1] = falls || fallsNext ? values[index] : NaN;
+  }
+  return { up, down };
+}
+
+function barsRenderer(colors, candles) {
+  return (params, api) => {
+    const value = api.value(1);
+    if (Number.isNaN(value)) {
+      return null;
+    }
+    const tone = api.value(2);
+    const point = api.coord([api.value(0), value]);
+    const zero = api.coord([api.value(0), 0]);
+    const width = candles ? Math.max(1, Math.floor(api.size([1, 0])[0] * 0.62)) : 1;
+    return { type: "rect", silent: true,
+      shape: { x: point[0] - width / 2, y: Math.min(point[1], zero[1]), width,
+        height: Math.max(1, Math.abs(zero[1] - point[1])) },
+      style: { fill: tone > 0 ? colors.up : colors.down, opacity: Math.abs(tone) > 1 ? 0.9 : 0.45 } };
+  };
+}
+
+function cloudRenderer(color) {
+  return (params, api) => {
+    const lower = api.value(1);
+    const previous = api.value(4);
+    if (Number.isNaN(lower) || Number.isNaN(previous)) {
+      return null;
+    }
+    const left = api.value(3);
+    const right = api.value(0);
+    return { type: "polygon", silent: true, shape: { points: [api.coord([left, previous]),
+      api.coord([right, lower]), api.coord([right, api.value(2)]), api.coord([left, api.value(5)])] },
+      style: { fill: color } };
+  };
+}
+
+function shiftSeries(values) {
+  const result = emptySeries(values.length);
+  result.set(values.subarray(0, Math.max(0, values.length - 1)), 1);
+  return result;
+}
+
+const popover = (() => {
+  let current = null;
+
+  function close() {
+    if (current) {
+      const closing = current;
+      current = null;
+      closing.element.remove();
+      if (closing.onClose) {
+        closing.onClose();
+      }
+    }
+  }
+
+  function place(box, options) {
+    const anchor = options.anchor ? options.anchor.getBoundingClientRect() : null;
+    const width = box.offsetWidth;
+    const height = box.offsetHeight;
+    let left = anchor ? anchor.left : options.x + 12;
+    let top = anchor ? anchor.bottom + 4 : options.y + 12;
+    if (left + width > window.innerWidth - 8) {
+      left = anchor ? anchor.right - width : options.x - width - 12;
+    }
+    if (top + height > window.innerHeight - 8) {
+      top = anchor ? anchor.top - height - 4 : options.y - height - 12;
+    }
+    box.style.left = `${Math.max(8, Math.min(left, window.innerWidth - width - 8))}px`;
+    box.style.top = `${Math.max(8, Math.min(top, window.innerHeight - height - 8))}px`;
+  }
+
+  function open(options) {
+    close();
+    const box = element("div", `popover ${options.className || ""}`);
+    box.setAttribute("role", "dialog");
+    box.setAttribute("aria-label", options.title);
+    const head = element("div", "popover-head");
+    if (options.icon) {
+      head.append(icon(options.icon, `popover-icon ${options.level || ""}`));
+    }
+    const titles = element("div", "popover-titles");
+    titles.append(element("div", "popover-title", options.title));
+    if (options.subtitle) {
+      titles.append(element("div", "popover-subtitle", options.subtitle));
+    }
+    head.append(titles, iconButton("close", "Close", close));
+    const body = element("div", "popover-body");
+    box.append(head, body);
+    options.build(body, box);
+    box.addEventListener("pointerdown", (event) => event.stopPropagation());
+    box.addEventListener("contextmenu", (event) => event.stopPropagation());
+    document.body.append(box);
+    place(box, options);
+    current = { element: box, onClose: options.onClose };
+    const focus = box.querySelector("[autofocus]");
+    if (focus) {
+      focus.focus();
+    }
+    return box;
+  }
+
+  document.addEventListener("pointerdown", close);
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && current) {
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+    }
+  }, true);
+  window.addEventListener("resize", close);
+  return {
+    open, close,
+    get element() {
+      return current ? current.element : null;
+    },
+  };
+})();
+
+function popoverFacts(rows) {
+  const list = element("dl", "popover-facts");
+  for (const [label, value, className] of rows) {
+    list.append(element("dt", "", label), element("dd", className || "", value));
+  }
+  return list;
+}
+
+function popoverActions(items) {
+  const row = element("div", "popover-actions");
+  for (const item of items.filter(Boolean)) {
+    const button = element("button", `button compact ${item.className || ""}`);
+    button.type = "button";
+    if (item.glyph) {
+      button.append(icon(item.glyph));
+    }
+    button.append(item.label);
+    button.addEventListener("click", () => {
+      if (!item.keep) {
+        popover.close();
+      }
+      item.action();
+    });
+    row.append(button);
+  }
+  return row;
+}
+
+// NOTE: onChange may return the state that was really reached, e.g. a robot that failed to start.
+function switchControl(label, hint, checked, onChange) {
+  const row = element("label", "switch-row");
+  const text = element("span", "switch-text");
+  text.append(element("span", "switch-label", label));
+  if (hint) {
+    text.append(element("span", "switch-hint", hint));
+  }
+  const control = element("button", "switch");
+  control.type = "button";
+  control.setAttribute("role", "switch");
+  control.setAttribute("aria-checked", String(!!checked));
+  control.addEventListener("click", (event) => {
+    event.preventDefault();
+    const wanted = control.getAttribute("aria-checked") !== "true";
+    const reached = onChange(wanted);
+    control.setAttribute("aria-checked", String(reached === undefined ? wanted : !!reached));
+  });
+  row.append(text, control);
+  return row;
+}
+
+function markTime(time) {
+  return `${new Date(time).toISOString().slice(0, 19).replace("T", " ")} UTC`;
+}
+
+function showJournalEntry(mark) {
+  const entry = desk.pinJournal(mark);
+  showBottom("journal");
+  requestAnimationFrame(() => {
+    const view = views.get("journal");
+    if (view && view.focus) {
+      view.focus(entry.id);
+    }
+  });
+}
+
+function openMarkPopover(view, mark, x, y) {
+  const worker = mark.robot ? desk.instance(mark.robot) : null;
+  const target = { terminal: view.params.provider, symbol: view.params.symbol };
+  const kind = mark.type === "signal" ? "Signal" : mark.type === "trade" ? "Trade" : "Note";
+  popover.open({ x, y, className: "mark-popover", icon: mark.type === "signal" ? (mark.side === "buy" ? "arrow-up" :
+    "arrow-down") : mark.type === "trade" ? "arrow-swap" : MARK_ICONS[mark.level] || "info",
+  level: mark.type === "signal" || (mark.type === "trade" && mark.entry === "in") ?
+    (mark.side === "buy" ? "success" : "error") : mark.level, title: mark.title,
+  subtitle: `${kind} from ${mark.source} · ${markTime(mark.time)}`, build: (body) => {
+    body.append(element("p", "popover-text", mark.text));
+    if (mark.facts && mark.facts.length) {
+      body.append(popoverFacts(mark.facts));
+    }
+    for (const toggle of mark.toggles || []) {
+      body.append(switchControl(toggle.label, toggle.hint, desk.flag(mark.flagOwner, toggle.name),
+        (value) => desk.setFlag(mark.flagOwner, toggle.name, value)));
+    }
+    if (worker) {
+      body.append(switchControl("Robot is running", `${desk.instanceTitle(worker)} on ` +
+        `${desk.terminal(worker.terminal).name}.`, worker.status === "running", (value) => {
+        desk.setRobotStatus(worker.id, value ? "running" : "stopped");
+        return worker.status === "running";
+      }));
+    }
+    body.append(switchControl("Show marks of this source", "Signals and notes of this source on every chart.",
+      !chartOptions.muted.includes(mark.source), (value) => muteSource(mark.source, !value)));
+    body.append(popoverActions([
+      { label: "Show in Journal", glyph: "output", className: "primary", action: () => showJournalEntry(mark) },
+      worker ? { label: "Open Robot", glyph: "robot", action: () => openRobot(worker.id) } : null,
+      !worker && mark.live ? { label: "Attach Robot…", glyph: "robot",
+        action: () => openAttachDialog({ ...target, robot: mark.program }) } : null,
+      !mark.live ? { label: "New Test Run…", glyph: "beaker", action: () => openRunDialog({ robot: mark.program,
+        provider: view.params.provider, symbol: view.params.symbol }) } : null,
+      mark.live && mark.type === "signal" ? { label: "New Order…", glyph: "arrow-swap",
+        action: () => openOrderDialog(target) } : null,
+    ]));
+  } });
+}
+
+function openLinePopover(view, entry, x, y) {
+  const info = desk.spec(view.params.symbol);
+  const position = entry.kind === "position";
+  const record = position ? desk.model.positions.find((item) => item.id === entry.id) :
+    desk.model.orders.find((item) => item.id === entry.id);
+  if (!record) {
+    return;
+  }
+  const worker = record.robot ? desk.instance(record.robot) : null;
+  const profit = position ? desk.positionProfit(record) : 0;
+  popover.open({ x, y, className: "mark-popover", icon: "arrow-swap", level: record.side === "buy" ? "success" :
+    "error", title: position ? `${record.side === "buy" ? "Buy" : "Sell"} ${record.volume.toFixed(2)} ` +
+    `${record.symbol}` : `${record.type} ${record.volume.toFixed(2)} ${record.symbol}`,
+  subtitle: `${position ? "Position" : "Pending order"} #${record.id} · ` +
+    `${worker ? desk.instanceTitle(worker) : "manual"} · ${markTime(record.time)}`, build: (body) => {
+    body.append(popoverFacts([[position ? "Open price" : "Price", record.price.toFixed(info.digits)],
+      ["Stop loss", priceText(info, record.stop)], ["Take profit", priceText(info, record.take)],
+      ...(position ? [["Profit", money(profit, true), `number ${signClass(profit)}`]] : [])]));
+    body.append(popoverActions([
+      position ? { label: "Close Position", className: "danger", action: () => desk.closePosition(record.id) } :
+        { label: "Cancel Order", className: "danger", action: () => desk.cancelOrder(record.id) },
+      { label: position ? "Show in Positions" : "Show in Orders", glyph: "list-flat",
+        action: () => showBottom(position ? "positions" : "orders") },
+      worker ? { label: "Open Robot", glyph: "robot", action: () => openRobot(worker.id) } : null,
+    ]));
+  } });
+}
+
+class ChartStudy {
+  constructor(view) {
+    this.view = view;
+    this.items = [];
+    this.results = new Map();
+    this.source = null;
+    this.display = EMPTY_SERIES;
+    this.marks = [];
+    this.lines = [];
+    this.info = null;
+    this.chart = null;
+    this.hover = -1;
+    this.sequence = 0;
+    this.legendKey = "";
+    this.formats = [];
+    this.plot = element("div", "chart-plot");
+    this.overlay = element("div", "chart-overlay");
+    this.trade = element("div", "chart-trade");
+    this.trade.hidden = true;
+    view.host.append(this.plot, this.overlay);
+    if (document.fonts && document.fonts.load) {
+      document.fonts.load("12px codicon").then(() => this.chart && this.draw(false)).catch(() => {});
+    }
+  }
+
+  restore(saved) {
+    let list = Array.isArray(saved) ? saved : null;
+    if (!list) {
+      try {
+        list = JSON.parse(localStorage.getItem(CHART_STUDY_KEY) || "null");
+      } catch (error) {
+        list = null;
+      }
+    }
+    this.items = [];
+    for (const record of Array.isArray(list) ? list : DEFAULT_STUDY) {
+      if (record && indicatorOf(record.key)) {
+        this.items.push(this.make(record.key, record));
+      }
+    }
+  }
+
+  make(key, record) {
+    const indicator = indicatorOf(key);
+    const inputs = {};
+    for (const [name, , fallback, low, high] of indicator.inputs) {
+      const value = Number(record && record.inputs ? record.inputs[name] : fallback);
+      inputs[name] = Number.isFinite(value) ? Math.min(high, Math.max(low, value)) : fallback;
+    }
+    const used = new Set(this.items.map((item) => item.color));
+    let color = record && Number.isInteger(record.color) ? record.color : 0;
+    while (!(record && Number.isInteger(record.color)) && used.has(color) && color < STUDY_COLORS.length - 1) {
+      color++;
+    }
+    return { id: `${key}-${++this.sequence}`, key, inputs, color,
+      placement: record && (record.placement === "main" || record.placement === "pane") ? record.placement :
+        indicator.group === "price" ? "main" : "pane",
+      height: record && record.height > 0 ? record.height : PANE_HEIGHT, hidden: !!(record && record.hidden),
+      direction: !(record && record.direction === false) };
+  }
+
+  persist() {
+    const saved = this.items.map(({ key, inputs, color, placement, height, hidden, direction }) =>
+      ({ key, inputs, color, placement, height, hidden, direction }));
+    this.view.params.indicators = saved;
+    if (this.view.api && this.view.api.updateParameters) {
+      this.view.api.updateParameters({ indicators: saved });
+    }
+    chartStore(CHART_STUDY_KEY, saved);
+    scheduleSave();
+  }
+
+  add(key) {
+    const item = this.make(key, null);
+    this.items.push(item);
+    this.persist();
+    this.draw(false);
+    return item;
+  }
+
+  remove(id) {
+    this.items = this.items.filter((item) => item.id !== id);
+    this.persist();
+    this.draw(false);
+  }
+
+  change(id, patch) {
+    const item = this.items.find((entry) => entry.id === id);
+    if (item) {
+      Object.assign(item, patch);
+      this.persist();
+      this.draw(false);
+    }
+  }
+
+  clear() {
+    this.items = [];
+    this.persist();
+    this.draw(false);
+  }
+
+  label(item) {
+    const indicator = indicatorOf(item.key);
+    const values = indicator.inputs.map(([name]) => item.inputs[name]).join(", ");
+    return values ? `${indicator.short} ${values}` : indicator.short;
+  }
+
+  create() {
+    this.chart = echarts.init(this.plot, null, { renderer: "canvas", devicePixelRatio: window.devicePixelRatio || 1 });
+    this.view.chart = this.chart;
+    this.chart.on("datazoom", () => {
+      popover.close();
+      this.updateValues();
+      const zoom = this.chart.getOption().dataZoom[0];
+      if (zoom.end >= 99.5) {
+        this.view.append();
+      }
+    });
+    this.chart.on("updateAxisPointer", (event) => {
+      const axis = (event.axesInfo || []).find((item) => item.axisDim === "x");
+      this.setHover(axis ? this.indexAt(axis.value) : -1);
+    });
+    this.chart.on("globalout", () => this.setHover(-1));
+    this.chart.on("click", (event) => {
+      const native = event.event && event.event.event;
+      const x = native ? native.clientX : 0;
+      const y = native ? native.clientY : 0;
+      if (event.seriesId === "marks" && event.data && event.data.mark) {
+        openMarkPopover(this.view, event.data.mark, x, y);
+      } else if (event.componentType === "markLine" && /^(position|order):/.test(event.name || "")) {
+        const [kind, id] = event.name.split(":");
+        openLinePopover(this.view, { kind, id: Number(id) }, x, y);
+      }
+    });
+  }
+
+  resize() {
+    if (this.chart) {
+      this.chart.resize();
+    }
+    if (this.chart || this.waiting) {
+      this.draw(false);
+    }
+  }
+
+  dispose() {
+    if (this.chart) {
+      this.chart.dispose();
+      this.chart = null;
+    }
+  }
+
+  prepare() {
+    const view = this.view;
+    const count = view.count;
+    const data = view.data;
+    const level = chartOptions.smoothing;
+    const source = { count, candles: view.candles, point: 10 ** -view.digits, time: new Float64Array(count),
+      x: new Float64Array(count), open: new Float64Array(count), high: new Float64Array(count),
+      low: new Float64Array(count), close: new Float64Array(count) };
+    this.display = data;
+    if (view.candles) {
+      for (let index = 0; index < count; index++) {
+        const offset = index * CANDLE_STRIDE;
+        source.time[index] = data[offset];
+        source.x[index] = data[offset + 1];
+        source.open[index] = data[offset + 2];
+        source.close[index] = data[offset + 3];
+        source.low[index] = data[offset + 4];
+        source.high[index] = data[offset + 5];
+      }
+      if (level > 0 && count > 0) {
+        this.heikinAshi(source, level);
+        this.display = packSeries(source.time, source.x, source.open, source.close, source.low, source.high);
+      }
+      source.top = source.high;
+      source.bottom = source.low;
+    } else {
+      let bid = new Float64Array(count);
+      let ask = new Float64Array(count);
+      for (let index = 0; index < count; index++) {
+        const offset = index * TICK_STRIDE;
+        source.time[index] = data[offset];
+        bid[index] = data[offset + 1];
+        ask[index] = data[offset + 2];
+      }
+      if (level > 0 && count > 0) {
+        bid = emaOf(bid, SMOOTHING_TICKS[level], false);
+        ask = emaOf(ask, SMOOTHING_TICKS[level], false);
+        this.display = packSeries(source.time, bid, ask);
+      }
+      source.x = source.time;
+      for (let index = 0; index < count; index++) {
+        source.close[index] = (bid[index] + ask[index]) / 2;
+        source.open[index] = index > 0 ? source.close[index - 1] : source.close[index];
+        source.high[index] = Math.max(source.open[index], source.close[index]);
+        source.low[index] = Math.min(source.open[index], source.close[index]);
+      }
+      source.top = ask;
+      source.bottom = bid;
+    }
+    this.source = source;
+    this.results.clear();
+    for (const item of this.items) {
+      this.results.set(item.id, indicatorOf(item.key).compute(source, item.inputs));
+    }
+    const pack = count > 0 ? desk.chartMarks(view.params, source, view.digits) : { marks: [], lines: [] };
+    this.marks = pack.marks.filter((mark) => chartOptions[MARK_TYPES[mark.type]] &&
+      !chartOptions.muted.includes(mark.source));
+    this.lines = chartOptions.lines ? pack.lines : [];
+  }
+
+  // NOTE: Heikin-Ashi candles average out the noise. The strong level smooths the prices first.
+  heikinAshi(source, level) {
+    const fields = ["open", "high", "low", "close"];
+    if (level > 1) {
+      for (const name of fields) {
+        source[name] = emaOf(source[name], 3, false);
+      }
+    }
+    let open = (source.open[0] + source.close[0]) / 2;
+    for (let index = 0; index < source.count; index++) {
+      const close = (source.open[index] + source.high[index] + source.low[index] + source.close[index]) / 4;
+      source.high[index] = Math.max(source.high[index], open, close);
+      source.low[index] = Math.min(source.low[index], open, close);
+      source.open[index] = open;
+      source.close[index] = close;
+      open = (open + close) / 2;
+    }
+  }
+
+  axisWidth(colors) {
+    const count = this.view.count;
+    const probe = ChartStudy.probe || (ChartStudy.probe = document.createElement("canvas").getContext("2d"));
+    probe.font = `11px ${colors.mono}`;
+    const sample = count > 0 ? this.source.close[count - 1].toFixed(this.view.digits) : "0.00000";
+    return Math.max(AXIS_MIN, Math.ceil(probe.measureText(`${sample}0`).width) + 18);
+  }
+
+  layout(colors) {
+    const height = this.view.host.clientHeight;
+    const panes = this.items.filter((item) => item.placement === "pane" && !item.hidden);
+    const room = height - CHART_TOP - CHART_BOTTOM;
+    let heights = panes.map((item) => item.height);
+    const gaps = panes.length * PANE_GAP;
+    const wanted = heights.reduce((sum, value) => sum + value, 0);
+    const limit = Math.max(0, Math.min(room - MAIN_MIN, room * PANE_SHARE) - gaps);
+    if (wanted > limit && wanted > 0) {
+      heights = heights.map((value) => Math.max(24, Math.floor(value * limit / wanted)));
+    }
+    const used = heights.reduce((sum, value) => sum + value, 0);
+    const main = Math.max(40, room - used - gaps);
+    const grids = [{ top: CHART_TOP, height: main, item: null }];
+    let top = CHART_TOP + main;
+    panes.forEach((item, index) => {
+      top += PANE_GAP;
+      grids.push({ top, height: heights[index], item });
+      top += heights[index];
+    });
+    return { height, left: CHART_LEFT, right: this.axisWidth(colors), grids, panes };
+  }
+
+  indexAt(value) {
+    const source = this.source;
+    if (!source || source.count === 0) {
+      return -1;
+    }
+    if (source.candles) {
+      const index = Math.round(value) - source.x[0];
+      return index >= 0 && index < source.count ? index : -1;
+    }
+    let low = 0;
+    let high = source.count - 1;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (source.time[middle] < value) {
+        low = middle + 1;
+      } else {
+        high = middle;
+      }
+    }
+    return low > 0 && value - source.time[low - 1] < source.time[low] - value ? low - 1 : low;
+  }
+
+  formatValue(item, value) {
+    const format = indicatorOf(item.key).format;
+    if (Number.isNaN(value) || value === undefined) {
+      return "–";
+    }
+    return format === "price" ? value.toFixed(this.view.digits) : format === "points" ? value.toFixed(0) :
+      value.toFixed(1);
+  }
+
+  partColor(item, part, index, colors) {
+    return STUDY_COLORS[(item.color + (part.color || 0)) % STUDY_COLORS.length];
+  }
+
+  valueColor(item, part, index, colors) {
+    if (part.kind === "bars") {
+      return part.tone[index] > 0 ? colors.up : colors.down;
+    } else if (part.colored && item.direction && index > 0) {
+      return part.values[index] >= part.values[index - 1] ? colors.up : colors.down;
+    }
+    return this.partColor(item, part, index, colors);
+  }
+
+  seriesOf(item, grid, axis, colors) {
+    const result = this.results.get(item.id);
+    const indicator = indicatorOf(item.key);
+    const source = this.source;
+    const smooth = chartOptions.smoothing > 0 ? 0.35 : 0;
+    const base = { xAxisIndex: grid, yAxisIndex: axis, silent: true, animation: chartOptions.animation, z: 3,
+      emphasis: { disabled: true } };
+    const lineOf = (id, data, color, style) => ({ ...base, id, type: "line", showSymbol: false,
+      dimensions: ["x", "value"], encode: { x: "x", y: "value" }, data, smooth,
+      lineStyle: { width: 1.5, color, ...style }, itemStyle: { color } });
+    const list = [];
+    result.parts.forEach((part, index) => {
+      const id = `${item.id}/${index}`;
+      const color = this.partColor(item, part, index, colors);
+      if (part.kind === "bars") {
+        list.push({ ...base, id, type: "custom", dimensions: ["x", "value", "tone"], encode: { x: "x", y: "value" },
+          data: packSeries(source.x, part.values, part.tone), renderItem: barsRenderer(colors, source.candles),
+          clip: true, animation: false, z: 2 });
+      } else if (part.kind === "band") {
+        if (chartOptions.fill) {
+          list.push({ ...base, id: `${id}/cloud`, type: "custom",
+            dimensions: ["x", "lower", "upper", "previous", "previousLower", "previousUpper"],
+            encode: { x: "x", y: ["lower", "upper"] },
+            data: packSeries(source.x, part.values, part.upper, shiftSeries(source.x), shiftSeries(part.values),
+              shiftSeries(part.upper)), renderItem: cloudRenderer(alphaColor(color, 0.1)), clip: true,
+            animation: false, z: 1 });
+        }
+        list.push(lineOf(`${id}/lower`, packSeries(source.x, part.values), color, { width: 1, opacity: 0.8 }),
+          lineOf(`${id}/upper`, packSeries(source.x, part.upper), color, { width: 1, opacity: 0.8 }));
+      } else if (part.colored && item.direction) {
+        const split = splitDirection(source.x, part.values);
+        list.push(lineOf(`${id}/up`, split.up, colors.up), lineOf(`${id}/down`, split.down, colors.down));
+      } else {
+        list.push(lineOf(id, packSeries(source.x, part.values), color));
+      }
+    });
+    const levels = indicator.levels || [];
+    if (levels.length || indicator.zone) {
+      list.push({ ...base, id: `${item.id}/levels`, type: "line", data: [], animation: false,
+        markLine: { silent: true, symbol: "none", animation: false, label: { show: false },
+          lineStyle: { color: colors.border, type: "dashed", width: 1 },
+          data: levels.map((value) => ({ yAxis: value })) },
+        markArea: indicator.zone && chartOptions.fill ? { silent: true, animation: false,
+          itemStyle: { color: alphaColor(colors.text, 0.06) },
+          data: [[{ yAxis: indicator.zone[0] }, { yAxis: indicator.zone[1] }]] } : undefined });
+    }
+    return list;
+  }
+
+  priceLines(colors) {
+    const view = this.view;
+    const source = this.source;
+    const digits = view.digits;
+    const data = [];
+    if (chartOptions.last && source.count > 0) {
+      const last = source.close[source.count - 1];
+      const previous = source.count > 1 ? source.close[source.count - 2] : last;
+      const color = last >= previous ? colors.up : colors.down;
+      data.push({ name: "last", yAxis: view.candles ? last : source.bottom[source.count - 1],
+        lineStyle: { color, type: "dashed", width: 1, opacity: 0.8 },
+        label: { show: true, position: "end", distance: 2, formatter: (params) => Number(params.value).toFixed(digits),
+          color: "#ffffff", backgroundColor: color, padding: [2, 4], borderRadius: 2, fontFamily: colors.mono,
+          fontSize: 11 } });
+    }
+    for (const entry of this.lines) {
+      const color = entry.side === "buy" ? colors.up : colors.down;
+      const position = entry.kind === "position";
+      const title = position ? `${entry.side === "buy" ? "BUY" : "SELL"} ${entry.volume.toFixed(2)}` :
+        `${entry.type.toUpperCase()} ${entry.volume.toFixed(2)}`;
+      const label = (text, tone) => ({ show: true, position: "insideStartTop", formatter: text, color: tone,
+        fontFamily: colors.font, fontSize: 11, fontWeight: 600 });
+      data.push({ name: `${entry.kind}:${entry.id}`, yAxis: entry.price,
+        lineStyle: { color, type: position ? "solid" : "dotted", width: 1 }, label: label(title, color) });
+      if (position && entry.stop) {
+        data.push({ name: `${entry.kind}:${entry.id}`, yAxis: entry.stop,
+          lineStyle: { color: colors.down, type: "dashed", width: 1, opacity: 0.7 }, label: label("SL", colors.down) });
+      }
+      if (position && entry.take) {
+        data.push({ name: `${entry.kind}:${entry.id}`, yAxis: entry.take,
+          lineStyle: { color: colors.up, type: "dashed", width: 1, opacity: 0.7 }, label: label("TP", colors.up) });
+      }
+    }
+    return { symbol: "none", animation: false, precision: digits, emphasis: { lineStyle: { width: 2 } }, data };
+  }
+
+  markSeries(colors) {
+    const source = this.source;
+    const stacks = new Map();
+    const tone = { info: colors.accent, warning: colors.warning, error: colors.error, success: colors.success };
+    const data = [];
+    const links = [];
+    for (const mark of this.marks) {
+      const x = source.x[mark.index];
+      if (mark.type === "trade") {
+        const color = mark.entry === "in" ? (mark.side === "buy" ? colors.up : colors.down) :
+          mark.profit >= 0 ? colors.up : colors.down;
+        data.push({ value: [x, mark.price], mark, symbol: mark.entry === "in" ? "triangle" : "diamond",
+          symbolSize: mark.entry === "in" ? 9 : 10, symbolRotate: mark.entry === "in" ? -90 : 0,
+          symbolOffset: [mark.entry === "in" ? -6 : 0, 0],
+          itemStyle: mark.entry === "in" ? { color, borderColor: colors.background, borderWidth: 1 } :
+            { color: colors.background, borderColor: color, borderWidth: 1.5 } });
+        if (mark.link) {
+          links.push([{ coord: [source.x[mark.link.index], mark.link.price] }, { coord: [x, mark.price],
+            lineStyle: { color, type: "dotted", width: 1, opacity: 0.9 } }]);
+        }
+        continue;
+      }
+      const above = mark.type === "note" || mark.side === "sell";
+      const key = `${mark.index}/${above}`;
+      const level = stacks.get(key) || 0;
+      stacks.set(key, level + 1);
+      if (mark.type === "signal") {
+        const color = mark.side === "buy" ? colors.up : colors.down;
+        data.push({ value: [x, above ? source.top[mark.index] : source.bottom[mark.index]], mark, symbol: "triangle",
+          symbolSize: 8, symbolRotate: above ? 180 : 0, symbolOffset: [0, (above ? -1 : 1) * (11 + level * 18)],
+          itemStyle: { color, borderColor: colors.background, borderWidth: 1 } });
+      } else {
+        data.push({ value: [x, source.top[mark.index]], mark, symbol: "circle", symbolSize: 18,
+          symbolOffset: [0, -(18 + level * 20)],
+          itemStyle: { color: tone[mark.level] || colors.accent, borderColor: colors.background, borderWidth: 1.5 },
+          label: { show: true, position: "inside", formatter: MARK_GLYPHS[mark.level] || MARK_GLYPHS.info,
+            fontFamily: "codicon", fontSize: 12, color: "#ffffff" } });
+      }
+    }
+    return { id: "marks", type: "scatter", xAxisIndex: 0, yAxisIndex: 0, data, z: 10, cursor: "pointer",
+      animation: chartOptions.animation, emphasis: { scale: 1.25 },
+      markLine: { silent: true, symbol: "none", animation: false, label: { show: false }, data: links } };
+  }
+
+  option(colors, info, reset) {
+    const view = this.view;
+    const source = this.source;
+    const candles = view.candles;
+    const count = source.count;
+    const digits = view.digits;
+    const animation = chartOptions.animation;
+    const axisLine = { lineStyle: { color: colors.grid } };
+    const all = info.grids.map((grid, index) => index);
+    const last = info.grids.length - 1;
+    const first = count > 0 ? source.x[0] : 0;
+    const final = count > 0 ? source.x[count - 1] : 1;
+    const xAxis = info.grids.map((grid, index) => ({
+      id: `x${index}`, gridIndex: index, type: candles ? "value" : "time", scale: true,
+      min: candles ? first - 0.5 : count > 0 ? first : undefined,
+      max: candles ? final + 0.5 : count > 0 ? final : undefined, minInterval: candles ? 1 : undefined,
+      axisLine, axisTick: { show: index === last },
+      axisLabel: { show: index === last, color: colors.text, hideOverlap: true, alignMinLabel: "left",
+        alignMaxLabel: "right", formatter: candles ? (value) => view.candleLabel(value) : undefined },
+      splitLine: { show: !candles, lineStyle: { color: colors.grid } },
+      axisPointer: { label: { show: index === last } },
+    }));
+    // NOTE: The scale stretches to the lines of positions and orders that are near the visible prices,
+    // far lines stay out of sight instead of flattening the candles.
+    const prices = this.lines.flatMap((entry) => [[entry.price, 1.1], [entry.stop, 0.75], [entry.take, 0.75]])
+      .filter(([value]) => value);
+    const near = (extent) => prices.filter(([value, share]) => Math.abs(value - (extent.min + extent.max) / 2) <=
+      (extent.max - extent.min) * share).map(([value]) => value);
+    const yAxis = [{ id: "y0", gridIndex: 0, type: "value", scale: true, position: "right",
+      min: (extent) => {
+        const low = Math.min(...near(extent));
+        return low < extent.min ? low - (extent.max - low) * 0.04 : null;
+      },
+      max: (extent) => {
+        const high = Math.max(...near(extent));
+        return high > extent.max ? high + (high - extent.min) * 0.04 : null;
+      },
+      axisLabel: { color: colors.text, fontFamily: colors.mono, formatter: (value) => value.toFixed(digits) },
+      splitLine: { lineStyle: { color: colors.grid } } }];
+    this.formats = [null];
+    const series = [];
+    const lines = this.priceLines(colors);
+    const smooth = chartOptions.smoothing > 0 ? 0.35 : 0;
+    if (candles) {
+      series.push({ id: "shadow", type: "line", silent: true, showSymbol: false, animation: false,
+        dimensions: ["x", "value"], encode: { x: "x", y: "value" }, data: packSeries(source.x, source.close),
+        lineStyle: { opacity: 0 }, emphasis: { disabled: true }, z: 0 });
+      series.push({ id: "price", name: "candles", type: "custom", dimensions: CANDLE_FIELDS,
+        encode: { x: "index", y: ["open", "close", "low", "high"] }, data: this.display,
+        renderItem: candleRenderer(state.candleStyle, colors), clip: true, animation: false, z: 4, markLine: lines });
+    } else {
+      const tick = (id, field, color, extra) => ({ id, name: field, type: "line", showSymbol: false,
+        sampling: "minmax", dimensions: TICK_FIELDS, encode: { x: "time", y: field }, data: this.display, animation,
+        smooth, lineStyle: { width: 1.25, color }, itemStyle: { color }, z: 4, emphasis: { disabled: true }, ...extra });
+      series.push(tick("price", "bid", colors.bid, { markLine: lines, areaStyle: chartOptions.fill ? { origin: "start",
+        color: { type: "linear", x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: alphaColor(colors.bid, 0.22) },
+          { offset: 1, color: alphaColor(colors.bid, 0) }] } } : undefined }), tick("ask", "ask", colors.ask));
+    }
+    for (const item of this.items.filter((entry) => !entry.hidden)) {
+      const indicator = indicatorOf(item.key);
+      const result = this.results.get(item.id);
+      const bars = result.parts.some((part) => part.kind === "bars");
+      const pane = info.grids.findIndex((grid) => grid.item === item);
+      const own = pane > 0 || indicator.group === "pane";
+      let axis = 0;
+      if (own) {
+        axis = yAxis.length;
+        this.formats.push(item);
+        yAxis.push({ id: `y/${item.id}`, gridIndex: Math.max(0, pane), type: "value", scale: true,
+          position: pane > 0 ? "right" : "left", show: pane > 0, splitNumber: 2,
+          min: indicator.bounds ? indicator.bounds[0] : bars ? (extent) => Math.min(extent.min, 0) : undefined,
+          max: indicator.bounds ? indicator.bounds[1] : bars ? (extent) => Math.max(extent.max, 0) : undefined,
+          axisLabel: { color: colors.text, fontFamily: colors.mono, showMinLabel: false, showMaxLabel: false,
+            formatter: (value) => this.formatValue(item, value) },
+          splitLine: { lineStyle: { color: colors.grid } } });
+      }
+      series.push(...this.seriesOf(item, Math.max(0, pane), axis, colors));
+    }
+    series.push(this.markSeries(colors));
+    const option = {
+      backgroundColor: "transparent",
+      animation,
+      animationDuration: 450,
+      animationDurationUpdate: 120,
+      animationEasing: "cubicOut",
+      textStyle: { fontFamily: colors.font, color: colors.text, fontSize: 11 },
+      grid: info.grids.map((grid, index) => ({ id: `g${index}`, left: info.left, right: info.right, top: grid.top,
+        height: grid.height, containLabel: false, outerBoundsMode: "none", show: index > 0, borderWidth: 0,
+        backgroundColor: alphaColor(colors.text, 0.03) })),
+      axisPointer: { link: [{ xAxisIndex: "all" }] },
+      tooltip: {
+        trigger: "axis", showContent: chartOptions.tooltip, confine: true, transitionDuration: 0,
+        axisPointer: { type: "cross", animation: false, lineStyle: { color: colors.border },
+          crossStyle: { color: colors.border }, label: { backgroundColor: colors.border, color: colors.strong,
+            fontFamily: colors.mono, fontSize: 11,
+            formatter: (params) => {
+              if (params.axisDimension === "x") {
+                return candles ? view.candleLabel(params.value) : view.formatKey(params.value);
+              }
+              const item = this.formats[params.axisIndex];
+              return item ? this.formatValue(item, Number(params.value)) : Number(params.value).toFixed(digits);
+            } } },
+        backgroundColor: colors.background, borderColor: colors.border, padding: [6, 10],
+        textStyle: { color: colors.strong, fontFamily: colors.mono, fontSize: 12 },
+        formatter: (items) => this.tooltip(items, colors),
+      },
+      xAxis,
+      yAxis,
+      dataZoom: [
+        { id: "inside", type: "inside", xAxisIndex: all, filterMode: "filter", zoomOnMouseWheel: true,
+          moveOnMouseMove: true, preventDefaultMouseMove: true, minValueSpan: candles ? 10 : undefined },
+        { id: "slider", type: "slider", xAxisIndex: all, height: 16, bottom: 6, left: info.left, right: info.right,
+          showDetail: false, brushSelect: false, borderColor: colors.grid, backgroundColor: "transparent",
+          fillerColor: alphaColor(colors.accent, 0.14), moveHandleSize: 0,
+          handleStyle: { color: colors.border, borderColor: colors.border },
+          dataBackground: { lineStyle: { color: colors.text, opacity: 0.35 },
+            areaStyle: { color: colors.text, opacity: 0.1 } },
+          selectedDataBackground: { lineStyle: { color: colors.accent, opacity: 0.7 },
+            areaStyle: { color: colors.accent, opacity: 0.12 } } },
+      ],
+      series,
+      graphic: count === 0 ? [{ type: "text", left: 12, top: 40,
+        style: { text: view.info ? "No records" : "Symbol is not available", fill: colors.text } }] : [],
+    };
+    if (reset && candles && count > INITIAL_CANDLES) {
+      const start = view.params.kind === "live" ? final - INITIAL_CANDLES + 1 : first;
+      option.dataZoom[0].startValue = start;
+      option.dataZoom[0].endValue = start + INITIAL_CANDLES - 1;
+    }
+    return option;
+  }
+
+  draw(reset) {
+    const view = this.view;
+    if (!view.host || !view.host.isConnected || typeof echarts === "undefined") {
+      return;
+    }
+    // NOTE: A chart in a background tab has no size yet: it is drawn when the tab is shown.
+    if (view.host.clientHeight === 0) {
+      this.waiting = true;
+      this.fresh = this.fresh || reset;
+      return;
+    }
+    reset = reset || !!this.fresh || !this.chart;
+    this.waiting = false;
+    this.fresh = false;
+    if (!this.chart) {
+      this.create();
+    }
+    this.prepare();
+    const colors = view.palette();
+    this.colors = colors;
+    this.info = this.layout(colors);
+    this.chart.setOption(this.option(colors, this.info, reset), reset ? { notMerge: true } :
+      { replaceMerge: ["series", "grid", "xAxis", "yAxis", "graphic"] });
+    this.renderOverlay(colors);
+  }
+
+  tooltip(items, colors) {
+    const entry = (Array.isArray(items) ? items : [items]).find((item) => item.axisDim === "x");
+    const index = entry ? this.indexAt(entry.axisValue) : -1;
+    if (index < 0) {
+      return "";
+    }
+    const view = this.view;
+    const record = view.record(index);
+    const digits = view.digits;
+    const rows = [`<b>${view.formatKey(record.time)}</b>`];
+    if (view.candles) {
+      const change = record.close - record.open;
+      rows.push(`Open ${record.open.toFixed(digits)}`, `High ${record.high.toFixed(digits)}`,
+        `Low ${record.low.toFixed(digits)}`, `Close ${record.close.toFixed(digits)}`,
+        `Change ${change >= 0 ? "+" : ""}${change.toFixed(digits)}`);
+    } else {
+      rows.push(`Bid ${record.bid.toFixed(digits)}`, `Ask ${record.ask.toFixed(digits)}`,
+        `Spread ${Math.round((record.ask - record.bid) * 10 ** digits)}`);
+    }
+    for (const item of this.items.filter((study) => !study.hidden)) {
+      const parts = this.results.get(item.id).parts.map((part, order) => {
+        const color = this.valueColor(item, part, index, colors);
+        const text = part.kind === "band" ? `${this.formatValue(item, part.values[index])} – ` +
+          `${this.formatValue(item, part.upper[index])}` : this.formatValue(item, part.values[index]);
+        return `<span style="color:${color}">${text}</span>`;
+      });
+      rows.push(`${this.label(item)} ${parts.join(" ")}`);
+    }
+    return rows.join("<br>");
+  }
+
+  lastVisible() {
+    const zoom = this.chart ? this.chart.getOption().dataZoom[0] : null;
+    const index = zoom && zoom.endValue !== undefined ? this.indexAt(Math.floor(zoom.endValue)) : -1;
+    return index >= 0 ? index : this.source.count - 1;
+  }
+
+  setHover(index) {
+    if (index !== this.hover) {
+      this.hover = index;
+      this.updateValues();
+    }
+  }
+
+  renderOverlay(colors) {
+    const view = this.view;
+    const info = this.info;
+    const key = JSON.stringify([this.items.map((item) => [item.id, this.label(item), item.hidden, item.placement,
+      item.direction, item.color]), info.grids.map((grid) => [grid.top, grid.height]), info.right,
+    view.params.symbol, view.mode, view.timeframe, view.params.kind]);
+    if (key !== this.legendKey) {
+      this.legendKey = key;
+      this.overlay.replaceChildren();
+      this.chips = [];
+      info.grids.forEach((grid, index) => {
+        const legend = element("div", "chart-legend");
+        legend.style.top = `${grid.top + 4}px`;
+        legend.style.right = `${info.right + 8}px`;
+        if (index === 0) {
+          const title = element("div", "chart-title");
+          const frame = view.candles ? view.timeframe.toUpperCase() : "ticks";
+          this.ohlc = element("span", "chart-ohlc");
+          title.append(element("strong", "", String(view.params.symbol).toUpperCase()),
+            element("span", "muted", view.params.kind === "live" ? `${terminalName(view.params.provider)} · ${frame}` :
+              `${view.params.provider} · ${frame}`), this.ohlc);
+          legend.append(title);
+          for (const item of this.items.filter((entry) => entry.placement === "main" || entry.hidden)) {
+            legend.append(this.chip(item, colors));
+          }
+        } else {
+          legend.append(this.chip(grid.item, colors));
+          const splitter = element("div", "chart-splitter");
+          splitter.style.top = `${grid.top - PANE_GAP}px`;
+          splitter.title = "Drag to resize the pane";
+          splitter.addEventListener("pointerdown", (event) => this.startResize(event, grid.item, splitter));
+          this.overlay.append(splitter);
+        }
+        this.overlay.append(legend);
+      });
+      this.trade.style.right = `${info.right + 8}px`;
+      this.overlay.append(this.trade);
+    }
+    this.updateValues();
+    this.updateTrade();
+  }
+
+  chip(item, colors) {
+    const chip = element("div", `chart-chip${item.hidden ? " off" : ""}`);
+    chip.dataset.id = item.id;
+    const name = element("button", "chart-chip-name");
+    name.type = "button";
+    name.title = `${indicatorOf(item.key).title}: settings`;
+    const swatch = element("span", "chart-swatch");
+    swatch.style.background = STUDY_COLORS[item.color % STUDY_COLORS.length];
+    name.append(swatch, this.label(item));
+    name.addEventListener("click", () => openIndicatorPopover(this, item.id, name));
+    const values = element("span", "chart-chip-values");
+    const actions = element("span", "chart-chip-actions");
+    actions.append(iconButton(item.hidden ? "eye-closed" : "eye", item.hidden ? "Show" : "Hide",
+      () => this.change(item.id, { hidden: !item.hidden })),
+    iconButton("settings-gear", "Settings", () => openIndicatorPopover(this, item.id, name)),
+    iconButton("close", "Remove", () => this.remove(item.id)));
+    chip.append(name, values, actions);
+    this.chips.push({ item, values });
+    return chip;
+  }
+
+  updateValues() {
+    const view = this.view;
+    const source = this.source;
+    const colors = this.colors;
+    if (!source || !colors || !this.ohlc) {
+      return;
+    }
+    const index = this.hover >= 0 && this.hover < source.count ? this.hover : this.lastVisible();
+    if (index < 0) {
+      this.ohlc.textContent = "";
+      return;
+    }
+    const record = view.record(index);
+    const digits = view.digits;
+    if (view.candles) {
+      const change = (record.close - record.open) / record.open * 100;
+      this.ohlc.textContent = `O ${record.open.toFixed(digits)}  H ${record.high.toFixed(digits)}  ` +
+        `L ${record.low.toFixed(digits)}  C ${record.close.toFixed(digits)}  ` +
+        `${change >= 0 ? "+" : "−"}${Math.abs(change).toFixed(2)}%`;
+      this.ohlc.style.color = record.close >= record.open ? colors.up : colors.down;
+    } else {
+      this.ohlc.textContent = `Bid ${record.bid.toFixed(digits)}  Ask ${record.ask.toFixed(digits)}  ` +
+        `Spread ${Math.round((record.ask - record.bid) * 10 ** digits)}`;
+      this.ohlc.style.color = "";
+    }
+    for (const { item, values } of this.chips) {
+      const result = this.results.get(item.id);
+      if (!result || item.hidden) {
+        values.replaceChildren();
+        continue;
+      }
+      values.replaceChildren(...result.parts.map((part, order) => {
+        const text = part.kind === "band" ? `${this.formatValue(item, part.values[index])} – ` +
+          `${this.formatValue(item, part.upper[index])}` : this.formatValue(item, part.values[index]);
+        const value = element("span", "", text);
+        value.style.color = this.valueColor(item, part, index, colors);
+        return value;
+      }));
+    }
+  }
+
+  updateTrade() {
+    const view = this.view;
+    const live = view.params.kind === "live" && !!view.info;
+    this.trade.hidden = !live;
+    if (!live) {
+      return;
+    }
+    const quote = desk.quote(view.params.provider, view.params.symbol);
+    if (!quote) {
+      this.trade.hidden = true;
+      return;
+    }
+    if (!this.sell) {
+      const target = { terminal: view.params.provider, symbol: view.params.symbol };
+      const make = (side, label) => {
+        const button = element("button", `chart-trade-button ${side}`);
+        button.type = "button";
+        button.title = `${label} ${String(view.params.symbol).toUpperCase()}: opens the order dialog`;
+        const price = element("span", "chart-trade-price");
+        button.append(element("span", "chart-trade-side", label), price);
+        button.addEventListener("click", () => openOrderDialog(target));
+        this.trade.append(button);
+        return price;
+      };
+      this.sell = make("sell", "Sell");
+      this.buy = make("buy", "Buy");
+    }
+    this.sell.textContent = quote.bid.toFixed(quote.info.digits);
+    this.buy.textContent = quote.ask.toFixed(quote.info.digits);
+  }
+
+  startResize(event, item, splitter) {
+    event.preventDefault();
+    const start = event.clientY;
+    const height = this.info.grids.find((grid) => grid.item === item).height;
+    const room = this.info.grids[0].height + height - MAIN_MIN;
+    let frame = 0;
+    const move = (step) => {
+      item.height = Math.max(PANE_MIN, Math.min(Math.max(PANE_MIN, room), height + start - step.clientY));
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => this.draw(false));
+    };
+    const stop = () => {
+      splitter.removeEventListener("pointermove", move);
+      splitter.removeEventListener("pointerup", stop);
+      splitter.removeEventListener("pointercancel", stop);
+      this.persist();
+    };
+    splitter.setPointerCapture(event.pointerId);
+    splitter.addEventListener("pointermove", move);
+    splitter.addEventListener("pointerup", stop);
+    splitter.addEventListener("pointercancel", stop);
+  }
+}
+
+function openIndicatorPopover(study, id, anchor) {
+  const item = study.items.find((entry) => entry.id === id);
+  if (!item) {
+    return;
+  }
+  const indicator = indicatorOf(item.key);
+  const colored = indicator.compute({ count: 0, close: EMPTY_SERIES, open: EMPTY_SERIES, high: EMPTY_SERIES,
+    low: EMPTY_SERIES, top: EMPTY_SERIES, bottom: EMPTY_SERIES, point: 1 }, item.inputs).parts
+    .some((part) => part.colored);
+  popover.open({ anchor, className: "study-popover", icon: "pulse", title: indicator.title, subtitle: indicator.about,
+    build: (body) => {
+      if (indicator.inputs.length) {
+        const grid = element("div", "popover-inputs");
+        for (const [name, label, , low, high, step] of indicator.inputs) {
+          const input = element("input", "input compact");
+          input.type = "number";
+          input.min = low;
+          input.max = high;
+          input.step = step;
+          input.value = item.inputs[name];
+          input.addEventListener("change", () => {
+            const value = Math.min(high, Math.max(low, Number(input.value) || low));
+            input.value = value;
+            study.change(item.id, { inputs: { ...item.inputs, [name]: value } });
+          });
+          const field = element("label", "field");
+          field.append(element("span", "field-label", label), input);
+          grid.append(field);
+        }
+        body.append(grid);
+      }
+      const place = element("div", "segmented compact");
+      for (const [value, label] of [["main", "On the price chart"], ["pane", "In its own pane"]]) {
+        const button = element("button", `segment${item.placement === value ? " active" : ""}`, label);
+        button.type = "button";
+        button.addEventListener("click", () => {
+          study.change(item.id, { placement: value });
+          for (const other of place.children) {
+            other.classList.toggle("active", other === button);
+          }
+        });
+        place.append(button);
+      }
+      const placeField = element("div", "field");
+      placeField.append(element("span", "field-label", "Where to draw"), place);
+      body.append(placeField);
+      if (colored) {
+        body.append(switchControl("Color by direction", "Rising parts take the up color, falling parts the down color.",
+          item.direction, (value) => study.change(item.id, { direction: value })));
+      }
+      body.append(switchControl("Visible", "A hidden indicator keeps its settings.", !item.hidden,
+        (value) => study.change(item.id, { hidden: !value })));
+      body.append(popoverActions([{ label: "Remove", className: "danger", action: () => study.remove(item.id) },
+        { label: "Add Another…", action: () => openIndicatorPicker(study, anchor.isConnected ? anchor :
+          study.view.indicatorButton), keep: true }]));
+    } });
+}
+
+// NOTE: The picker completes what is typed: Enter adds the first match, arrows move the choice.
+function openIndicatorPicker(study, anchor) {
+  popover.open({ anchor, className: "picker-popover", icon: "pulse", title: "Add indicator",
+    subtitle: "Type a name: Enter adds the first match.", build: (body) => {
+      const input = element("input", "input");
+      input.type = "search";
+      input.placeholder = "Moving average, RSI, Fourier…";
+      input.setAttribute("autofocus", "");
+      input.setAttribute("aria-label", "Indicator name");
+      const list = element("div", "picker-list");
+      let matches = [];
+      let active = 0;
+      const pick = (indicator) => {
+        popover.close();
+        study.add(indicator.key);
+      };
+      const paint = () => {
+        const query = input.value.trim().toLowerCase();
+        matches = INDICATORS.filter((indicator) => `${indicator.title} ${indicator.short} ${indicator.key} ` +
+          `${indicator.about}`.toLowerCase().includes(query));
+        active = Math.min(active, Math.max(0, matches.length - 1));
+        list.replaceChildren();
+        for (const [group, title] of Object.entries(INDICATOR_GROUPS)) {
+          const rows = matches.filter((indicator) => indicator.group === group);
+          if (rows.length) {
+            list.append(element("div", "picker-group", title));
+          }
+          for (const indicator of rows) {
+            const row = element("button", `picker-row${matches[active] === indicator ? " active" : ""}`);
+            row.type = "button";
+            const used = study.items.filter((item) => item.key === indicator.key).length;
+            const head = element("span", "picker-name");
+            head.append(element("strong", "", indicator.title), element("span", "muted", indicator.short));
+            if (used) {
+              head.append(pill(used === 1 ? "on the chart" : `${used} on the chart`, "accent"));
+            }
+            row.append(head, element("span", "picker-about", indicator.about));
+            row.addEventListener("click", () => pick(indicator));
+            list.append(row);
+          }
+        }
+        if (matches.length === 0) {
+          list.append(element("p", "hint", "No indicator with this name."));
+        }
+      };
+      input.addEventListener("input", () => {
+        active = 0;
+        paint();
+      });
+      input.addEventListener("keydown", (event) => {
+        if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+          event.preventDefault();
+          active = (active + (event.key === "ArrowDown" ? 1 : -1) + matches.length) % Math.max(1, matches.length);
+          paint();
+          const row = list.querySelector(".picker-row.active");
+          if (row) {
+            row.scrollIntoView({ block: "nearest" });
+          }
+        } else if (event.key === "Enter" && matches[active]) {
+          event.preventDefault();
+          pick(matches[active]);
+        }
+      });
+      body.append(input, list);
+      paint();
+    } });
+}
+
+function chartOptionItems(study) {
+  const toggle = (name, label) => ({ label, checked: chartOptions[name],
+    action: () => setChartOption(name, !chartOptions[name]) });
+  return [
+    { label: "Smoothing", submenu: SMOOTHING_LABELS.map((label, level) => ({ label,
+      checked: chartOptions.smoothing === level, action: () => setChartOption("smoothing", level) })) },
+    toggle("animation", "Animation"),
+    toggle("fill", "Fill Areas and Bands"),
+    toggle("follow", "Follow the Latest Price"),
+    toggle("tooltip", "Tooltip near the Cursor"),
+    "-",
+    ...chartMarkItems(),
+    "-",
+    { label: "Remove All Indicators", disabled: !study || study.items.length === 0, action: () => study.clear() },
+    { label: "Reset Chart Settings", action: resetChartOptions },
+  ];
+}
+
+function chartMarkItems() {
+  const items = CHART_OPTION_LABELS.map(([name, label]) => ({ label, checked: chartOptions[name],
+    action: () => setChartOption(name, !chartOptions[name]) }));
+  if (chartOptions.muted.length) {
+    items.push("-", ...chartOptions.muted.map((source) => ({ label: `Show marks of ${source}`,
+      action: () => muteSource(source, false) })));
+  }
+  return items;
+}

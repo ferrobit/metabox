@@ -1,4 +1,4 @@
-package imports
+package providers
 
 import (
 	"errors"
@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	imports "orion.io/tools/metabox/pkg/market/import"
 	"orion.io/tools/metabox/pkg/market/quote"
 )
 
@@ -75,30 +76,23 @@ const (
 	optionalTicker
 )
 
-const (
-	MinuteSeconds = 60
-	HourSeconds   = 60 * MinuteSeconds
-	DaySeconds    = 24 * HourSeconds
-	WeekSeconds   = 7 * DaySeconds
-)
-
 var (
-	_ RateImporter = metaTrader5BarsImporter{}
-	_ RateImporter = metaTrader4BarsImporter{}
-	_ RateImporter = histDataBarsImporter{}
-	_ RateImporter = finamBarsImporter{}
-	_ RateImporter = dukascopyBarsImporter{}
-	_ RateImporter = binanceKlinesImporter{}
-	_ RateImporter = kibotBarsImporter{}
-	_ RateImporter = ohlcImporter{}
-	_ RateDecoder  = &metaTrader5BarsDecoder{}
-	_ RateDecoder  = &metaTrader4BarsDecoder{}
-	_ RateDecoder  = &histDataBarsDecoder{}
-	_ RateDecoder  = &finamBarsDecoder{}
-	_ RateDecoder  = &dukascopyBarsDecoder{}
-	_ RateDecoder  = &binanceKlinesDecoder{}
-	_ RateDecoder  = &kibotBarsDecoder{}
-	_ RateDecoder  = &ohlcDecoder{}
+	_ imports.RateImporter = metaTrader5BarsImporter{}
+	_ imports.RateImporter = metaTrader4BarsImporter{}
+	_ imports.RateImporter = histDataBarsImporter{}
+	_ imports.RateImporter = finamBarsImporter{}
+	_ imports.RateImporter = dukascopyBarsImporter{}
+	_ imports.RateImporter = binanceKlinesImporter{}
+	_ imports.RateImporter = kibotBarsImporter{}
+	_ imports.RateImporter = ohlcImporter{}
+	_ imports.RateDecoder  = &metaTrader5BarsDecoder{}
+	_ imports.RateDecoder  = &metaTrader4BarsDecoder{}
+	_ imports.RateDecoder  = &histDataBarsDecoder{}
+	_ imports.RateDecoder  = &finamBarsDecoder{}
+	_ imports.RateDecoder  = &dukascopyBarsDecoder{}
+	_ imports.RateDecoder  = &binanceKlinesDecoder{}
+	_ imports.RateDecoder  = &kibotBarsDecoder{}
+	_ imports.RateDecoder  = &ohlcDecoder{}
 )
 
 var ohlcLayouts = []string{"yyyy-MM-dd HH:mm:ss.SSS", "yyyy-MM-ddTHH:mm:ss.SSS",
@@ -108,46 +102,6 @@ var ohlcLayouts = []string{"yyyy-MM-dd HH:mm:ss.SSS", "yyyy-MM-ddTHH:mm:ss.SSS",
 	"MM/dd/yyyy HH:mm", "MM/dd/yyyy"}
 
 var ohlcTimeLayouts = []string{"HH:mm:ss.SSS", "HH:mm:ss", "HH:mm", "HHmmss", "HHmm"}
-
-func Timeframe(rates []quote.MqlRate) string {
-	times := make([]quote.Datetime, len(rates))
-	for index := range rates {
-		times[index] = rates[index].Time
-	}
-	return timeframeOf(times)
-}
-
-func TimeframeName(seconds int64) string {
-	switch {
-	case seconds <= 0:
-		return ""
-	case seconds%MinuteSeconds != 0:
-		return fmt.Sprintf("s%v", seconds)
-	case seconds < HourSeconds || seconds%HourSeconds != 0:
-		return fmt.Sprintf("m%v", seconds/MinuteSeconds)
-	case seconds < DaySeconds || seconds%DaySeconds != 0:
-		return fmt.Sprintf("h%v", seconds/HourSeconds)
-	case seconds == WeekSeconds:
-		return "w1"
-	case seconds >= 28*DaySeconds && seconds <= 31*DaySeconds:
-		return "mn1"
-	default:
-		return fmt.Sprintf("d%v", seconds/DaySeconds)
-	}
-}
-
-func timeframeOf(times []quote.Datetime) string {
-	step := int64(math.MaxInt64)
-	for index := 1; index < len(times); index++ {
-		if delta := int64(times[index] - times[index-1]); delta > 0 {
-			step = min(step, delta)
-		}
-	}
-	if step == math.MaxInt64 {
-		return ""
-	}
-	return TimeframeName(step)
-}
 
 func setRate(target *quote.MqlRate, micro int64, fields []string, open, high, low,
 	close int) error {
@@ -185,7 +139,8 @@ func parseOffset(text string) (string, int, error) {
 		return "", 0, fmt.Errorf("cannot parse %q as time zone", zone)
 	} else if minutes, ok := parseNumber(zone[3:]); !ok {
 		return "", 0, fmt.Errorf("cannot parse %q as time zone", zone)
-	} else if offset := int(hours*HourSeconds + minutes*MinuteSeconds); zone[0] == '-' {
+	} else if offset := int(hours*imports.HourSeconds +
+		minutes*imports.MinuteSeconds); zone[0] == '-' {
 		return head, -offset, nil
 	} else {
 		return head, offset, nil
@@ -201,8 +156,8 @@ func trimZone(text string) (string, int, error) {
 		minutes, valid := parseNumber(text[length-2:])
 		if !ok || !valid {
 			return "", 0, fmt.Errorf("cannot parse %q as time zone", text[length-6:])
-		} else if offset := int(hours*HourSeconds + minutes*MinuteSeconds); text[length-6] ==
-			'-' {
+		} else if offset := int(hours*imports.HourSeconds +
+			minutes*imports.MinuteSeconds); text[length-6] == '-' {
 			return text[:length-6], -offset, nil
 		} else {
 			return text[:length-6], offset, nil
@@ -211,8 +166,8 @@ func trimZone(text string) (string, int, error) {
 	return text, 0, nil
 }
 
-func (self metaTrader5BarsImporter) Info() Info {
-	return Info{Format: quote.FormatMetaTrader5Bars, Version: quote.VersionV1,
+func (self metaTrader5BarsImporter) Info() imports.Info {
+	return imports.Info{Format: quote.FormatMetaTrader5Bars, Version: quote.VersionV1,
 		Title: "MetaTrader 5 bar export", Provider: "MetaQuotes Ltd.",
 		Website: "https://www.metatrader5.com", Markets: "any broker symbol: FX, CFDs, exchanges",
 		Kinds: []quote.Kind{quote.KindQuotes}, Delimiter: "TAB", Header: true,
@@ -227,7 +182,7 @@ func (self metaTrader5BarsImporter) Info() Info {
 		}}
 }
 
-func (self metaTrader5BarsImporter) NewRateDecoder(source Source) RateDecoder {
+func (self metaTrader5BarsImporter) NewRateDecoder(source imports.Source) imports.RateDecoder {
 	result := &metaTrader5BarsDecoder{headerDecoder: headerDecoder{decoder: makeDecoder(ZoneUTC),
 		separator: '\t'}}
 	result.symbol = fileSymbol(source.Name, `(?i)^([a-z0-9.]+)_(?:m|h|d|w|mn)[0-9]+_`)
@@ -280,8 +235,8 @@ func (self *metaTrader5BarsDecoder) header(line string) error {
 	return self.mapDated(fields)
 }
 
-func (self metaTrader4BarsImporter) Info() Info {
-	return Info{Format: quote.FormatMetaTrader4Bars, Version: quote.VersionV1,
+func (self metaTrader4BarsImporter) Info() imports.Info {
+	return imports.Info{Format: quote.FormatMetaTrader4Bars, Version: quote.VersionV1,
 		Title:    "MetaTrader 4 history CSV (also HistData MetaTrader M1)",
 		Provider: "MetaQuotes Ltd., HistData.com", Website: "https://www.histdata.com",
 		Markets: "FX, metals, CFDs", Kinds: []quote.Kind{quote.KindQuotes}, Delimiter: ",",
@@ -296,7 +251,7 @@ func (self metaTrader4BarsImporter) Info() Info {
 		}}
 }
 
-func (self metaTrader4BarsImporter) NewRateDecoder(source Source) RateDecoder {
+func (self metaTrader4BarsImporter) NewRateDecoder(source imports.Source) imports.RateDecoder {
 	result := &metaTrader4BarsDecoder{decoder: makeDecoder(ZoneUTC)}
 	if result.symbol = fileSymbol(source.Name, `(?i)DAT_MT_([a-z0-9]+)_M1_`); result.symbol !=
 		"" {
@@ -321,8 +276,8 @@ func (self *metaTrader4BarsDecoder) Decode(line string, target *quote.MqlRate) (
 	return true, nil
 }
 
-func (self histDataBarsImporter) Info() Info {
-	return Info{Format: quote.FormatHistDataBars, Version: quote.VersionV1,
+func (self histDataBarsImporter) Info() imports.Info {
+	return imports.Info{Format: quote.FormatHistDataBars, Version: quote.VersionV1,
 		Title:    "HistData.com Generic ASCII M1 bars (also NinjaTrader minute bars)",
 		Provider: "HistData.com", Website: "https://www.histdata.com",
 		Markets: "FX, metals, some indices", Kinds: []quote.Kind{quote.KindQuotes},
@@ -336,7 +291,7 @@ func (self histDataBarsImporter) Info() Info {
 		}}
 }
 
-func (self histDataBarsImporter) NewRateDecoder(source Source) RateDecoder {
+func (self histDataBarsImporter) NewRateDecoder(source imports.Source) imports.RateDecoder {
 	result := &histDataBarsDecoder{decoder: makeDecoder(ZoneUTC)}
 	result.location = time.FixedZone("EST", HistDataOffset)
 	result.symbol = fileSymbol(source.Name, `(?i)DAT_ASCII_([a-z0-9]+)_M1`)
@@ -359,8 +314,8 @@ func (self *histDataBarsDecoder) Decode(line string, target *quote.MqlRate) (boo
 	return true, nil
 }
 
-func (self finamBarsImporter) Info() Info {
-	return Info{Format: quote.FormatFinamBars, Version: quote.VersionV1,
+func (self finamBarsImporter) Info() imports.Info {
+	return imports.Info{Format: quote.FormatFinamBars, Version: quote.VersionV1,
 		Title: "Finam quote export: bars", Provider: "Finam (АО «Финам»)",
 		Website: "https://www.finam.ru", Markets: "MOEX stocks, futures, FX, indices",
 		Kinds: []quote.Kind{quote.KindTrades}, Delimiter: ", ; TAB or space", Header: true,
@@ -374,7 +329,7 @@ func (self finamBarsImporter) Info() Info {
 		}}
 }
 
-func (self finamBarsImporter) NewRateDecoder(source Source) RateDecoder {
+func (self finamBarsImporter) NewRateDecoder(source imports.Source) imports.RateDecoder {
 	return &finamBarsDecoder{headerDecoder: headerDecoder{decoder: makeDecoder(ZoneMoscow)}}
 }
 
@@ -426,8 +381,8 @@ func (self *finamBarsDecoder) header(line string) error {
 	return self.mapDated(fields)
 }
 
-func (self dukascopyBarsImporter) Info() Info {
-	return Info{Format: quote.FormatDukascopyBars, Version: quote.VersionV1,
+func (self dukascopyBarsImporter) Info() imports.Info {
+	return imports.Info{Format: quote.FormatDukascopyBars, Version: quote.VersionV1,
 		Title: "Dukascopy historical candles", Provider: "Dukascopy Bank SA",
 		Website: "https://www.dukascopy.com", Markets: "FX, metals, CFDs, crypto",
 		Kinds: []quote.Kind{quote.KindQuotes}, Delimiter: ",", Header: true,
@@ -441,7 +396,7 @@ func (self dukascopyBarsImporter) Info() Info {
 		}}
 }
 
-func (self dukascopyBarsImporter) NewRateDecoder(source Source) RateDecoder {
+func (self dukascopyBarsImporter) NewRateDecoder(source imports.Source) imports.RateDecoder {
 	result := &dukascopyBarsDecoder{decoder: makeDecoder(ZoneUTC)}
 	result.symbol = fileSymbol(source.Name, `(?i)^([a-z0-9.]+)_candlestick`)
 	return result
@@ -475,8 +430,8 @@ func (self *dukascopyBarsDecoder) Decode(line string, target *quote.MqlRate) (bo
 	return true, nil
 }
 
-func (self binanceKlinesImporter) Info() Info {
-	return Info{Format: quote.FormatBinanceKlines, Version: quote.VersionV1,
+func (self binanceKlinesImporter) Info() imports.Info {
+	return imports.Info{Format: quote.FormatBinanceKlines, Version: quote.VersionV1,
 		Title: "Binance public data: klines", Provider: "Binance",
 		Website: "https://data.binance.vision", Markets: "crypto spot, USD-M and COIN-M futures",
 		Kinds: []quote.Kind{quote.KindTrades}, Delimiter: ",", Header: false,
@@ -490,7 +445,7 @@ func (self binanceKlinesImporter) Info() Info {
 		}}
 }
 
-func (self binanceKlinesImporter) NewRateDecoder(source Source) RateDecoder {
+func (self binanceKlinesImporter) NewRateDecoder(source imports.Source) imports.RateDecoder {
 	result := &binanceKlinesDecoder{decoder: makeDecoder(ZoneUTC)}
 	result.symbol = fileSymbol(source.Name, `(?i)^([a-z0-9]+)-[0-9]+[smhdwM]o?-`)
 	return result
@@ -518,8 +473,8 @@ func (self *binanceKlinesDecoder) Decode(line string, target *quote.MqlRate) (bo
 	return true, nil
 }
 
-func (self kibotBarsImporter) Info() Info {
-	return Info{Format: quote.FormatKibotBars, Version: quote.VersionV1,
+func (self kibotBarsImporter) Info() imports.Info {
+	return imports.Info{Format: quote.FormatKibotBars, Version: quote.VersionV1,
 		Title: "Kibot intraday and daily bars", Provider: "Kibot",
 		Website: "http://www.kibot.com", Markets: "US stocks, ETFs, futures, FX",
 		Kinds: []quote.Kind{quote.KindTrades}, Delimiter: ",", Header: false,
@@ -530,7 +485,7 @@ func (self kibotBarsImporter) Info() Info {
 		Documents: []string{"http://www.kibot.com/support.aspx"}}
 }
 
-func (self kibotBarsImporter) NewRateDecoder(source Source) RateDecoder {
+func (self kibotBarsImporter) NewRateDecoder(source imports.Source) imports.RateDecoder {
 	result := &kibotBarsDecoder{decoder: makeDecoder(ZoneNewYork)}
 	result.symbol = fileSymbol(source.Name, `(?i)^([a-z0-9.]+)(_|\.)`)
 	return result
@@ -560,8 +515,8 @@ func (self *kibotBarsDecoder) Decode(line string, target *quote.MqlRate) (bool, 
 	return true, nil
 }
 
-func (self ohlcImporter) Info() Info {
-	return Info{Format: quote.FormatOHLC, Version: quote.VersionV1,
+func (self ohlcImporter) Info() imports.Info {
+	return imports.Info{Format: quote.FormatOHLC, Version: quote.VersionV1,
 		Title: "OHLC CSV with header (Yahoo Finance, Stooq and others)", Provider: "generic",
 		Website: "https://stooq.com", Markets: "any", Kinds: []quote.Kind{quote.KindTrades},
 		Delimiter: ", or ;", Header: true, TimeFormat: "ISO 8601, yyyy-MM-dd, epoch and others",
@@ -572,7 +527,7 @@ func (self ohlcImporter) Info() Info {
 		Documents: []string{"https://stooq.com/db/h/"}}
 }
 
-func (self ohlcImporter) NewRateDecoder(source Source) RateDecoder {
+func (self ohlcImporter) NewRateDecoder(source imports.Source) imports.RateDecoder {
 	return &ohlcDecoder{headerDecoder: headerDecoder{decoder: makeDecoder(ZoneUTC)}}
 }
 

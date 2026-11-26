@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>metabox UI screenshots</title>
+<style>
+:root { --back: #1b1d21; --panel: #262a2f; --line: #3a3f46; --text: #d7dae0; --muted: #9aa1ab; --accent: #0f86d8;
+  --bad: #e5534b; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--back); color: var(--text); font: 13px/1.4 system-ui, sans-serif; }
+header { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center;
+  padding: 8px 16px; background: var(--panel); border-bottom: 1px solid var(--line); }
+h1 { margin: 0; font-size: 14px; font-weight: 600; }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.chip { height: 26px; padding: 0 10px; border: 1px solid var(--line); border-radius: 4px; background: none;
+  color: var(--text); font: inherit; cursor: pointer; }
+.chip.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+.chip.bad { border-color: var(--bad); }
+input[type=search] { height: 26px; width: 200px; padding: 0 8px; border: 1px solid var(--line); border-radius: 4px;
+  background: var(--back); color: var(--text); font: inherit; }
+.facts { color: var(--muted); margin-left: auto; }
+main { padding: 16px; }
+h2 { margin: 16px 0 8px; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em;
+  color: var(--muted); }
+h2:first-child { margin-top: 0; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--card, 340px), 1fr)); gap: 12px; }
+.card { margin: 0; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); overflow: hidden;
+  cursor: zoom-in; }
+.card:hover { border-color: var(--accent); }
+.card.bad { border-color: var(--bad); }
+.card img { display: block; width: 100%; aspect-ratio: 1400 / 860; object-fit: contain; background: #111; }
+.card figcaption { padding: 6px 8px; display: flex; gap: 8px; align-items: baseline; }
+.card b { font-weight: 600; white-space: nowrap; }
+.card span { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+.card i { color: var(--muted); font-style: normal; white-space: nowrap; }
+.card .problem { color: var(--bad); }
+.view { position: fixed; inset: 0; z-index: 3; display: none; flex-direction: column; background: #0c0d0f; }
+.view.open { display: flex; }
+.view-bar { display: flex; gap: 12px; align-items: center; padding: 6px 12px; background: var(--panel);
+  border-bottom: 1px solid var(--line); }
+.view-bar b { font-weight: 600; }
+.view-bar span { color: var(--muted); }
+.view-bar .spacer { flex: 1; }
+.view-stage { flex: 1; overflow: auto; display: flex; }
+.view-stage img { margin: auto; max-width: 100%; max-height: 100%; cursor: zoom-in; }
+.view-stage.actual img { max-width: none; max-height: none; cursor: zoom-out; }
+.view-errors { margin: 0; padding: 6px 12px 6px 28px; background: #3a1d1d; color: #ffb4ae; max-height: 20vh;
+  overflow: auto; }
+.view-errors:empty { display: none; }
+kbd { padding: 0 4px; border: 1px solid var(--line); border-radius: 3px; font: 11px ui-monospace, monospace; }
+</style>
+</head>
+<body>
+<header>
+  <h1>metabox UI screenshots</h1>
+  <div id="sets" class="chips" title="Screenshot sets"></div>
+  <div id="groups" class="chips"></div>
+  <input id="filter" type="search" placeholder="Filter by name" spellcheck="false">
+  <div class="chips"><button id="smaller" class="chip" title="Smaller cards">−</button><button id="bigger" class="chip"
+    title="Bigger cards">+</button></div>
+  <span id="facts" class="facts"></span>
+</header>
+<main id="list"></main>
+<div id="view" class="view">
+  <div class="view-bar">
+    <b id="view-name"></b><span id="view-title"></span><span id="view-info"></span>
+    <div id="view-sets" class="chips"></div>
+    <span class="spacer"></span>
+    <span><kbd>←</kbd> <kbd>→</kbd> scene · <kbd>1</kbd>–<kbd>9</kbd> set · <kbd>Z</kbd> 1:1 · <kbd>Esc</kbd> close</span>
+  </div>
+  <ol id="view-errors" class="view-errors"></ol>
+  <div id="view-stage" class="view-stage"><img id="view-image" alt=""></div>
+</div>
+<script>
+"use strict";
+const sets = /*DATA*/null || [];
+const state = { set: Math.max(0, sets.length - 1), group: "", filter: "", shown: [], index: -1, card: 340 };
+const byId = (id) => document.getElementById(id);
+
+function element(tag, className, text) {
+  const result = document.createElement(tag);
+  result.className = className || "";
+  result.textContent = text || "";
+  return result;
+}
+
+function problems(record) {
+  return record.errors.concat(record.unmocked.map((item) => `no mock: ${item}`));
+}
+
+function source(set, record) {
+  return `${set.tag}/${record.file}?${encodeURIComponent(set.created)}`;
+}
+
+function chips(target, items, active, choose) {
+  target.replaceChildren(...items.map(([key, label, bad]) => {
+    const button = element("button", `chip${key === active ? " active" : ""}${bad ? " bad" : ""}`, label);
+    button.addEventListener("click", () => choose(key));
+    return button;
+  }));
+}
+
+function render() {
+  const set = sets[state.set];
+  if (!set) {
+    byId("list").replaceChildren(element("p", "", "No screenshots yet. Run: node scripts/uishots.js"));
+    return;
+  }
+  const groups = [...new Set(set.scenes.map((record) => record.group))];
+  const bad = set.scenes.filter((record) => problems(record).length);
+  chips(byId("sets"), sets.map((item, index) => [index, `${index + 1} ${item.tag}`]), state.set, (index) => {
+    state.set = index;
+    render();
+  });
+  chips(byId("groups"), [["", `All ${set.scenes.length}`], ...groups.map((group) => [group, group]),
+    ...(bad.length ? [["!", `Problems ${bad.length}`, true]] : [])], state.group, (group) => {
+    state.group = group;
+    render();
+  });
+  state.shown = set.scenes.filter((record) => (state.group === "" || record.group === state.group ||
+    (state.group === "!" && problems(record).length)) && (state.filter === "" ||
+    `${record.name} ${record.title}`.toLowerCase().includes(state.filter)));
+  byId("facts").textContent = `${new Date(set.created).toLocaleString()} · ${(set.elapsed / 1000).toFixed(1)} s`;
+  document.documentElement.style.setProperty("--card", `${state.card}px`);
+  const list = byId("list");
+  list.replaceChildren();
+  let grid = null;
+  let group = null;
+  state.shown.forEach((record, index) => {
+    if (record.group !== group) {
+      group = record.group;
+      grid = element("div", "grid");
+      list.append(element("h2", "", group), grid);
+    }
+    const count = problems(record).length;
+    const card = element("figure", count ? "card bad" : "card");
+    const image = element("img");
+    image.loading = "lazy";
+    image.src = source(set, record);
+    image.alt = record.title;
+    const caption = element("figcaption");
+    caption.append(element("b", "", record.name), element("span", "", record.title),
+      element("i", count ? "problem" : "", count ? `${count} problems` : `${record.milliseconds} ms`));
+    card.title = record.title;
+    card.append(image, caption);
+    card.addEventListener("click", () => show(index));
+    grid.append(card);
+  });
+}
+
+function show(index) {
+  const set = sets[state.set];
+  state.index = (index + state.shown.length) % state.shown.length;
+  const record = state.shown[state.index];
+  const other = set.scenes.find((item) => item.name === record.name) || record;
+  byId("view").classList.add("open");
+  byId("view-name").textContent = other.name;
+  byId("view-title").textContent = other.title;
+  byId("view-info").textContent = `${other.width}×${other.height} · ${other.milliseconds} ms · ` +
+    `${state.index + 1} of ${state.shown.length}`;
+  byId("view-image").src = source(set, other);
+  byId("view-errors").replaceChildren(...problems(other).map((line) => element("li", "", line)));
+  chips(byId("view-sets"), sets.map((item, setIndex) => [setIndex, `${setIndex + 1} ${item.tag}`]), state.set,
+    chooseSet);
+  history.replaceState(null, "", `#${other.name}`);
+}
+
+function chooseSet(index) {
+  if (!sets[index]) {
+    return;
+  }
+  const name = state.index >= 0 ? state.shown[state.index].name : "";
+  state.set = index;
+  render();
+  if (name) {
+    const found = state.shown.findIndex((record) => record.name === name);
+    if (found >= 0) {
+      show(found);
+    } else {
+      hide();
+    }
+  }
+}
+
+function hide() {
+  state.index = -1;
+  byId("view").classList.remove("open");
+  history.replaceState(null, "", location.pathname + location.search);
+}
+
+byId("filter").addEventListener("input", (event) => {
+  state.filter = event.target.value.trim().toLowerCase();
+  render();
+});
+byId("smaller").addEventListener("click", () => {
+  state.card = Math.max(200, state.card - 80);
+  render();
+});
+byId("bigger").addEventListener("click", () => {
+  state.card = Math.min(1400, state.card + 80);
+  render();
+});
+byId("view-image").addEventListener("click", () => byId("view-stage").classList.toggle("actual"));
+document.addEventListener("keydown", (event) => {
+  if (event.target.tagName === "INPUT" && event.key !== "Escape") {
+    return;
+  } else if (/^[1-9]$/.test(event.key)) {
+    chooseSet(Number(event.key) - 1);
+  } else if (state.index < 0) {
+    return;
+  } else if (event.key === "Escape") {
+    hide();
+  } else if (event.key === "ArrowRight" || event.key === " ") {
+    show(state.index + 1);
+  } else if (event.key === "ArrowLeft") {
+    show(state.index - 1);
+  } else if (event.key === "z" || event.key === "Z") {
+    byId("view-stage").classList.toggle("actual");
+  } else {
+    return;
+  }
+  event.preventDefault();
+});
+render();
+if (location.hash.length > 1) {
+  const found = state.shown.findIndex((record) => record.name === location.hash.slice(1));
+  if (found >= 0) {
+    show(found);
+  }
+}
+</script>
+</body>
+</html>

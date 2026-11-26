@@ -1,9 +1,10 @@
-package imports
+package providers
 
 import (
 	"fmt"
 	"strings"
 
+	imports "orion.io/tools/metabox/pkg/market/import"
 	"orion.io/tools/metabox/pkg/market/quote"
 )
 
@@ -14,12 +15,12 @@ type trueFXDecoder struct {
 }
 
 var (
-	_ TickImporter = trueFXImporter{}
-	_ Decoder      = &trueFXDecoder{}
+	_ imports.TickImporter = trueFXImporter{}
+	_ imports.Decoder      = &trueFXDecoder{}
 )
 
-func (self trueFXImporter) Info() Info {
-	return Info{Format: quote.FormatTrueFX, Version: quote.VersionV1,
+func (self trueFXImporter) Info() imports.Info {
+	return imports.Info{Format: quote.FormatTrueFX, Version: quote.VersionV1,
 		Title: "TrueFX historical tick data", Provider: "TrueFX (Integral)",
 		Website: "https://www.truefx.com", Markets: "FX, about 15 major pairs since 2009",
 		Kinds: []quote.Kind{quote.KindQuotes}, Delimiter: ",", Header: false,
@@ -33,7 +34,7 @@ func (self trueFXImporter) Info() Info {
 		}}
 }
 
-func (self trueFXImporter) NewDecoder(source Source) Decoder {
+func (self trueFXImporter) NewDecoder(source imports.Source) imports.Decoder {
 	return &trueFXDecoder{decoder: makeDecoder(ZoneUTC)}
 }
 

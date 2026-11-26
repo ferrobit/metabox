@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"unsafe"
 
 	"orion.io/tools/metabox/pkg/market/quote"
@@ -63,6 +64,10 @@ func TickKey(tick *quote.Tick) uint64 {
 
 func RateKey(rate *quote.MqlRate) uint64 {
 	return uint64(rate.Time)
+}
+
+func isBlank(line string) bool {
+	return strings.TrimSpace(line) == ""
 }
 
 func (self *Stream) Data() quote.Data {

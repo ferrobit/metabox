@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"time"
 
-	"orion.io/tools/metabox/pkg/market/imports"
+	imports "orion.io/tools/metabox/pkg/market/import"
 	"orion.io/tools/metabox/pkg/market/quote"
 )
 

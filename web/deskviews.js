@@ -1,0 +1,1300 @@
+"use strict";
+
+// NOTE: Views of the trading desk: side bar pages (market, robots, tester, terminals), bottom
+// tables (positions, orders, history, journal) and editor pages (home, robot, test run).
+// All of them show the demo model of desk.js.
+
+const MINUS = "−";
+const DASH = "—";
+const SIDE_VIEW_KEY = "metabox.side.view";
+
+function icon(name, className) {
+  return element("span", `codicon codicon-${name}${className ? ` ${className}` : ""}`);
+}
+
+function money(value, signed) {
+  const text = Math.abs(value).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return value < 0 ? MINUS + text : signed && value > 0 ? `+${text}` : text;
+}
+
+function signClass(value) {
+  return value > 0 ? "up" : value < 0 ? "down" : "";
+}
+
+function stamp(time) {
+  return new Date(time).toISOString().replace("T", " ").slice(0, 19);
+}
+
+function clock(time) {
+  return new Date(time).toISOString().slice(11, 19);
+}
+
+function day(time) {
+  return new Date(time).toISOString().slice(0, 10);
+}
+
+function duration(milliseconds) {
+  const minutes = Math.floor(milliseconds / 60000);
+  if (minutes < 60) {
+    return `${minutes} min`;
+  }
+  const hours = Math.floor(minutes / 60);
+  return hours < 48 ? `${hours} h ${minutes % 60} min` : `${Math.floor(hours / 24)} d ${hours % 24} h`;
+}
+
+function priceText(info, value) {
+  return value ? value.toFixed(info.digits) : DASH;
+}
+
+function changePercent(quote) {
+  return (quote.bid - quote.open) / quote.open * 100;
+}
+
+function pill(text, kind) {
+  return element("span", kind ? `pill ${kind}` : "pill", text);
+}
+
+function statusDot(kind, title) {
+  const dot = element("span", `dot ${kind}`);
+  dot.title = title || "";
+  return dot;
+}
+
+const ROBOT_STATUS = { running: ["ok", "Running"], stopped: ["idle", "Stopped"], error: ["bad", "Error"] };
+const TERMINAL_STATUS = { connected: ["ok", "Connected"], disconnected: ["idle", "Disconnected"] };
+const RUN_STATUS = { done: ["ok", "Done"], running: ["accent", "Running"], queued: ["", "Queued"],
+  failed: ["bad", "Failed"], stopped: ["warn", "Stopped"] };
+
+function listRow(options) {
+  const row = element("div", "list-row");
+  row.tabIndex = 0;
+  const main = element("div", "list-main");
+  const first = element("div", "list-line");
+  first.append(element("span", "list-title", options.title));
+  for (const item of options.pills || []) {
+    first.append(item);
+  }
+  const value = element("span", `list-value number ${options.valueClass || ""}`, options.value || "");
+  first.append(value);
+  const second = element("div", "list-line list-sub");
+  second.append(element("span", "list-text", options.sub || ""), element("span", "list-note", options.note || ""));
+  main.append(first, second);
+  if (options.progress !== undefined) {
+    const bar = element("progress", "list-progress");
+    bar.max = 1;
+    bar.value = options.progress;
+    main.append(bar);
+  }
+  row.append(options.mark, main);
+  if (options.actions && options.actions.length) {
+    const actions = element("div", "list-actions");
+    actions.append(...options.actions);
+    row.append(actions);
+  }
+  if (options.open) {
+    row.addEventListener("click", options.open);
+    row.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && event.target === row) {
+        options.open();
+      }
+    });
+  }
+  if (options.menu) {
+    row.addEventListener("contextmenu", (event) => menus.context(event, options.menu));
+  }
+  return row;
+}
+
+function sideSection(title, count, key, body) {
+  const collapsed = storageGet(`metabox.side.${key}`) === "collapsed";
+  const head = element("div", collapsed ? "side-section collapsed" : "side-section");
+  const chevron = element("span", "chevron");
+  chevron.append(icon("chevron-right"));
+  head.append(chevron, element("span", "", title));
+  if (count !== "") {
+    head.append(element("span", "side-count", String(count)));
+  }
+  body.hidden = collapsed;
+  head.addEventListener("click", () => {
+    const hidden = !body.hidden;
+    body.hidden = hidden;
+    head.classList.toggle("collapsed", hidden);
+    storageSet(`metabox.side.${key}`, hidden ? "collapsed" : null);
+  });
+  return head;
+}
+
+function emptyState(text, buttons) {
+  const box = element("div", "empty-state");
+  box.append(element("p", "", text));
+  for (const [label, action, primary] of buttons || []) {
+    const button = element("button", primary ? "button primary" : "button", label);
+    button.type = "button";
+    button.addEventListener("click", action);
+    box.append(button);
+  }
+  return box;
+}
+
+function symbolMenuLive(terminal, symbol) {
+  const params = { kind: "live", provider: terminal, symbol };
+  return [
+    { label: "New Order…", shortcut: "F9", action: () => openOrderDialog({ terminal, symbol }) },
+    { label: "Attach Robot…", action: () => openAttachDialog({ terminal, symbol }) },
+    "-",
+    { label: "Open Chart", action: () => openSymbol("chart", params) },
+    { label: "Open Quotes Table", action: () => openSymbol("quotes", params) },
+    { label: "Open Chart to the Side", action: () => openSymbol("chart", params, { fresh: true, side: "right" }) },
+    "-",
+    { label: "Copy Name", action: () => copyText(symbol) },
+  ];
+}
+
+class MarketSide {
+  constructor() {
+    this.title = "Market Watch";
+    this.element = element("div", "side-body market");
+    this.filter = element("input", "input compact");
+    this.filter.type = "search";
+    this.filter.placeholder = "Filter symbols";
+    this.filter.spellcheck = false;
+    this.filter.addEventListener("input", () => this.render());
+    const filterRow = element("div", "side-filter");
+    filterRow.append(this.filter);
+    const head = element("div", "quote-row quote-head");
+    head.append(element("span", ""), element("span", "", "Symbol"), element("span", "", "Bid"),
+      element("span", "", "Ask"), element("span", "", "Day %"));
+    this.list = element("div", "side-scroll");
+    this.element.append(filterRow, head, this.list);
+    this.rows = new Map();
+    this.actions = [
+      iconButton("add", "New Order… (F9)", () => runCommand("trade.newOrder")),
+      iconButton("plug", "Add Terminal…", () => runCommand("terminals.add")),
+      iconButton("collapse-all", "Collapse All", () => this.collapse()),
+    ];
+    this.stop = [desk.on("quotes", (changed) => this.update(changed)), desk.on("terminals", () => this.render())];
+    this.render();
+  }
+
+  collapse() {
+    for (const item of desk.model.terminals) {
+      storageSet(`metabox.side.market.${item.id}`, "collapsed");
+    }
+    this.render();
+  }
+
+  render() {
+    const filter = this.filter.value.trim().toLowerCase();
+    this.rows.clear();
+    this.list.replaceChildren();
+    for (const item of desk.model.terminals) {
+      const symbols = item.symbols.filter((symbol) => !filter || symbol.toLowerCase().includes(filter) ||
+        desk.spec(symbol).description.toLowerCase().includes(filter));
+      if (filter && symbols.length === 0) {
+        continue;
+      }
+      const body = element("div", item.status === "connected" ? "quote-list" : "quote-list offline");
+      const head = sideSection(item.name, symbols.length, `market.${item.id}`, body);
+      const [kind, title] = TERMINAL_STATUS[item.status];
+      head.children[1].before(statusDot(kind, title));
+      head.addEventListener("contextmenu", (event) => menus.context(event, () => terminalMenu(item)));
+      for (const symbol of symbols) {
+        body.append(this.row(item, symbol));
+      }
+      this.list.append(head, body);
+    }
+    if (desk.model.terminals.length === 0) {
+      this.list.append(emptyState("No terminals yet. Add a terminal to see its symbols and live quotes.",
+        [["Add Terminal…", () => runCommand("terminals.add"), true]]));
+    }
+  }
+
+  row(item, symbol) {
+    const quote = desk.quote(item.id, symbol);
+    const row = element("div", "quote-row");
+    row.tabIndex = 0;
+    row.title = `${quote.info.description} · ${quote.info.category}`;
+    const cells = { arrow: element("span", "quote-arrow"), bid: element("span", "number"),
+      ask: element("span", "number"), change: element("span", "number") };
+    const actions = element("div", "list-actions");
+    actions.append(iconButton("arrow-swap", "New Order…", () => openOrderDialog({ terminal: item.id, symbol })),
+      iconButton("robot", "Attach Robot…", () => openAttachDialog({ terminal: item.id, symbol })));
+    row.append(cells.arrow, element("span", "quote-symbol", symbol), cells.bid, cells.ask, cells.change, actions);
+    const open = () => openSymbol("chart", { kind: "live", provider: item.id, symbol });
+    row.addEventListener("click", open);
+    row.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && event.target === row) {
+        open();
+      }
+    });
+    row.addEventListener("contextmenu", (event) => menus.context(event, () => symbolMenuLive(item.id, symbol)));
+    this.rows.set(`${item.id}/${symbol}`, { row, cells });
+    this.paint(quote, false);
+    return row;
+  }
+
+  paint(quote, flash) {
+    const entry = this.rows.get(`${quote.terminal}/${quote.symbol}`);
+    if (!entry) {
+      return;
+    }
+    const { row, cells } = entry;
+    const change = changePercent(quote);
+    cells.bid.textContent = priceText(quote.info, quote.bid);
+    cells.ask.textContent = priceText(quote.info, quote.ask);
+    cells.change.textContent = `${change >= 0 ? "+" : MINUS}${Math.abs(change).toFixed(2)}`;
+    cells.change.className = `number ${signClass(change)}`;
+    cells.arrow.className = `quote-arrow codicon ${quote.direction > 0 ? "codicon-triangle-up up" :
+      quote.direction < 0 ? "codicon-triangle-down down" : "codicon-dash muted"}`;
+    cells.bid.className = `number ${quote.direction > 0 ? "up" : quote.direction < 0 ? "down" : ""}`;
+    if (flash) {
+      row.classList.remove("flash-up", "flash-down");
+      void row.offsetWidth;
+      row.classList.add(quote.direction > 0 ? "flash-up" : "flash-down");
+    }
+  }
+
+  update(changed) {
+    for (const quote of changed) {
+      this.paint(quote, true);
+    }
+  }
+
+  dispose() {
+    this.stop.forEach((stop) => stop());
+  }
+}
+
+function terminalMenu(item) {
+  const connected = item.status === "connected";
+  return [
+    { label: connected ? "Disconnect" : "Connect",
+      action: () => desk.setTerminalStatus(item.id, connected ? "disconnected" : "connected") },
+    { label: "Edit Terminal…", action: () => openTerminalDialog(item.id) },
+    "-",
+    { label: "New Order…", disabled: !connected, action: () => openOrderDialog({ terminal: item.id }) },
+    { label: "Attach Robot…", disabled: !connected, action: () => openAttachDialog({ terminal: item.id }) },
+    "-",
+    { label: "Remove Terminal…", action: () => confirmRemoveTerminal(item.id) },
+  ];
+}
+
+function robotMenu(worker) {
+  const running = worker.status === "running";
+  return [
+    { label: "Open", action: () => openRobot(worker.id) },
+    { label: running ? "Stop" : "Start", action: () => desk.setRobotStatus(worker.id, running ? "stopped" : "running") },
+    "-",
+    { label: "Open Chart", action: () => openSymbol("chart", { kind: "live", provider: worker.terminal,
+      symbol: worker.symbol }) },
+    { label: "Run in Tester…", action: () => openRunDialog({ robot: worker.robot, inputs: worker.inputs }) },
+    "-",
+    { label: "Remove Robot…", action: () => confirmRemoveRobot(worker.id) },
+  ];
+}
+
+class RobotsSide {
+  constructor() {
+    this.title = "Robots";
+    this.element = element("div", "side-body");
+    this.list = element("div", "side-scroll");
+    this.element.append(this.list);
+    this.actions = [
+      iconButton("add", "Attach Robot…", () => runCommand("robots.attach")),
+      iconButton("run-all", "Start All", () => runCommand("robots.startAll")),
+      iconButton("stop-circle", "Stop All", () => runCommand("robots.stopAll")),
+    ];
+    this.stop = [desk.on("robots", () => this.render()), desk.on("trade", () => this.render()),
+      desk.on("terminals", () => this.render())];
+    this.render();
+  }
+
+  render() {
+    const running = element("div", "list");
+    for (const worker of desk.model.instances) {
+      const [kind, title] = ROBOT_STATUS[worker.status];
+      const owner = desk.terminal(worker.terminal);
+      const active = worker.status === "running";
+      running.append(listRow({
+        mark: statusDot(kind, title), title: desk.robot(worker.robot).name,
+        value: money(worker.profit, true), valueClass: signClass(worker.profit),
+        sub: `${worker.symbol} · ${worker.timeframe} · ${owner ? owner.name : "no terminal"}`,
+        note: worker.status === "error" ? worker.error : title,
+        actions: [
+          iconButton(active ? "debug-stop" : "play", active ? "Stop" : "Start", () =>
+            desk.setRobotStatus(worker.id, active ? "stopped" : "running")),
+          iconButton("trash", "Remove Robot…", () => confirmRemoveRobot(worker.id)),
+        ],
+        open: () => openRobot(worker.id), menu: () => robotMenu(worker),
+      }));
+    }
+    if (desk.model.instances.length === 0) {
+      running.append(emptyState("No robots are attached. Pick a robot from the library and attach it to a symbol.",
+        [["Attach Robot…", () => runCommand("robots.attach"), true]]));
+    }
+    const library = element("div", "list");
+    for (const program of desk.robots) {
+      library.append(listRow({
+        mark: icon("robot"), title: program.name, pills: [pill(program.style)], value: "",
+        sub: program.description, note: `v${program.version}`,
+        actions: [
+          iconButton("add", "Attach to a Symbol…", () => openAttachDialog({ robot: program.id })),
+          iconButton("beaker", "Run in Tester…", () => openRunDialog({ robot: program.id })),
+        ],
+        open: () => openAttachDialog({ robot: program.id }),
+        menu: () => [
+          { label: "Attach to a Symbol…", action: () => openAttachDialog({ robot: program.id }) },
+          { label: "Run in Tester…", action: () => openRunDialog({ robot: program.id }) },
+        ],
+      }));
+    }
+    this.list.replaceChildren(sideSection("On terminals", desk.model.instances.length, "robots.instances", running),
+      running, sideSection("Library", desk.robots.length, "robots.library", library), library);
+  }
+
+  dispose() {
+    this.stop.forEach((stop) => stop());
+  }
+}
+
+function runTitle(run) {
+  return `#${run.id} ${desk.robot(run.robot).name}`;
+}
+
+function runPeriod(run) {
+  return `${day(run.from)} ${DASH} ${day(run.to)}`;
+}
+
+function runMenu(run) {
+  return [
+    { label: "Open Report", action: () => openRun(run.id) },
+    { label: "Run Again…", action: () => openRunDialog(run) },
+    { label: "Stop", disabled: run.status !== "running", action: () => desk.stopRun(run.id) },
+    "-",
+    { label: "Remove", action: () => desk.removeRun(run.id) },
+  ];
+}
+
+class TesterSide {
+  constructor() {
+    this.title = "Tester";
+    this.element = element("div", "side-body");
+    this.list = element("div", "side-scroll");
+    this.element.append(this.list);
+    this.actions = [
+      iconButton("add", "New Test Run…", () => runCommand("tester.newRun")),
+      iconButton("desktop-download", "Import Test Data…", () => runCommand("file.importDisk")),
+    ];
+    this.stop = [desk.on("runs", () => this.render())];
+    this.render();
+  }
+
+  render() {
+    const runs = element("div", "list");
+    for (const run of desk.model.runs) {
+      const [kind, title] = RUN_STATUS[run.status];
+      const done = run.status === "done";
+      runs.append(listRow({
+        mark: icon(run.status === "failed" ? "error" : run.status === "running" ? "sync" : "beaker",
+          run.status === "failed" ? "down" : ""),
+        title: runTitle(run), value: done ? money(run.result.profit, true) : "",
+        valueClass: done ? signClass(run.result.profit) : "",
+        sub: `${run.provider}/${run.symbol} · ${run.timeframe} · ${runPeriod(run)}`,
+        note: run.status === "running" ? `${Math.round(run.progress * 100)}%` : title,
+        progress: run.status === "running" ? run.progress : undefined,
+        actions: [run.status === "running" ?
+          iconButton("debug-stop", "Stop", () => desk.stopRun(run.id)) :
+          iconButton("debug-restart", "Run Again…", () => openRunDialog(run)),
+        iconButton("trash", "Remove", () => desk.removeRun(run.id))],
+        open: () => openRun(run.id), menu: () => runMenu(run),
+      }));
+      runs.lastChild.dataset.status = kind;
+    }
+    if (desk.model.runs.length === 0) {
+      runs.append(emptyState("No test runs yet. A run plays a robot over stored test data and builds a report.",
+        [["New Test Run…", () => runCommand("tester.newRun"), true]]));
+    }
+    this.list.replaceChildren(sideSection("Runs", desk.model.runs.length, "tester.runs", runs), runs);
+  }
+
+  dispose() {
+    this.stop.forEach((stop) => stop());
+  }
+}
+
+class TerminalsSide {
+  constructor() {
+    this.title = "Terminals";
+    this.element = element("div", "side-body");
+    this.list = element("div", "side-scroll");
+    this.element.append(this.list);
+    this.actions = [
+      iconButton("add", "Add Terminal…", () => runCommand("terminals.add")),
+      iconButton("plug", "Connect All", () => runCommand("terminals.connectAll")),
+      iconButton("library", "Provider Catalog…", () => runCommand("terminals.providers")),
+    ];
+    this.stop = [desk.on("terminals", () => this.render()), desk.on("trade", () => this.render())];
+    this.render();
+  }
+
+  render() {
+    const terminals = element("div", "list");
+    for (const item of desk.model.terminals) {
+      const [kind, title] = TERMINAL_STATUS[item.status];
+      const connected = item.status === "connected";
+      const provider = desk.provider(item.provider);
+      const state = desk.account(item.id);
+      terminals.append(listRow({
+        mark: statusDot(kind, title), title: item.name,
+        pills: [pill(item.mode === "demo" ? "demo" : "real", item.mode === "demo" ? "" : "warn")],
+        value: connected ? `${money(state.equity)} ${item.currency}` : "",
+        sub: `${provider ? provider.name : item.provider} · ${item.server} · ${item.account}`,
+        note: connected ? `${item.ping} ms` : "offline",
+        actions: [
+          iconButton(connected ? "debug-disconnect" : "plug", connected ? "Disconnect" : "Connect", () =>
+            desk.setTerminalStatus(item.id, connected ? "disconnected" : "connected")),
+          iconButton("edit", "Edit Terminal…", () => openTerminalDialog(item.id)),
+        ],
+        open: () => openTerminalDialog(item.id), menu: () => terminalMenu(item),
+      }));
+    }
+    if (desk.model.terminals.length === 0) {
+      terminals.append(emptyState("No terminals yet. A terminal is a live connection: a MetaTrader 5 instance, " +
+        "a broker or an exchange.", [["Add Terminal…", () => runCommand("terminals.add"), true]]));
+    }
+    const catalog = element("div", "list");
+    const kinds = new Map();
+    for (const provider of desk.model.catalog) {
+      kinds.set(provider.kind, (kinds.get(provider.kind) || 0) + 1);
+    }
+    for (const [kind, count] of kinds) {
+      catalog.append(listRow({ mark: icon("library"), title: desk.PROVIDER_KINDS[kind] || kind, value: String(count),
+        sub: desk.model.catalog.filter((provider) => provider.kind === kind).map((provider) => provider.name)
+          .join(", "), open: () => runCommand("terminals.providers") }));
+    }
+    this.list.replaceChildren(sideSection("Connections", desk.model.terminals.length, "terminals.list", terminals),
+      terminals, sideSection("Provider catalog", desk.model.catalog.length, "terminals.catalog", catalog), catalog);
+  }
+
+  dispose() {
+    this.stop.forEach((stop) => stop());
+  }
+}
+
+const SIDE_VIEWS = {
+  market: { title: "Market Watch", icon: "graph-line", create: () => new MarketSide() },
+  robots: { title: "Robots", icon: "robot", create: () => new RobotsSide() },
+  tester: { title: "Tester", icon: "beaker", create: () => new TesterSide() },
+  data: { title: "Test Data", icon: "database", create: () => new NavigatorView() },
+  terminals: { title: "Terminals", icon: "plug", create: () => new TerminalsSide() },
+};
+
+class SideBarView {
+  constructor() {
+    this.name = "sidebar";
+    this.element = element("div", "view sidebar");
+    this.header = element("div", "side-header");
+    this.host = element("div", "side-body");
+    this.element.append(this.header, this.host);
+    this.current = null;
+    this.view = "";
+  }
+
+  init(parameters) {
+    this.id = parameters.api.id;
+    this.api = parameters.api;
+    views.set(this.id, this);
+    const wanted = parameters.params && parameters.params.view;
+    this.show(SIDE_VIEWS[wanted] ? wanted : "market");
+  }
+
+  show(view) {
+    if (this.current) {
+      this.current.dispose();
+      views.delete(`side:${this.view}`);
+    }
+    this.view = view;
+    this.current = SIDE_VIEWS[view].create();
+    this.current.name = view === "data" ? "navigator" : `side-${view}`;
+    views.set(`side:${view}`, this.current);
+    this.header.replaceChildren(element("span", "side-title", SIDE_VIEWS[view].title), ...this.current.actions);
+    this.host.replaceChildren(this.current.element);
+    storageSet(SIDE_VIEW_KEY, view);
+    if (this.api.updateParameters) {
+      this.api.updateParameters({ view });
+    }
+    if (typeof workbench !== "undefined") {
+      workbench.refresh();
+    }
+  }
+
+  dispose() {
+    if (this.current) {
+      this.current.dispose();
+      views.delete(`side:${this.view}`);
+    }
+    views.delete(this.id);
+  }
+}
+
+function tableOf(columns, className) {
+  const table = element("table", `grid-table ${className || ""}`);
+  const head = element("tr");
+  for (const [title, kind] of columns) {
+    head.append(element("th", kind || "", title));
+  }
+  const header = element("thead");
+  header.append(head);
+  const body = element("tbody");
+  table.append(header, body);
+  return { table, body };
+}
+
+function cell(text, className) {
+  return element("td", className || "", text);
+}
+
+function sideCell(side) {
+  const result = element("td");
+  result.append(element("span", side.startsWith("buy") ? "side buy" : "side sell", side));
+  return result;
+}
+
+function robotCell(id) {
+  const worker = desk.instance(id);
+  const result = element("td", worker ? "" : "muted", worker ? desk.instanceTitle(worker) : id ? "removed" : "manual");
+  if (worker) {
+    result.classList.add("cell-link");
+    result.addEventListener("click", () => openRobot(worker.id));
+  }
+  return result;
+}
+
+function terminalName(id) {
+  const item = desk.terminal(id);
+  return item ? item.name : id;
+}
+
+function actionCell(name, title, action) {
+  const result = element("td", "cell-action");
+  result.append(iconButton(name, title, action));
+  return result;
+}
+
+const JOURNAL_LEVELS = [["all", "All"], ["warning", "Warnings"], ["error", "Errors"]];
+
+class TradeView {
+  constructor(name) {
+    this.name = name;
+    this.element = element("div", `view trade-view ${name}`);
+    this.wrap = element("div", "table-wrap");
+    this.footer = element("div", "trade-footer");
+    if (name === "journal") {
+      this.element.append(this.journalToolbar());
+    }
+    this.element.append(this.wrap, this.footer);
+    this.live = new Map();
+    this.element.addEventListener("contextmenu", (event) => menus.context(event, () => [
+      { label: "New Order…", shortcut: "F9", action: () => runCommand("trade.newOrder") },
+      { label: "Close All Positions…", disabled: desk.model.positions.length === 0,
+        action: () => runCommand("trade.closeAll") },
+      "-",
+      ...panelLayoutItems(dock.getPanel(this.id)),
+    ]));
+  }
+
+  init(parameters) {
+    this.id = parameters.api.id;
+    views.set(this.id, this);
+    this.stop = [desk.on("trade", () => this.render()), desk.on("quotes", () => this.update()),
+      desk.on("terminals", () => this.render())];
+    if (this.name === "journal") {
+      this.stop.push(desk.on("journal", () => this.render()));
+    }
+    this.render();
+  }
+
+  render() {
+    this.live.clear();
+    if (this.name === "positions") {
+      this.renderPositions();
+    } else if (this.name === "orders") {
+      this.renderOrders();
+    } else if (this.name === "history") {
+      this.renderHistory();
+    } else {
+      this.renderJournal();
+    }
+  }
+
+  empty(text, label, command) {
+    this.footer.replaceChildren();
+    this.wrap.replaceChildren(emptyState(text, label ? [[label, () => runCommand(command), true]] : []));
+    this.wrap.firstChild.classList.add("empty-center");
+  }
+
+  renderPositions() {
+    if (desk.model.positions.length === 0) {
+      this.empty("No open positions.", "New Order…", "trade.newOrder");
+      return;
+    }
+    const { table, body } = tableOf([["Symbol"], ["Ticket", "num"], ["Time (UTC)"], ["Type"], ["Volume", "num"],
+      ["Open price", "num"], ["S / L", "num"], ["T / P", "num"], ["Price", "num"], ["Profit", "num"], ["Robot"],
+      ["Terminal"], [""]]);
+    for (const position of desk.model.positions) {
+      const info = desk.spec(position.symbol);
+      const row = element("tr");
+      const price = cell("", "num");
+      const profit = cell("", "num");
+      row.append(cell(position.symbol, "symbol"), cell(String(position.id), "num muted"), cell(stamp(position.time)),
+        sideCell(position.side), cell(position.volume.toFixed(2), "num"), cell(priceText(info, position.price), "num"),
+        cell(priceText(info, position.stop), "num"), cell(priceText(info, position.take), "num"), price, profit,
+        robotCell(position.robot), cell(terminalName(position.terminal)),
+        actionCell("close", "Close Position", () => desk.closePosition(position.id)));
+      row.addEventListener("dblclick", () => openSymbol("chart", { kind: "live", provider: position.terminal,
+        symbol: position.symbol }));
+      body.append(row);
+      this.live.set(position.id, { position, info, price, profit });
+    }
+    this.wrap.replaceChildren(table);
+    this.total = element("span", "number");
+    const state = desk.summary();
+    this.equity = element("span", "number");
+    this.footer.replaceChildren(element("span", "trade-fact", "Balance"),
+      element("span", "number", money(state.balance)), element("span", "trade-fact", "Equity"), this.equity,
+      element("span", "trade-fact", "Positions"), element("span", "number", String(state.positions)),
+      element("span", "toolbar-spacer"), element("span", "trade-fact", "Floating profit, USD"), this.total);
+    this.update();
+  }
+
+  update() {
+    if (this.name !== "positions" && this.name !== "orders") {
+      return;
+    }
+    for (const entry of this.live.values()) {
+      const quote = desk.quote(entry.position.terminal, entry.position.symbol);
+      if (!quote) {
+        continue;
+      }
+      if (this.name === "orders") {
+        entry.price.textContent = priceText(entry.info, entry.position.side === "buy" ? quote.ask : quote.bid);
+        continue;
+      }
+      const profit = desk.positionProfit(entry.position);
+      entry.price.textContent = priceText(entry.info, entry.position.side === "buy" ? quote.bid : quote.ask);
+      entry.profit.textContent = money(profit, true);
+      entry.profit.className = `num ${signClass(profit)}`;
+    }
+    if (this.name === "positions" && this.total) {
+      const state = desk.summary();
+      this.total.textContent = money(state.profit, true);
+      this.total.className = `number ${signClass(state.profit)}`;
+      this.equity.textContent = money(state.equity);
+    }
+  }
+
+  renderOrders() {
+    if (desk.model.orders.length === 0) {
+      this.empty("No pending orders.", "New Order…", "trade.newOrder");
+      return;
+    }
+    const { table, body } = tableOf([["Symbol"], ["Ticket", "num"], ["Time (UTC)"], ["Type"], ["Volume", "num"],
+      ["Price", "num"], ["S / L", "num"], ["T / P", "num"], ["Market", "num"], ["Robot"], ["Terminal"], [""]]);
+    for (const order of desk.model.orders) {
+      const info = desk.spec(order.symbol);
+      const price = cell("", "num");
+      const row = element("tr");
+      row.append(cell(order.symbol, "symbol"), cell(String(order.id), "num muted"), cell(stamp(order.time)),
+        sideCell(order.type), cell(order.volume.toFixed(2), "num"), cell(priceText(info, order.price), "num"),
+        cell(priceText(info, order.stop), "num"), cell(priceText(info, order.take), "num"), price,
+        robotCell(order.robot), cell(terminalName(order.terminal)),
+        actionCell("close", "Cancel Order", () => desk.cancelOrder(order.id)));
+      body.append(row);
+      this.live.set(order.id, { position: order, info, price });
+    }
+    this.wrap.replaceChildren(table);
+    this.footer.replaceChildren(element("span", "trade-fact", "Pending orders"),
+      element("span", "number", String(desk.model.orders.length)));
+    this.update();
+  }
+
+  renderHistory() {
+    if (desk.model.deals.length === 0) {
+      this.empty("No deals yet.");
+      return;
+    }
+    const { table, body } = tableOf([["Time (UTC)"], ["Deal", "num"], ["Symbol"], ["Type"], ["Entry"],
+      ["Volume", "num"], ["Price", "num"], ["Profit", "num"], ["Robot"], ["Terminal"], [""]]);
+    let total = 0;
+    for (const deal of [...desk.model.deals].reverse()) {
+      const info = desk.spec(deal.symbol);
+      const row = element("tr");
+      total += deal.profit;
+      row.append(cell(stamp(deal.time)), cell(String(deal.id), "num muted"), cell(deal.symbol, "symbol"),
+        sideCell(deal.side), cell(deal.entry, "muted"), cell(deal.volume.toFixed(2), "num"),
+        cell(priceText(info, deal.price), "num"),
+        cell(deal.entry === "out" ? money(deal.profit, true) : "", `num ${signClass(deal.profit)}`),
+        robotCell(deal.robot), cell(terminalName(deal.terminal)), cell(""));
+      body.append(row);
+    }
+    this.wrap.replaceChildren(table);
+    this.footer.replaceChildren(element("span", "trade-fact", "Deals"),
+      element("span", "number", String(desk.model.deals.length)), element("span", "toolbar-spacer"),
+      element("span", "trade-fact", "Closed profit, USD"),
+      element("span", `number ${signClass(total)}`, money(total, true)));
+  }
+
+  journalToolbar() {
+    const bar = element("div", "view-toolbar journal-toolbar");
+    this.query = element("input", "input compact");
+    this.query.type = "search";
+    this.query.placeholder = "Filter by source or text";
+    this.query.setAttribute("aria-label", "Filter the journal");
+    this.query.addEventListener("input", () => this.render());
+    this.level = "all";
+    this.levels = element("div", "segmented compact");
+    for (const [key, label] of JOURNAL_LEVELS) {
+      const button = element("button", "segment", label);
+      button.type = "button";
+      button.dataset.level = key;
+      button.addEventListener("click", () => {
+        this.level = key;
+        this.render();
+      });
+      this.levels.append(button);
+    }
+    this.shown = element("span", "view-caption");
+    bar.append(this.query, this.levels, element("span", "toolbar-spacer"), this.shown);
+    return bar;
+  }
+
+  renderJournal() {
+    const query = this.query.value.trim().toLowerCase();
+    const lines = desk.model.journal.filter((line) => (this.level === "all" || line.level === this.level ||
+      (this.level === "warning" && line.level === "error")) &&
+      (!query || `${line.source} ${line.text}`.toLowerCase().includes(query)));
+    for (const button of this.levels.children) {
+      button.classList.toggle("active", button.dataset.level === this.level);
+    }
+    this.shown.textContent = `${lines.length} of ${desk.model.journal.length} entries`;
+    const list = element("div", "output-list journal-list");
+    let focused = null;
+    for (const line of lines) {
+      const row = element("div", `output-line ${line.level}${line.id === this.focused ? " focus" : ""}`);
+      row.dataset.id = line.id;
+      row.append(element("span", "output-time", stamp(line.time)), element("span", "journal-source", line.source),
+        element("span", "", line.text));
+      list.append(row);
+      focused = line.id === this.focused ? row : focused;
+    }
+    this.footer.replaceChildren();
+    this.wrap.replaceChildren(list);
+    if (focused) {
+      focused.scrollIntoView({ block: "center" });
+    } else {
+      this.wrap.scrollTop = this.wrap.scrollHeight;
+    }
+  }
+
+  // NOTE: A chart mark jumps here: filters are dropped so that the entry is surely on the list.
+  focus(id) {
+    this.focused = id;
+    this.query.value = "";
+    this.level = "all";
+    this.render();
+  }
+
+  dispose() {
+    this.stop.forEach((stop) => stop());
+    views.delete(this.id);
+  }
+}
+
+function tile(label, value, note, className) {
+  const box = element("div", "tile");
+  const number = element("div", `tile-value ${className || ""}`, value);
+  box.append(element("div", "tile-label", label), number, element("div", "tile-note", note || ""));
+  box.value = number;
+  box.note = box.lastChild;
+  return box;
+}
+
+function pageHeader(glyph, title, subtitle) {
+  const header = element("header", "page-header");
+  const mark = element("div", "page-mark");
+  mark.append(icon(glyph));
+  const text = element("div", "page-heading");
+  const line = element("div", "page-title-line");
+  const heading = element("h1", "page-title", title);
+  line.append(heading);
+  const sub = element("p", "page-subtitle", subtitle);
+  text.append(line, sub);
+  const actions = element("div", "page-actions");
+  header.append(mark, text, actions);
+  return { header, line, sub, actions, heading };
+}
+
+function actionButton(label, glyph, action, className) {
+  const button = element("button", `button ${className || ""}`);
+  button.type = "button";
+  if (glyph) {
+    button.append(icon(glyph));
+  }
+  button.append(element("span", "", label));
+  button.addEventListener("click", action);
+  return button;
+}
+
+function section(title, action) {
+  const box = element("section", "card");
+  const head = element("div", "card-head");
+  head.append(element("h2", "card-title", title));
+  if (action) {
+    const link = element("button", "link-button", action[0]);
+    link.type = "button";
+    link.addEventListener("click", action[1]);
+    head.append(link);
+  }
+  const body = element("div", "card-body");
+  box.append(head, body);
+  box.body = body;
+  return box;
+}
+
+function chartColors(target) {
+  const style = getComputedStyle(target);
+  const value = (name, fallback) => style.getPropertyValue(name).trim() || fallback;
+  return { text: value("--muted", "#8b8b8b"), grid: value("--grid", "rgba(128,128,128,0.15)"),
+    up: value("--up", "#26a69a"), down: value("--down", "#ef5350"), accent: value("--mb-accent", "#0078d4"),
+    background: value("--mb-card", "#252526"), border: value("--border-strong", "#444"),
+    font: value("--font", "system-ui, sans-serif"), mono: value("--mono", "monospace") };
+}
+
+class EquityChart {
+  constructor(host) {
+    this.host = host;
+    this.chart = null;
+    this.values = [];
+    this.label = "";
+    // NOTE: The page is built before it is shown: the chart is drawn when its host gets a size.
+    this.observer = new ResizeObserver(() => {
+      if (this.chart) {
+        this.chart.resize();
+      } else {
+        this.draw();
+      }
+    });
+    this.observer.observe(host);
+  }
+
+  draw(values, label) {
+    this.values = values || this.values;
+    this.label = label || this.label;
+    if (!this.host.isConnected || this.host.clientHeight === 0 || typeof echarts === "undefined") {
+      return;
+    }
+    if (!this.chart) {
+      this.chart = echarts.init(this.host, null, { renderer: "canvas" });
+    }
+    const colors = chartColors(this.host);
+    const last = this.values[this.values.length - 1] || 0;
+    const color = last >= this.values[0] ? colors.up : colors.down;
+    this.chart.setOption({
+      backgroundColor: "transparent", animation: false,
+      textStyle: { fontFamily: colors.font, color: colors.text, fontSize: 11 },
+      grid: { left: 8, right: 12, top: 12, bottom: 8, containLabel: true },
+      tooltip: { trigger: "axis", backgroundColor: colors.background, borderColor: colors.border,
+        textStyle: { color: colors.text, fontFamily: colors.mono, fontSize: 12 },
+        formatter: (items) => `${this.label} ${money(items[0].value)}` },
+      xAxis: { type: "category", data: this.values.map((value, index) => index), boundaryGap: false,
+        axisLabel: { show: false }, axisTick: { show: false }, axisLine: { lineStyle: { color: colors.grid } } },
+      yAxis: { type: "value", scale: true, position: "right", splitLine: { lineStyle: { color: colors.grid } },
+        axisLabel: { color: colors.text, fontFamily: colors.mono, formatter: (value) => money(value) } },
+      series: [{ type: "line", data: this.values, showSymbol: false, lineStyle: { width: 1.5, color },
+        itemStyle: { color }, areaStyle: { color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
+          { offset: 0, color: alphaColor(color, 0.28) }, { offset: 1, color: alphaColor(color, 0) }]) } }],
+    }, { notMerge: true });
+  }
+
+  dispose() {
+    this.observer.disconnect();
+    if (this.chart) {
+      this.chart.dispose();
+      this.chart = null;
+    }
+  }
+}
+
+class HomeView {
+  constructor() {
+    this.name = "home";
+    this.element = element("div", "view page home");
+    this.box = element("div", "page-box");
+    this.element.append(this.box);
+    this.element.addEventListener("contextmenu", (event) => menus.context(event, () =>
+      panelLayoutItems(dock.getPanel(this.id))));
+  }
+
+  init(parameters) {
+    this.id = parameters.api.id;
+    views.set(this.id, this);
+    this.stop = ["trade", "robots", "runs", "terminals"].map((name) => desk.on(name, () => this.render()));
+    this.stop.push(desk.on("quotes", () => this.update()));
+    this.render();
+  }
+
+  render() {
+    const { header, actions } = pageHeader("home", "Trading desk",
+      "Robots, terminals and test runs in one place. Everything on this page is demo data for now.");
+    actions.append(actionButton("New Order", "arrow-swap", () => runCommand("trade.newOrder"), "primary"),
+      actionButton("Attach Robot", "robot", () => runCommand("robots.attach")),
+      actionButton("New Test Run", "beaker", () => runCommand("tester.newRun")),
+      actionButton("Import Test Data", "desktop-download", () => runCommand("file.importDisk")));
+    const state = desk.summary();
+    this.tiles = {
+      equity: tile("Equity, USD", "", `balance ${money(state.balance)}`),
+      profit: tile("Floating profit", "", `${state.positions} open positions`),
+      day: tile("Today", "", "closed and floating"),
+      robots: tile("Robots running", `${state.running} / ${state.robots}`,
+        desk.model.instances.some((worker) => worker.status === "error") ? "one robot needs attention" :
+          "all robots are fine"),
+      terminals: tile("Terminals online", `${state.connected} / ${state.terminals}`,
+        `${state.orders} pending orders`),
+    };
+    const tiles = element("div", "tiles");
+    tiles.append(...Object.values(this.tiles));
+    const robots = section("Robots", ["Show all", () => showSide("robots")]);
+    const robotTable = tableOf([[""], ["Robot"], ["Symbol"], ["Terminal"], ["Trades", "num"], ["Win rate", "num"],
+      ["Profit", "num"], [""]], "flat");
+    for (const worker of desk.model.instances) {
+      const [kind, title] = ROBOT_STATUS[worker.status];
+      const active = worker.status === "running";
+      const mark = element("td", "cell-mark");
+      mark.append(statusDot(kind, title));
+      const name = cell(desk.robot(worker.robot).name, "cell-link strong");
+      name.addEventListener("click", () => openRobot(worker.id));
+      const row = element("tr");
+      row.append(mark, name, cell(`${worker.symbol} · ${worker.timeframe}`, "symbol"),
+        cell(terminalName(worker.terminal)), cell(String(worker.trades), "num"),
+        cell(worker.trades ? `${Math.round(worker.wins / worker.trades * 100)}%` : DASH, "num"),
+        cell(money(worker.profit, true), `num ${signClass(worker.profit)}`),
+        actionCell(active ? "debug-stop" : "play", active ? "Stop" : "Start", () =>
+          desk.setRobotStatus(worker.id, active ? "stopped" : "running")));
+      robotTable.body.append(row);
+    }
+    robots.body.append(robotTable.table);
+    const terminals = section("Terminals", ["Manage", () => showSide("terminals")]);
+    for (const item of desk.model.terminals) {
+      const [kind, title] = TERMINAL_STATUS[item.status];
+      const connected = item.status === "connected";
+      const account = desk.account(item.id);
+      terminals.body.append(listRow({ mark: statusDot(kind, title), title: item.name,
+        pills: [pill(item.mode === "demo" ? "demo" : "real", item.mode === "demo" ? "" : "warn")],
+        value: connected ? `${money(account.equity)} ${item.currency}` : "",
+        sub: `${item.server} · ${item.account}`, note: connected ? `${item.ping} ms` : "offline",
+        open: () => openTerminalDialog(item.id) }));
+    }
+    const runs = section("Recent test runs", ["Show all", () => showSide("tester")]);
+    for (const run of desk.model.runs.slice(0, 4)) {
+      const done = run.status === "done";
+      runs.body.append(listRow({ mark: icon(run.status === "failed" ? "error" : "beaker",
+        run.status === "failed" ? "down" : ""), title: runTitle(run),
+      value: done ? money(run.result.profit, true) : "", valueClass: done ? signClass(run.result.profit) : "",
+      sub: `${run.provider}/${run.symbol} · ${run.timeframe}`,
+      note: run.status === "running" ? `${Math.round(run.progress * 100)}%` : RUN_STATUS[run.status][1],
+      open: () => openRun(run.id) }));
+    }
+    const keys = section("Keyboard", ["All shortcuts", () => openSettings("keyboard")]);
+    const table = element("table", "keys");
+    for (const id of ["view.palette", "trade.newOrder", "robots.attach", "tester.newRun", "file.importDisk",
+      "view.sidebar", "view.panel"]) {
+      const item = command(id);
+      const row = element("tr");
+      row.append(element("td", "", item.label.replace("…", "")), element("td", "", item.shortcut || ""));
+      table.append(row);
+    }
+    keys.body.append(table);
+    const columns = element("div", "page-columns");
+    const side = element("div", "page-stack");
+    side.append(terminals, runs, keys);
+    columns.append(robots, side);
+    this.box.replaceChildren(header, tiles, columns);
+    this.update();
+  }
+
+  update() {
+    if (!this.tiles) {
+      return;
+    }
+    const state = desk.summary();
+    this.tiles.equity.value.textContent = money(state.equity);
+    this.tiles.profit.value.textContent = money(state.profit, true);
+    this.tiles.profit.value.className = `tile-value ${signClass(state.profit)}`;
+    this.tiles.day.value.textContent = money(state.day, true);
+    this.tiles.day.value.className = `tile-value ${signClass(state.day)}`;
+  }
+
+  dispose() {
+    this.stop.forEach((stop) => stop());
+    views.delete(this.id);
+  }
+}
+
+class RobotView {
+  constructor() {
+    this.name = "robot";
+    this.element = element("div", "view page robot-page");
+    this.box = element("div", "page-box");
+    this.element.append(this.box);
+    this.equity = null;
+    this.element.addEventListener("contextmenu", (event) => menus.context(event, () =>
+      panelLayoutItems(dock.getPanel(this.id))));
+  }
+
+  init(parameters) {
+    this.id = parameters.api.id;
+    this.params = parameters.params;
+    views.set(this.id, this);
+    this.stop = [desk.on("robots", () => this.render()), desk.on("trade", () => this.render()),
+      desk.on("quotes", () => this.update())];
+    this.render();
+  }
+
+  render() {
+    const worker = desk.instance(this.params.instance);
+    if (this.equity) {
+      this.equity.dispose();
+      this.equity = null;
+    }
+    if (!worker) {
+      this.box.replaceChildren(emptyState("This robot was removed.", [["Show Robots", () => showSide("robots")]]));
+      return;
+    }
+    const program = desk.robot(worker.robot);
+    const owner = desk.terminal(worker.terminal);
+    const [kind, title] = ROBOT_STATUS[worker.status];
+    const active = worker.status === "running";
+    const { header, line, actions } = pageHeader("robot", `${program.name} · ${worker.symbol}`,
+      `${worker.timeframe} · ${owner ? owner.name : "no terminal"} · magic ${worker.magic} · v${program.version}`);
+    line.append(pill(title, kind === "idle" ? "" : kind));
+    actions.append(
+      active ? actionButton("Stop", "debug-stop", () => desk.setRobotStatus(worker.id, "stopped"), "danger") :
+        actionButton("Start", "play", () => desk.setRobotStatus(worker.id, "running"), "primary"),
+      actionButton("Chart", "graph-line", () => openSymbol("chart", { kind: "live", provider: worker.terminal,
+        symbol: worker.symbol })),
+      actionButton("Run in Tester", "beaker", () => openRunDialog({ robot: worker.robot, inputs: worker.inputs })),
+      actionButton("Remove", "trash", () => confirmRemoveRobot(worker.id), "ghost"));
+    const parts = [header];
+    if (worker.error) {
+      const alert = element("div", "alert bad");
+      alert.append(icon("error"), element("span", "", worker.error));
+      parts.push(alert);
+    }
+    const positions = desk.model.positions.filter((position) => position.robot === worker.id);
+    this.floating = tile("Floating profit", "", `${positions.length} open positions`);
+    const tiles = element("div", "tiles");
+    tiles.append(tile("Closed profit", money(worker.profit, true), owner ? owner.currency : "",
+      signClass(worker.profit)), this.floating,
+    tile("Trades", String(worker.trades), worker.trades ?
+      `${Math.round(worker.wins / worker.trades * 100)}% profitable` : "no trades yet"),
+    tile("Max drawdown", `${worker.drawdown.toFixed(1)}%`, "of the balance"),
+    tile("Uptime", active ? duration(desk.now() - worker.started) : DASH,
+      active ? `since ${stamp(worker.started)}` : title.toLowerCase()));
+    const curve = section("Closed profit");
+    const host = element("div", "equity-chart");
+    curve.body.append(host);
+    const inputs = section("Inputs", ["Run in Tester", () => openRunDialog({ robot: worker.robot,
+      inputs: worker.inputs })]);
+    const facts = element("dl", "facts");
+    for (const [key, label] of program.inputs) {
+      facts.append(element("dt", "", label), element("dd", "number", String(worker.inputs[key])));
+    }
+    inputs.body.append(element("p", "hint", program.description), facts);
+    const log = section("Log");
+    const lines = element("div", "output-list page-log");
+    for (const entry of worker.log) {
+      const row = element("div", `output-line ${entry.level}`);
+      row.append(element("span", "output-time", stamp(entry.time)), element("span", "", entry.text));
+      lines.append(row);
+    }
+    log.body.append(lines);
+    const columns = element("div", "page-columns even");
+    columns.append(inputs, log);
+    parts.push(tiles, curve, columns);
+    if (positions.length !== 0) {
+      const open = section("Open positions", ["Show all", () => showBottom("positions")]);
+      const { table, body } = tableOf([["Ticket", "num"], ["Type"], ["Volume", "num"], ["Open price", "num"],
+        ["Time (UTC)"], [""]], "flat");
+      for (const position of positions) {
+        const row = element("tr");
+        row.append(cell(String(position.id), "num muted"), sideCell(position.side),
+          cell(position.volume.toFixed(2), "num"),
+          cell(priceText(desk.spec(position.symbol), position.price), "num"), cell(stamp(position.time)),
+          actionCell("close", "Close Position", () => desk.closePosition(position.id)));
+        body.append(row);
+      }
+      open.body.append(table);
+      parts.push(open);
+    }
+    this.box.replaceChildren(...parts);
+    lines.scrollTop = lines.scrollHeight;
+    this.equity = new EquityChart(host);
+    this.equity.draw(worker.equity, "Profit");
+    this.update();
+  }
+
+  update() {
+    const worker = desk.instance(this.params.instance);
+    if (!worker || !this.floating) {
+      return;
+    }
+    const profit = desk.model.positions.filter((position) => position.robot === worker.id)
+      .reduce((sum, position) => sum + desk.positionProfit(position), 0);
+    this.floating.value.textContent = money(profit, true);
+    this.floating.value.className = `tile-value ${signClass(profit)}`;
+  }
+
+  recolor() {
+    if (this.equity) {
+      this.equity.draw();
+    }
+  }
+
+  dispose() {
+    this.stop.forEach((stop) => stop());
+    if (this.equity) {
+      this.equity.dispose();
+    }
+    views.delete(this.id);
+  }
+}
+
+class RunView {
+  constructor() {
+    this.name = "run";
+    this.element = element("div", "view page run-page");
+    this.box = element("div", "page-box");
+    this.element.append(this.box);
+    this.equity = null;
+    this.status = "";
+    this.element.addEventListener("contextmenu", (event) => menus.context(event, () =>
+      panelLayoutItems(dock.getPanel(this.id))));
+  }
+
+  init(parameters) {
+    this.id = parameters.api.id;
+    this.params = parameters.params;
+    views.set(this.id, this);
+    this.stop = [desk.on("runs", () => this.refresh())];
+    this.render();
+  }
+
+  run() {
+    return desk.model.runs.find((item) => item.id === this.params.run);
+  }
+
+  refresh() {
+    const run = this.run();
+    if (run && run.status === this.status && run.status === "running" && this.progress) {
+      this.progress.value = run.progress;
+      this.percent.textContent = `${Math.round(run.progress * 100)}% · ${Math.round(run.seconds)} s`;
+      return;
+    }
+    this.render();
+  }
+
+  render() {
+    const run = this.run();
+    if (this.equity) {
+      this.equity.dispose();
+      this.equity = null;
+    }
+    this.progress = null;
+    if (!run) {
+      this.box.replaceChildren(emptyState("This test run was removed.", [["Show Tester", () => showSide("tester")]]));
+      return;
+    }
+    this.status = run.status;
+    const program = desk.robot(run.robot);
+    const [kind, title] = RUN_STATUS[run.status];
+    const { header, line, actions } = pageHeader("beaker", `Run #${run.id} · ${program.name}`,
+      `${run.provider}/${run.symbol} · ${run.timeframe} · ${runPeriod(run)} · ${run.model} · ` +
+      `deposit ${money(run.deposit)}`);
+    line.append(pill(title, kind));
+    if (run.status === "running") {
+      actions.append(actionButton("Stop", "debug-stop", () => desk.stopRun(run.id), "danger"));
+    }
+    actions.append(actionButton("Run Again", "debug-restart", () => openRunDialog(run),
+      run.status === "running" ? "" : "primary"),
+    actionButton("Attach to Terminal", "robot", () => openAttachDialog({ robot: run.robot, inputs: run.inputs })),
+    actionButton("Remove", "trash", () => desk.removeRun(run.id), "ghost"));
+    const parts = [header];
+    if (run.status === "running" || run.status === "queued") {
+      const box = element("div", "alert");
+      this.progress = element("progress", "run-progress");
+      this.progress.max = 1;
+      this.progress.value = run.progress;
+      this.percent = element("span", "number", `${Math.round(run.progress * 100)}% · ${Math.round(run.seconds)} s`);
+      box.append(icon("sync"), element("span", "", run.status === "queued" ? "Waiting for the running test" :
+        "The test is running"), this.progress, this.percent);
+      parts.push(box);
+    } else if (run.status === "failed") {
+      const alert = element("div", "alert bad");
+      alert.append(icon("error"), element("span", "", run.error));
+      parts.push(alert);
+    }
+    if (run.status === "done" || run.status === "stopped") {
+      const result = run.result;
+      const tiles = element("div", "tiles");
+      tiles.append(tile("Net profit", money(result.profit, true), `${(result.profit / run.deposit * 100).toFixed(1)}%` +
+        " of the deposit", signClass(result.profit)),
+      tile("Profit factor", result.factor.toFixed(2), "gross profit / gross loss"),
+      tile("Trades", String(result.trades), `${result.winRate.toFixed(1)}% profitable`),
+      tile("Max drawdown", `${result.drawdown.toFixed(1)}%`, "of the equity"),
+      tile("Sharpe ratio", result.sharpe.toFixed(2), `payoff ${money(result.payoff, true)} per trade`));
+      const curve = section("Equity");
+      const host = element("div", "equity-chart");
+      curve.body.append(host);
+      const trades = section("Trades", [`${run.seconds} s of testing`, () => {}]);
+      const { table, body } = tableOf([["#", "num"], ["Time (UTC)"], ["Type"], ["Volume", "num"],
+        ["Open price", "num"], ["Close price", "num"], ["Profit", "num"], [""]], "flat");
+      const info = desk.spec(run.symbol.split(".")[0].toUpperCase());
+      for (const trade of desk.runTrades(run)) {
+        const row = element("tr");
+        row.append(cell(String(trade.id), "num muted"), cell(stamp(trade.time)), sideCell(trade.side),
+          cell(trade.volume.toFixed(2), "num"), cell(priceText(info, trade.open), "num"),
+          cell(priceText(info, trade.close), "num"),
+          cell(money(trade.profit, true), `num ${signClass(trade.profit)}`), cell(""));
+        body.append(row);
+      }
+      trades.body.append(table);
+      parts.push(tiles, curve, trades);
+      this.box.replaceChildren(...parts);
+      this.equity = new EquityChart(host);
+      this.equity.draw(result.equity, "Equity");
+      return;
+    }
+    const inputs = section("Inputs");
+    const facts = element("dl", "facts");
+    for (const [key, label] of program.inputs) {
+      facts.append(element("dt", "", label), element("dd", "number", String(run.inputs[key] ?? "")));
+    }
+    inputs.body.append(facts);
+    parts.push(inputs);
+    this.box.replaceChildren(...parts);
+  }
+
+  recolor() {
+    if (this.equity) {
+      this.equity.draw();
+    }
+  }
+
+  dispose() {
+    this.stop.forEach((stop) => stop());
+    if (this.equity) {
+      this.equity.dispose();
+    }
+    views.delete(this.id);
+  }
+}

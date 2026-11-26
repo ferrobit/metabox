@@ -1,9 +1,10 @@
-package imports
+package providers
 
 import (
 	"errors"
 	"fmt"
 
+	imports "orion.io/tools/metabox/pkg/market/import"
 	"orion.io/tools/metabox/pkg/market/quote"
 )
 
@@ -14,12 +15,12 @@ type krakenDecoder struct {
 }
 
 var (
-	_ TickImporter = krakenImporter{}
-	_ Decoder      = &krakenDecoder{}
+	_ imports.TickImporter = krakenImporter{}
+	_ imports.Decoder      = &krakenDecoder{}
 )
 
-func (self krakenImporter) Info() Info {
-	return Info{Format: quote.FormatKraken, Version: quote.VersionV1,
+func (self krakenImporter) Info() imports.Info {
+	return imports.Info{Format: quote.FormatKraken, Version: quote.VersionV1,
 		Title: "Kraken Time and Sales", Provider: "Kraken (Payward, Inc.)",
 		Website: "https://www.kraken.com", Markets: "crypto spot",
 		Kinds: []quote.Kind{quote.KindTrades}, Delimiter: ",", Header: true,
@@ -33,7 +34,7 @@ func (self krakenImporter) Info() Info {
 		}}
 }
 
-func (self krakenImporter) NewDecoder(source Source) Decoder {
+func (self krakenImporter) NewDecoder(source imports.Source) imports.Decoder {
 	result := &krakenDecoder{decoder: makeDecoder(ZoneUTC)}
 	result.symbol = fileSymbol(source.Name, `^([A-Za-z0-9]+)\.csv$`)
 	return result

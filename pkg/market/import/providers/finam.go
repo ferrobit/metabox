@@ -1,10 +1,11 @@
-package imports
+package providers
 
 import (
 	"errors"
 	"fmt"
 	"strings"
 
+	imports "orion.io/tools/metabox/pkg/market/import"
 	"orion.io/tools/metabox/pkg/market/quote"
 )
 
@@ -19,12 +20,12 @@ type finamDecoder struct {
 }
 
 var (
-	_ TickImporter = finamImporter{}
-	_ Decoder      = &finamDecoder{}
+	_ imports.TickImporter = finamImporter{}
+	_ imports.Decoder      = &finamDecoder{}
 )
 
-func (self finamImporter) Info() Info {
-	return Info{Format: quote.FormatFinam, Version: quote.VersionV1,
+func (self finamImporter) Info() imports.Info {
+	return imports.Info{Format: quote.FormatFinam, Version: quote.VersionV1,
 		Title: "Finam quote export: ticks", Provider: "Finam (АО «Финам»)",
 		Website: "https://www.finam.ru", Markets: "MOEX stocks, futures, FX, indices",
 		Kinds: []quote.Kind{quote.KindTrades}, Delimiter: ", ; TAB or space", Header: true,
@@ -38,7 +39,7 @@ func (self finamImporter) Info() Info {
 		}}
 }
 
-func (self finamImporter) NewDecoder(source Source) Decoder {
+func (self finamImporter) NewDecoder(source imports.Source) imports.Decoder {
 	return &finamDecoder{decoder: makeDecoder(ZoneMoscow), ticker: -1}
 }
 

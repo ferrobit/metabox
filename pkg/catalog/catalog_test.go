@@ -17,8 +17,9 @@ import (
 	"orion.io/tools/metabox/pkg/config"
 	"orion.io/tools/metabox/pkg/database/sequence"
 	"orion.io/tools/metabox/pkg/market/bars"
-	"orion.io/tools/metabox/pkg/market/imports"
-	"orion.io/tools/metabox/pkg/market/imports/symbols"
+	imports "orion.io/tools/metabox/pkg/market/import"
+	"orion.io/tools/metabox/pkg/market/import/providers"
+	"orion.io/tools/metabox/pkg/market/import/symbols"
 	"orion.io/tools/metabox/pkg/market/quote"
 )
 
@@ -37,14 +38,14 @@ const mt5Bars = "<DATE>\t<TIME>\t<OPEN>\t<HIGH>\t<LOW>\t<CLOSE>\t<TICKVOL>\t<VOL
 const minuteBars = "20240101 170000;1.1;1.2;1.0;1.1;0\n20240101 170100;1.1;1.2;1.0;1.1;0\n"
 
 func metaTrader5(t *testing.T) imports.Importer {
-	importer, err := imports.NewFactory().Find(quote.FormatMetaTrader5, quote.VersionV1)
+	importer, err := providers.NewFactory().Find(quote.FormatMetaTrader5, quote.VersionV1)
 	require.NoError(t, err)
 	return importer
 }
 
 func importText(t *testing.T, catalog *Catalog, symbol string, format quote.Format,
 	text string) {
-	importer, err := imports.NewFactory().Find(format, "")
+	importer, err := providers.NewFactory().Find(format, "")
 	require.NoError(t, err)
 	_, _, err = catalog.ImportSymbol(KindTest, "mt5", symbol, "data.csv", importer,
 		strings.NewReader(text))
@@ -217,7 +218,7 @@ func TestImportSymbol_Batches(t *testing.T) {
 }
 
 func TestImportSymbol_Candles(t *testing.T) {
-	importer, err := imports.NewFactory().Find(quote.FormatMetaTrader5Bars, "")
+	importer, err := providers.NewFactory().Find(quote.FormatMetaTrader5Bars, "")
 	require.NoError(t, err)
 	catalog := NewCatalog(t.TempDir())
 	defer catalog.Free()
@@ -336,7 +337,7 @@ func TestImportSymbolWith_Database(t *testing.T) {
 		dictionary, err := symbols.Defaults()
 		require.NoError(t, err)
 		_, err = catalog.StartImport(ImportRequest{Kind: KindTest, Provider: "mt5",
-			Root: root, Auto: true, Database: &config.Database{}}, imports.NewFactory(),
+			Root: root, Auto: true, Database: &config.Database{}}, providers.NewFactory(),
 			dictionary)
 		require.ErrorIs(t, err, ErrInvalidName)
 	}
@@ -482,7 +483,7 @@ func TestScan_Plan(t *testing.T) {
 	defer catalog.Free()
 	dictionary, err := symbols.Defaults()
 	require.NoError(t, err)
-	factory := imports.NewFactory()
+	factory := providers.NewFactory()
 	_, err = catalog.CreateProvider(KindTest, "HistData")
 	require.NoError(t, err)
 	_, _, err = catalog.ImportSymbol(KindTest, "histdata", "AudJpy", "old.csv", metaTrader5(t),
@@ -581,7 +582,7 @@ func TestStartBenchmark_Run(t *testing.T) {
 			DataSize: MinBenchmarkData})
 		require.ErrorIs(t, err, ErrBenchmarkBusy)
 		_, err = catalog.StartImport(ImportRequest{Kind: KindTest, Provider: "none",
-			Root: root}, imports.NewFactory(), nil)
+			Root: root}, providers.NewFactory(), nil)
 		require.Error(t, err)
 		require.ErrorIs(t, catalog.SaveRoot(t.TempDir()), ErrBenchmarkBusy)
 		status = waitBenchmark(t, catalog)
@@ -626,7 +627,7 @@ func TestStartImport_Auto(t *testing.T) {
 	root := makeScanRoot(t)
 	catalog := NewCatalog(t.TempDir())
 	defer catalog.Free()
-	factory := imports.NewFactory()
+	factory := providers.NewFactory()
 	dictionary, err := symbols.Defaults()
 	require.NoError(t, err)
 	_, err = catalog.CreateProvider(KindTest, "auto")
@@ -666,7 +667,7 @@ func TestStartImport_Candles(t *testing.T) {
 		0o644))
 	catalog := NewCatalog(t.TempDir())
 	defer catalog.Free()
-	factory := imports.NewFactory()
+	factory := providers.NewFactory()
 	dictionary, err := symbols.Defaults()
 	require.NoError(t, err)
 	_, err = catalog.CreateProvider(KindTest, "mixed")
@@ -715,7 +716,7 @@ func TestStartImport_Groups(t *testing.T) {
 	root := makeScanRoot(t)
 	catalog := NewCatalog(t.TempDir())
 	defer catalog.Free()
-	factory := imports.NewFactory()
+	factory := providers.NewFactory()
 	dictionary, err := symbols.Defaults()
 	require.NoError(t, err)
 	_, err = catalog.CreateProvider(KindTest, "histdata")

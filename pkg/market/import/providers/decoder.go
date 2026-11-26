@@ -1,4 +1,4 @@
-package imports
+package providers
 
 import (
 	"errors"
@@ -12,6 +12,7 @@ import (
 	_ "time/tzdata"
 	"unsafe"
 
+	imports "orion.io/tools/metabox/pkg/market/import"
 	"orion.io/tools/metabox/pkg/market/quote"
 )
 
@@ -42,7 +43,7 @@ const (
 )
 
 func makeDecoder(zone string) decoder {
-	result := decoder{fields: make([]string, 0, FieldCount), location: time.UTC}
+	result := decoder{fields: make([]string, 0, imports.FieldCount), location: time.UTC}
 	if location, err := time.LoadLocation(zone); err != nil {
 		result.err = fmt.Errorf("failed to load time zone '%v': %w", zone, err)
 	} else {
@@ -76,10 +77,6 @@ func fileDate(name string) (clock, bool) {
 		}
 	}
 	return clock{}, false
-}
-
-func isBlank(line string) bool {
-	return strings.TrimSpace(line) == ""
 }
 
 func isDigit(char byte) bool {

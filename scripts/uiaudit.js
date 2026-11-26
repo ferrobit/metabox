@@ -31,7 +31,7 @@ const mocks = [
   [/\/api\/database\/benchmark/, { running: false }],
 ];
 const scenarios = [
-  ['main', async (page) => { await page.click('.tree-row.symbol >> nth=0'); }],
+  ['main', async (page) => { await page.dblclick('.quote-row:not(.quote-head) >> nth=0'); }],
   ['provider', async (page) => page.evaluate(() => runCommand('file.newProvider'))],
   ['import', async (page) => page.evaluate(() => runCommand('file.importSymbol'))],
   ['formats', async (page) => page.evaluate(() => runCommand('help.formats'))],
@@ -39,6 +39,8 @@ const scenarios = [
   ['dictionary', async (page) => page.evaluate(() => runCommand('tools.dictionary'))],
   ['settings-appearance', async (page) => page.evaluate(() => openSettings('appearance'))],
   ['settings-charts', async (page) => page.evaluate(() => openSettings('charts'))],
+  ['settings-providers', async (page) => page.evaluate(() => openSettings('providers'))],
+  ['settings-terminals', async (page) => page.evaluate(() => openSettings('terminals'))],
   ['settings-database', async (page) => page.evaluate(() => openSettings('database'))],
   ['settings-keyboard', async (page) => page.evaluate(() => openSettings('keyboard'))],
 ];

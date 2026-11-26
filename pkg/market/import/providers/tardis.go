@@ -1,9 +1,10 @@
-package imports
+package providers
 
 import (
 	"errors"
 	"fmt"
 
+	imports "orion.io/tools/metabox/pkg/market/import"
 	"orion.io/tools/metabox/pkg/market/quote"
 )
 
@@ -16,13 +17,13 @@ type tardisDecoder struct {
 }
 
 var (
-	_ TickImporter = tardisTradesImporter{}
-	_ TickImporter = tardisQuotesImporter{}
-	_ Decoder      = &tardisDecoder{}
+	_ imports.TickImporter = tardisTradesImporter{}
+	_ imports.TickImporter = tardisQuotesImporter{}
+	_ imports.Decoder      = &tardisDecoder{}
 )
 
-func (self tardisTradesImporter) Info() Info {
-	return Info{Format: quote.FormatTardisTrades, Version: quote.VersionV1,
+func (self tardisTradesImporter) Info() imports.Info {
+	return imports.Info{Format: quote.FormatTardisTrades, Version: quote.VersionV1,
 		Title: "Tardis.dev downloadable CSV: trades", Provider: "Tardis.dev",
 		Website: "https://tardis.dev", Markets: "crypto, 40+ exchanges",
 		Kinds: []quote.Kind{quote.KindTrades}, Delimiter: ",", Header: true,
@@ -36,12 +37,12 @@ func (self tardisTradesImporter) Info() Info {
 		}}
 }
 
-func (self tardisTradesImporter) NewDecoder(source Source) Decoder {
+func (self tardisTradesImporter) NewDecoder(source imports.Source) imports.Decoder {
 	return &tardisDecoder{decoder: makeDecoder(ZoneUTC)}
 }
 
-func (self tardisQuotesImporter) Info() Info {
-	return Info{Format: quote.FormatTardisQuotes, Version: quote.VersionV1,
+func (self tardisQuotesImporter) Info() imports.Info {
+	return imports.Info{Format: quote.FormatTardisQuotes, Version: quote.VersionV1,
 		Title: "Tardis.dev downloadable CSV: quotes", Provider: "Tardis.dev",
 		Website: "https://tardis.dev", Markets: "crypto, 40+ exchanges",
 		Kinds: []quote.Kind{quote.KindQuotes}, Delimiter: ",", Header: true,
@@ -52,7 +53,7 @@ func (self tardisQuotesImporter) Info() Info {
 		Documents: []string{"https://docs.tardis.dev/downloadable-csv-files/data-types"}}
 }
 
-func (self tardisQuotesImporter) NewDecoder(source Source) Decoder {
+func (self tardisQuotesImporter) NewDecoder(source imports.Source) imports.Decoder {
 	return &tardisDecoder{decoder: makeDecoder(ZoneUTC), quotes: true}
 }
 
