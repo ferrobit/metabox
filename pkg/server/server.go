@@ -45,10 +45,11 @@ type quoteRecord struct {
 }
 
 const (
-	DefaultAddress    = ":8800"
+	DefaultAddress    = "127.0.0.1:8800"
 	DefaultCount      = 1000
 	MaxCount          = 10000
 	MaxImportSize     = 1 << 30
+	MaxRequestSize    = 64 << 20
 	ReadHeaderTimeout = 10 * time.Second
 )
 
@@ -59,6 +60,11 @@ func NewHandler(catalog *catalog.Catalog, dictionary *symbols.Database) http.Han
 	mux.Handle("GET /", http.FileServerFS(web.Files))
 	mux.HandleFunc("GET /api/import/formats", api.listFormats)
 	mux.HandleFunc("POST /api/import/detect", api.detectFormat)
+	mux.HandleFunc("GET /api/files", api.listFolder)
+	mux.HandleFunc("POST /api/import/scan", api.scanFolder)
+	mux.HandleFunc("POST /api/import/run", api.startImport)
+	mux.HandleFunc("GET /api/import/jobs/{id}", api.readJob)
+	mux.HandleFunc("POST /api/import/jobs/{id}/cancel", api.cancelJob)
 	mux.HandleFunc("GET /api/dictionary", api.listDictionary)
 	mux.HandleFunc("POST /api/dictionary/reload", api.reloadDictionary)
 	mux.HandleFunc("GET /api/dictionary/classify", api.classifyPath)
@@ -91,7 +97,7 @@ func writeError(writer http.ResponseWriter, err error) {
 	status := http.StatusInternalServerError
 	if errors.Is(err, catalog.ErrInvalidName) || errors.Is(err, symbols.ErrInvalidCategory) {
 		status = http.StatusBadRequest
-	} else if errors.Is(err, os.ErrExist) {
+	} else if errors.Is(err, os.ErrExist) || errors.Is(err, catalog.ErrBusy) {
 		status = http.StatusConflict
 	} else if errors.Is(err, os.ErrNotExist) {
 		status = http.StatusNotFound
@@ -143,6 +149,58 @@ func (self *apiHandler) detectFormat(writer http.ResponseWriter, request *http.R
 		result[index] = matchRecord{Info: match.Importer.Info(), Symbol: match.Symbol}
 	}
 	writeJSON(writer, http.StatusOK, result)
+}
+
+func (self *apiHandler) scanFolder(writer http.ResponseWriter, request *http.Request) {
+	var body struct {
+		Kind     string `json:"kind"`
+		Provider string `json:"provider"`
+		Path     string `json:"path"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(writer, request.Body, 4096)).
+		Decode(&body); err != nil {
+		writeJSON(writer, http.StatusBadRequest, map[string]string{"error": err.Error()})
+	} else if plan, err := self.catalog.Scan(request.Context(), body.Kind, body.Provider,
+		body.Path, self.factory, self.dictionary); err != nil {
+		writeError(writer, err)
+	} else {
+		writeJSON(writer, http.StatusOK, plan)
+	}
+}
+
+func (self *apiHandler) startImport(writer http.ResponseWriter, request *http.Request) {
+	var body catalog.ImportRequest
+	if err := json.NewDecoder(http.MaxBytesReader(writer, request.Body, MaxRequestSize)).
+		Decode(&body); err != nil {
+		writeJSON(writer, http.StatusBadRequest, map[string]string{"error": err.Error()})
+	} else if status, err := self.catalog.StartImport(body, self.factory,
+		self.dictionary); err != nil {
+		writeError(writer, err)
+	} else {
+		writeJSON(writer, http.StatusAccepted, status)
+	}
+}
+
+func (self *apiHandler) readJob(writer http.ResponseWriter, request *http.Request) {
+	if id, err := strconv.Atoi(request.PathValue("id")); err != nil {
+		writeError(writer, fmt.Errorf("%w: job %q", catalog.ErrInvalidName,
+			request.PathValue("id")))
+	} else if status, err := self.catalog.JobStatus(id); err != nil {
+		writeError(writer, err)
+	} else {
+		writeJSON(writer, http.StatusOK, status)
+	}
+}
+
+func (self *apiHandler) cancelJob(writer http.ResponseWriter, request *http.Request) {
+	if id, err := strconv.Atoi(request.PathValue("id")); err != nil {
+		writeError(writer, fmt.Errorf("%w: job %q", catalog.ErrInvalidName,
+			request.PathValue("id")))
+	} else if status, err := self.catalog.CancelJob(id); err != nil {
+		writeError(writer, err)
+	} else {
+		writeJSON(writer, http.StatusOK, status)
+	}
 }
 
 func (self *apiHandler) listDictionary(writer http.ResponseWriter, request *http.Request) {

@@ -297,6 +297,8 @@ function navigatorMenu() {
     { label: "New Provider…", action: () => runCommand("file.newProvider"), disabled: realtime },
     { label: "Import Symbol…", action: () => runCommand("file.importSymbol"),
       disabled: realtime || state.providers.length === 0 },
+    { label: "Import from Disk…", action: () => runCommand("file.importDisk"),
+      disabled: realtime || state.providers.length === 0 },
     "-",
     { label: "Test Data", checked: !realtime, action: () => switchKind("test") },
     { label: "Real-time", checked: realtime, action: () => switchKind("realtime") },
@@ -316,6 +318,7 @@ function navigatorMenu() {
 function providerMenu(provider, key) {
   return [
     { label: "Import Symbol…", action: () => openImportDialog(provider), disabled: state.kind === "realtime" },
+    { label: "Import from Disk…", action: () => openDiskDialog(provider), disabled: state.kind === "realtime" },
     { label: "New Provider…", action: () => runCommand("file.newProvider"), disabled: state.kind === "realtime" },
     "-",
     { label: state.collapsed.has(key) ? "Expand" : "Collapse", action: () => toggleProvider(key) },
@@ -1544,11 +1547,332 @@ async function classifyFileName(name) {
   }
 }
 
+const DISK_PATH_KEY = "metabox.import.path";
+const DISK_POLL = 500;
+const SYMBOL_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+
+const disk = { folder: null, selected: null, plan: null, rows: [], job: 0, timer: 0, auto: false };
+
+function formatBytes(value) {
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let index = 0;
+  while (value >= 1024 && index < units.length - 1) {
+    value /= 1024;
+    index++;
+  }
+  return `${index === 0 ? value : value.toFixed(1)} ${units[index]}`;
+}
+
+function joinPath(folder, name) {
+  return folder.endsWith("/") ? folder + name : `${folder}/${name}`;
+}
+
+function showDiskStep(step) {
+  byId("disk-browse").hidden = step !== "browse";
+  byId("disk-plan").hidden = step !== "plan";
+  byId("disk-progress").hidden = step !== "progress";
+  byId("disk-scan").hidden = step !== "browse";
+  byId("disk-auto").hidden = step !== "browse";
+  byId("disk-back").hidden = step !== "plan";
+  byId("disk-run").hidden = step !== "plan";
+  byId("disk-stop").hidden = step !== "progress";
+  byId("disk-provider").disabled = step !== "browse";
+  byId("disk-error").textContent = "";
+}
+
+function openDiskDialog(provider) {
+  if (state.kind === "realtime" || state.providers.length === 0) {
+    log("Create a test data provider first.", "error");
+    return;
+  }
+  const select = byId("disk-provider");
+  select.replaceChildren(...state.providers.map((item) => new Option(item.name)));
+  if (typeof provider === "string") {
+    select.value = provider;
+  } else if (state.selected && state.selected.kind === state.kind) {
+    select.value = state.selected.provider;
+  }
+  byId("disk-dialog").showModal();
+  if (disk.job && disk.timer) {
+    showDiskStep("progress");
+    return;
+  }
+  showDiskStep("browse");
+  loadDiskFolder(storageGet(DISK_PATH_KEY) || "");
+}
+
+async function loadDiskFolder(path) {
+  try {
+    const folder = await api("GET", `/api/files?path=${encodeURIComponent(path)}`);
+    disk.folder = folder;
+    disk.selected = null;
+    storageSet(DISK_PATH_KEY, folder.path);
+    byId("disk-path").value = folder.path;
+    byId("disk-error").textContent = "";
+    renderDiskFolder();
+  } catch (error) {
+    if (path && !disk.folder) {
+      storageSet(DISK_PATH_KEY, null);
+      await loadDiskFolder("");
+      return;
+    }
+    byId("disk-error").textContent = error.message;
+  }
+}
+
+function renderDiskFolder() {
+  const folder = disk.folder;
+  const crumbs = byId("disk-crumbs");
+  crumbs.replaceChildren();
+  const parts = folder.path.split("/").filter(Boolean);
+  const root = element("button", "disk-crumb", "/");
+  root.type = "button";
+  root.addEventListener("click", () => loadDiskFolder("/"));
+  crumbs.append(root);
+  parts.forEach((part, index) => {
+    const button = element("button", "disk-crumb", part);
+    button.type = "button";
+    button.addEventListener("click", () => loadDiskFolder(`/${parts.slice(0, index + 1).join("/")}`));
+    crumbs.append(button);
+  });
+  const list = byId("disk-list");
+  list.replaceChildren();
+  if (folder.entries.length === 0) {
+    list.append(element("p", "hint disk-empty", "This folder is empty."));
+  }
+  folder.entries.forEach((entry) => {
+    const path = joinPath(folder.path, entry.name);
+    const row = element("div", `disk-entry disk-${entry.kind}`);
+    row.setAttribute("role", "option");
+    row.append(element("span", "disk-icon", entry.kind === "directory" ? "▸" : entry.kind === "archive" ? "▣" : "·"));
+    row.append(element("span", "disk-name", entry.name));
+    row.append(element("span", "disk-size", entry.kind === "directory" ? "" : formatBytes(entry.size)));
+    row.append(element("span", "disk-date", new Date(entry.modified).toLocaleDateString()));
+    if (disk.selected && disk.selected.path === path) {
+      row.classList.add("selected");
+    }
+    row.addEventListener("click", () => {
+      disk.selected = { path, kind: entry.kind };
+      renderDiskFolder();
+    });
+    row.addEventListener("dblclick", () => {
+      if (entry.kind === "directory") {
+        loadDiskFolder(path);
+      } else {
+        disk.selected = { path, kind: entry.kind };
+        renderDiskFolder();
+      }
+    });
+    list.append(row);
+  });
+  byId("disk-selection").textContent = disk.selected ?
+    `Import: ${disk.selected.path}` : `Import: ${folder.path} (the whole folder)`;
+}
+
+function diskSource() {
+  return disk.selected ? disk.selected.path : disk.folder && disk.folder.path;
+}
+
+async function startDiskAuto() {
+  const path = diskSource();
+  if (path) {
+    await runDiskJob({ kind: state.kind, provider: byId("disk-provider").value, root: path, auto: true }, path);
+  }
+}
+
+async function scanDiskPath() {
+  const path = diskSource();
+  if (!path) {
+    return;
+  }
+  const button = byId("disk-scan");
+  button.disabled = true;
+  button.textContent = "Reading…";
+  byId("disk-error").textContent = "";
+  try {
+    disk.plan = await api("POST", "/api/import/scan", JSON.stringify({ kind: state.kind,
+      provider: byId("disk-provider").value, path }));
+    showDiskStep("plan");
+    renderDiskPlan();
+  } catch (error) {
+    byId("disk-error").textContent = error.message;
+  } finally {
+    button.disabled = false;
+    button.textContent = "Preview";
+  }
+}
+
+function diskTarget(symbol) {
+  const target = String(symbol || "").trim().toLowerCase();
+  if (!SYMBOL_PATTERN.test(target)) {
+    return { target: "", text: "enter a valid name", className: "error" };
+  } else if (disk.plan.symbols.includes(target)) {
+    return { target, text: `${target} (existing, data is added)`, className: "disk-existing" };
+  }
+  return { target, text: `${target} (new)`, className: "disk-new" };
+}
+
+function renderDiskPlan() {
+  const plan = disk.plan;
+  const files = plan.groups.reduce((sum, group) => sum + group.files.length, 0);
+  byId("disk-summary").textContent = `${plan.root}: ${plan.files} files, ${formatBytes(plan.size)}. ` +
+    `${files} files in ${plan.groups.length} groups, ${plan.skipped.length} skipped.`;
+  const table = byId("disk-groups");
+  table.replaceChildren();
+  const head = element("tr");
+  ["", "Symbol", "Database", "Category", "Format", "Files", "Size", "Score"].forEach((title) =>
+    head.append(element("th", "", title)));
+  table.append(element("thead"));
+  table.firstChild.append(head);
+  const body = element("tbody");
+  disk.rows = plan.groups.map((group, index) => {
+    const row = element("tr");
+    const check = document.createElement("input");
+    check.type = "checkbox";
+    check.checked = group.symbol !== "";
+    const symbol = document.createElement("input");
+    symbol.type = "text";
+    symbol.value = group.symbol;
+    symbol.spellcheck = false;
+    symbol.className = "disk-symbol";
+    if (group.alternatives && group.alternatives.length) {
+      const list = document.createElement("datalist");
+      list.id = `disk-alternatives-${index}`;
+      group.alternatives.forEach((value) => list.append(new Option(value)));
+      symbol.setAttribute("list", list.id);
+      row.append(list);
+    }
+    const target = element("td", "disk-target");
+    const update = () => {
+      symbol.value = symbol.value.toUpperCase();
+      const result = diskTarget(symbol.value);
+      target.textContent = result.text;
+      target.className = `disk-target ${result.className}`;
+      if (result.target === "") {
+        check.checked = false;
+      }
+    };
+    symbol.addEventListener("input", update);
+    symbol.addEventListener("change", () => {
+      check.checked = diskTarget(symbol.value).target !== "";
+    });
+    symbol.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+      }
+    });
+    update();
+    const cells = [check, symbol];
+    cells.forEach((item) => {
+      const cell = element("td");
+      cell.append(item);
+      row.append(cell);
+    });
+    const count = element("td", "", String(group.files.length));
+    count.title = group.files.slice(0, 30).map((file) => file.path).join("\n") +
+      (group.files.length > 30 ? `\n… ${group.files.length - 30} more` : "");
+    row.append(target, element("td", "", group.category || "?"), element("td", "", group.title), count,
+      element("td", "", formatBytes(group.size)), element("td", "", String(group.score)));
+    body.append(row);
+    return { group, check, symbol };
+  });
+  table.append(body);
+  const skipped = byId("disk-skipped");
+  skipped.hidden = plan.skipped.length === 0;
+  skipped.querySelector("summary").textContent = `${plan.skipped.length} skipped files`;
+  const list = skipped.querySelector("ul");
+  list.replaceChildren(...plan.skipped.map((file) =>
+    element("li", "", `${file.path} (${formatBytes(file.size)}): ${file.reason}`)));
+}
+
+async function startDiskImport() {
+  const groups = disk.rows.filter((row) => row.check.checked).map((row) => ({
+    symbol: diskTarget(row.symbol.value).target,
+    format: row.group.format,
+    version: row.group.version,
+    files: row.group.files.map((file) => file.path),
+  }));
+  if (groups.length === 0 || groups.some((group) => group.symbol === "")) {
+    byId("disk-error").textContent = groups.length === 0 ? "Select at least one group." :
+      "Every selected group needs a valid symbol name.";
+    return;
+  }
+  await runDiskJob({ kind: disk.plan.kind, provider: disk.plan.provider, root: disk.plan.root, groups },
+    disk.plan.root);
+}
+
+async function runDiskJob(request, root) {
+  try {
+    const status = await api("POST", "/api/import/run", JSON.stringify(request));
+    disk.job = status.id;
+    disk.auto = !!request.auto;
+    byId("disk-errors").replaceChildren();
+    showDiskStep("progress");
+    log(`Import from ${root} started.`);
+    renderDiskJob(status);
+    disk.timer = setTimeout(pollDiskJob, DISK_POLL);
+  } catch (error) {
+    byId("disk-error").textContent = error.message;
+  }
+}
+
+async function pollDiskJob() {
+  try {
+    const status = await api("GET", `/api/import/jobs/${disk.job}`);
+    renderDiskJob(status);
+    if (status.state === "running") {
+      disk.timer = setTimeout(pollDiskJob, DISK_POLL);
+      return;
+    }
+    disk.timer = 0;
+    const text = `Import ${status.state}: ${status.done - status.skipped} files, ${status.skipped} skipped, ` +
+      `${status.failed} failed, ${status.ticks.toLocaleString()} ticks into ` +
+      `${status.symbols.join(", ") || "no symbols"}.`;
+    log(text, status.state === "done" && status.failed === 0 ? undefined : "error");
+    status.ignored.forEach((line) => log(`Skipped ${line}`));
+    await loadProviders();
+  } catch (error) {
+    disk.timer = setTimeout(pollDiskJob, DISK_POLL * 4);
+    byId("disk-error").textContent = error.message;
+  }
+}
+
+function renderDiskJob(status) {
+  const bar = byId("disk-bar");
+  const running = status.state === "running";
+  if (disk.auto && running) {
+    bar.removeAttribute("value");
+  } else {
+    bar.max = Math.max(status.files, 1);
+    bar.value = running ? status.done : bar.max;
+  }
+  const counts = disk.auto ? `${status.done} files` : `${status.done} of ${status.files} files`;
+  const skipped = status.skipped ? `, ${status.skipped} skipped` : "";
+  const failed = status.failed ? `, ${status.failed} failed` : "";
+  const symbols = status.symbols.length ? ` Symbols: ${status.symbols.join(", ")}.` : "";
+  byId("disk-status").textContent = `${status.state}: ${counts}${skipped}${failed}, ` +
+    `${formatBytes(status.bytes)} read, ${status.ticks.toLocaleString()} ticks.${symbols}`;
+  byId("disk-current").textContent = status.current || (status.error ? status.error : "");
+  byId("disk-errors").replaceChildren(...status.errors.map((text) => element("li", "error", text)),
+    ...status.ignored.map((text) => element("li", "hint", `skipped ${text}`)));
+  byId("disk-stop").hidden = status.state !== "running";
+}
+
+async function stopDiskImport() {
+  try {
+    await api("POST", `/api/import/jobs/${disk.job}/cancel`);
+  } catch (error) {
+    byId("disk-error").textContent = error.message;
+  }
+}
+
 const commands = [
   { id: "file.newProvider", category: "File", label: "New Provider…", shortcut: "Ctrl+Alt+N",
     run: openProviderDialog },
   { id: "file.importSymbol", category: "File", label: "Import Symbol…", shortcut: "Ctrl+Alt+I",
     run: openImportDialog },
+  { id: "file.importDisk", category: "File", label: "Import from Disk…", shortcut: "Ctrl+Alt+F",
+    run: openDiskDialog },
   { id: "file.refresh", category: "File", label: "Refresh Providers", shortcut: "Ctrl+Alt+R",
     run: loadProviders },
   { id: "view.palette", category: "View", label: "Command Palette…", shortcut: "F1", run: openPalette },
@@ -1605,6 +1929,7 @@ function menubarEntries() {
     { label: "File", items: () => [
       commandItem("file.newProvider"),
       commandItem("file.importSymbol"),
+      commandItem("file.importDisk"),
       "-",
       commandItem("file.refresh"),
     ] },
@@ -1800,6 +2125,20 @@ function start() {
   byId("provider-form").addEventListener("submit", submitProvider);
   byId("import-form").addEventListener("submit", submitImport);
   byId("import-file").addEventListener("change", detectImportFormat);
+  byId("disk-up").addEventListener("click", () => disk.folder && disk.folder.parent &&
+    loadDiskFolder(disk.folder.parent));
+  byId("disk-home").addEventListener("click", () => loadDiskFolder(disk.folder ? disk.folder.home : ""));
+  byId("disk-path").addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      loadDiskFolder(byId("disk-path").value.trim());
+    }
+  });
+  byId("disk-scan").addEventListener("click", scanDiskPath);
+  byId("disk-auto").addEventListener("click", startDiskAuto);
+  byId("disk-back").addEventListener("click", () => showDiskStep("browse"));
+  byId("disk-run").addEventListener("click", startDiskImport);
+  byId("disk-stop").addEventListener("click", stopDiskImport);
   byId("dictionary-reload").addEventListener("click", () => loadDictionary(true));
   byId("dictionary-check").addEventListener("input", scheduleDictionaryCheck);
   byId("dictionary-check").addEventListener("keydown", (event) => {

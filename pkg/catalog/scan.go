@@ -1,0 +1,181 @@
+package catalog
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"orion.io/tools/metabox/pkg/market/imports"
+	"orion.io/tools/metabox/pkg/market/imports/symbols"
+	"orion.io/tools/metabox/pkg/market/imports/walker"
+	"orion.io/tools/metabox/pkg/market/quote"
+)
+
+type PlanFile struct {
+	Path string `json:"path"`
+	Size int64  `json:"size"`
+}
+
+type PlanGroup struct {
+	Symbol       string           `json:"symbol"`
+	Target       string           `json:"target"`
+	Exists       bool             `json:"exists"`
+	Category     symbols.Category `json:"category"`
+	Score        int              `json:"score"`
+	Format       quote.Format     `json:"format"`
+	Version      quote.Version    `json:"version"`
+	Title        string           `json:"title"`
+	Alternatives []string         `json:"alternatives"`
+	Files        []PlanFile       `json:"files"`
+	Size         int64            `json:"size"`
+}
+
+type SkippedFile struct {
+	Path   string `json:"path"`
+	Size   int64  `json:"size"`
+	Reason string `json:"reason"`
+}
+
+type Plan struct {
+	Kind     string        `json:"kind"`
+	Provider string        `json:"provider"`
+	Root     string        `json:"root"`
+	Symbols  []string      `json:"symbols"`
+	Groups   []PlanGroup   `json:"groups"`
+	Skipped  []SkippedFile `json:"skipped"`
+	Files    int           `json:"files"`
+	Size     int64         `json:"size"`
+}
+
+type symbolGuess struct {
+	symbol       string
+	category     symbols.Category
+	score        int
+	alternatives []string
+}
+
+type planBuilder struct {
+	plan    *Plan
+	groups  map[string]int
+	factory *imports.Factory
+	words   *symbols.Database
+	head    []byte
+}
+
+const (
+	DecoderScore    = 100
+	MaxAlternatives = 3
+	MaxSkipped      = 1000
+)
+
+func (self *Catalog) Scan(ctx context.Context, kind, provider, root string,
+	factory *imports.Factory, dictionary *symbols.Database) (Plan, error) {
+	result, err := self.internalScan(ctx, kind, provider, root, factory, dictionary)
+	if err != nil {
+		return Plan{}, fmt.Errorf("catalog.Scan failed: %w", err)
+	}
+	return result, nil
+}
+
+func (self *Catalog) internalScan(ctx context.Context, kind, provider, root string,
+	factory *imports.Factory, dictionary *symbols.Database) (Plan, error) {
+	existing, name, err := self.providerSymbols(kind, provider)
+	if err != nil {
+		return Plan{}, err
+	} else if !filepath.IsAbs(root) {
+		return Plan{}, fmt.Errorf("%w: path '%v' is not absolute", ErrInvalidName, root)
+	}
+	result := Plan{Kind: kind, Provider: name, Root: filepath.Clean(root), Symbols: existing,
+		Groups: []PlanGroup{}, Skipped: []SkippedFile{}}
+	builder := planBuilder{plan: &result, groups: make(map[string]int), factory: factory,
+		words: dictionary, head: make([]byte, imports.HeadSize)}
+	if err = walker.Walk(result.Root, func(file *walker.File) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return builder.add(file)
+	}); err != nil {
+		return Plan{}, fmt.Errorf("failed to scan '%v': %w", result.Root, err)
+	}
+	return result, nil
+}
+
+func guessSymbol(dictionary *symbols.Database, decoded, filePath string) symbolGuess {
+	result := symbolGuess{}
+	candidates := dictionary.Classify(filePath)
+	if decoded != "" {
+		result.symbol, result.score = strings.ToUpper(decoded), DecoderScore
+		if found := dictionary.Classify(decoded); len(found) != 0 {
+			result.symbol, result.category = found[0].Symbol, found[0].Category
+		}
+	} else if len(candidates) != 0 {
+		result.symbol, result.category = candidates[0].Symbol, candidates[0].Category
+		result.score = candidates[0].Score
+	}
+	for _, candidate := range candidates {
+		if candidate.Symbol != result.symbol && len(result.alternatives) < MaxAlternatives &&
+			!slices.Contains(result.alternatives, candidate.Symbol) {
+			result.alternatives = append(result.alternatives, candidate.Symbol)
+		}
+	}
+	return result
+}
+
+func (self *Catalog) providerSymbols(kind, provider string) ([]string, string, error) {
+	path, name, err := self.providerPath(kind, provider)
+	if err != nil {
+		return nil, "", err
+	} else if _, err = os.Stat(path); err != nil {
+		return nil, "", fmt.Errorf("failed to find provider '%v': %w", provider, err)
+	} else if symbols, err := listDirectories(path); err != nil {
+		return nil, "", fmt.Errorf("failed to list symbols of '%v': %w", name, err)
+	} else {
+		return symbols, name, nil
+	}
+}
+
+func (self *planBuilder) add(file *walker.File) error {
+	count, err := io.ReadFull(file.Reader, self.head)
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+		return fmt.Errorf("failed to read file head: %w", err)
+	}
+	size := max(file.Size, 0)
+	self.plan.Files, self.plan.Size = self.plan.Files+1, self.plan.Size+size
+	matches := self.factory.Detect(path.Base(file.Path), self.head[:count])
+	if len(matches) == 0 {
+		self.skip(file.Path, size, "unknown file format")
+		return nil
+	}
+	guess := guessSymbol(self.words, matches[0].Symbol, file.Path)
+	info := matches[0].Importer.Info()
+	key := guess.symbol + "\x00" + string(info.Format) + "\x00" + string(info.Version)
+	index, ok := self.groups[key]
+	if !ok {
+		index = len(self.plan.Groups)
+		self.groups[key] = index
+		group := PlanGroup{Symbol: guess.symbol, Category: guess.category, Score: guess.score,
+			Format: info.Format, Version: info.Version, Title: info.Title,
+			Alternatives: guess.alternatives, Files: []PlanFile{}}
+		if target, err := NormalizeName(guess.symbol); err == nil {
+			group.Target, group.Exists = target, slices.Contains(self.plan.Symbols, target)
+		}
+		self.plan.Groups = append(self.plan.Groups, group)
+	}
+	group := &self.plan.Groups[index]
+	group.Files = append(group.Files, PlanFile{Path: file.Path, Size: size})
+	group.Size += size
+	return nil
+}
+
+func (self *planBuilder) skip(name string, size int64, reason string) {
+	if len(self.plan.Skipped) < MaxSkipped {
+		self.plan.Skipped = append(self.plan.Skipped, SkippedFile{Path: name, Size: size,
+			Reason: reason})
+	}
+}

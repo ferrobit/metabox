@@ -16,8 +16,11 @@ import (
 
 type Catalog struct {
 	mutex     sync.Mutex
+	running   sync.WaitGroup
 	root      string
 	databases map[string]openDatabase
+	jobs      map[int]*Job
+	jobIndex  int
 }
 
 type Provider struct {
@@ -40,7 +43,7 @@ var ErrInvalidName = errors.New("invalid name")
 var namePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 
 func NewCatalog(root string) *Catalog {
-	return &Catalog{root: root, databases: make(map[string]openDatabase)}
+	return &Catalog{root: root, databases: make(map[string]openDatabase), jobs: make(map[int]*Job)}
 }
 
 func NormalizeName(name string) (string, error) {
@@ -76,6 +79,7 @@ func listDirectories(path string) ([]string, error) {
 }
 
 func (self *Catalog) Free() {
+	self.cancelJobs()
 	self.mutex.Lock()
 	defer self.mutex.Unlock()
 	for path, database := range self.databases {

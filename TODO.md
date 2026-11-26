@@ -170,7 +170,33 @@
 - [ ] Check the Binance download from a real network (the
       `data-api.binance.vision` mirror was not reachable from the build
       environment).
-- [ ] Use `Classify` in the archive and directory import (`/api/import/scan`).
+- [x] Use `Classify` in the archive and directory import (`/api/import/scan`).
+
+### Import from disk (`pkg/market/imports/walker`, `pkg/catalog`)
+
+- [x] `walker.Walk` streams a folder, ZIP, TAR, gzip and bzip2 (nested up to
+      4 levels; a ZIP inside a stream is copied to a temporary file). Hidden
+      files and `__MACOSX` are skipped. Nothing is loaded into memory whole.
+- [x] `Catalog.Scan` reads the first 1 KiB of every file, detects the format
+      and the symbol (decoder symbol first, then `Classify` of the path, in
+      the dictionary form) and groups files by symbol and format; a symbol
+      that already exists in the provider (case-insensitive) is extended.
+- [x] `Catalog.StartImport` runs one background job: files are written in
+      batches of 4096 ticks, equal keys replace records, a failed file is
+      reported and skipped; status and cancel by job id.
+- [x] API: `GET /api/files?path=`, `POST /api/import/scan`,
+      `POST /api/import/run`, `GET /api/import/jobs/{id}`,
+      `POST /api/import/jobs/{id}/cancel`. The server listens on
+      `127.0.0.1:8800` only, because `/api/files` lists the disk.
+- [x] Automatic import (`"auto": true`, the default Import button): one pass
+      as files lie in the folder or archive; each file is detected and
+      written at once; unknown formats and symbols are skipped and listed.
+- [x] Web: File, Import from Disk (Ctrl+Alt+F): folder browser, Import (one
+      pass) or Preview (editable plan), progress with Stop.
+- [ ] Preview of a TAR.GZ archive reads it twice (scan and import).
+- [ ] Choose the format in the plan when several importers fit a file.
+- [ ] Upload from another computer (`webkitdirectory`) if the browser is not
+      on the server.
 - [ ] MOEX futures list from ISS; price level check to reject false
       candidates.
 

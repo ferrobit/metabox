@@ -50,6 +50,32 @@
     <menu><button value="close" class="primary">Close</button></menu>
   </form>
 </dialog>
+<dialog id="disk-dialog" class="huge">
+  <form method="dialog" id="disk-form">
+    <h2>Import from disk</h2>
+    <label class="disk-provider">Provider <select id="disk-provider"></select></label>
+    <p class="hint">Choose a folder or an archive (zip, tar, tar.gz, tar.bz2). Files are read on the server in one pass; symbols are recognized by the dictionary. Existing symbols of the provider are extended, new ones are created.</p>
+    <section id="disk-browse" class="disk-step">
+      <div class="disk-bar"><button type="button" id="disk-up" title="Parent folder">Up</button><button type="button" id="disk-home" title="Home folder">Home</button><input id="disk-path" type="text" spellcheck="false" autocomplete="off" aria-label="Folder"></div>
+      <div id="disk-crumbs" class="disk-crumbs"></div>
+      <div id="disk-list" class="disk-list" role="listbox"></div>
+      <p id="disk-selection" class="hint"></p>
+    </section>
+    <section id="disk-plan" class="disk-step" hidden>
+      <p id="disk-summary" class="hint"></p>
+      <div class="dictionary-table-wrap"><table id="disk-groups" class="dictionary-table disk-groups"></table></div>
+      <details id="disk-skipped" class="disk-skipped"><summary></summary><ul></ul></details>
+    </section>
+    <section id="disk-progress" class="disk-step" hidden>
+      <progress id="disk-bar" max="1" value="0"></progress>
+      <p id="disk-status"></p>
+      <p id="disk-current" class="hint"></p>
+      <ul id="disk-errors" class="disk-errors"></ul>
+    </section>
+    <p id="disk-error" class="error"></p>
+    <menu><button type="button" id="disk-back" hidden>Back</button><button type="button" id="disk-stop" hidden>Stop</button><button value="close">Close</button><button type="button" id="disk-scan" title="Read the first kilobyte of every file and show what will be imported">Preview</button><button type="button" id="disk-auto" class="primary" title="Import everything in one pass, as it lies">Import</button><button type="button" id="disk-run" class="primary" hidden>Import</button></menu>
+  </form>
+</dialog>
 <dialog id="dictionary-dialog" class="huge">
   <form method="dialog" id="dictionary-form">
     <h2>Symbol dictionary</h2>

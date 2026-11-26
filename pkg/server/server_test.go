@@ -6,8 +6,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"orion.io/tools/metabox/pkg/catalog"
@@ -138,6 +141,99 @@ func TestNewHandler_Import(t *testing.T) {
 		status, body := doRequest(t, "POST", api+"/mt5/symbols?file=XBTUSD.csv", data)
 		require.Equal(t, http.StatusCreated, status)
 		require.JSONEq(t, `{"name":"xbtusd","count":1,"format":"kraken"}`, body)
+	}
+}
+
+func TestNewHandler_ImportFolder(t *testing.T) {
+	library := catalog.NewCatalog(t.TempDir())
+	defer library.Free()
+	server := httptest.NewServer(NewHandler(library, makeDictionary(t)))
+	defer server.Close()
+	root := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "audjpy"), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(root, ".hidden"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "audjpy", "DAT_ASCII_AUDJPY_T_200208.csv"),
+		[]byte("20020801 000001000,80.120,80.150,0\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "B.zip"), []byte("PK"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "a.txt"), []byte("text"), 0o644))
+	_, err := library.CreateProvider(catalog.KindTest, "histdata")
+	require.NoError(t, err)
+	{
+		status, body := doRequest(t, "GET", server.URL+"/api/files?path="+root, "")
+		require.Equal(t, http.StatusOK, status)
+		var folder folderRecord
+		require.NoError(t, json.Unmarshal([]byte(body), &folder))
+		require.Equal(t, root, folder.Path)
+		require.Equal(t, filepath.Dir(root), folder.Parent)
+		require.Len(t, folder.Entries, 3)
+		require.Equal(t, fileRecord{Name: "audjpy", Kind: FileKindDirectory,
+			Modified: folder.Entries[0].Modified}, folder.Entries[0])
+		require.Equal(t, "a.txt", folder.Entries[1].Name)
+		require.Equal(t, FileKindArchive, folder.Entries[2].Kind)
+		require.Equal(t, int64(2), folder.Entries[2].Size)
+		status, body = doRequest(t, "GET", server.URL+"/api/files?hidden=1&path="+root, "")
+		require.Equal(t, http.StatusOK, status)
+		require.Contains(t, body, `".hidden"`)
+		status, body = doRequest(t, "GET", server.URL+"/api/files", "")
+		require.Equal(t, http.StatusOK, status)
+		require.NoError(t, json.Unmarshal([]byte(body), &folder))
+		require.Equal(t, folder.Home, folder.Path)
+		status, body = doRequest(t, "GET", server.URL+"/api/files?path=/", "")
+		require.Equal(t, http.StatusOK, status)
+		require.NoError(t, json.Unmarshal([]byte(body), &folder))
+		require.Empty(t, folder.Parent)
+		status, _ = doRequest(t, "GET", server.URL+"/api/files?path=relative", "")
+		require.Equal(t, http.StatusBadRequest, status)
+		status, _ = doRequest(t, "GET", server.URL+"/api/files?path="+root+"/missing", "")
+		require.Equal(t, http.StatusNotFound, status)
+	}
+	{
+		request := `{"kind":"test","provider":"histdata","path":` + strconv.Quote(root) + `}`
+		status, body := doRequest(t, "POST", server.URL+"/api/import/scan", request)
+		require.Equal(t, http.StatusOK, status)
+		var plan catalog.Plan
+		require.NoError(t, json.Unmarshal([]byte(body), &plan))
+		require.Len(t, plan.Groups, 1)
+		require.Equal(t, "AUDJPY", plan.Groups[0].Symbol)
+		require.Len(t, plan.Skipped, 2)
+		status, _ = doRequest(t, "POST", server.URL+"/api/import/scan", "{")
+		require.Equal(t, http.StatusBadRequest, status)
+		status, _ = doRequest(t, "POST", server.URL+"/api/import/scan",
+			`{"kind":"test","provider":"missing","path":"/"}`)
+		require.Equal(t, http.StatusNotFound, status)
+	}
+	{
+		request := `{"kind":"test","provider":"histdata","root":` + strconv.Quote(root) +
+			`,"groups":[{"symbol":"AUDJPY","format":"histdata","version":"v1",` +
+			`"files":["audjpy/DAT_ASCII_AUDJPY_T_200208.csv"]}]}`
+		status, body := doRequest(t, "POST", server.URL+"/api/import/run", request)
+		require.Equal(t, http.StatusAccepted, status)
+		var job catalog.JobStatus
+		require.NoError(t, json.Unmarshal([]byte(body), &job))
+		jobURL := server.URL + "/api/import/jobs/" + strconv.Itoa(job.ID)
+		for range 500 {
+			status, body = doRequest(t, "GET", jobURL, "")
+			require.Equal(t, http.StatusOK, status)
+			if require.NoError(t, json.Unmarshal([]byte(body), &job)); job.State !=
+				catalog.JobRunning {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		require.Equal(t, catalog.JobDone, job.State)
+		require.Equal(t, []string{"audjpy"}, job.Symbols)
+		status, _ = doRequest(t, "POST", jobURL+"/cancel", "")
+		require.Equal(t, http.StatusOK, status)
+		status, _ = doRequest(t, "POST", server.URL+"/api/import/run", "{")
+		require.Equal(t, http.StatusBadRequest, status)
+		status, _ = doRequest(t, "POST", server.URL+"/api/import/run", `{"kind":"test"}`)
+		require.Equal(t, http.StatusBadRequest, status)
+		for _, path := range []string{"/api/import/jobs/99", "/api/import/jobs/x"} {
+			status, _ = doRequest(t, "GET", server.URL+path, "")
+			require.NotEqual(t, http.StatusOK, status)
+			status, _ = doRequest(t, "POST", server.URL+path+"/cancel", "")
+			require.NotEqual(t, http.StatusOK, status)
+		}
 	}
 }
 
