@@ -3,12 +3,13 @@ package sequence
 import (
 	"fmt"
 	"os"
-	"slices"
 
 	"orion.io/tools/metabox/pkg/market/base/quote"
 )
 
 func (database *fileDatabase) Write(data []byte) error {
+	database.locker.Lock()
+	defer database.locker.Unlock()
 	if err := database.write(data); err != nil {
 		return fmt.Errorf("sequence.Write failed: %w", err)
 	}
@@ -34,18 +35,18 @@ func (database *fileDatabase) write(data []byte) error {
 	for offset := 0; offset < len(data); {
 		length := len(database.files)
 		if length == 0 || database.files[length-1].count == capacity {
-			start := database.recordKey(data[offset:], 0)
-			database.files = append(database.files, dataFile{start: start})
+			if err := database.addFile(database.recordKey(data[offset:], 0)); err != nil {
+				return fmt.Errorf("failed to add data file: %w", err)
+			}
 			length++
 		}
 		file := &database.files[length-1]
 		count := min(capacity-file.count, (len(data)-offset)/recordSize)
-		if err := database.append(*file, data[offset:offset+count*recordSize]); err != nil {
-			database.files = slices.DeleteFunc(database.files, func(file dataFile) bool {
-				return file.count == 0
-			})
-			return fmt.Errorf("failed to append %v records: %w", count, err)
+		position, size := file.count*recordSize, (file.count+count)*recordSize
+		if err := database.writer.Truncate(int64(size)); err != nil {
+			return fmt.Errorf("failed to resize data file '%v': %w", database.writer.Name(), err)
 		}
+		copy(file.data[position:size], data[offset:offset+count*recordSize])
 		file.count += count
 		offset += count * recordSize
 		database.last = database.recordKey(data[offset-recordSize:], 0)
@@ -53,22 +54,12 @@ func (database *fileDatabase) write(data []byte) error {
 	return nil
 }
 
-func (database *fileDatabase) append(file dataFile, data []byte) error {
-	path := database.filePath(file)
-	if file.count == 0 {
-		if created, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o644); err != nil {
-			return fmt.Errorf("failed to create data file '%v': %w", path, err)
-		} else if err = created.Close(); err != nil {
-			return fmt.Errorf("failed to close data file '%v': %w", path, err)
-		}
+func (database *fileDatabase) addFile(start uint64) error {
+	file := dataFile{start: start, freeFunc: NilFreeFunc}
+	if err := database.openFile(&file, os.O_RDWR|os.O_CREATE|os.O_EXCL); err != nil {
+		return fmt.Errorf("failed to create data file %v: %w", start, err)
 	}
-	offset := file.count * database.config.RecordSize
-	target, freeFunc, err := mapFile(path, offset+len(data), true)
-	defer freeFunc()
-	if err != nil {
-		return fmt.Errorf("failed to map data file '%v': %w", path, err)
-	}
-	copy(target[offset:], data)
+	database.files = append(database.files, file)
 	return nil
 }
 

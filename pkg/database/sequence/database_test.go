@@ -31,51 +31,52 @@ func quoteKeys(quotes []quote.Quote) []uint64 {
 func TestCreate_Config(t *testing.T) {
 	{
 		path := filepath.Join(t.TempDir(), "db")
-		database, err := Create(path, Config{})
+		database, freeFunc, err := Create(path, Config{})
+		defer freeFunc()
 		require.NoError(t, err)
 		require.Equal(t, Config{FileSize: DefaultFileSize, RecordSize: QuoteSize}, database.Config())
 		require.FileExists(t, filepath.Join(path, ConfigName))
-		_, err = Create(path, Config{})
+		_, freeFunc, err = Create(path, Config{})
+		defer freeFunc()
 		require.Error(t, err)
 	}
 	{
-		_, err := Create(t.TempDir(), Config{RecordSize: KeySize - 1})
+		_, freeFunc, err := Create(t.TempDir(), Config{RecordSize: KeySize - 1})
+		defer freeFunc()
 		require.Error(t, err)
 	}
 	{
-		_, err := Create(t.TempDir(), Config{FileSize: KeySize, RecordSize: 2 * KeySize})
+		_, freeFunc, err := Create(t.TempDir(), Config{FileSize: KeySize, RecordSize: 2 * KeySize})
+		defer freeFunc()
 		require.Error(t, err)
 	}
 }
 
-func TestNewSafeDatabase_Concurrent(t *testing.T) {
-	database, err := Create(t.TempDir(), Config{FileSize: 4 * QuoteSize})
+func TestDatabase_Concurrent(t *testing.T) {
+	database, freeFunc, err := Create(t.TempDir(), Config{FileSize: 4 * QuoteSize})
+	defer freeFunc()
 	require.NoError(t, err)
-	safe := NewSafeDatabase(database)
-	require.Same(t, safe, NewSafeDatabase(safe))
-	require.Same(t, database.Locker(), safe.Locker())
-	require.Equal(t, database.Config(), safe.Config())
-	other := NewSafeDatabase(database)
 	var group sync.WaitGroup
 	for index := range 50 {
 		group.Go(func() {
 			target := make([]quote.Quote, 3)
-			_, err := other.ReadQuotes(0, target)
+			_, err := database.ReadQuotes(0, target)
 			require.NoError(t, err)
-			_, err = other.Read(0, make([]byte, QuoteSize))
+			_, err = database.Read(0, make([]byte, QuoteSize))
 			require.NoError(t, err)
-			require.LessOrEqual(t, other.Count(), 100)
+			require.LessOrEqual(t, database.Count(), 100)
 		})
-		require.NoError(t, safe.WriteQuotes(makeQuotes(uint64(2*index+1))))
-		require.NoError(t, safe.Write(quoteBytes(makeQuotes(uint64(2*index+2)))))
+		require.NoError(t, database.WriteQuotes(makeQuotes(uint64(2*index+1))))
+		require.NoError(t, database.Write(quoteBytes(makeQuotes(uint64(2*index+2)))))
 	}
 	group.Wait()
-	require.Equal(t, 100, safe.Count())
+	require.Equal(t, 100, database.Count())
 }
 
 func TestOpen_Index(t *testing.T) {
 	path := t.TempDir()
-	database, err := Create(path, Config{FileSize: 4 * QuoteSize})
+	database, freeFunc, err := Create(path, Config{FileSize: 4 * QuoteSize})
+	defer freeFunc()
 	require.NoError(t, err)
 	require.NoError(t, database.WriteQuotes(makeQuotes(1, 2, 3, 4, 5, 6, 7, 8, 9, 10)))
 	entries, err := os.ReadDir(path)
@@ -84,7 +85,8 @@ func TestOpen_Index(t *testing.T) {
 	require.Equal(t, "00000000000000000001", entries[0].Name())
 	require.Equal(t, "00000000000000000005", entries[1].Name())
 	require.Equal(t, "00000000000000000009", entries[2].Name())
-	reopened, err := Open(path)
+	reopened, freeFunc, err := Open(path)
+	defer freeFunc()
 	require.NoError(t, err)
 	require.Equal(t, 10, reopened.Count())
 	require.Equal(t, database.Config(), reopened.Config())
@@ -92,13 +94,34 @@ func TestOpen_Index(t *testing.T) {
 	require.NoError(t, reopened.WriteQuotes(makeQuotes(11)))
 	require.Equal(t, 11, reopened.Count())
 	{
-		_, err := Open(t.TempDir())
+		_, freeFunc, err := Open(t.TempDir())
+		defer freeFunc()
 		require.Error(t, err)
 	}
 }
 
+func TestRead_Allocations(t *testing.T) {
+	database, freeFunc, err := Create(t.TempDir(), Config{FileSize: 64 * QuoteSize})
+	defer freeFunc()
+	require.NoError(t, err)
+	keys := make([]uint64, 100)
+	for index := range keys {
+		keys[index] = uint64(index + 1)
+	}
+	require.NoError(t, database.WriteQuotes(makeQuotes(keys...)))
+	target := make([]quote.Quote, 50)
+	allocations := testing.AllocsPerRun(100, func() {
+		count, err := database.ReadQuotes(40, target)
+		if err != nil || count != len(target) {
+			panic("unexpected read result")
+		}
+	})
+	require.Zero(t, allocations)
+}
+
 func TestRead_Quotes(t *testing.T) {
-	database, err := Create(t.TempDir(), Config{FileSize: 4 * QuoteSize})
+	database, freeFunc, err := Create(t.TempDir(), Config{FileSize: 4 * QuoteSize})
+	defer freeFunc()
 	require.NoError(t, err)
 	source := makeQuotes(2, 4, 6, 8, 10, 12, 14, 16, 18, 20)
 	require.NoError(t, database.WriteQuotes(source[:3]))
@@ -145,8 +168,28 @@ func TestRead_Quotes(t *testing.T) {
 	}
 }
 
+func TestWrite_Allocations(t *testing.T) {
+	database, freeFunc, err := Create(t.TempDir(), Config{})
+	defer freeFunc()
+	require.NoError(t, err)
+	source := makeQuotes(make([]uint64, 10)...)
+	key := uint64(0)
+	allocations := testing.AllocsPerRun(100, func() {
+		for index := range source {
+			key++
+			source[index].Time = quote.NewTime(key, 0)
+		}
+		if err := database.WriteQuotes(source); err != nil {
+			panic(err)
+		}
+	})
+	require.Zero(t, allocations)
+	require.Equal(t, 1010, database.Count())
+}
+
 func TestWrite_Errors(t *testing.T) {
-	database, err := Create(t.TempDir(), Config{})
+	database, freeFunc, err := Create(t.TempDir(), Config{})
+	defer freeFunc()
 	require.NoError(t, err)
 	require.Error(t, database.Write(make([]byte, QuoteSize+1)))
 	require.Error(t, database.WriteQuotes(makeQuotes(3, 2)))
@@ -156,7 +199,8 @@ func TestWrite_Errors(t *testing.T) {
 }
 
 func TestWrite_RecordSize(t *testing.T) {
-	database, err := Create(t.TempDir(), Config{FileSize: 3 * KeySize, RecordSize: KeySize})
+	database, freeFunc, err := Create(t.TempDir(), Config{FileSize: 3 * KeySize, RecordSize: KeySize})
+	defer freeFunc()
 	require.NoError(t, err)
 	data := make([]byte, 0, 5*KeySize)
 	for key := range uint64(5) {

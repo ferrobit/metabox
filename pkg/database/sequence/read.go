@@ -8,6 +8,8 @@ import (
 )
 
 func (database *fileDatabase) Read(key uint64, buffer []byte) (int, error) {
+	database.locker.RLock()
+	defer database.locker.RUnlock()
 	count, err := database.read(key, buffer)
 	if err != nil {
 		return count, fmt.Errorf("sequence.Read failed: %w", err)
@@ -37,32 +39,20 @@ func (database *fileDatabase) read(key uint64, buffer []byte) (int, error) {
 		fileIdx = max(fileIdx-1, 0)
 	}
 	for ; fileIdx < len(database.files) && result < limit; fileIdx++ {
-		file := database.files[fileIdx]
-		path := database.filePath(file)
-		if count, err := database.readFile(file, key, buffer[result*recordSize:]); err != nil {
-			return result, fmt.Errorf("failed to read data file '%v': %w", path, err)
-		} else {
-			result += count
-		}
+		result += database.readFile(&database.files[fileIdx], key, buffer[result*recordSize:])
 	}
 	return result, nil
 }
 
-func (database *fileDatabase) readFile(file dataFile, key uint64, buffer []byte) (int, error) {
+func (database *fileDatabase) readFile(file *dataFile, key uint64, buffer []byte) int {
 	recordSize := database.config.RecordSize
-	path := database.filePath(file)
-	source, freeFunc, err := mapFile(path, file.count*recordSize, false)
-	defer freeFunc()
-	if err != nil {
-		return 0, fmt.Errorf("failed to map data file '%v': %w", path, err)
-	}
 	position := 0
 	if key > file.start {
-		position = database.searchRecord(source, file.count, key)
+		position = database.searchRecord(file.data, file.count, key)
 	}
 	count := min(file.count-position, len(buffer)/recordSize)
-	copy(buffer, source[position*recordSize:(position+count)*recordSize])
-	return count, nil
+	copy(buffer, file.data[position*recordSize:(position+count)*recordSize])
+	return count
 }
 
 func (database *fileDatabase) searchRecord(data []byte, count int, key uint64) int {

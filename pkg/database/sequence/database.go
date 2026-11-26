@@ -27,12 +27,15 @@ type fileDatabase struct {
 	path   string
 	config Config
 	files  []dataFile
+	writer *os.File
 	last   uint64
 }
 
 type dataFile struct {
-	start uint64
-	count int
+	start    uint64
+	count    int
+	data     []byte
+	freeFunc FreeFunc
 }
 
 const (
@@ -46,20 +49,20 @@ const (
 func NilFreeFunc() {
 }
 
-func Create(path string, config Config) (Database, error) {
+func Create(path string, config Config) (Database, FreeFunc, error) {
 	database, err := internalCreate(path, config)
 	if err != nil {
-		return nil, fmt.Errorf("sequence.Create failed: %w", err)
+		return nil, NilFreeFunc, fmt.Errorf("sequence.Create failed: %w", err)
 	}
-	return database, nil
+	return database, database.Free, nil
 }
 
-func Open(path string) (Database, error) {
+func Open(path string) (Database, FreeFunc, error) {
 	database, err := internalOpen(path)
 	if err != nil {
-		return nil, fmt.Errorf("sequence.Open failed: %w", err)
+		return nil, NilFreeFunc, fmt.Errorf("sequence.Open failed: %w", err)
 	}
-	return database, nil
+	return database, database.Free, nil
 }
 
 func internalCreate(path string, config Config) (*fileDatabase, error) {
@@ -100,6 +103,7 @@ func internalOpen(path string) (*fileDatabase, error) {
 		database.config.FileSize < database.config.RecordSize {
 		return nil, fmt.Errorf("invalid config '%v'", configPath)
 	} else if err = database.scan(); err != nil {
+		database.Free()
 		return nil, fmt.Errorf("failed to scan directory '%v': %w", path, err)
 	}
 	return database, nil
@@ -128,26 +132,16 @@ func parseFileName(name string) (uint64, bool) {
 	}
 }
 
-func mapFile(path string, size int, writable bool) ([]byte, FreeFunc, error) {
-	flags, protection := os.O_RDONLY, syscall.PROT_READ
+func mapFile(file *os.File, size int, writable bool) ([]byte, FreeFunc, error) {
+	protection := syscall.PROT_READ
 	if writable {
-		flags, protection = os.O_RDWR, syscall.PROT_READ|syscall.PROT_WRITE
-	}
-	file, err := os.OpenFile(path, flags, 0)
-	if err != nil {
-		return nil, NilFreeFunc, fmt.Errorf("failed to open file '%v': %w", path, err)
-	}
-	defer file.Close()
-	if writable {
-		if err = file.Truncate(int64(size)); err != nil {
-			return nil, NilFreeFunc, fmt.Errorf("failed to resize file '%v': %w", path, err)
-		}
+		protection |= syscall.PROT_WRITE
 	}
 	data, err := syscall.Mmap(int(file.Fd()), 0, size, protection, syscall.MAP_SHARED)
 	if err != nil {
-		return nil, NilFreeFunc, fmt.Errorf("failed to map file '%v': %w", path, err)
+		return nil, NilFreeFunc, fmt.Errorf("failed to map file '%v': %w", file.Name(), err)
 	}
-	return data, func() { syscall.Munmap(data) }, nil
+	return data, func() { _ = syscall.Munmap(data) }, nil
 }
 
 func quoteBytes(quotes []quote.Quote) []byte {
@@ -162,6 +156,8 @@ func (database *fileDatabase) Config() Config {
 }
 
 func (database *fileDatabase) Count() int {
+	database.locker.RLock()
+	defer database.locker.RUnlock()
 	result := 0
 	for _, file := range database.files {
 		result += file.count
@@ -169,23 +165,44 @@ func (database *fileDatabase) Count() int {
 	return result
 }
 
-func (database *fileDatabase) Locker() *sync.RWMutex {
-	return &database.locker
+func (database *fileDatabase) Free() {
+	database.locker.Lock()
+	defer database.locker.Unlock()
+	for index := range database.files {
+		database.files[index].freeFunc()
+	}
+	database.files = nil
+	database.closeWriter()
 }
 
-func (database *fileDatabase) filePath(file dataFile) string {
+func (database *fileDatabase) closeWriter() {
+	if database.writer != nil {
+		_ = database.writer.Close()
+		database.writer = nil
+	}
+}
+
+func (database *fileDatabase) filePath(file *dataFile) string {
 	return filepath.Join(database.path, makeFileName(file.start))
 }
 
-func (database *fileDatabase) lastKey(file dataFile) (uint64, error) {
+func (database *fileDatabase) openFile(file *dataFile, flags int) error {
 	path := database.filePath(file)
-	size := file.count * database.config.RecordSize
-	data, freeFunc, err := mapFile(path, size, false)
-	defer freeFunc()
+	handle, err := os.OpenFile(path, flags, 0o644)
 	if err != nil {
-		return 0, fmt.Errorf("failed to map last file '%v': %w", path, err)
+		return fmt.Errorf("failed to open data file '%v': %w", path, err)
 	}
-	return database.recordKey(data, file.count-1), nil
+	writable := flags&os.O_RDWR != 0
+	if file.data, file.freeFunc, err = mapFile(handle, database.config.FileSize,
+		writable); err != nil {
+		_ = handle.Close()
+		return fmt.Errorf("failed to map data file '%v': %w", path, err)
+	} else if !writable {
+		return handle.Close()
+	}
+	database.closeWriter()
+	database.writer = handle
+	return nil
 }
 
 func (database *fileDatabase) recordKey(data []byte, index int) uint64 {
@@ -205,15 +222,26 @@ func (database *fileDatabase) scan() error {
 		}
 		if info, err := entry.Info(); err != nil {
 			return fmt.Errorf("failed to stat file '%v': %w", entry.Name(), err)
-		} else if count := int(info.Size()) / database.config.RecordSize; count != 0 {
-			database.files = append(database.files, dataFile{start: start, count: count})
+		} else {
+			count := int(info.Size()) / database.config.RecordSize
+			database.files = append(database.files,
+				dataFile{start: start, count: count, freeFunc: NilFreeFunc})
 		}
 	}
 	slices.SortFunc(database.files, func(first, second dataFile) int {
 		return compareKeys(first.start, second.start)
 	})
-	if length := len(database.files); length != 0 {
-		database.last, err = database.lastKey(database.files[length-1])
+	for index := range database.files {
+		file := &database.files[index]
+		flags := os.O_RDONLY
+		if index == len(database.files)-1 {
+			flags = os.O_RDWR
+		}
+		if err = database.openFile(file, flags); err != nil {
+			return fmt.Errorf("failed to open data file %v: %w", index, err)
+		} else if file.count != 0 {
+			database.last = database.recordKey(file.data, file.count-1)
+		}
 	}
-	return err
+	return nil
 }
