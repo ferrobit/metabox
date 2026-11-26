@@ -5,7 +5,7 @@ import (
 	"os"
 )
 
-func (self *fileDatabase) Write(source Slice) error {
+func (self *database) Write(source Slice) error {
 	self.locker.Lock()
 	defer self.locker.Unlock()
 	if err := self.write(source); err != nil {
@@ -14,7 +14,7 @@ func (self *fileDatabase) Write(source Slice) error {
 	return nil
 }
 
-func (self *fileDatabase) write(source Slice) error {
+func (self *database) write(source Slice) error {
 	recordSize, data := self.config.RecordSize, source.data
 	if err := self.checkSlice(source); err != nil {
 		return fmt.Errorf("failed to check source slice: %w", err)
@@ -44,7 +44,7 @@ func (self *fileDatabase) write(source Slice) error {
 	return nil
 }
 
-func (self *fileDatabase) addFile(start uint64) error {
+func (self *database) addFile(start uint64) error {
 	file := dataFile{start: start, freeFunc: NilFreeFunc}
 	if err := self.openFile(&file, os.O_RDWR|os.O_CREATE|os.O_EXCL); err != nil {
 		return fmt.Errorf("failed to create data file %v: %w", start, err)
@@ -53,7 +53,7 @@ func (self *fileDatabase) addFile(start uint64) error {
 	return nil
 }
 
-func (self *fileDatabase) checkOrder(data []byte) error {
+func (self *database) checkOrder(data []byte) error {
 	count := len(data) / self.config.RecordSize
 	previous, hasPrevious := self.last, len(self.files) != 0
 	for index := range count {

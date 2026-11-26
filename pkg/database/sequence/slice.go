@@ -23,7 +23,7 @@ func MakeSlice[T any](items []T) Slice {
 	return Slice{data: data, size: size, count: count}
 }
 
-func (self *fileDatabase) checkSlice(slice Slice) error {
+func (self *database) checkSlice(slice Slice) error {
 	if slice.err != nil {
 		return fmt.Errorf("invalid slice: %w", slice.err)
 	} else if slice.size != self.config.RecordSize {

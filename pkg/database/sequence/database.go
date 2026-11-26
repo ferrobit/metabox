@@ -22,7 +22,7 @@ type Config struct {
 	RecordSize int `toml:"record_size"`
 }
 
-type fileDatabase struct {
+type database struct {
 	locker sync.RWMutex
 	path   string
 	config Config
@@ -65,7 +65,7 @@ func Open(path string) (Database, FreeFunc, error) {
 	return database, database.Free, nil
 }
 
-func internalCreate(path string, config Config) (*fileDatabase, error) {
+func internalCreate(path string, config Config) (*database, error) {
 	config.FileSize = max(config.FileSize, 0)
 	if config.FileSize == 0 {
 		config.FileSize = DefaultFileSize
@@ -91,22 +91,22 @@ func internalCreate(path string, config Config) (*fileDatabase, error) {
 	} else if err = file.Close(); err != nil {
 		return nil, fmt.Errorf("failed to close config '%v': %w", configPath, err)
 	}
-	return &fileDatabase{path: path, config: config}, nil
+	return &database{path: path, config: config}, nil
 }
 
-func internalOpen(path string) (*fileDatabase, error) {
-	database := &fileDatabase{path: path}
+func internalOpen(path string) (*database, error) {
+	result := &database{path: path}
 	configPath := filepath.Join(path, ConfigName)
-	if _, err := toml.DecodeFile(configPath, &database.config); err != nil {
+	if _, err := toml.DecodeFile(configPath, &result.config); err != nil {
 		return nil, fmt.Errorf("failed to read config '%v': %w", configPath, err)
-	} else if database.config.RecordSize < KeySize ||
-		database.config.FileSize < database.config.RecordSize {
+	} else if result.config.RecordSize < KeySize ||
+		result.config.FileSize < result.config.RecordSize {
 		return nil, fmt.Errorf("invalid config '%v'", configPath)
-	} else if err = database.scan(); err != nil {
-		database.Free()
+	} else if err = result.scan(); err != nil {
+		result.Free()
 		return nil, fmt.Errorf("failed to scan directory '%v': %w", path, err)
 	}
-	return database, nil
+	return result, nil
 }
 
 func compareKeys(first, second uint64) int {
@@ -144,11 +144,11 @@ func mapFile(file *os.File, size int, writable bool) ([]byte, FreeFunc, error) {
 	return data, func() { _ = syscall.Munmap(data) }, nil
 }
 
-func (self *fileDatabase) Config() Config {
+func (self *database) Config() Config {
 	return self.config
 }
 
-func (self *fileDatabase) Count() int {
+func (self *database) Count() int {
 	self.locker.RLock()
 	defer self.locker.RUnlock()
 	result := 0
@@ -158,7 +158,7 @@ func (self *fileDatabase) Count() int {
 	return result
 }
 
-func (self *fileDatabase) Free() {
+func (self *database) Free() {
 	self.locker.Lock()
 	defer self.locker.Unlock()
 	for index := range self.files {
@@ -168,18 +168,18 @@ func (self *fileDatabase) Free() {
 	self.closeWriter()
 }
 
-func (self *fileDatabase) closeWriter() {
+func (self *database) closeWriter() {
 	if self.writer != nil {
 		_ = self.writer.Close()
 		self.writer = nil
 	}
 }
 
-func (self *fileDatabase) filePath(file *dataFile) string {
+func (self *database) filePath(file *dataFile) string {
 	return filepath.Join(self.path, makeFileName(file.start))
 }
 
-func (self *fileDatabase) openFile(file *dataFile, flags int) error {
+func (self *database) openFile(file *dataFile, flags int) error {
 	path := self.filePath(file)
 	handle, err := os.OpenFile(path, flags, 0o644)
 	if err != nil {
@@ -198,12 +198,12 @@ func (self *fileDatabase) openFile(file *dataFile, flags int) error {
 	return nil
 }
 
-func (self *fileDatabase) recordKey(data []byte, index int) uint64 {
+func (self *database) recordKey(data []byte, index int) uint64 {
 	offset := index * self.config.RecordSize
 	return binary.NativeEndian.Uint64(data[offset : offset+KeySize])
 }
 
-func (self *fileDatabase) scan() error {
+func (self *database) scan() error {
 	entries, err := os.ReadDir(self.path)
 	if err != nil {
 		return fmt.Errorf("failed to read directory '%v': %w", self.path, err)

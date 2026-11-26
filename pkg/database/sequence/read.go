@@ -5,7 +5,7 @@ import (
 	"slices"
 )
 
-func (self *fileDatabase) Read(key uint64, target Slice) (int, error) {
+func (self *database) Read(key uint64, target Slice) (int, error) {
 	self.locker.RLock()
 	defer self.locker.RUnlock()
 	count, err := self.read(key, target)
@@ -15,7 +15,7 @@ func (self *fileDatabase) Read(key uint64, target Slice) (int, error) {
 	return count, nil
 }
 
-func (self *fileDatabase) read(key uint64, target Slice) (int, error) {
+func (self *database) read(key uint64, target Slice) (int, error) {
 	if err := self.checkSlice(target); err != nil {
 		return 0, fmt.Errorf("failed to check target slice: %w", err)
 	}
@@ -34,7 +34,7 @@ func (self *fileDatabase) read(key uint64, target Slice) (int, error) {
 	return result, nil
 }
 
-func (self *fileDatabase) readFile(file *dataFile, key uint64, buffer []byte) int {
+func (self *database) readFile(file *dataFile, key uint64, buffer []byte) int {
 	recordSize := self.config.RecordSize
 	position := 0
 	if key > file.start {
@@ -45,7 +45,7 @@ func (self *fileDatabase) readFile(file *dataFile, key uint64, buffer []byte) in
 	return count
 }
 
-func (self *fileDatabase) searchRecord(data []byte, count int, key uint64) int {
+func (self *database) searchRecord(data []byte, count int, key uint64) int {
 	offset, length := 0, count
 	for offset < length {
 		middle := int(uint(offset+length) >> 1)
