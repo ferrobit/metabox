@@ -10,11 +10,15 @@ package gui
 import "C"
 
 import (
+	_ "embed"
 	"errors"
 	"fmt"
 	"runtime"
 	"unsafe"
 )
+
+//go:embed icon.png
+var icon []byte
 
 func init() {
 	runtime.LockOSThread()
@@ -40,7 +44,9 @@ func internalRun(title, url string, geometry Geometry) (Geometry, error) {
 	if geometry.Maximized {
 		native.maximized = 1
 	}
-	if C.metabox_gui_run(titleText, urlText, &native) != 0 {
+	iconData := C.CBytes(icon)
+	defer C.free(iconData)
+	if C.metabox_gui_run(titleText, urlText, iconData, C.ulong(len(icon)), &native) != 0 {
 		return geometry, errors.New("failed to open display")
 	}
 	return Geometry{X: int(native.x), Y: int(native.y), Width: int(native.width),

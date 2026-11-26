@@ -10,6 +10,7 @@ typedef struct {
 } metabox_geometry;
 
 const char *metabox_gui_open(void);
-int metabox_gui_run(const char *title, const char *url, metabox_geometry *geometry);
+int metabox_gui_run(const char *title, const char *url, const void *icon, unsigned long icon_size,
+                    metabox_geometry *geometry);
 
 #endif

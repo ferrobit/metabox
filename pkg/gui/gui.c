@@ -72,6 +72,13 @@ static struct {
     unsigned long (*g_signal_connect_data)(void *, const char *, callback_func, void *, void *, int);
     void (*g_set_prgname)(const char *);
     void (*g_free)(void *);
+    void (*g_object_unref)(void *);
+    void *(*gdk_pixbuf_loader_new)(void);
+    int (*gdk_pixbuf_loader_write)(void *, const void *, unsigned long, void **);
+    int (*gdk_pixbuf_loader_close)(void *, void **);
+    void *(*gdk_pixbuf_loader_get_pixbuf)(void *);
+    void (*gtk_window_set_icon)(void *, void *);
+    void (*gtk_window_set_default_icon)(void *);
     void *(*webkit_user_content_manager_new)(void);
     int (*webkit_user_content_manager_register_script_message_handler)(void *, const char *);
     void (*webkit_user_content_manager_add_script)(void *, void *);
@@ -140,6 +147,13 @@ const char *metabox_gui_open(void) {
     LOAD(handle, g_signal_connect_data);
     LOAD(handle, g_set_prgname);
     LOAD(handle, g_free);
+    LOAD(handle, g_object_unref);
+    LOAD(handle, gdk_pixbuf_loader_new);
+    LOAD(handle, gdk_pixbuf_loader_write);
+    LOAD(handle, gdk_pixbuf_loader_close);
+    LOAD(handle, gdk_pixbuf_loader_get_pixbuf);
+    LOAD(handle, gtk_window_set_icon);
+    LOAD(handle, gtk_window_set_default_icon);
     LOAD(handle, webkit_user_content_manager_new);
     LOAD(handle, webkit_user_content_manager_register_script_message_handler);
     LOAD(handle, webkit_user_content_manager_add_script);
@@ -294,7 +308,26 @@ static void on_destroy(void *widget, void *data) {
     api.gtk_main_quit();
 }
 
-int metabox_gui_run(const char *title, const char *url, metabox_geometry *geometry) {
+static void set_icon(const void *icon, unsigned long icon_size) {
+    if (!icon || icon_size == 0) {
+        return;
+    }
+    void *loader = api.gdk_pixbuf_loader_new();
+    if (api.gdk_pixbuf_loader_write(loader, icon, icon_size, NULL) &&
+        api.gdk_pixbuf_loader_close(loader, NULL)) {
+        void *pixbuf = api.gdk_pixbuf_loader_get_pixbuf(loader);
+        if (pixbuf) {
+            api.gtk_window_set_default_icon(pixbuf);
+            api.gtk_window_set_icon(state.window, pixbuf);
+        }
+    } else {
+        api.gdk_pixbuf_loader_close(loader, NULL);
+    }
+    api.g_object_unref(loader);
+}
+
+int metabox_gui_run(const char *title, const char *url, const void *icon, unsigned long icon_size,
+                    metabox_geometry *geometry) {
     if (!api.gtk_init_check(NULL, NULL)) {
         return -1;
     }
@@ -311,6 +344,7 @@ int metabox_gui_run(const char *title, const char *url, metabox_geometry *geomet
     state.window = api.gtk_window_new(GTK_WINDOW_TOPLEVEL);
     state.view = api.webkit_web_view_new_with_user_content_manager(manager);
     api.gtk_window_set_title(state.window, title);
+    set_icon(icon, icon_size);
     api.gtk_window_set_decorated(state.window, 0);
     api.gtk_window_set_default_size(state.window, geometry->width, geometry->height);
     if (geometry->x >= 0 && geometry->y >= 0) {

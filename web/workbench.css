@@ -212,6 +212,17 @@ body.dockview-theme-arc-plus .titlebar {
   border-bottom: 0;
 }
 
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.brand-icon {
+  width: 18px;
+  height: 18px;
+}
+
 .palette-button {
   border-radius: var(--mb-radius);
   background: var(--mb-input);

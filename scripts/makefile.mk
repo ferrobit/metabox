@@ -43,6 +43,23 @@ serve:
 	nohup ./metabox --serve > metabox.log 2>&1 &
 	$(wait_metabox)
 
+DESKTOP_DIR := $(HOME)/.local/share/applications
+ICON_DIR := $(HOME)/.local/share/icons/hicolor
+
+desktop: metabox
+	install -d $(DESKTOP_DIR) $(ICON_DIR)/scalable/apps
+	install -m 644 assets/icons/metabox.svg $(ICON_DIR)/scalable/apps/metabox.svg
+	for size in 16 32 48 64 128 256 512; do \
+		install -d $(ICON_DIR)/$${size}x$${size}/apps; \
+		install -m 644 assets/icons/metabox-$$size.png $(ICON_DIR)/$${size}x$${size}/apps/metabox.png; \
+	done
+	printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=metabox' \
+		'Comment=Quotes database viewer' 'Exec=$(CURDIR)/metabox' 'Path=$(CURDIR)' \
+		'Icon=metabox' 'Terminal=false' 'Categories=Office;Finance;' 'StartupWMClass=metabox' \
+		> $(DESKTOP_DIR)/metabox.desktop
+	update-desktop-database $(DESKTOP_DIR) 2> /dev/null || true
+	gtk-update-icon-cache -q $(ICON_DIR) 2> /dev/null || true
+
 mql5:
 	$(GO) run ./cmd/mql5gen
 	$(MAKE) --no-print-directory format
@@ -78,4 +95,4 @@ tidy:
 vendor:
 	$(GO) mod vendor
 
-.PHONY: metabox run serve mql5 format mt5expert test stress clean tidy vendor
+.PHONY: metabox run serve desktop mql5 format mt5expert test stress clean tidy vendor
