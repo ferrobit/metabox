@@ -16,7 +16,10 @@ import (
 	"orion.io/tools/metabox/pkg/utils"
 )
 
-const ImportBatch = 4096
+const (
+	ImportBatch   = 4096
+	ImportBuffers = 4
+)
 
 const (
 	TickSize = int(unsafe.Sizeof(quote.Tick{}))

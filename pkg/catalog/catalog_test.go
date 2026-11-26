@@ -78,6 +78,59 @@ func TestCreateProvider_Names(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestImportPipe_Failure(t *testing.T) {
+	catalog := NewCatalog(t.TempDir())
+	defer catalog.Free()
+	_, err := catalog.CreateProvider(KindTest, "mt5")
+	require.NoError(t, err)
+	job := &Job{status: JobStatus{State: JobRunning}, cancel: func() {}}
+	run := &importRun{catalog: catalog, job: job, kind: KindTest, provider: "mt5",
+		database: catalog.Database(), ring: makeImportRing()}
+	{
+		buffer, err := run.ring.take(context.Background())
+		require.NoError(t, err)
+		require.NoError(t, run.send("eurusd", TickSize, buffer,
+			sequence.MakeSlice(buffer.ticks[:1])))
+		pipe := run.pipe
+		buffer, err = run.ring.take(context.Background())
+		require.NoError(t, err)
+		require.NoError(t, run.send("eurusd", TickSize, buffer,
+			sequence.MakeSlice(buffer.rates[:1])))
+		for pipe.err() == nil {
+			time.Sleep(time.Millisecond)
+		}
+		buffer, err = run.ring.take(context.Background())
+		require.NoError(t, err)
+		require.NoError(t, run.send("eurusd", TickSize, buffer,
+			sequence.MakeSlice(buffer.ticks[:1])))
+		require.NotSame(t, pipe, run.pipe)
+		require.Equal(t, 1, job.Status().Failed)
+		require.Len(t, job.Status().Errors, 1)
+	}
+	{
+		buffer, err := run.ring.take(context.Background())
+		require.NoError(t, err)
+		err = run.send("eurusd", TickSize, buffer, sequence.MakeSlice(buffer.rates[:1]))
+		failed := 2
+		if err != nil {
+			require.True(t, run.pipe.reported)
+			failed = 1
+		}
+		run.closePipe()
+		require.Nil(t, run.pipe)
+		require.Equal(t, failed, job.Status().Failed)
+		require.Len(t, run.ring.free, ImportBuffers)
+		run.closePipe()
+	}
+	{
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		ring := &importRing{free: make(chan *importBuffer)}
+		_, err := ring.take(ctx)
+		require.ErrorIs(t, err, context.Canceled)
+	}
+}
+
 func TestImportSymbol_Ticks(t *testing.T) {
 	importer := metaTrader5(t)
 	root := t.TempDir()
@@ -737,15 +790,17 @@ func TestStartImport_Groups(t *testing.T) {
 		job := &Job{status: JobStatus{State: JobRunning}, cancel: func() {}}
 		run := &importRun{catalog: catalog, job: job, kind: KindTest, provider: "histdata",
 			tasks: map[string]importTask{"audjpy/DAT_ASCII_AUDJPY_T_200208.csv": {symbol: "x",
-				importer: metaTrader5(t)}}, writers: map[string]importWriter{},
-			batch: make([]quote.Tick, 2)}
+				importer: metaTrader5(t)}}, ring: makeImportRing()}
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 		run.run(ctx, root)
 		require.Equal(t, JobCancelled, job.Status().State)
 		run.run(context.Background(), root+"/missing")
 		require.Equal(t, JobFailed, job.Status().State)
-		_, err := run.writer("a/b", TickSize)
+		buffer, err := run.ring.take(context.Background())
+		require.NoError(t, err)
+		err = run.send("a/b", TickSize, buffer, sequence.MakeSlice(buffer.ticks[:1]))
 		require.ErrorIs(t, err, ErrInvalidName)
+		require.Len(t, run.ring.free, ImportBuffers)
 	}
 }

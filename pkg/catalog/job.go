@@ -69,11 +69,6 @@ type importTask struct {
 	importer imports.Importer
 }
 
-type importWriter struct {
-	database sequence.Database
-	freeFunc sequence.FreeFunc
-}
-
 type importRun struct {
 	catalog    *Catalog
 	job        *Job
@@ -83,10 +78,9 @@ type importRun struct {
 	factory    *imports.Factory
 	dictionary *symbols.Database
 	tasks      map[string]importTask
-	writers    map[string]importWriter
 	database   config.Database
-	batch      []quote.Tick
-	rates      []quote.MqlRate
+	ring       *importRing
+	pipe       *importPipe
 }
 
 type countingReader struct {
@@ -154,9 +148,7 @@ func (self *Catalog) internalStartImport(request ImportRequest, factory *imports
 	self.jobs[job.status.ID] = job
 	run := &importRun{catalog: self, job: job, kind: request.Kind, provider: provider,
 		auto: request.Auto, factory: factory, dictionary: dictionary, tasks: tasks,
-		writers: make(map[string]importWriter), database: database,
-		batch: make([]quote.Tick, ImportBatch),
-		rates: make([]quote.MqlRate, ImportBatch)}
+		database: database, ring: makeImportRing()}
 	self.running.Add(1)
 	go func() {
 		defer self.running.Done()
@@ -296,6 +288,14 @@ func (self *Job) finish(name, symbol string, data quote.Data, count int, err err
 	}
 }
 
+func (self *Job) fail(name string, err error) {
+	self.mutex.Lock()
+	defer self.mutex.Unlock()
+	if self.status.Failed++; len(self.status.Errors) < MaxJobErrors {
+		self.status.Errors = append(self.status.Errors, fmt.Sprintf("%v: %v", name, err))
+	}
+}
+
 func (self *Job) end(err error) {
 	self.mutex.Lock()
 	defer self.mutex.Unlock()
@@ -310,11 +310,6 @@ func (self *Job) end(err error) {
 }
 
 func (self *importRun) run(ctx context.Context, root string) {
-	defer func() {
-		for _, writer := range self.writers {
-			writer.freeFunc()
-		}
-	}()
 	err := walker.Walk(root, func(file *walker.File) error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -337,6 +332,7 @@ func (self *importRun) run(ctx context.Context, root string) {
 		self.job.finish(file.Path, symbol, imports.DataOf(task.importer), count, err)
 		return nil
 	})
+	self.closePipe()
 	self.job.end(err)
 }
 
@@ -374,7 +370,14 @@ func (self *importRun) importFile(ctx context.Context, task importTask,
 		if err := ctx.Err(); err != nil {
 			return task.symbol, result, err
 		}
-		count, err := stream.Read(self.batch)
+		buffer, err := self.ring.take(ctx)
+		if err != nil {
+			return task.symbol, result, err
+		}
+		count, err := stream.Read(buffer.ticks)
+		if err != nil {
+			self.ring.release(buffer)
+		}
 		if errors.Is(err, io.EOF) && result == 0 {
 			return task.symbol, 0, errors.New("file has no quotes")
 		} else if errors.Is(err, io.EOF) {
@@ -382,9 +385,8 @@ func (self *importRun) importFile(ctx context.Context, task importTask,
 		} else if err != nil {
 			return task.symbol, result, fmt.Errorf("failed to read ticks after %v: %w", result,
 				err)
-		} else if database, err := self.writer(task.symbol, TickSize); err != nil {
-			return task.symbol, result, err
-		} else if err = database.Write(sequence.MakeSlice(self.batch[:count])); err != nil {
+		} else if err = self.send(task.symbol, TickSize, buffer,
+			sequence.MakeSlice(buffer.ticks[:count])); err != nil {
 			return task.symbol, result, fmt.Errorf("failed to write ticks after %v: %w", result,
 				err)
 		}
@@ -399,7 +401,14 @@ func (self *importRun) importRates(ctx context.Context, symbol string,
 		if err := ctx.Err(); err != nil {
 			return name, result, err
 		}
-		count, err := stream.ReadRates(self.rates)
+		buffer, err := self.ring.take(ctx)
+		if err != nil {
+			return name, result, err
+		}
+		count, err := stream.ReadRates(buffer.rates)
+		if err != nil {
+			self.ring.release(buffer)
+		}
 		if errors.Is(err, io.EOF) && result == 0 {
 			return name, 0, errors.New("file has no candles")
 		} else if errors.Is(err, io.EOF) {
@@ -407,31 +416,45 @@ func (self *importRun) importRates(ctx context.Context, symbol string,
 		} else if err != nil {
 			return name, result, fmt.Errorf("failed to read candles after %v: %w", result, err)
 		} else if result == 0 {
-			if name, err = RatesName(symbol, imports.Timeframe(self.rates[:count])); err != nil {
+			if name, err = RatesName(symbol, imports.Timeframe(buffer.rates[:count])); err != nil {
+				self.ring.release(buffer)
 				return symbol, 0, err
 			}
 		}
-		if database, err := self.writer(name, RateSize); err != nil {
-			return name, result, err
-		} else if err = database.Write(sequence.MakeSlice(self.rates[:count])); err != nil {
+		if err = self.send(name, RateSize, buffer,
+			sequence.MakeSlice(buffer.rates[:count])); err != nil {
 			return name, result, fmt.Errorf("failed to write candles after %v: %w", result, err)
 		}
 		result += count
 	}
 }
 
-func (self *importRun) writer(symbol string, recordSize int) (sequence.Database, error) {
-	if writer, ok := self.writers[symbol]; ok {
-		return writer.database, nil
+func (self *importRun) send(name string, recordSize int, buffer *importBuffer,
+	slice sequence.Slice) error {
+	if self.pipe == nil || self.pipe.name != name || self.pipe.err() != nil {
+		self.closePipe()
+		database, freeFunc, err := self.catalog.openWriter(self.kind, self.provider, name,
+			recordSize, self.database)
+		if err != nil {
+			freeFunc()
+			self.ring.release(buffer)
+			return err
+		}
+		self.pipe = startImportPipe(self.ring, name, database, freeFunc)
 	}
-	database, freeFunc, err := self.catalog.openWriter(self.kind, self.provider, symbol,
-		recordSize, self.database)
-	if err != nil {
-		freeFunc()
-		return nil, err
+	if err := self.pipe.send(buffer, slice); err != nil {
+		self.pipe.reported = true
+		return err
 	}
-	self.writers[symbol] = importWriter{database: database, freeFunc: freeFunc}
-	return database, nil
+	return nil
+}
+
+func (self *importRun) closePipe() {
+	if pipe := self.pipe; pipe == nil {
+		return
+	} else if self.pipe = nil; pipe.close() != nil && !pipe.reported {
+		self.job.fail(pipe.name, pipe.err())
+	}
 }
 
 func (self *countingReader) Read(target []byte) (int, error) {
