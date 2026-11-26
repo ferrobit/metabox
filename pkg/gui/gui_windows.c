@@ -1,6 +1,8 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <objbase.h>
+#include <shlobj.h>
+#include <winioctl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,6 +14,7 @@
 #define WINDOW_CLASS L"metabox"
 #define ICON_RESOURCE 1
 #define PATH_SIZE 1024
+#define EDGE_LINKS L"%LOCALAPPDATA%\\metabox\\edge"
 
 #define ENVIRONMENT_CREATE_CONTROLLER 3
 #define CONTROLLER_PUT_IS_VISIBLE 4
@@ -56,6 +59,18 @@ static struct {
 
 static char diagnostics[2048];
 static char runtime[PATH_SIZE * 3];
+static wchar_t link_path[PATH_SIZE];
+
+typedef struct {
+    DWORD tag;
+    WORD data_length;
+    WORD reserved;
+    WORD substitute_offset;
+    WORD substitute_length;
+    WORD print_offset;
+    WORD print_length;
+    wchar_t path[1];
+} junction_buffer;
 
 static struct {
     HWND window;
@@ -216,32 +231,142 @@ static int newer_version(const wchar_t *candidate, const wchar_t *current) {
     return 0;
 }
 
-static HMODULE scan_folder(const wchar_t *pattern) {
-    wchar_t location[PATH_SIZE], search[PATH_SIZE], version[PATH_SIZE] = L"";
-    DWORD length = ExpandEnvironmentStringsW(pattern, location, PATH_SIZE);
-    if (length == 0 || length > PATH_SIZE || wcschr(location, L'%')) {
-        return NULL;
-    }
+static int expand(const wchar_t *pattern, wchar_t *result) {
+    DWORD length = ExpandEnvironmentStringsW(pattern, result, PATH_SIZE);
+    return length != 0 && length <= PATH_SIZE && !wcschr(result, L'%');
+}
+
+static int newest_version(const wchar_t *location, wchar_t *version) {
+    wchar_t search[PATH_SIZE];
     _snwprintf(search, PATH_SIZE, L"%ls\\*", location);
     search[PATH_SIZE - 1] = 0;
+    version[0] = 0;
     WIN32_FIND_DATAW entry;
     HANDLE find = FindFirstFileW(search, &entry);
     if (find == INVALID_HANDLE_VALUE) {
         note_path("no folder", location, GetLastError());
-        return NULL;
+        return 0;
     }
     do {
         if ((entry.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) &&
             newer_version(entry.cFileName, version)) {
             wcsncpy(version, entry.cFileName, PATH_SIZE - 1);
+            version[PATH_SIZE - 1] = 0;
         }
     } while (FindNextFileW(find, &entry));
     FindClose(find);
     if (!version[0]) {
         note_path("no versions in", location, ERROR_FILE_NOT_FOUND);
+        return 0;
+    }
+    return 1;
+}
+
+static HMODULE scan_folder(const wchar_t *pattern) {
+    wchar_t location[PATH_SIZE], version[PATH_SIZE];
+    if (!expand(pattern, location) || !newest_version(location, version)) {
         return NULL;
     }
     return load_version(location, version);
+}
+
+static void remove_link(void) {
+    if (link_path[0]) {
+        RemoveDirectoryW(link_path);
+        link_path[0] = 0;
+    }
+    wchar_t base[PATH_SIZE];
+    if (expand(EDGE_LINKS, base)) {
+        RemoveDirectoryW(base);
+    }
+}
+
+static void remove_stale_links(const wchar_t *base) {
+    wchar_t search[PATH_SIZE], path[PATH_SIZE];
+    _snwprintf(search, PATH_SIZE, L"%ls\\*", base);
+    search[PATH_SIZE - 1] = 0;
+    WIN32_FIND_DATAW entry;
+    HANDLE find = FindFirstFileW(search, &entry);
+    if (find == INVALID_HANDLE_VALUE) {
+        return;
+    }
+    do {
+        if (entry.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) {
+            _snwprintf(path, PATH_SIZE, L"%ls\\%ls", base, entry.cFileName);
+            path[PATH_SIZE - 1] = 0;
+            RemoveDirectoryW(path);
+        }
+    } while (FindNextFileW(find, &entry));
+    FindClose(find);
+}
+
+static int create_junction(const wchar_t *link, const wchar_t *target) {
+    size_t target_length = wcslen(target);
+    size_t substitute_size = (target_length + 4) * sizeof(wchar_t);
+    size_t print_size = target_length * sizeof(wchar_t);
+    size_t data_size = 8 + substitute_size + sizeof(wchar_t) + print_size + sizeof(wchar_t);
+    junction_buffer *buffer = calloc(1, 8 + data_size);
+    if (!buffer) {
+        return 0;
+    }
+    buffer->tag = IO_REPARSE_TAG_MOUNT_POINT;
+    buffer->data_length = (WORD)data_size;
+    buffer->substitute_length = (WORD)substitute_size;
+    buffer->print_offset = (WORD)(substitute_size + sizeof(wchar_t));
+    buffer->print_length = (WORD)print_size;
+    memcpy(buffer->path, L"\\??\\", 4 * sizeof(wchar_t));
+    memcpy(buffer->path + 4, target, print_size);
+    memcpy(buffer->path + target_length + 5, target, print_size);
+    int result = 0;
+    if (CreateDirectoryW(link, NULL)) {
+        HANDLE handle =
+            CreateFileW(link, GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
+                        FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+        DWORD returned = 0;
+        if (handle != INVALID_HANDLE_VALUE) {
+            result = DeviceIoControl(handle, FSCTL_SET_REPARSE_POINT, buffer,
+                                     (DWORD)(8 + data_size), NULL, 0, &returned, NULL);
+            CloseHandle(handle);
+        }
+        if (!result) {
+            note_path("failed to link", link, GetLastError());
+            RemoveDirectoryW(link);
+        }
+    } else {
+        note_path("failed to create", link, GetLastError());
+    }
+    free(buffer);
+    return result;
+}
+
+static HMODULE load_edge(void) {
+    static const wchar_t *folders[] = {
+        L"%ProgramFiles(x86)%\\Microsoft\\Edge\\Application",
+        L"%ProgramFiles%\\Microsoft\\Edge\\Application",
+    };
+    wchar_t base[PATH_SIZE], location[PATH_SIZE], version[PATH_SIZE], target[PATH_SIZE];
+    if (!expand(EDGE_LINKS, base)) {
+        return NULL;
+    }
+    for (size_t index = 0; index < sizeof(folders) / sizeof(folders[0]); index++) {
+        if (!expand(folders[index], location) || !newest_version(location, version)) {
+            continue;
+        }
+        _snwprintf(target, PATH_SIZE, L"%ls\\%ls", location, version);
+        target[PATH_SIZE - 1] = 0;
+        _snwprintf(link_path, PATH_SIZE, L"%ls\\%ls", base, version);
+        link_path[PATH_SIZE - 1] = 0;
+        // NOTE: WebView2 refuses runtime paths with \Edge\Application\, so a junction hides it.
+        SHCreateDirectoryExW(NULL, base, NULL);
+        if (create_junction(link_path, target)) {
+            HMODULE module = load_version(base, version);
+            if (module) {
+                return module;
+            }
+        }
+        remove_link();
+    }
+    return NULL;
 }
 
 static HMODULE load_runtime(void) {
@@ -279,11 +404,20 @@ static HMODULE load_runtime(void) {
     for (size_t index = 0; index < sizeof(folders) / sizeof(folders[0]) && !module; index++) {
         module = scan_folder(folders[index]);
     }
+    if (!module) {
+        module = load_edge();
+    }
     return module;
 }
 
 const char *metabox_gui_open(void) {
     diagnostics[0] = 0;
+    wchar_t base[PATH_SIZE];
+    if (expand(EDGE_LINKS, base)) {
+        // NOTE: A killed process leaves its Edge junction behind, so remove it on every start.
+        remove_stale_links(base);
+        RemoveDirectoryW(base);
+    }
     HMODULE module = LoadLibraryW(L"WebView2Loader.dll");
     if (module) {
         api.loader =
@@ -437,6 +571,7 @@ int metabox_gui_run(const char *title, const char *url, const void *icon, unsign
     free(state.url);
     state.url = NULL;
     state.geometry = NULL;
+    remove_link();
     if (SUCCEEDED(initialized)) {
         CoUninitialize();
     }

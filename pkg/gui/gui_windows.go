@@ -1,7 +1,7 @@
 package gui
 
 /*
-#cgo LDFLAGS: -lole32 -luser32 -ladvapi32
+#cgo LDFLAGS: -lole32 -luser32 -ladvapi32 -lshell32
 #include <stdlib.h>
 #include "gui.h"
 

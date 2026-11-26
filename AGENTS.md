@@ -58,3 +58,16 @@
   line: what went wrong and how it is fixed. Never stay silent about it.
 - Put temporary output of commands you give the user (benchmark results,
   logs, profiles) in `/tmp`, never into the source tree.
+
+## Commits
+
+- The user makes commits through `make`: the phony target `commit`, the last
+  step of `all`, runs after `metabox` and `metabox.exe` are built. If
+  `scripts/commit.txt` exists, it runs `git add -A`, `git commit -F
+  scripts/commit.txt` and deletes the file. It never pushes.
+- After every change, show the commit message in your reply and write the
+  same text to `scripts/commit.txt`. Keep a single file: if it already
+  exists, overwrite it.
+- Format: a subject line of at most 65 characters, an empty line, then a
+  body wrapped at 74 characters, in English.
+- `scripts/commit.txt` is ignored by git; never commit it.
