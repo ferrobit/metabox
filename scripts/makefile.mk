@@ -34,13 +34,13 @@ endef
 run:
 	$(stop_metabox)
 	$(MAKE) --no-print-directory metabox
-	nohup ./metabox --gui > metabox.log 2>&1 &
+	nohup ./metabox > metabox.log 2>&1 &
 	$(wait_metabox)
 
 serve:
 	$(stop_metabox)
 	$(MAKE) --no-print-directory metabox
-	nohup ./metabox > metabox.log 2>&1 &
+	nohup ./metabox --serve > metabox.log 2>&1 &
 	$(wait_metabox)
 
 mql5:

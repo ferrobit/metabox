@@ -27,7 +27,7 @@ func main() {
 
 func run(arguments []string) int {
 	flags := flag.NewFlagSet("metabox", flag.ContinueOnError)
-	window := flags.Bool("gui", false, "open the user interface in a desktop window")
+	serve := flags.Bool("serve", false, "run only the web server without a desktop window")
 	if err := flags.Parse(arguments); err != nil {
 		return 2
 	}
@@ -43,10 +43,10 @@ func run(arguments []string) int {
 	}
 	library := catalog.NewCatalog(settings.DataPath)
 	defer library.Free()
-	if *window {
-		err = runWindow(library, dictionary)
-	} else {
+	if *serve {
 		err = server.Run(server.DefaultAddress, library, dictionary)
+	} else {
+		err = runWindow(library, dictionary)
 	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "metabox: %v\n", err)

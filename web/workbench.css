@@ -9,6 +9,9 @@ body {
   --mb-input: var(--background);
   --mb-icon: var(--muted);
   --mb-radius: 6px;
+  --mb-menu: var(--bar);
+  --mb-menu-selected: var(--selected);
+  --mb-menu-separator: var(--border);
   grid-template-columns: 48px minmax(0, 1fr);
 }
 
@@ -16,7 +19,7 @@ body {
 
 .dockview-theme-arc-plus {
   color-scheme: dark;
-  --arc-chrome: #1f2227;
+  --arc-chrome: #23262b;
   --arc-header: #333741;
   --arc-tab-border: #262a2f;
   --arc-tab-hover: #3a3e49;
@@ -108,6 +111,9 @@ body.dockview-theme-arc-plus {
   --mb-content: var(--arc-content);
   --mb-input: #22252a;
   --mb-icon: #8b919a;
+  --mb-menu: var(--arc-chrome);
+  --mb-menu-selected: #30343c;
+  --mb-menu-separator: #45484e;
   background: var(--arc-chrome);
   padding: 0;
 }
@@ -204,10 +210,6 @@ body.dockview-theme-arc-plus {
 body.dockview-theme-arc-plus .titlebar {
   background: var(--arc-chrome);
   border-bottom: 0;
-}
-
-.menubar-item {
-  border-radius: var(--mb-radius);
 }
 
 .palette-button {
@@ -480,22 +482,43 @@ dialog::backdrop {
 }
 
 .menu {
-  border-radius: 8px;
-  padding: 5px;
+  background: var(--mb-menu);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 6px;
+  padding: 4px;
 }
 
 .menu-item {
-  border-radius: 5px;
+  padding: 5px 14px 5px 6px;
+  border-radius: 4px;
 }
 
 .menu-item.active {
-  background: var(--mb-accent);
-  color: var(--mb-accent-text);
+  background: var(--mb-menu-selected);
+  color: var(--text);
 }
 
-.menu-item.active .menu-hint {
-  color: inherit;
-  opacity: 0.85;
+.menu-separator {
+  margin: 4px 6px;
+  background: var(--mb-menu-separator);
+}
+
+.menubar-item {
+  border-radius: 4px;
+}
+
+.menubar-item.open {
+  background: var(--mb-menu-selected);
+}
+
+.dv-groupview {
+  container-type: inline-size;
+}
+
+@container (max-width: 300px) {
+  .header-actions .icon-button:not(:last-child) {
+    display: none;
+  }
 }
 
 .palette {
