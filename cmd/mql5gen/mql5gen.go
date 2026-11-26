@@ -590,17 +590,16 @@ func (self *model) wire(hash uint64) (string, error) {
 			calls = append(calls, function)
 		}
 	}
-	result.line("bool MetaboxExecute(CMetaboxPacket &input,const int index,CMetaboxPacket &output)")
+	result.line("bool MetaboxExecute(CMetaboxPacket &input, const int index, CMetaboxPacket &output)")
 	result.open()
-	result.line("   switch(input.Function(index))")
-	result.line("     {")
+	result.line("    switch (input.Function(index)) {")
 	for _, function := range calls {
-		result.line("      case %v:", self.macro(function.name))
-		result.line("         return(MetaboxCall%v(input,index,output));",
+		result.line("        case %v:", self.macro(function.name))
+		result.line("            return MetaboxCall%v(input, index, output);",
 			strings.TrimPrefix(function.name, "Function"))
 	}
-	result.line("     }")
-	result.line("   return(false);")
+	result.line("    }")
+	result.line("    return false;")
 	result.close()
 	result.line("#endif")
 	return result.builder.String(), nil
@@ -638,16 +637,15 @@ func (self *model) sorted(set map[string]bool) []string {
 }
 
 func (self *model) writeStruct(result *output, info *structInfo) {
-	result.line("struct Metabox%v", info.name)
-	result.line("  {")
+	result.line("struct Metabox%v {", info.name)
 	for _, field := range info.fields {
 		if field.kind == "byte" {
-			result.line("   uchar             reserved[%v];", field.count)
+			result.line("    uchar reserved[%v];", field.count)
 		} else {
-			result.line("   %-17s %v;", self.mqlType(field.kind), snake(field.name))
+			result.line("    %v %v;", self.mqlType(field.kind), snake(field.name))
 		}
 	}
-	result.line("  };")
+	result.line("};")
 	result.line("")
 }
 
@@ -656,52 +654,49 @@ func (self *model) writeConverters(result *output, enum *enumInfo) {
 	result.line("int MetaboxWire%v(const %v value)", short(enum.name), native)
 	result.open()
 	if enum.explicit {
-		result.line("   return((int)value);")
+		result.line("    return (int)value;")
 	} else {
-		result.line("   switch(value)")
-		result.line("     {")
+		result.line("    switch (value) {")
 		for _, member := range enum.members {
-			result.line("      case %v:", strings.ToUpper(snake(member.name)))
-			result.line("         return(%v);", member.value)
+			result.line("        case %v:", strings.ToUpper(snake(member.name)))
+			result.line("            return %v;", member.value)
 		}
-		result.line("     }")
-		result.line("   return(-1);")
+		result.line("    }")
+		result.line("    return -1;")
 	}
 	result.close()
 	result.line("%v MetaboxNative%v(const int value)", native, short(enum.name))
 	result.open()
 	if !enum.explicit {
-		result.line("   switch(value)")
-		result.line("     {")
+		result.line("    switch (value) {")
 		for _, member := range enum.members {
-			result.line("      case %v:", member.value)
-			result.line("         return(%v);", strings.ToUpper(snake(member.name)))
+			result.line("        case %v:", member.value)
+			result.line("            return %v;", strings.ToUpper(snake(member.name)))
 		}
-		result.line("     }")
+		result.line("    }")
 	}
-	result.line("   return((%v)value);", native)
+	result.line("    return (%v)value;", native)
 	result.close()
 }
 
 func (self *model) writeProperty(result *output, enum *enumInfo) {
-	result.line("long MetaboxWire%vValue(const int property,const long value)", short(enum.name))
+	result.line("long MetaboxWire%vValue(const int property, const long value)", short(enum.name))
 	result.open()
-	result.line("   switch(property)")
-	result.line("     {")
+	result.line("    switch (property) {")
 	for _, member := range enum.members {
 		if target, ok := propertyEnums[member.name]; ok {
-			result.line("      case %v:", member.value)
-			result.line("         return(MetaboxWire%v((%v)value));", short(target),
+			result.line("        case %v:", member.value)
+			result.line("            return MetaboxWire%v((%v)value);", short(target),
 				self.nativeType(target))
 		}
 	}
-	result.line("     }")
-	result.line("   return(value);")
+	result.line("    }")
+	result.line("    return value;")
 	result.close()
 }
 
 func (self *model) writeStore(result *output, info *structInfo) {
-	result.line("void MetaboxStore%v(CMetaboxPacket &packet,Metabox%v &target,const Mql%v &source)",
+	result.line("void MetaboxStore%v(CMetaboxPacket &packet, Metabox%v &target, const Mql%v &source)",
 		info.name, info.name, info.name)
 	result.open()
 	for _, field := range info.fields {
@@ -709,18 +704,18 @@ func (self *model) writeStore(result *output, info *structInfo) {
 		switch {
 		case field.kind == "byte":
 		case field.kind == "Text":
-			result.line("   packet.Text(target.%v,source.%v);", name, name)
+			result.line("    packet.Text(target.%v, source.%v);", name, name)
 		case self.enums[field.kind] != nil:
-			result.line("   target.%v=MetaboxWire%v(source.%v);", name, short(field.kind), name)
+			result.line("    target.%v = MetaboxWire%v(source.%v);", name, short(field.kind), name)
 		default:
-			result.line("   target.%v=source.%v;", name, name)
+			result.line("    target.%v = source.%v;", name, name)
 		}
 	}
 	result.close()
 }
 
 func (self *model) writeLoad(result *output, info *structInfo) {
-	result.line("void MetaboxLoad%v(CMetaboxPacket &packet,const int index,const Metabox%v &source,"+
+	result.line("void MetaboxLoad%v(CMetaboxPacket &packet, const int index, const Metabox%v &source,"+
 		"Mql%v &target)", info.name, info.name, info.name)
 	result.open()
 	for _, field := range info.fields {
@@ -728,11 +723,11 @@ func (self *model) writeLoad(result *output, info *structInfo) {
 		switch {
 		case field.kind == "byte":
 		case field.kind == "Text":
-			result.line("   target.%v=packet.String(index,source.%v);", name, name)
+			result.line("    target.%v = packet.String(index, source.%v);", name, name)
 		case self.enums[field.kind] != nil:
-			result.line("   target.%v=MetaboxNative%v(source.%v);", name, short(field.kind), name)
+			result.line("    target.%v = MetaboxNative%v(source.%v);", name, short(field.kind), name)
 		default:
-			result.line("   target.%v=source.%v;", name, name)
+			result.line("    target.%v = source.%v;", name, name)
 		}
 	}
 	result.close()
@@ -759,13 +754,13 @@ func (self *model) field(info *structInfo, name string) (fieldInfo, bool) {
 
 func (self *model) writeCall(result *output, method methodInfo) error {
 	request, response := self.structs[method.name+"Request"], self.structs[method.name+"Response"]
-	result.line("bool MetaboxCall%v(CMetaboxPacket &input,const int index,CMetaboxPacket &output)",
+	result.line("bool MetaboxCall%v(CMetaboxPacket &input, const int index, CMetaboxPacket &output)",
 		method.name)
 	result.open()
 	if request != nil {
-		result.line("   Metabox%vRequest call;", method.name)
-		result.line("   if(!input.Get(index,call))")
-		result.line("      return(false);")
+		result.line("    Metabox%vRequest call;", method.name)
+		result.line("    if (!input.Get(index, call))")
+		result.line("        return false;")
 	}
 	var args []string
 	property := ""
@@ -774,12 +769,12 @@ func (self *model) writeCall(result *output, method methodInfo) error {
 		if field, ok := self.field(request, upper(param.name)); ok && !self.output(param) {
 			switch {
 			case param.kind == "string":
-				result.line("   string %v=input.String(index,call.%v);", local, name)
+				result.line("    string %v = input.String(index, call.%v);", local, name)
 				args = append(args, local)
 			case self.sources[param.kind]:
-				result.line("   %v %v;", param.kind, local)
-				result.line("   ZeroMemory(%v);", local)
-				result.line("   MetaboxLoad%v(input,index,call.%v,%v);", field.kind, name, local)
+				result.line("    %v %v;", param.kind, local)
+				result.line("    ZeroMemory(%v);", local)
+				result.line("    MetaboxLoad%v(input, index, call.%v, %v);", field.kind, name, local)
 				args = append(args, local)
 			case self.enums[param.kind] != nil:
 				if self.properties[param.kind] {
@@ -791,12 +786,12 @@ func (self *model) writeCall(result *output, method methodInfo) error {
 			}
 		} else if _, ok := self.field(response, upper(param.name)); ok && self.output(param) {
 			if self.sources[param.kind] {
-				result.line("   %v %v;", param.kind, local)
-				result.line("   ZeroMemory(%v);", local)
+				result.line("    %v %v;", param.kind, local)
+				result.line("    ZeroMemory(%v);", local)
 			} else if param.kind == "string" {
-				result.line("   string %v=\"\";", local)
+				result.line("    string %v = \"\";", local)
 			} else {
-				result.line("   %v %v=0;", self.mqlType(param.kind), local)
+				result.line("    %v %v = 0;", self.mqlType(param.kind), local)
 			}
 			args = append(args, local)
 		} else {
@@ -805,21 +800,21 @@ func (self *model) writeCall(result *output, method methodInfo) error {
 	}
 	call := fmt.Sprintf("%v(%v)", self.mqlName(method), strings.Join(args, ","))
 	if method.result != "" {
-		result.line("   %v returned=%v;", self.mqlType(method.result), call)
+		result.line("    %v returned = %v;", self.mqlType(method.result), call)
 	} else {
-		result.line("   %v;", call)
+		result.line("    %v;", call)
 	}
-	result.line("   int status=GetLastError();")
+	result.line("    int status = GetLastError();")
 	if response == nil {
-		result.line("   output.Begin(%v,input.Sequence(index),status,0);", self.macro(method.name))
-		result.line("   output.End();")
-		result.line("   return(true);")
+		result.line("    output.Begin(%v, input.Sequence(index), status, 0);", self.macro(method.name))
+		result.line("    output.End();")
+		result.line("    return true;")
 		result.close()
 		return nil
 	}
-	result.line("   Metabox%vResponse reply;", method.name)
-	result.line("   ZeroMemory(reply);")
-	result.line("   int fixed=output.Begin(%v,input.Sequence(index),status,sizeof(reply));",
+	result.line("    Metabox%vResponse reply;", method.name)
+	result.line("    ZeroMemory(reply);")
+	result.line("    int fixed = output.Begin(%v, input.Sequence(index), status, sizeof(reply));",
 		self.macro(method.name))
 	for _, field := range response.fields {
 		local := "local_" + strings.ToLower(field.name[:1]) + field.name[1:]
@@ -830,19 +825,19 @@ func (self *model) writeCall(result *output, method methodInfo) error {
 		switch {
 		case field.kind == "byte":
 		case field.kind == "Text":
-			result.line("   output.Text(reply.%v,%v);", name, local)
+			result.line("    output.Text(reply.%v, %v);", name, local)
 		case self.structs[field.kind] != nil:
-			result.line("   MetaboxStore%v(output,reply.%v,%v);", field.kind, name, local)
+			result.line("    MetaboxStore%v(output, reply.%v, %v);", field.kind, name, local)
 		case field.kind == "Long" && property != "":
-			result.line("   reply.%v=MetaboxWire%vValue(%v,%v);", name,
+			result.line("    reply.%v = MetaboxWire%vValue(%v, %v);", name,
 				short(self.findProperty(method)), property, local)
 		default:
-			result.line("   reply.%v=%v;", name, local)
+			result.line("    reply.%v = %v;", name, local)
 		}
 	}
-	result.line("   output.Put(fixed,reply);")
-	result.line("   output.End();")
-	result.line("   return(true);")
+	result.line("    output.Put(fixed, reply);")
+	result.line("    output.End();")
+	result.line("    return true;")
 	result.close()
 	return nil
 }
@@ -898,9 +893,9 @@ func (self *model) writeEvent(result *output, method methodInfo) error {
 	result.line("%v Metabox%v(%v)", returned, method.name, strings.Join(params, ","))
 	result.open()
 	if message != nil {
-		result.line("   Metabox%vMessage message;", method.name)
-		result.line("   ZeroMemory(message);")
-		result.line("   int fixed=Metabox.BeginEvent(%v,sizeof(message));", self.macro(method.name))
+		result.line("    Metabox%vMessage message;", method.name)
+		result.line("    ZeroMemory(message);")
+		result.line("    int fixed = Metabox.BeginEvent(%v, sizeof(message));", self.macro(method.name))
 		for _, param := range method.params {
 			field, ok := self.field(message, upper(param.name))
 			if !ok {
@@ -909,29 +904,29 @@ func (self *model) writeEvent(result *output, method methodInfo) error {
 			name := snake(field.name)
 			switch {
 			case field.kind == "Text":
-				result.line("   Metabox.output.Text(message.%v,%v);", name, param.name)
+				result.line("    Metabox.output.Text(message.%v, %v);", name, param.name)
 			case self.structs[field.kind] != nil:
-				result.line("   MetaboxStore%v(Metabox.output,message.%v,%v);", field.kind, name,
+				result.line("    MetaboxStore%v(Metabox.output, message.%v, %v);", field.kind, name,
 					param.name)
 			case self.enums[field.kind] != nil:
-				result.line("   message.%v=MetaboxWire%v(%v);", name, short(field.kind), param.name)
+				result.line("    message.%v = MetaboxWire%v(%v);", name, short(field.kind), param.name)
 			default:
-				result.line("   message.%v=%v;", name, param.name)
+				result.line("    message.%v = %v;", name, param.name)
 			}
 		}
-		result.line("   Metabox.output.Put(fixed,message);")
+		result.line("    Metabox.output.Put(fixed, message);")
 	} else {
-		result.line("   Metabox.BeginEvent(%v,0);", self.macro(method.name))
+		result.line("    Metabox.BeginEvent(%v, 0);", self.macro(method.name))
 	}
-	result.line("   MetaboxReturn returned;")
-	result.line("   ZeroMemory(returned);")
-	result.line("   Metabox.Run(returned);")
+	result.line("    MetaboxReturn returned;")
+	result.line("    ZeroMemory(returned);")
+	result.line("    Metabox.Run(returned);")
 	switch method.result {
 	case "":
 	case "Double":
-		result.line("   return(returned.real);")
+		result.line("    return returned.real;")
 	case "Int", "Long":
-		result.line("   return((%v)returned.integer);", self.mqlType(method.result))
+		result.line("    return (%v)returned.integer;", self.mqlType(method.result))
 	default:
 		return errors.New("unsupported event result '" + method.result + "'")
 	}
@@ -945,10 +940,12 @@ func (self *output) line(format string, args ...any) {
 }
 
 func (self *output) open() {
-	self.line("  {")
+	text := strings.TrimSuffix(self.builder.String(), "\n")
+	self.builder.Reset()
+	self.builder.WriteString(text + " {\n")
 }
 
 func (self *output) close() {
-	self.line("  }")
+	self.line("}")
 	self.line("")
 }

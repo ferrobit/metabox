@@ -3,46 +3,38 @@
 
 #include "events.mqh"
 
-void OnDeinit(const int reason)
-  {
-   MetaboxOnDeinit(reason);
-   Metabox.SetTransport(NULL);
-  }
+void OnDeinit(const int reason) {
+    MetaboxOnDeinit(reason);
+    Metabox.SetTransport(NULL);
+}
 
-void OnTick(void)
-  {
-   MetaboxOnTick();
-  }
+void OnTick() {
+    MetaboxOnTick();
+}
 
-void OnTimer(void)
-  {
-   MetaboxOnTimer();
-  }
+void OnTimer() {
+    MetaboxOnTimer();
+}
 
-void OnTrade(void)
-  {
-   MetaboxOnTrade();
-  }
+void OnTrade() {
+    MetaboxOnTrade();
+}
 
-void OnTradeTransaction(const MqlTradeTransaction &trans,const MqlTradeRequest &request,
-                        const MqlTradeResult &result)
-  {
-   MetaboxOnTradeTransaction(trans,request,result);
-  }
+void OnTradeTransaction(const MqlTradeTransaction &trans, const MqlTradeRequest &request,
+                        const MqlTradeResult &result) {
+    MetaboxOnTradeTransaction(trans, request, result);
+}
 
-void OnChartEvent(const int id,const long &lparam,const double &dparam,const string &sparam)
-  {
-   MetaboxOnChartEvent(id,lparam,dparam,sparam);
-  }
+void OnChartEvent(const int id, const long &lparam, const double &dparam, const string &sparam) {
+    MetaboxOnChartEvent(id, lparam, dparam, sparam);
+}
 
-void OnBookEvent(const string &symbol)
-  {
-   MetaboxOnBookEvent(symbol);
-  }
+void OnBookEvent(const string &symbol) {
+    MetaboxOnBookEvent(symbol);
+}
 
-double OnTester(void)
-  {
-   return(MetaboxOnTester());
-  }
+double OnTester() {
+    return MetaboxOnTester();
+}
 
 #endif

@@ -5,132 +5,121 @@
 
 #include "bridge.mqh"
 
-int MetaboxOnInit()
-  {
-   Metabox.BeginEvent(METABOX_ON_INIT,0);
-   MetaboxReturn returned;
-   ZeroMemory(returned);
-   Metabox.Run(returned);
-   return((int)returned.integer);
-  }
+int MetaboxOnInit() {
+    Metabox.BeginEvent(METABOX_ON_INIT, 0);
+    MetaboxReturn returned;
+    ZeroMemory(returned);
+    Metabox.Run(returned);
+    return (int)returned.integer;
+}
 
-void MetaboxOnDeinit(const int reason)
-  {
-   MetaboxOnDeinitMessage message;
-   ZeroMemory(message);
-   int fixed=Metabox.BeginEvent(METABOX_ON_DEINIT,sizeof(message));
-   message.reason=reason;
-   Metabox.output.Put(fixed,message);
-   MetaboxReturn returned;
-   ZeroMemory(returned);
-   Metabox.Run(returned);
-  }
+void MetaboxOnDeinit(const int reason) {
+    MetaboxOnDeinitMessage message;
+    ZeroMemory(message);
+    int fixed = Metabox.BeginEvent(METABOX_ON_DEINIT, sizeof(message));
+    message.reason = reason;
+    Metabox.output.Put(fixed, message);
+    MetaboxReturn returned;
+    ZeroMemory(returned);
+    Metabox.Run(returned);
+}
 
-void MetaboxOnStart()
-  {
-   Metabox.BeginEvent(METABOX_ON_START,0);
-   MetaboxReturn returned;
-   ZeroMemory(returned);
-   Metabox.Run(returned);
-  }
+void MetaboxOnStart() {
+    Metabox.BeginEvent(METABOX_ON_START, 0);
+    MetaboxReturn returned;
+    ZeroMemory(returned);
+    Metabox.Run(returned);
+}
 
-void MetaboxOnTick()
-  {
-   Metabox.BeginEvent(METABOX_ON_TICK,0);
-   MetaboxReturn returned;
-   ZeroMemory(returned);
-   Metabox.Run(returned);
-  }
+void MetaboxOnTick() {
+    Metabox.BeginEvent(METABOX_ON_TICK, 0);
+    MetaboxReturn returned;
+    ZeroMemory(returned);
+    Metabox.Run(returned);
+}
 
-void MetaboxOnTimer()
-  {
-   Metabox.BeginEvent(METABOX_ON_TIMER,0);
-   MetaboxReturn returned;
-   ZeroMemory(returned);
-   Metabox.Run(returned);
-  }
+void MetaboxOnTimer() {
+    Metabox.BeginEvent(METABOX_ON_TIMER, 0);
+    MetaboxReturn returned;
+    ZeroMemory(returned);
+    Metabox.Run(returned);
+}
 
-void MetaboxOnChartEvent(const int event,const long lparam,const double dparam,const string sparam)
-  {
-   MetaboxOnChartEventMessage message;
-   ZeroMemory(message);
-   int fixed=Metabox.BeginEvent(METABOX_ON_CHART_EVENT,sizeof(message));
-   message.event=event;
-   message.lparam=lparam;
-   message.dparam=dparam;
-   Metabox.output.Text(message.sparam,sparam);
-   Metabox.output.Put(fixed,message);
-   MetaboxReturn returned;
-   ZeroMemory(returned);
-   Metabox.Run(returned);
-  }
+void MetaboxOnChartEvent(const int event, const long lparam, const double dparam,
+                         const string sparam) {
+    MetaboxOnChartEventMessage message;
+    ZeroMemory(message);
+    int fixed = Metabox.BeginEvent(METABOX_ON_CHART_EVENT, sizeof(message));
+    message.event = event;
+    message.lparam = lparam;
+    message.dparam = dparam;
+    Metabox.output.Text(message.sparam, sparam);
+    Metabox.output.Put(fixed, message);
+    MetaboxReturn returned;
+    ZeroMemory(returned);
+    Metabox.Run(returned);
+}
 
-void MetaboxOnBookEvent(const string symbol)
-  {
-   MetaboxOnBookEventMessage message;
-   ZeroMemory(message);
-   int fixed=Metabox.BeginEvent(METABOX_ON_BOOK_EVENT,sizeof(message));
-   Metabox.output.Text(message.symbol,symbol);
-   Metabox.output.Put(fixed,message);
-   MetaboxReturn returned;
-   ZeroMemory(returned);
-   Metabox.Run(returned);
-  }
+void MetaboxOnBookEvent(const string symbol) {
+    MetaboxOnBookEventMessage message;
+    ZeroMemory(message);
+    int fixed = Metabox.BeginEvent(METABOX_ON_BOOK_EVENT, sizeof(message));
+    Metabox.output.Text(message.symbol, symbol);
+    Metabox.output.Put(fixed, message);
+    MetaboxReturn returned;
+    ZeroMemory(returned);
+    Metabox.Run(returned);
+}
 
-void MetaboxOnTrade()
-  {
-   Metabox.BeginEvent(METABOX_ON_TRADE,0);
-   MetaboxReturn returned;
-   ZeroMemory(returned);
-   Metabox.Run(returned);
-  }
+void MetaboxOnTrade() {
+    Metabox.BeginEvent(METABOX_ON_TRADE, 0);
+    MetaboxReturn returned;
+    ZeroMemory(returned);
+    Metabox.Run(returned);
+}
 
-void MetaboxOnTradeTransaction(const MqlTradeTransaction &trans,const MqlTradeRequest &request,const MqlTradeResult &result)
-  {
-   MetaboxOnTradeTransactionMessage message;
-   ZeroMemory(message);
-   int fixed=Metabox.BeginEvent(METABOX_ON_TRADE_TRANSACTION,sizeof(message));
-   MetaboxStoreTradeTransaction(Metabox.output,message.trans,trans);
-   MetaboxStoreTradeRequest(Metabox.output,message.request,request);
-   MetaboxStoreTradeResult(Metabox.output,message.result,result);
-   Metabox.output.Put(fixed,message);
-   MetaboxReturn returned;
-   ZeroMemory(returned);
-   Metabox.Run(returned);
-  }
+void MetaboxOnTradeTransaction(const MqlTradeTransaction &trans, const MqlTradeRequest &request,
+                               const MqlTradeResult &result) {
+    MetaboxOnTradeTransactionMessage message;
+    ZeroMemory(message);
+    int fixed = Metabox.BeginEvent(METABOX_ON_TRADE_TRANSACTION, sizeof(message));
+    MetaboxStoreTradeTransaction(Metabox.output, message.trans, trans);
+    MetaboxStoreTradeRequest(Metabox.output, message.request, request);
+    MetaboxStoreTradeResult(Metabox.output, message.result, result);
+    Metabox.output.Put(fixed, message);
+    MetaboxReturn returned;
+    ZeroMemory(returned);
+    Metabox.Run(returned);
+}
 
-double MetaboxOnTester()
-  {
-   Metabox.BeginEvent(METABOX_ON_TESTER,0);
-   MetaboxReturn returned;
-   ZeroMemory(returned);
-   Metabox.Run(returned);
-   return(returned.real);
-  }
+double MetaboxOnTester() {
+    Metabox.BeginEvent(METABOX_ON_TESTER, 0);
+    MetaboxReturn returned;
+    ZeroMemory(returned);
+    Metabox.Run(returned);
+    return returned.real;
+}
 
-int MetaboxOnTesterInit()
-  {
-   Metabox.BeginEvent(METABOX_ON_TESTER_INIT,0);
-   MetaboxReturn returned;
-   ZeroMemory(returned);
-   Metabox.Run(returned);
-   return((int)returned.integer);
-  }
+int MetaboxOnTesterInit() {
+    Metabox.BeginEvent(METABOX_ON_TESTER_INIT, 0);
+    MetaboxReturn returned;
+    ZeroMemory(returned);
+    Metabox.Run(returned);
+    return (int)returned.integer;
+}
 
-void MetaboxOnTesterPass()
-  {
-   Metabox.BeginEvent(METABOX_ON_TESTER_PASS,0);
-   MetaboxReturn returned;
-   ZeroMemory(returned);
-   Metabox.Run(returned);
-  }
+void MetaboxOnTesterPass() {
+    Metabox.BeginEvent(METABOX_ON_TESTER_PASS, 0);
+    MetaboxReturn returned;
+    ZeroMemory(returned);
+    Metabox.Run(returned);
+}
 
-void MetaboxOnTesterDeinit()
-  {
-   Metabox.BeginEvent(METABOX_ON_TESTER_DEINIT,0);
-   MetaboxReturn returned;
-   ZeroMemory(returned);
-   Metabox.Run(returned);
-  }
+void MetaboxOnTesterDeinit() {
+    Metabox.BeginEvent(METABOX_ON_TESTER_DEINIT, 0);
+    MetaboxReturn returned;
+    ZeroMemory(returned);
+    Metabox.Run(returned);
+}
 
 #endif

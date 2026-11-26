@@ -6,6 +6,7 @@ LOCALVERSION := $(shell git describe --dirty 2> /dev/null || echo $(VERSION))
 LDFLAGS :=
 
 MT5CC := x86_64-w64-mingw32-gcc
+CLANG_FORMAT := clang-format
 
 PORT := 8800
 URL := http://localhost:$(PORT)/
@@ -31,6 +32,11 @@ run:
 
 mql5:
 	$(GO) run ./cmd/mql5gen
+	$(MAKE) --no-print-directory format
+
+format:
+	find . -path ./vendor -prune -o -type f \( -name '*.mqh' -o -name '*.mql' -o -name '*.mq5' \) \
+		-print0 | xargs -0 -r $(CLANG_FORMAT) -i --style=file
 
 mt5expert:
 	CGO_ENABLED=1 GOOS=windows GOARCH=amd64 CC=$(MT5CC) \
@@ -38,13 +44,6 @@ mt5expert:
 
 test:
 	$(GO) test -cover ./...
-
-STRESS_DURATION := 24h
-STRESS_DIR := /dev/shm
-
-stress:
-	$(GO) test -race -v -timeout 0 -run TestStress ./pkg/database/sequence \
-		-args -stress.duration=$(STRESS_DURATION) -stress.dir=$(STRESS_DIR)
 
 clean:
 	find . -type d -empty -delete
@@ -59,4 +58,4 @@ tidy:
 vendor:
 	$(GO) mod vendor
 
-.PHONY: metabox run mql5 mt5expert test stress clean tidy vendor
+.PHONY: metabox run mql5 format mt5expert test clean tidy vendor

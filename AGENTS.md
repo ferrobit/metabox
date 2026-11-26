@@ -36,4 +36,7 @@
   `pkg/market/providers/metatrader5/proxy`. After changing it, run `make mql5`; it checks the
   packing rules and regenerates `proxy/hash.go` and `ports/mql5/include/metabox`.
 - Do not edit generated MQL5 files (`wire.mqh`, `events.mqh`).
+- MQL5 files (`.mqh`, `.mql`, `.mq5`) use the C++ style of `.clang-format` in the project
+  root (4 spaces, braces on the same line, `return x;`). Run `make format` after editing them;
+  `make mql5` formats the generated files itself.
 - Rules and the exchange are described in `docs/architecture.md`.
