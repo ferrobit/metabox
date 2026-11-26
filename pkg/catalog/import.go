@@ -138,13 +138,13 @@ func (self *tickParser) field(fields []string, name string) string {
 	return ""
 }
 
-func (self *tickParser) price(fields []string, name string, target *quote.Float) error {
+func (self *tickParser) price(fields []string, name string, target *quote.Double) error {
 	if value := self.field(fields, name); value == "" {
 		return nil
 	} else if result, err := strconv.ParseFloat(value, 64); err != nil {
 		return fmt.Errorf("cannot parse %q as float: %w", value, err)
 	} else {
-		*target = quote.Float(result)
+		*target = quote.Double(result)
 		return nil
 	}
 }

@@ -15,7 +15,7 @@ func makeQuotes(keys ...uint64) []quote.Tick {
 	result := make([]quote.Tick, len(keys))
 	for index, key := range keys {
 		result[index].Time = quote.NewTime(key, 0)
-		result[index].Price = quote.Price{Ask: quote.Float(key), Bid: quote.Float(key) / 2}
+		result[index].Price = quote.Price{Ask: quote.Double(key), Bid: quote.Double(key) / 2}
 	}
 	return result
 }
