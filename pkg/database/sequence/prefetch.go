@@ -2,7 +2,6 @@ package sequence
 
 import (
 	"slices"
-	"syscall"
 )
 
 func (self *database) lockWrite() {
@@ -31,8 +30,7 @@ func (self *database) prefetchNext(index int) {
 	for position := next; position < end; position++ {
 		if file := &self.files[position]; !file.packed {
 			// NOTE: The hint is advisory; a failed madvise only loses the read-ahead.
-			_ = syscall.Madvise(file.data[:file.offset+file.count*self.config.RecordSize],
-				syscall.MADV_WILLNEED)
+			adviseData(file.data[:file.offset+file.count*self.config.RecordSize])
 		} else if self.config.CacheFiles > count {
 			self.prefetchPacked(file)
 		}

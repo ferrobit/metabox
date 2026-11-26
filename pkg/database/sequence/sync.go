@@ -2,9 +2,6 @@ package sequence
 
 import (
 	"fmt"
-	"os"
-	"syscall"
-	"unsafe"
 )
 
 func (self *database) Sync() error {
@@ -42,29 +39,6 @@ func (self *database) sync() error {
 	}
 	if err := syncPath(self.path); err != nil {
 		return fmt.Errorf("failed to sync directory: %w", err)
-	}
-	return nil
-}
-
-func syncPath(path string) error {
-	handle, err := os.Open(path)
-	if err != nil {
-		return fmt.Errorf("failed to open '%v': %w", path, err)
-	}
-	defer handle.Close()
-	if err = handle.Sync(); err != nil {
-		return fmt.Errorf("failed to sync '%v': %w", path, err)
-	}
-	return nil
-}
-
-func syncData(data []byte) error {
-	if len(data) == 0 {
-		return nil
-	} else if _, _, errno := syscall.Syscall(syscall.SYS_MSYNC,
-		uintptr(unsafe.Pointer(unsafe.SliceData(data))), uintptr(len(data)),
-		syscall.MS_SYNC); errno != 0 {
-		return fmt.Errorf("failed to msync %v bytes: %w", len(data), errno)
 	}
 	return nil
 }

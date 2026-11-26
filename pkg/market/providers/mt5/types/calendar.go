@@ -1,0 +1,109 @@
+package types
+
+type EnumCalendarEventType Int
+type EnumCalendarEventSector Int
+type EnumCalendarEventFrequency Int
+type EnumCalendarEventTimemode Int
+type EnumCalendarEventImportance Int
+type EnumCalendarEventUnit Int
+type EnumCalendarEventMultiplier Int
+type EnumCalendarEventImpact Int
+
+type MqlCalendarCountry struct {
+	Id             Ulong
+	Name           string
+	Code           string
+	Currency       string
+	CurrencySymbol string
+	UrlName        string
+}
+
+type MqlCalendarEvent struct {
+	Id         Ulong
+	Type       EnumCalendarEventType
+	Sector     EnumCalendarEventSector
+	Frequency  EnumCalendarEventFrequency
+	TimeMode   EnumCalendarEventTimemode
+	CountryId  Ulong
+	Unit       EnumCalendarEventUnit
+	Importance EnumCalendarEventImportance
+	Multiplier EnumCalendarEventMultiplier
+	Digits     Uint
+	SourceUrl  string
+	EventCode  string
+	Name       string
+}
+
+type MqlCalendarValue struct {
+	Id               Ulong
+	EventId          Ulong
+	Time             Datetime
+	Period           Datetime
+	Revision         Int
+	ActualValue      Long
+	PrevValue        Long
+	RevisedPrevValue Long
+	ForecastValue    Long
+	ImpactType       EnumCalendarEventImpact
+}
+
+type Calendar interface {
+	CalendarCountries(countries *[]MqlCalendarCountry) Int
+	CalendarCountryById(id Long, country *MqlCalendarCountry) bool
+	CalendarEventByCountry(country string, events *[]MqlCalendarEvent) Int
+	CalendarEventByCurrency(currency string, events *[]MqlCalendarEvent) Int
+	CalendarEventById(id Ulong, event *MqlCalendarEvent) bool
+	CalendarValueHistory(values *[]MqlCalendarValue, from, to Datetime, country, currency string) Int
+	CalendarValueHistoryByEvent(id Ulong, values *[]MqlCalendarValue, from, to Datetime) Int
+	CalendarValueById(id Ulong, value *MqlCalendarValue) bool
+	CalendarValueLast(changeId *Ulong, values *[]MqlCalendarValue, country, currency string) Int
+	CalendarValueLastByEvent(id Ulong, changeId *Ulong, values *[]MqlCalendarValue) Int
+}
+
+type CalendarStub struct{}
+
+var _ Calendar = CalendarStub{}
+
+func (self CalendarStub) CalendarCountries(countries *[]MqlCalendarCountry) Int {
+	panic("types.Calendar.CalendarCountries is not implemented")
+}
+
+func (self CalendarStub) CalendarCountryById(id Long, country *MqlCalendarCountry) bool {
+	panic("types.Calendar.CalendarCountryById is not implemented")
+}
+
+func (self CalendarStub) CalendarEventByCountry(country string, events *[]MqlCalendarEvent) Int {
+	panic("types.Calendar.CalendarEventByCountry is not implemented")
+}
+
+func (self CalendarStub) CalendarEventByCurrency(currency string, events *[]MqlCalendarEvent) Int {
+	panic("types.Calendar.CalendarEventByCurrency is not implemented")
+}
+
+func (self CalendarStub) CalendarEventById(id Ulong, event *MqlCalendarEvent) bool {
+	panic("types.Calendar.CalendarEventById is not implemented")
+}
+
+func (self CalendarStub) CalendarValueHistory(values *[]MqlCalendarValue, from, to Datetime,
+	country, currency string) Int {
+	panic("types.Calendar.CalendarValueHistory is not implemented")
+}
+
+func (self CalendarStub) CalendarValueHistoryByEvent(id Ulong, values *[]MqlCalendarValue,
+	from, to Datetime) Int {
+	panic("types.Calendar.CalendarValueHistoryByEvent is not implemented")
+}
+
+func (self CalendarStub) CalendarValueById(id Ulong, value *MqlCalendarValue) bool {
+	panic("types.Calendar.CalendarValueById is not implemented")
+}
+
+func (self CalendarStub) CalendarValueLast(changeId *Ulong, values *[]MqlCalendarValue,
+	country, currency string) Int {
+	panic("types.Calendar.CalendarValueLast is not implemented")
+}
+
+func (self CalendarStub) CalendarValueLastByEvent(id Ulong, changeId *Ulong,
+	values *[]MqlCalendarValue) Int {
+	panic("types.Calendar.CalendarValueLastByEvent is not implemented")
+}

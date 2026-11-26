@@ -142,18 +142,6 @@ func parseFileName(name string) (uint64, bool) {
 	}
 }
 
-func mapFile(file *os.File, size int, writable bool) ([]byte, FreeFunc, error) {
-	protection := syscall.PROT_READ
-	if writable {
-		protection |= syscall.PROT_WRITE
-	}
-	data, err := syscall.Mmap(int(file.Fd()), 0, size, protection, syscall.MAP_SHARED)
-	if err != nil {
-		return nil, NilFreeFunc, fmt.Errorf("failed to map file '%v': %w", file.Name(), err)
-	}
-	return data, func() { _ = syscall.Munmap(data) }, nil
-}
-
 func sameFile(file *os.File, path string) (bool, error) {
 	if opened, err := file.Stat(); err != nil {
 		return false, fmt.Errorf("failed to stat lock file: %w", err)
@@ -413,7 +401,7 @@ func (self *database) lockDatabase() error {
 		file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o644)
 		if err != nil {
 			return fmt.Errorf("failed to open lock file '%v': %w", path, err)
-		} else if err = syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		} else if err = lockFile(file); err != nil {
 			_ = file.Close()
 			return fmt.Errorf("database is locked by another owner: %w", err)
 		} else if same, err := sameFile(file, path); err != nil {

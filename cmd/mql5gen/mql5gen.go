@@ -84,7 +84,8 @@ type output struct {
 }
 
 const (
-	sourcePath = "pkg/market/providers/metatrader5"
+	sourcePath = "pkg/market/providers/mt5"
+	typesPath  = sourcePath + "/types"
 	proxyPath  = sourcePath + "/proxy"
 	targetPath = "ports/mql5/include/metabox"
 	hashFile   = "hash.go"
@@ -143,7 +144,8 @@ func main() {
 
 func run(root string) error {
 	model := makeModel()
-	if err := model.parseSource(filepath.Join(root, sourcePath)); err != nil {
+	if err := model.parseSource(filepath.Join(root, sourcePath),
+		filepath.Join(root, typesPath)); err != nil {
 		return fmt.Errorf("failed to parse '%v': %w", sourcePath, err)
 	} else if err = model.parseProxy(filepath.Join(root, proxyPath)); err != nil {
 		return fmt.Errorf("failed to parse '%v': %w", proxyPath, err)
@@ -260,10 +262,14 @@ func makeModel() *model {
 		converters: map[string]bool{}, properties: map[string]bool{}}
 }
 
-func (self *model) parseSource(path string) error {
-	files, _, err := parseDir(path, "")
-	if err != nil {
-		return err
+func (self *model) parseSource(paths ...string) error {
+	var files []*ast.File
+	for _, path := range paths {
+		if result, _, err := parseDir(path, ""); err != nil {
+			return err
+		} else {
+			files = append(files, result...)
+		}
 	}
 	for _, file := range files {
 		self.collectConstants(file, true)

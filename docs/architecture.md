@@ -2,18 +2,20 @@
 
 ## MetaTrader 5 bridge
 
-The bridge lets Go code (an expert written against the `metatrader5` interfaces) run inside or
+The bridge lets Go code (an expert written against the `mt5` interfaces) run inside or
 next to a MetaTrader 5 terminal. The terminal side is a small MQL5 expert; the Go side is a
-`proxy.Proxy` that implements `metatrader5.API` by sending calls to the terminal.
+`proxy.Proxy` that implements `mt5.API` by sending calls to the terminal.
 
 ### Packages
 
 | Path | Role |
 |---|---|
-| `pkg/market/providers/metatrader5/proxy` | Wire format, call packing and unpacking, deferred results, event dispatch. The single source of truth for everything shared with MQL5. |
-| `pkg/market/providers/metatrader5/direct` | Transport for a DLL loaded by the terminal. Switches between the terminal call and the Go handler with `go-setjmp`. |
-| `pkg/market/providers/metatrader5/remote` | Transport over UDP. Go is the server and answers the terminal's datagrams. |
-| `pkg/market/providers/metatrader5/terminal` | Go emulator of the MQL5 side on top of any `metatrader5.API` (normally `virtual.Virtual`), with direct and UDP links. Used by tests. |
+| `pkg/market/providers/mt5` | Package `mt5`: the `API` and `Handler` interfaces and their stubs. |
+| `pkg/market/providers/mt5/types` | Package `types`: types, constants and group interfaces generated from the MetaTrader 5 API. |
+| `pkg/market/providers/mt5/proxy` | Wire format, call packing and unpacking, deferred results, event dispatch. The single source of truth for everything shared with MQL5. |
+| `pkg/market/providers/mt5/direct` | Transport for a DLL loaded by the terminal. Switches between the terminal call and the Go handler with `go-setjmp`. |
+| `pkg/market/providers/mt5/remote` | Transport over UDP. Go is the server and answers the terminal's datagrams. |
+| `pkg/market/providers/mt5/terminal` | Go emulator of the MQL5 side on top of any `mt5.API` (normally `virtual.Virtual`), with direct and UDP links. Used by tests. |
 | `cmd/mql5gen` | Generator: reads the Go sources with `go/ast` and writes the MQL5 side and `proxy/hash.go`. |
 | `cmd/mt5expert` | Example DLL (`-buildmode=c-shared`) that exports `MetaboxEntry`. |
 | `ports/mql5/include/metabox` | MQL5 includes: generated `wire.mqh` (ids, header structs, enum converters), `structs.mqh`, `trading.mqh`, `account.mqh`, `environment.mqh` (one per `proxy` file), `functions.mqh` (`MetaboxExecute` dispatcher) and `events.mqh`, hand-written `packet.mqh`, `bridge.mqh`, `direct.mqh`, `remote.mqh`, `expert.mqh`. |
@@ -26,7 +28,7 @@ Everything that must match on both sides lives in Go files of `proxy`, one file 
 constants) and `structs.go` (wire forms of the `Mql*` structs).
 
 - A function id is a `Function` constant: `Function<Method> Function = <number>`. The method
-  name must exist in `Trading`, `Account`, `Environment` or `Handler` of `metatrader5`.
+  name must exist in `Trading`, `Account`, `Environment` (package `types`) or `Handler` (package `mt5`).
 - Ids: `1` is the return record, `10..` events, `100..` Trading, `200..` Account,
   `300..` Environment. Values are explicit, so reordering never changes the protocol.
 - Arguments of a call are `<Method>Request`, results are `<Method>Response`, event arguments

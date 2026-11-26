@@ -7,13 +7,14 @@ import (
 	"os"
 	"unsafe"
 
-	"orion.io/tools/metabox/pkg/market/providers/metatrader5"
-	"orion.io/tools/metabox/pkg/market/providers/metatrader5/direct"
-	"orion.io/tools/metabox/pkg/market/providers/metatrader5/proxy"
+	"orion.io/tools/metabox/pkg/market/providers/mt5"
+	"orion.io/tools/metabox/pkg/market/providers/mt5/direct"
+	"orion.io/tools/metabox/pkg/market/providers/mt5/proxy"
+	"orion.io/tools/metabox/pkg/market/providers/mt5/types"
 )
 
 type expert struct {
-	metatrader5.HandlerStub
+	mt5.HandlerStub
 	api       *proxy.Proxy
 	positions Int
 }
@@ -25,14 +26,14 @@ type bridge struct {
 	result int
 }
 
-type Double = metatrader5.Double
-type Int = metatrader5.Int
-type Long = metatrader5.Long
-type MqlTradeRequest = metatrader5.MqlTradeRequest
-type MqlTradeResult = metatrader5.MqlTradeResult
-type MqlTradeTransaction = metatrader5.MqlTradeTransaction
+type Double = types.Double
+type Int = types.Int
+type Long = types.Long
+type MqlTradeRequest = types.MqlTradeRequest
+type MqlTradeResult = types.MqlTradeResult
+type MqlTradeTransaction = types.MqlTradeTransaction
 
-var _ metatrader5.Handler = &expert{}
+var _ mt5.Handler = &expert{}
 
 var shared = makeBridge()
 
@@ -103,5 +104,5 @@ func (self *expert) OnBookEvent(symbol string) {
 }
 
 func (self *expert) OnTester() Double {
-	return self.api.AccountInfoDouble(metatrader5.AccountEquity)
+	return self.api.AccountInfoDouble(types.AccountEquity)
 }

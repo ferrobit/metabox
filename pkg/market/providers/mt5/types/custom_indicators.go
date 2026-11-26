@@ -1,0 +1,96 @@
+package types
+
+type EnumIndexbufferType Int
+type EnumPlotPropertyInteger Int
+type EnumPlotPropertyDouble Int
+type EnumPlotPropertyString Int
+type EnumDrawType Int
+type EnumLineStyle Int
+type EnumCustomindPropertyInteger Int
+type EnumCustomindPropertyDouble Int
+type EnumCustomindPropertyString Int
+
+type CustomIndicators interface {
+	SetIndexBuffer(index Int, buffer *[]Double, mode EnumIndexbufferType) bool
+	PlotIndexSetInteger(index Int, property EnumPlotPropertyInteger, value Int) bool
+	PlotIndexSetIntegerModifier(index Int, property EnumPlotPropertyInteger, modifier, value Int) bool
+	PlotIndexGetInteger(index Int, property EnumPlotPropertyInteger) Int
+	PlotIndexGetIntegerModifier(index Int, property EnumPlotPropertyInteger, modifier Int) Int
+	PlotIndexSetString(index Int, property EnumPlotPropertyString, value string) bool
+	PlotIndexSetDouble(index Int, property EnumPlotPropertyDouble, value Double) bool
+	IndicatorSetDouble(property EnumCustomindPropertyDouble, value Double) bool
+	IndicatorSetDoubleModifier(property EnumCustomindPropertyDouble, modifier Int, value Double) bool
+	IndicatorSetInteger(property EnumCustomindPropertyInteger, value Int) bool
+	IndicatorSetIntegerModifier(property EnumCustomindPropertyInteger, modifier, value Int) bool
+	IndicatorSetString(property EnumCustomindPropertyString, value string) bool
+	IndicatorSetStringModifier(property EnumCustomindPropertyString, modifier Int, value string) bool
+}
+
+type CustomIndicatorsStub struct{}
+
+var _ CustomIndicators = CustomIndicatorsStub{}
+
+func (self CustomIndicatorsStub) SetIndexBuffer(index Int, buffer *[]Double,
+	mode EnumIndexbufferType) bool {
+	panic("types.CustomIndicators.SetIndexBuffer is not implemented")
+}
+
+func (self CustomIndicatorsStub) PlotIndexSetInteger(index Int, property EnumPlotPropertyInteger,
+	value Int) bool {
+	panic("types.CustomIndicators.PlotIndexSetInteger is not implemented")
+}
+
+func (self CustomIndicatorsStub) PlotIndexSetIntegerModifier(index Int,
+	property EnumPlotPropertyInteger, modifier, value Int) bool {
+	panic("types.CustomIndicators.PlotIndexSetIntegerModifier is not implemented")
+}
+
+func (self CustomIndicatorsStub) PlotIndexGetInteger(index Int,
+	property EnumPlotPropertyInteger) Int {
+	panic("types.CustomIndicators.PlotIndexGetInteger is not implemented")
+}
+
+func (self CustomIndicatorsStub) PlotIndexGetIntegerModifier(index Int,
+	property EnumPlotPropertyInteger, modifier Int) Int {
+	panic("types.CustomIndicators.PlotIndexGetIntegerModifier is not implemented")
+}
+
+func (self CustomIndicatorsStub) PlotIndexSetString(index Int, property EnumPlotPropertyString,
+	value string) bool {
+	panic("types.CustomIndicators.PlotIndexSetString is not implemented")
+}
+
+func (self CustomIndicatorsStub) PlotIndexSetDouble(index Int, property EnumPlotPropertyDouble,
+	value Double) bool {
+	panic("types.CustomIndicators.PlotIndexSetDouble is not implemented")
+}
+
+func (self CustomIndicatorsStub) IndicatorSetDouble(property EnumCustomindPropertyDouble,
+	value Double) bool {
+	panic("types.CustomIndicators.IndicatorSetDouble is not implemented")
+}
+
+func (self CustomIndicatorsStub) IndicatorSetDoubleModifier(property EnumCustomindPropertyDouble,
+	modifier Int, value Double) bool {
+	panic("types.CustomIndicators.IndicatorSetDoubleModifier is not implemented")
+}
+
+func (self CustomIndicatorsStub) IndicatorSetInteger(property EnumCustomindPropertyInteger,
+	value Int) bool {
+	panic("types.CustomIndicators.IndicatorSetInteger is not implemented")
+}
+
+func (self CustomIndicatorsStub) IndicatorSetIntegerModifier(property EnumCustomindPropertyInteger,
+	modifier, value Int) bool {
+	panic("types.CustomIndicators.IndicatorSetIntegerModifier is not implemented")
+}
+
+func (self CustomIndicatorsStub) IndicatorSetString(property EnumCustomindPropertyString,
+	value string) bool {
+	panic("types.CustomIndicators.IndicatorSetString is not implemented")
+}
+
+func (self CustomIndicatorsStub) IndicatorSetStringModifier(property EnumCustomindPropertyString,
+	modifier Int, value string) bool {
+	panic("types.CustomIndicators.IndicatorSetStringModifier is not implemented")
+}

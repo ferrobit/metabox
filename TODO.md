@@ -289,10 +289,11 @@
 - [ ] Candle icon for candle databases in the navigator.
 - [ ] Volumes are imported into `MqlRate` but not shown.
 
-## MetaTrader 5 provider (`pkg/market/providers/metatrader5`)
+## MetaTrader 5 provider (`pkg/market/providers/mt5`)
 
-- [x] `interfaces.go`: MQL5 types, constants, enumerations, structures,
-      `Vector` and `Matrix` methods from `ports/mql5/include/mql5book.mqh`.
+- [x] Package `mt5` (`interfaces.go`): only `API`, `Handler` and their stubs.
+- [x] Package `types` (`mt5/types`): MQL5 types, constants, enumerations,
+      structures, `Vector` and `Matrix` from `ports/mql5/include/mql5book.mqh`.
 - [x] `API`: all terminal functions in 30 group interfaces, one file per
       group (`strings.go`, `arrays.go`, `timeseries.go`, `trading.go`, ...).
 - [x] `Handler`: event handlers called by the terminal (`OnInit`, `OnTick`,
@@ -300,14 +301,14 @@
 - [x] Types live in the file of the interface that uses them most;
       `vector.go` and `matrix.go` hold the generic `Vector` and `Matrix`.
 - [x] `XStub` for every interface: each method panics with
-      `metatrader5.X.Method is not implemented`; `APIStub` embeds all groups.
+      `types.X.Method is not implemented`; `APIStub` embeds all groups.
 - [x] Compile-time checks `var _ X = XStub{}` (rule in `AGENTS.md`).
-- [ ] Real numeric values for enumerations that the book lists without
-      values (they keep the book order now).
+- [x] Real numeric values for all constants: `types/constants.go`, exported
+      from MetaTrader 5 build 6332 by `experts/metabox/constants.mq5`.
 
-## Virtual trading terminal (`pkg/market/providers/metatrader5/virtual`)
+## Virtual trading terminal (`pkg/market/providers/mt5/virtual`)
 
-`virtual.Virtual` embeds `metatrader5.APIStub` and implements `Trading`,
+`virtual.Virtual` embeds `mt5.APIStub` and implements `Trading`,
 `Account` and `GetLastError`/`ResetLastError`/`SetUserError`. Ticks come from
 `Tick(symbol, *MqlTick)`, market depth from `Book(symbol, items)`, trade events
 go to the handler set by `SetHandler` and are delivered by `Dispatch()`.

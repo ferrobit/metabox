@@ -1,0 +1,306 @@
+package types
+
+type EnumTimeframes Int
+type EnumSeriesInfoInteger Int
+type EnumSeriesmode Int
+
+type MqlTick struct {
+	Time       Datetime
+	Bid        Double
+	Ask        Double
+	Last       Double
+	Volume     Ulong
+	TimeMsc    Long
+	Flags      Uint
+	VolumeReal Double
+}
+
+type Timeseries interface {
+	PeriodSeconds(period EnumTimeframes) Int
+	SeriesInfoInteger(symbol string, timeframe EnumTimeframes, property EnumSeriesInfoInteger) Long
+	SeriesInfoIntegerValue(symbol string, timeframe EnumTimeframes, property EnumSeriesInfoInteger,
+		result *Long) bool
+	Bars(symbol string, timeframe EnumTimeframes) Int
+	BarsRange(symbol string, timeframe EnumTimeframes, start, stop Datetime) Int
+	IBars(symbol string, timeframe EnumTimeframes) Int
+	IBarShift(symbol string, timeframe EnumTimeframes, time Datetime, exact bool) Int
+	CopyRates(symbol string, timeframe EnumTimeframes, offset, count Int, rates *[]MqlRates) Int
+	CopyRatesFrom(symbol string, timeframe EnumTimeframes, start Datetime, count Int,
+		rates *[]MqlRates) Int
+	CopyRatesRange(symbol string, timeframe EnumTimeframes, start, stop Datetime,
+		rates *[]MqlRates) Int
+	CopyTime(symbol string, timeframe EnumTimeframes, offset, count Int, array *[]Datetime) Int
+	CopyTimeFrom(symbol string, timeframe EnumTimeframes, start Datetime, count Int,
+		array *[]Datetime) Int
+	CopyTimeRange(symbol string, timeframe EnumTimeframes, start, stop Datetime, array *[]Datetime) Int
+	CopyOpen(symbol string, timeframe EnumTimeframes, offset, count Int, array *[]Double) Int
+	CopyOpenFrom(symbol string, timeframe EnumTimeframes, start Datetime, count Int,
+		array *[]Double) Int
+	CopyOpenRange(symbol string, timeframe EnumTimeframes, start, stop Datetime, array *[]Double) Int
+	CopyHigh(symbol string, timeframe EnumTimeframes, offset, count Int, array *[]Double) Int
+	CopyHighFrom(symbol string, timeframe EnumTimeframes, start Datetime, count Int,
+		array *[]Double) Int
+	CopyHighRange(symbol string, timeframe EnumTimeframes, start, stop Datetime, array *[]Double) Int
+	CopyLow(symbol string, timeframe EnumTimeframes, offset, count Int, array *[]Double) Int
+	CopyLowFrom(symbol string, timeframe EnumTimeframes, start Datetime, count Int,
+		array *[]Double) Int
+	CopyLowRange(symbol string, timeframe EnumTimeframes, start, stop Datetime, array *[]Double) Int
+	CopyClose(symbol string, timeframe EnumTimeframes, offset, count Int, array *[]Double) Int
+	CopyCloseFrom(symbol string, timeframe EnumTimeframes, start Datetime, count Int,
+		array *[]Double) Int
+	CopyCloseRange(symbol string, timeframe EnumTimeframes, start, stop Datetime, array *[]Double) Int
+	CopyTickVolume(symbol string, timeframe EnumTimeframes, offset, count Int, array *[]Long) Int
+	CopyTickVolumeFrom(symbol string, timeframe EnumTimeframes, start Datetime, count Int,
+		array *[]Long) Int
+	CopyTickVolumeRange(symbol string, timeframe EnumTimeframes, start, stop Datetime,
+		array *[]Long) Int
+	CopyRealVolume(symbol string, timeframe EnumTimeframes, offset, count Int, array *[]Long) Int
+	CopyRealVolumeFrom(symbol string, timeframe EnumTimeframes, start Datetime, count Int,
+		array *[]Long) Int
+	CopyRealVolumeRange(symbol string, timeframe EnumTimeframes, start, stop Datetime,
+		array *[]Long) Int
+	CopySpread(symbol string, timeframe EnumTimeframes, offset, count Int, array *[]Int) Int
+	CopySpreadFrom(symbol string, timeframe EnumTimeframes, start Datetime, count Int,
+		array *[]Int) Int
+	CopySpreadRange(symbol string, timeframe EnumTimeframes, start, stop Datetime, array *[]Int) Int
+	ITime(symbol string, timeframe EnumTimeframes, offset Int) Datetime
+	IOpen(symbol string, timeframe EnumTimeframes, offset Int) Double
+	IHigh(symbol string, timeframe EnumTimeframes, offset Int) Double
+	ILow(symbol string, timeframe EnumTimeframes, offset Int) Double
+	IClose(symbol string, timeframe EnumTimeframes, offset Int) Double
+	ITickVolume(symbol string, timeframe EnumTimeframes, offset Int) Long
+	IVolume(symbol string, timeframe EnumTimeframes, offset Int) Long
+	IRealVolume(symbol string, timeframe EnumTimeframes, offset Int) Long
+	ISpread(symbol string, timeframe EnumTimeframes, offset Int) Int
+	IHighest(symbol string, timeframe EnumTimeframes, kind EnumSeriesmode, count, offset Int) Int
+	ILowest(symbol string, timeframe EnumTimeframes, kind EnumSeriesmode, count, offset Int) Int
+	CopyTicks(symbol string, ticks *[]MqlTick, flags Uint, from Ulong, count Uint) Int
+	CopyTicksRange(symbol string, ticks *[]MqlTick, flags Uint, from, to Ulong) Int
+}
+
+type TimeseriesStub struct{}
+
+var _ Timeseries = TimeseriesStub{}
+
+func (self TimeseriesStub) PeriodSeconds(period EnumTimeframes) Int {
+	panic("types.Timeseries.PeriodSeconds is not implemented")
+}
+
+func (self TimeseriesStub) SeriesInfoInteger(symbol string, timeframe EnumTimeframes,
+	property EnumSeriesInfoInteger) Long {
+	panic("types.Timeseries.SeriesInfoInteger is not implemented")
+}
+
+func (self TimeseriesStub) SeriesInfoIntegerValue(symbol string, timeframe EnumTimeframes,
+	property EnumSeriesInfoInteger, result *Long) bool {
+	panic("types.Timeseries.SeriesInfoIntegerValue is not implemented")
+}
+
+func (self TimeseriesStub) Bars(symbol string, timeframe EnumTimeframes) Int {
+	panic("types.Timeseries.Bars is not implemented")
+}
+
+func (self TimeseriesStub) BarsRange(symbol string, timeframe EnumTimeframes,
+	start, stop Datetime) Int {
+	panic("types.Timeseries.BarsRange is not implemented")
+}
+
+func (self TimeseriesStub) IBars(symbol string, timeframe EnumTimeframes) Int {
+	panic("types.Timeseries.IBars is not implemented")
+}
+
+func (self TimeseriesStub) IBarShift(symbol string, timeframe EnumTimeframes, time Datetime,
+	exact bool) Int {
+	panic("types.Timeseries.IBarShift is not implemented")
+}
+
+func (self TimeseriesStub) CopyRates(symbol string, timeframe EnumTimeframes, offset, count Int,
+	rates *[]MqlRates) Int {
+	panic("types.Timeseries.CopyRates is not implemented")
+}
+
+func (self TimeseriesStub) CopyRatesFrom(symbol string, timeframe EnumTimeframes, start Datetime,
+	count Int, rates *[]MqlRates) Int {
+	panic("types.Timeseries.CopyRatesFrom is not implemented")
+}
+
+func (self TimeseriesStub) CopyRatesRange(symbol string, timeframe EnumTimeframes,
+	start, stop Datetime, rates *[]MqlRates) Int {
+	panic("types.Timeseries.CopyRatesRange is not implemented")
+}
+
+func (self TimeseriesStub) CopyTime(symbol string, timeframe EnumTimeframes, offset, count Int,
+	array *[]Datetime) Int {
+	panic("types.Timeseries.CopyTime is not implemented")
+}
+
+func (self TimeseriesStub) CopyTimeFrom(symbol string, timeframe EnumTimeframes, start Datetime,
+	count Int, array *[]Datetime) Int {
+	panic("types.Timeseries.CopyTimeFrom is not implemented")
+}
+
+func (self TimeseriesStub) CopyTimeRange(symbol string, timeframe EnumTimeframes,
+	start, stop Datetime, array *[]Datetime) Int {
+	panic("types.Timeseries.CopyTimeRange is not implemented")
+}
+
+func (self TimeseriesStub) CopyOpen(symbol string, timeframe EnumTimeframes, offset, count Int,
+	array *[]Double) Int {
+	panic("types.Timeseries.CopyOpen is not implemented")
+}
+
+func (self TimeseriesStub) CopyOpenFrom(symbol string, timeframe EnumTimeframes, start Datetime,
+	count Int, array *[]Double) Int {
+	panic("types.Timeseries.CopyOpenFrom is not implemented")
+}
+
+func (self TimeseriesStub) CopyOpenRange(symbol string, timeframe EnumTimeframes,
+	start, stop Datetime, array *[]Double) Int {
+	panic("types.Timeseries.CopyOpenRange is not implemented")
+}
+
+func (self TimeseriesStub) CopyHigh(symbol string, timeframe EnumTimeframes, offset, count Int,
+	array *[]Double) Int {
+	panic("types.Timeseries.CopyHigh is not implemented")
+}
+
+func (self TimeseriesStub) CopyHighFrom(symbol string, timeframe EnumTimeframes, start Datetime,
+	count Int, array *[]Double) Int {
+	panic("types.Timeseries.CopyHighFrom is not implemented")
+}
+
+func (self TimeseriesStub) CopyHighRange(symbol string, timeframe EnumTimeframes,
+	start, stop Datetime, array *[]Double) Int {
+	panic("types.Timeseries.CopyHighRange is not implemented")
+}
+
+func (self TimeseriesStub) CopyLow(symbol string, timeframe EnumTimeframes, offset, count Int,
+	array *[]Double) Int {
+	panic("types.Timeseries.CopyLow is not implemented")
+}
+
+func (self TimeseriesStub) CopyLowFrom(symbol string, timeframe EnumTimeframes, start Datetime,
+	count Int, array *[]Double) Int {
+	panic("types.Timeseries.CopyLowFrom is not implemented")
+}
+
+func (self TimeseriesStub) CopyLowRange(symbol string, timeframe EnumTimeframes,
+	start, stop Datetime, array *[]Double) Int {
+	panic("types.Timeseries.CopyLowRange is not implemented")
+}
+
+func (self TimeseriesStub) CopyClose(symbol string, timeframe EnumTimeframes, offset, count Int,
+	array *[]Double) Int {
+	panic("types.Timeseries.CopyClose is not implemented")
+}
+
+func (self TimeseriesStub) CopyCloseFrom(symbol string, timeframe EnumTimeframes, start Datetime,
+	count Int, array *[]Double) Int {
+	panic("types.Timeseries.CopyCloseFrom is not implemented")
+}
+
+func (self TimeseriesStub) CopyCloseRange(symbol string, timeframe EnumTimeframes,
+	start, stop Datetime, array *[]Double) Int {
+	panic("types.Timeseries.CopyCloseRange is not implemented")
+}
+
+func (self TimeseriesStub) CopyTickVolume(symbol string, timeframe EnumTimeframes,
+	offset, count Int, array *[]Long) Int {
+	panic("types.Timeseries.CopyTickVolume is not implemented")
+}
+
+func (self TimeseriesStub) CopyTickVolumeFrom(symbol string, timeframe EnumTimeframes,
+	start Datetime, count Int, array *[]Long) Int {
+	panic("types.Timeseries.CopyTickVolumeFrom is not implemented")
+}
+
+func (self TimeseriesStub) CopyTickVolumeRange(symbol string, timeframe EnumTimeframes,
+	start, stop Datetime, array *[]Long) Int {
+	panic("types.Timeseries.CopyTickVolumeRange is not implemented")
+}
+
+func (self TimeseriesStub) CopyRealVolume(symbol string, timeframe EnumTimeframes,
+	offset, count Int, array *[]Long) Int {
+	panic("types.Timeseries.CopyRealVolume is not implemented")
+}
+
+func (self TimeseriesStub) CopyRealVolumeFrom(symbol string, timeframe EnumTimeframes,
+	start Datetime, count Int, array *[]Long) Int {
+	panic("types.Timeseries.CopyRealVolumeFrom is not implemented")
+}
+
+func (self TimeseriesStub) CopyRealVolumeRange(symbol string, timeframe EnumTimeframes,
+	start, stop Datetime, array *[]Long) Int {
+	panic("types.Timeseries.CopyRealVolumeRange is not implemented")
+}
+
+func (self TimeseriesStub) CopySpread(symbol string, timeframe EnumTimeframes, offset, count Int,
+	array *[]Int) Int {
+	panic("types.Timeseries.CopySpread is not implemented")
+}
+
+func (self TimeseriesStub) CopySpreadFrom(symbol string, timeframe EnumTimeframes, start Datetime,
+	count Int, array *[]Int) Int {
+	panic("types.Timeseries.CopySpreadFrom is not implemented")
+}
+
+func (self TimeseriesStub) CopySpreadRange(symbol string, timeframe EnumTimeframes,
+	start, stop Datetime, array *[]Int) Int {
+	panic("types.Timeseries.CopySpreadRange is not implemented")
+}
+
+func (self TimeseriesStub) ITime(symbol string, timeframe EnumTimeframes, offset Int) Datetime {
+	panic("types.Timeseries.ITime is not implemented")
+}
+
+func (self TimeseriesStub) IOpen(symbol string, timeframe EnumTimeframes, offset Int) Double {
+	panic("types.Timeseries.IOpen is not implemented")
+}
+
+func (self TimeseriesStub) IHigh(symbol string, timeframe EnumTimeframes, offset Int) Double {
+	panic("types.Timeseries.IHigh is not implemented")
+}
+
+func (self TimeseriesStub) ILow(symbol string, timeframe EnumTimeframes, offset Int) Double {
+	panic("types.Timeseries.ILow is not implemented")
+}
+
+func (self TimeseriesStub) IClose(symbol string, timeframe EnumTimeframes, offset Int) Double {
+	panic("types.Timeseries.IClose is not implemented")
+}
+
+func (self TimeseriesStub) ITickVolume(symbol string, timeframe EnumTimeframes, offset Int) Long {
+	panic("types.Timeseries.ITickVolume is not implemented")
+}
+
+func (self TimeseriesStub) IVolume(symbol string, timeframe EnumTimeframes, offset Int) Long {
+	panic("types.Timeseries.IVolume is not implemented")
+}
+
+func (self TimeseriesStub) IRealVolume(symbol string, timeframe EnumTimeframes, offset Int) Long {
+	panic("types.Timeseries.IRealVolume is not implemented")
+}
+
+func (self TimeseriesStub) ISpread(symbol string, timeframe EnumTimeframes, offset Int) Int {
+	panic("types.Timeseries.ISpread is not implemented")
+}
+
+func (self TimeseriesStub) IHighest(symbol string, timeframe EnumTimeframes, kind EnumSeriesmode,
+	count, offset Int) Int {
+	panic("types.Timeseries.IHighest is not implemented")
+}
+
+func (self TimeseriesStub) ILowest(symbol string, timeframe EnumTimeframes, kind EnumSeriesmode,
+	count, offset Int) Int {
+	panic("types.Timeseries.ILowest is not implemented")
+}
+
+func (self TimeseriesStub) CopyTicks(symbol string, ticks *[]MqlTick, flags Uint, from Ulong,
+	count Uint) Int {
+	panic("types.Timeseries.CopyTicks is not implemented")
+}
+
+func (self TimeseriesStub) CopyTicksRange(symbol string, ticks *[]MqlTick, flags Uint,
+	from, to Ulong) Int {
+	panic("types.Timeseries.CopyTicksRange is not implemented")
+}

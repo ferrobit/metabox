@@ -25,15 +25,18 @@
   right before the first function of its file, for example
   `var _ Decoder = &binanceDecoder{}` (several checks go into one
   `var ( ... )` block). Generic types are checked for each type argument.
-- Every interface of `pkg/market/providers/metatrader5` has an `XStub`
-  type whose methods panic with `metatrader5.X.Method is not implemented`.
+- `pkg/market/providers/mt5` is package `mt5`: only `API`, `Handler` and their stubs.
+  Everything generated from the MetaTrader 5 API (types, constants, group interfaces) lives in
+  `pkg/market/providers/mt5/types` (package `types`).
+- Every MetaTrader 5 interface `X` has an `XStub` type whose methods panic with
+  `<package>.X.Method is not implemented` (`types.Trading...`, `mt5.Handler...`).
   `APIStub` embeds all group stubs. Embed a stub and override only the
   methods you implement.
 
 ## Terminal bridge
 
 - Everything shared with MQL5 (ids, wire structs, constants) is declared in Go in
-  `pkg/market/providers/metatrader5/proxy`. After changing it, run `make mql5`; it checks the
+  `pkg/market/providers/mt5/proxy`. After changing it, run `make mql5`; it checks the
   packing rules and regenerates `proxy/hash.go` and `ports/mql5/include/metabox`.
 - Do not edit generated MQL5 files: `wire.mqh`, `structs.mqh`, `trading.mqh`, `account.mqh`,
   `environment.mqh`, `functions.mqh`, `events.mqh` (one file per `proxy` file) and
@@ -42,3 +45,11 @@
   root (4 spaces, braces on the same line, `return x;`). Run `make format` after editing them;
   `make mql5` formats the generated files itself.
 - Rules and the exchange are described in `docs/architecture.md`.
+
+## Mistakes
+
+- When you notice your own mistake (wrong file, stray output, broken command,
+  wrong number in a report), say so right away in your next reply, in one
+  line: what went wrong and how it is fixed. Never stay silent about it.
+- Put temporary output of commands you give the user (benchmark results,
+  logs, profiles) in `/tmp`, never into the source tree.
