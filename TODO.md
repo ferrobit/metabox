@@ -5,7 +5,7 @@
 ### Engine
 
 - [ ] Store fixed-size records. The record size is set when the database is
-      created; by default a record is `quote.Quote` (time stamp + Ask/Bid
+      created; by default a record is `quote.Tick` (time stamp + Ask/Bid
       price), but it may be any other fixed-size structure.
 - [ ] Every record starts with an 8-byte native-endian `uint64` key (time
       stamp in microseconds); keys are compared as numbers, not bytes.
@@ -29,7 +29,7 @@
 - [ ] Data file size is set when the database is created.
 - [ ] Default data file size is 2 MiB; it is also the maximum file size.
 - [ ] Record size is set when the database is created; default is
-      `quote.Quote` size.
+      `quote.Tick` size.
 
 ### Step 1: Write (append)
 

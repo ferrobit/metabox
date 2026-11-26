@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"orion.io/tools/metabox/pkg/catalog"
-	"orion.io/tools/metabox/pkg/market/base/quote"
+	"orion.io/tools/metabox/pkg/market/quote"
 	"orion.io/tools/metabox/web"
 )
 
@@ -71,22 +71,22 @@ func writeError(writer http.ResponseWriter, err error) {
 	writeJSON(writer, status, map[string]string{"error": err.Error()})
 }
 
-func (api *apiHandler) listProviders(writer http.ResponseWriter, request *http.Request) {
-	if providers, err := api.catalog.Providers(request.PathValue("kind")); err != nil {
+func (self *apiHandler) listProviders(writer http.ResponseWriter, request *http.Request) {
+	if providers, err := self.catalog.Providers(request.PathValue("kind")); err != nil {
 		writeError(writer, err)
 	} else {
 		writeJSON(writer, http.StatusOK, providers)
 	}
 }
 
-func (api *apiHandler) createProvider(writer http.ResponseWriter, request *http.Request) {
+func (self *apiHandler) createProvider(writer http.ResponseWriter, request *http.Request) {
 	var body struct {
 		Name string `json:"name"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(writer, request.Body, 4096)).
 		Decode(&body); err != nil {
 		writeJSON(writer, http.StatusBadRequest, map[string]string{"error": err.Error()})
-	} else if name, err := api.catalog.CreateProvider(request.PathValue("kind"),
+	} else if name, err := self.catalog.CreateProvider(request.PathValue("kind"),
 		body.Name); err != nil {
 		writeError(writer, err)
 	} else {
@@ -94,9 +94,9 @@ func (api *apiHandler) createProvider(writer http.ResponseWriter, request *http.
 	}
 }
 
-func (api *apiHandler) importSymbol(writer http.ResponseWriter, request *http.Request) {
+func (self *apiHandler) importSymbol(writer http.ResponseWriter, request *http.Request) {
 	reader := http.MaxBytesReader(writer, request.Body, MaxImportSize)
-	if name, count, err := api.catalog.ImportSymbol(request.PathValue("kind"),
+	if name, count, err := self.catalog.ImportSymbol(request.PathValue("kind"),
 		request.PathValue("provider"), request.URL.Query().Get("name"), reader); err != nil {
 		writeError(writer, err)
 	} else {
@@ -104,7 +104,7 @@ func (api *apiHandler) importSymbol(writer http.ResponseWriter, request *http.Re
 	}
 }
 
-func (api *apiHandler) readQuotes(writer http.ResponseWriter, request *http.Request) {
+func (self *apiHandler) readQuotes(writer http.ResponseWriter, request *http.Request) {
 	query := request.URL.Query()
 	from, count := uint64(0), DefaultCount
 	if value := query.Get("from"); value != "" {
@@ -123,8 +123,8 @@ func (api *apiHandler) readQuotes(writer http.ResponseWriter, request *http.Requ
 			count = min(parsed, MaxCount)
 		}
 	}
-	target := make([]quote.Quote, count)
-	count, err := api.catalog.ReadQuotes(request.PathValue("kind"),
+	target := make([]quote.Tick, count)
+	count, err := self.catalog.ReadQuotes(request.PathValue("kind"),
 		request.PathValue("provider"), request.PathValue("symbol"), from, target)
 	if err != nil {
 		writeError(writer, err)

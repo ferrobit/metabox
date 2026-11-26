@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"orion.io/tools/metabox/pkg/market/base/quote"
+	"orion.io/tools/metabox/pkg/market/quote"
 )
 
 const ticks = "<DATE>\t<TIME>\t<BID>\t<ASK>\t<LAST>\t<VOLUME>\t<FLAGS>\n" +
@@ -59,7 +59,7 @@ func TestImportSymbol_Ticks(t *testing.T) {
 	providers, err := catalog.Providers(KindTest)
 	require.NoError(t, err)
 	require.Equal(t, []Provider{{Name: "mt5", Symbols: []string{"eurusd"}}}, providers)
-	target := make([]quote.Quote, 10)
+	target := make([]quote.Tick, 10)
 	count, err = catalog.ReadQuotes(KindTest, "mt5", "eurusd", 0, target)
 	require.NoError(t, err)
 	require.Equal(t, 4, count)
@@ -95,9 +95,9 @@ func TestImportSymbol_Errors(t *testing.T) {
 	}
 	_, _, err = catalog.ImportSymbol(KindTest, "mt5", "bad/name", strings.NewReader(ticks))
 	require.True(t, errors.Is(err, ErrInvalidName))
-	_, err = catalog.ReadQuotes(KindTest, "mt5", "missing", 0, make([]quote.Quote, 1))
+	_, err = catalog.ReadQuotes(KindTest, "mt5", "missing", 0, make([]quote.Tick, 1))
 	require.Error(t, err)
-	_, err = catalog.ReadQuotes(KindTest, "mt5", "bad/name", 0, make([]quote.Quote, 1))
+	_, err = catalog.ReadQuotes(KindTest, "mt5", "bad/name", 0, make([]quote.Tick, 1))
 	require.Error(t, err)
 }
 
@@ -117,7 +117,7 @@ func TestImportSymbol_Batches(t *testing.T) {
 		strings.NewReader(builder.String()))
 	require.NoError(t, err)
 	require.Equal(t, ImportBatch+10, count)
-	target := make([]quote.Quote, ImportBatch+20)
+	target := make([]quote.Tick, ImportBatch+20)
 	count, err = catalog.ReadQuotes(KindTest, "mt5", "gbpusd", 0, target)
 	require.NoError(t, err)
 	require.Equal(t, ImportBatch+10, count)

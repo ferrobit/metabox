@@ -8,11 +8,11 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"orion.io/tools/metabox/pkg/market/base/quote"
+	"orion.io/tools/metabox/pkg/market/quote"
 )
 
-func makeQuotes(keys ...uint64) []quote.Quote {
-	result := make([]quote.Quote, len(keys))
+func makeQuotes(keys ...uint64) []quote.Tick {
+	result := make([]quote.Tick, len(keys))
 	for index, key := range keys {
 		result[index].Time = quote.NewTime(key, 0)
 		result[index].Price = quote.Price{Ask: quote.Float(key), Bid: quote.Float(key) / 2}
@@ -20,7 +20,7 @@ func makeQuotes(keys ...uint64) []quote.Quote {
 	return result
 }
 
-func quoteKeys(quotes []quote.Quote) []uint64 {
+func quoteKeys(quotes []quote.Tick) []uint64 {
 	result := make([]uint64, len(quotes))
 	for index := range quotes {
 		result[index] = quotes[index].Time.Microsecond()
@@ -59,7 +59,7 @@ func TestDatabase_Concurrent(t *testing.T) {
 	var group sync.WaitGroup
 	for index := range 50 {
 		group.Go(func() {
-			target := make([]quote.Quote, 3)
+			target := make([]quote.Tick, 3)
 			_, err := database.ReadQuotes(0, target)
 			require.NoError(t, err)
 			_, err = database.Read(0, make([]byte, QuoteSize))
@@ -109,7 +109,7 @@ func TestRead_Allocations(t *testing.T) {
 		keys[index] = uint64(index + 1)
 	}
 	require.NoError(t, database.WriteQuotes(makeQuotes(keys...)))
-	target := make([]quote.Quote, 50)
+	target := make([]quote.Tick, 50)
 	allocations := testing.AllocsPerRun(100, func() {
 		count, err := database.ReadQuotes(40, target)
 		if err != nil || count != len(target) {
@@ -127,7 +127,7 @@ func TestRead_Quotes(t *testing.T) {
 	require.NoError(t, database.WriteQuotes(source[:3]))
 	require.NoError(t, database.WriteQuotes(source[3:]))
 	{
-		target := make([]quote.Quote, 4)
+		target := make([]quote.Tick, 4)
 		count, err := database.ReadQuotes(5, target)
 		require.NoError(t, err)
 		require.Equal(t, 4, count)
@@ -135,28 +135,28 @@ func TestRead_Quotes(t *testing.T) {
 		require.Equal(t, source[2:6], target)
 	}
 	{
-		target := make([]quote.Quote, 4)
+		target := make([]quote.Tick, 4)
 		count, err := database.ReadQuotes(0, target)
 		require.NoError(t, err)
 		require.Equal(t, 4, count)
 		require.Equal(t, []uint64{2, 4, 6, 8}, quoteKeys(target))
 	}
 	{
-		target := make([]quote.Quote, 4)
+		target := make([]quote.Tick, 4)
 		count, err := database.ReadQuotes(18, target)
 		require.NoError(t, err)
 		require.Equal(t, 2, count)
 		require.Equal(t, []uint64{18, 20}, quoteKeys(target[:count]))
 	}
 	{
-		target := make([]quote.Quote, 20)
+		target := make([]quote.Tick, 20)
 		count, err := database.ReadQuotes(1, target)
 		require.NoError(t, err)
 		require.Equal(t, 10, count)
 		require.Equal(t, source, target[:count])
 	}
 	{
-		target := make([]quote.Quote, 4)
+		target := make([]quote.Tick, 4)
 		count, err := database.ReadQuotes(21, target)
 		require.NoError(t, err)
 		require.Zero(t, count)
@@ -208,7 +208,7 @@ func TestWrite_RecordSize(t *testing.T) {
 	}
 	require.NoError(t, database.Write(data))
 	require.Error(t, database.WriteQuotes(makeQuotes(200)))
-	_, err = database.ReadQuotes(0, make([]quote.Quote, 1))
+	_, err = database.ReadQuotes(0, make([]quote.Tick, 1))
 	require.Error(t, err)
 	buffer := make([]byte, 2*KeySize)
 	count, err := database.Read(102, buffer)

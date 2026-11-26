@@ -11,7 +11,7 @@ import (
 	"sync"
 
 	"orion.io/tools/metabox/pkg/database/sequence"
-	"orion.io/tools/metabox/pkg/market/base/quote"
+	"orion.io/tools/metabox/pkg/market/quote"
 )
 
 type Catalog struct {
@@ -75,26 +75,26 @@ func listDirectories(path string) ([]string, error) {
 	return result, nil
 }
 
-func (catalog *Catalog) Free() {
-	catalog.mutex.Lock()
-	defer catalog.mutex.Unlock()
-	for path, database := range catalog.databases {
+func (self *Catalog) Free() {
+	self.mutex.Lock()
+	defer self.mutex.Unlock()
+	for path, database := range self.databases {
 		database.freeFunc()
-		delete(catalog.databases, path)
+		delete(self.databases, path)
 	}
 }
 
-func (catalog *Catalog) Providers(kind string) ([]Provider, error) {
+func (self *Catalog) Providers(kind string) ([]Provider, error) {
 	if err := checkKind(kind); err != nil {
 		return nil, fmt.Errorf("catalog.Providers failed: %w", err)
 	}
-	names, err := listDirectories(filepath.Join(catalog.root, kind))
+	names, err := listDirectories(filepath.Join(self.root, kind))
 	if err != nil {
 		return nil, fmt.Errorf("catalog.Providers failed to list providers: %w", err)
 	}
 	result := make([]Provider, 0, len(names))
 	for _, name := range names {
-		if symbols, err := listDirectories(filepath.Join(catalog.root, kind, name)); err != nil {
+		if symbols, err := listDirectories(filepath.Join(self.root, kind, name)); err != nil {
 			return nil, fmt.Errorf("catalog.Providers failed to list symbols of '%v': %w", name,
 				err)
 		} else {
@@ -104,8 +104,8 @@ func (catalog *Catalog) Providers(kind string) ([]Provider, error) {
 	return result, nil
 }
 
-func (catalog *Catalog) CreateProvider(kind, name string) (string, error) {
-	path, name, err := catalog.providerPath(kind, name)
+func (self *Catalog) CreateProvider(kind, name string) (string, error) {
+	path, name, err := self.providerPath(kind, name)
 	if err != nil {
 		return "", fmt.Errorf("catalog.CreateProvider failed: %w", err)
 	} else if err = os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -116,9 +116,9 @@ func (catalog *Catalog) CreateProvider(kind, name string) (string, error) {
 	return name, nil
 }
 
-func (catalog *Catalog) ReadQuotes(kind, provider, symbol string, from uint64,
-	target []quote.Quote) (int, error) {
-	database, err := catalog.open(kind, provider, symbol)
+func (self *Catalog) ReadQuotes(kind, provider, symbol string, from uint64,
+	target []quote.Tick) (int, error) {
+	database, err := self.open(kind, provider, symbol)
 	if err != nil {
 		return 0, fmt.Errorf("catalog.ReadQuotes failed: %w", err)
 	}
@@ -129,14 +129,14 @@ func (catalog *Catalog) ReadQuotes(kind, provider, symbol string, from uint64,
 	return count, nil
 }
 
-func (catalog *Catalog) open(kind, provider, symbol string) (sequence.Database, error) {
-	path, _, err := catalog.symbolPath(kind, provider, symbol)
+func (self *Catalog) open(kind, provider, symbol string) (sequence.Database, error) {
+	path, _, err := self.symbolPath(kind, provider, symbol)
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve symbol path: %w", err)
 	}
-	catalog.mutex.Lock()
-	defer catalog.mutex.Unlock()
-	if opened, ok := catalog.databases[path]; ok {
+	self.mutex.Lock()
+	defer self.mutex.Unlock()
+	if opened, ok := self.databases[path]; ok {
 		return opened.database, nil
 	}
 	database, freeFunc, err := sequence.Open(path)
@@ -144,22 +144,22 @@ func (catalog *Catalog) open(kind, provider, symbol string) (sequence.Database, 
 		freeFunc()
 		return nil, fmt.Errorf("failed to open symbol '%v': %w", path, err)
 	}
-	catalog.databases[path] = openDatabase{database: database, freeFunc: freeFunc}
+	self.databases[path] = openDatabase{database: database, freeFunc: freeFunc}
 	return database, nil
 }
 
-func (catalog *Catalog) providerPath(kind, provider string) (string, string, error) {
+func (self *Catalog) providerPath(kind, provider string) (string, string, error) {
 	if err := checkKind(kind); err != nil {
 		return "", "", err
 	} else if name, err := NormalizeName(provider); err != nil {
 		return "", "", err
 	} else {
-		return filepath.Join(catalog.root, kind, name), name, nil
+		return filepath.Join(self.root, kind, name), name, nil
 	}
 }
 
-func (catalog *Catalog) symbolPath(kind, provider, symbol string) (string, string, error) {
-	path, _, err := catalog.providerPath(kind, provider)
+func (self *Catalog) symbolPath(kind, provider, symbol string) (string, string, error) {
+	path, _, err := self.providerPath(kind, provider)
 	if err != nil {
 		return "", "", err
 	} else if name, err := NormalizeName(symbol); err != nil {

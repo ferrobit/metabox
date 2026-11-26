@@ -12,14 +12,14 @@ import (
 	"time"
 
 	"orion.io/tools/metabox/pkg/database/sequence"
-	"orion.io/tools/metabox/pkg/market/base/quote"
+	"orion.io/tools/metabox/pkg/market/quote"
 	"orion.io/tools/metabox/pkg/utils"
 )
 
 type tickParser struct {
 	separator string
 	columns   map[string]int
-	last      quote.Quote
+	last      quote.Tick
 	hasLast   bool
 }
 
@@ -28,13 +28,13 @@ const (
 	TimeLayout  = "2006.01.02 15:04:05"
 )
 
-func (catalog *Catalog) ImportSymbol(kind, provider, symbol string, reader io.Reader) (string,
+func (self *Catalog) ImportSymbol(kind, provider, symbol string, reader io.Reader) (string,
 	int, error) {
-	path, name, err := catalog.symbolPath(kind, provider, symbol)
+	path, name, err := self.symbolPath(kind, provider, symbol)
 	if err != nil {
 		return "", 0, fmt.Errorf("catalog.ImportSymbol failed: %w", err)
 	}
-	providerPath, _, _ := catalog.providerPath(kind, provider)
+	providerPath, _, _ := self.providerPath(kind, provider)
 	if _, err = os.Stat(providerPath); err != nil {
 		return "", 0, fmt.Errorf("catalog.ImportSymbol failed to find provider '%v': %w",
 			provider, err)
@@ -64,7 +64,7 @@ func importTicks(path string, reader io.Reader) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("failed to parse header: %w", err)
 	}
-	batch, result := make([]quote.Quote, 0, ImportBatch), 0
+	batch, result := make([]quote.Tick, 0, ImportBatch), 0
 	for line := 2; scanner.Scan(); line++ {
 		if record, ok, err := parser.parse(scanner.Text()); err != nil {
 			return result, fmt.Errorf("failed to parse line %v: %w", line, err)
@@ -105,41 +105,41 @@ func makeTickParser(header string) (*tickParser, error) {
 	return result, nil
 }
 
-func (parser *tickParser) parse(line string) (quote.Quote, bool, error) {
+func (self *tickParser) parse(line string) (quote.Tick, bool, error) {
 	if strings.TrimSpace(line) == "" {
-		return quote.Quote{}, false, nil
+		return quote.Tick{}, false, nil
 	}
-	fields := strings.Split(strings.TrimRight(line, "\r"), parser.separator)
-	record := parser.last
+	fields := strings.Split(strings.TrimRight(line, "\r"), self.separator)
+	record := self.last
 	if stamp, err := time.Parse(TimeLayout,
-		parser.field(fields, "DATE")+" "+parser.field(fields, "TIME")); err != nil {
-		return quote.Quote{}, false, fmt.Errorf("failed to parse time: %w", err)
+		self.field(fields, "DATE")+" "+self.field(fields, "TIME")); err != nil {
+		return quote.Tick{}, false, fmt.Errorf("failed to parse time: %w", err)
 	} else {
 		record.Time = quote.NewTime(uint64(stamp.UnixMicro()), 0)
 	}
-	if err := parser.price(fields, "BID", &record.Price.Bid); err != nil {
-		return quote.Quote{}, false, fmt.Errorf("failed to parse bid: %w", err)
-	} else if err = parser.price(fields, "ASK", &record.Price.Ask); err != nil {
-		return quote.Quote{}, false, fmt.Errorf("failed to parse ask: %w", err)
+	if err := self.price(fields, "BID", &record.Price.Bid); err != nil {
+		return quote.Tick{}, false, fmt.Errorf("failed to parse bid: %w", err)
+	} else if err = self.price(fields, "ASK", &record.Price.Ask); err != nil {
+		return quote.Tick{}, false, fmt.Errorf("failed to parse ask: %w", err)
 	}
-	if parser.hasLast {
-		if key, last := QuoteKey(&record), QuoteKey(&parser.last); key <= last {
+	if self.hasLast {
+		if key, last := QuoteKey(&record), QuoteKey(&self.last); key <= last {
 			record.Time = quote.NewTime(last+1, 0)
 		}
 	}
-	parser.last, parser.hasLast = record, true
+	self.last, self.hasLast = record, true
 	return record, record.Price.Bid != 0 && record.Price.Ask != 0, nil
 }
 
-func (parser *tickParser) field(fields []string, name string) string {
-	if index := parser.columns[name]; index < len(fields) {
+func (self *tickParser) field(fields []string, name string) string {
+	if index := self.columns[name]; index < len(fields) {
 		return strings.TrimSpace(fields[index])
 	}
 	return ""
 }
 
-func (parser *tickParser) price(fields []string, name string, target *quote.Float) error {
-	if value := parser.field(fields, name); value == "" {
+func (self *tickParser) price(fields []string, name string, target *quote.Float) error {
+	if value := self.field(fields, name); value == "" {
 		return nil
 	} else if result, err := strconv.ParseFloat(value, 64); err != nil {
 		return fmt.Errorf("cannot parse %q as float: %w", value, err)
@@ -149,6 +149,6 @@ func (parser *tickParser) price(fields []string, name string, target *quote.Floa
 	}
 }
 
-func QuoteKey(record *quote.Quote) uint64 {
+func QuoteKey(record *quote.Tick) uint64 {
 	return binary.NativeEndian.Uint64(utils.MakeSlice(&record.Time))
 }

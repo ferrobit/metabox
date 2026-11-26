@@ -17,3 +17,7 @@
   file rotation) and must be documented.
 - Verify with `go build -gcflags=-m` (escape analysis) and cover each hot
   path with a `testing.AllocsPerRun` test that requires zero allocations.
+
+## Code style
+
+- Name the method receiver `self` in every type, for uniformity.

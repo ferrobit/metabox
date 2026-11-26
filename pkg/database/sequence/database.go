@@ -12,7 +12,7 @@ import (
 	"unsafe"
 
 	"github.com/BurntSushi/toml"
-	"orion.io/tools/metabox/pkg/market/base/quote"
+	"orion.io/tools/metabox/pkg/market/quote"
 )
 
 type FreeFunc func() // NOTE: Always call returned FreeFunc with defer.
@@ -43,7 +43,7 @@ const (
 	DefaultFileSize = 2 << 20
 	KeySize         = int(unsafe.Sizeof(uint64(0)))
 	NameLength      = 20
-	QuoteSize       = int(unsafe.Sizeof(quote.Quote{}))
+	QuoteSize       = int(unsafe.Sizeof(quote.Tick{}))
 )
 
 func NilFreeFunc() {
@@ -144,76 +144,76 @@ func mapFile(file *os.File, size int, writable bool) ([]byte, FreeFunc, error) {
 	return data, func() { _ = syscall.Munmap(data) }, nil
 }
 
-func quoteBytes(quotes []quote.Quote) []byte {
+func quoteBytes(quotes []quote.Tick) []byte {
 	if len(quotes) == 0 {
 		return nil
 	}
 	return unsafe.Slice((*byte)(unsafe.Pointer(&quotes[0])), len(quotes)*QuoteSize)
 }
 
-func (database *fileDatabase) Config() Config {
-	return database.config
+func (self *fileDatabase) Config() Config {
+	return self.config
 }
 
-func (database *fileDatabase) Count() int {
-	database.locker.RLock()
-	defer database.locker.RUnlock()
+func (self *fileDatabase) Count() int {
+	self.locker.RLock()
+	defer self.locker.RUnlock()
 	result := 0
-	for _, file := range database.files {
+	for _, file := range self.files {
 		result += file.count
 	}
 	return result
 }
 
-func (database *fileDatabase) Free() {
-	database.locker.Lock()
-	defer database.locker.Unlock()
-	for index := range database.files {
-		database.files[index].freeFunc()
+func (self *fileDatabase) Free() {
+	self.locker.Lock()
+	defer self.locker.Unlock()
+	for index := range self.files {
+		self.files[index].freeFunc()
 	}
-	database.files = nil
-	database.closeWriter()
+	self.files = nil
+	self.closeWriter()
 }
 
-func (database *fileDatabase) closeWriter() {
-	if database.writer != nil {
-		_ = database.writer.Close()
-		database.writer = nil
+func (self *fileDatabase) closeWriter() {
+	if self.writer != nil {
+		_ = self.writer.Close()
+		self.writer = nil
 	}
 }
 
-func (database *fileDatabase) filePath(file *dataFile) string {
-	return filepath.Join(database.path, makeFileName(file.start))
+func (self *fileDatabase) filePath(file *dataFile) string {
+	return filepath.Join(self.path, makeFileName(file.start))
 }
 
-func (database *fileDatabase) openFile(file *dataFile, flags int) error {
-	path := database.filePath(file)
+func (self *fileDatabase) openFile(file *dataFile, flags int) error {
+	path := self.filePath(file)
 	handle, err := os.OpenFile(path, flags, 0o644)
 	if err != nil {
 		return fmt.Errorf("failed to open data file '%v': %w", path, err)
 	}
 	writable := flags&os.O_RDWR != 0
-	if file.data, file.freeFunc, err = mapFile(handle, database.config.FileSize,
+	if file.data, file.freeFunc, err = mapFile(handle, self.config.FileSize,
 		writable); err != nil {
 		_ = handle.Close()
 		return fmt.Errorf("failed to map data file '%v': %w", path, err)
 	} else if !writable {
 		return handle.Close()
 	}
-	database.closeWriter()
-	database.writer = handle
+	self.closeWriter()
+	self.writer = handle
 	return nil
 }
 
-func (database *fileDatabase) recordKey(data []byte, index int) uint64 {
-	offset := index * database.config.RecordSize
+func (self *fileDatabase) recordKey(data []byte, index int) uint64 {
+	offset := index * self.config.RecordSize
 	return binary.NativeEndian.Uint64(data[offset : offset+KeySize])
 }
 
-func (database *fileDatabase) scan() error {
-	entries, err := os.ReadDir(database.path)
+func (self *fileDatabase) scan() error {
+	entries, err := os.ReadDir(self.path)
 	if err != nil {
-		return fmt.Errorf("failed to read directory '%v': %w", database.path, err)
+		return fmt.Errorf("failed to read directory '%v': %w", self.path, err)
 	}
 	for _, entry := range entries {
 		start, ok := parseFileName(entry.Name())
@@ -223,24 +223,24 @@ func (database *fileDatabase) scan() error {
 		if info, err := entry.Info(); err != nil {
 			return fmt.Errorf("failed to stat file '%v': %w", entry.Name(), err)
 		} else {
-			count := int(info.Size()) / database.config.RecordSize
-			database.files = append(database.files,
+			count := int(info.Size()) / self.config.RecordSize
+			self.files = append(self.files,
 				dataFile{start: start, count: count, freeFunc: NilFreeFunc})
 		}
 	}
-	slices.SortFunc(database.files, func(first, second dataFile) int {
+	slices.SortFunc(self.files, func(first, second dataFile) int {
 		return compareKeys(first.start, second.start)
 	})
-	for index := range database.files {
-		file := &database.files[index]
+	for index := range self.files {
+		file := &self.files[index]
 		flags := os.O_RDONLY
-		if index == len(database.files)-1 {
+		if index == len(self.files)-1 {
 			flags = os.O_RDWR
 		}
-		if err = database.openFile(file, flags); err != nil {
+		if err = self.openFile(file, flags); err != nil {
 			return fmt.Errorf("failed to open data file %v: %w", index, err)
 		} else if file.count != 0 {
-			database.last = database.recordKey(file.data, file.count-1)
+			self.last = self.recordKey(file.data, file.count-1)
 		}
 	}
 	return nil
