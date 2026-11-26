@@ -23,50 +23,6 @@ type Tester interface {
 
 type TesterStub struct{}
 
-const (
-	StatInitialDeposit EnumStatistics = iota
-	StatWithdrawal
-	StatProfit
-	StatGrossProfit
-	StatGrossLoss
-	StatMaxProfittrade
-	StatMaxLosstrade
-	StatConprofitmax
-	StatMaxConwins
-	StatConlossmax
-	StatMaxConlosses
-	StatBalancemin
-	StatBalanceDd
-	StatBalanceddPercent
-	StatBalanceDdrelPercent
-	StatBalanceDdRelative
-	StatEquitymin
-	StatEquityDd
-	StatEquityddPercent
-	StatEquityDdrelPercent
-	StatEquityDdRelative
-	StatExpectedPayoff
-	StatProfitFactor
-	StatRecoveryFactor
-	StatSharpeRatio
-	StatMinMarginlevel
-	StatCustomOntester
-	StatDeals
-	StatTrades
-	StatProfitTrades
-	StatLossTrades
-	StatShortTrades
-	StatLongTrades
-	StatProfitShorttrades
-	StatProfitLongtrades
-	StatProfittradesAvgcon
-	StatLosstradesAvgcon
-	StatConprofitmaxTrades
-	StatMaxConprofitTrades
-	StatConlossmaxTrades
-	StatMaxConlossTrades
-)
-
 var _ Tester = TesterStub{}
 
 func (self TesterStub) TesterStatistics(statistic EnumStatistics) Double {

@@ -29,15 +29,6 @@ type Arrays interface {
 
 type ArraysStub struct{}
 
-const (
-	ArrayprintHeader  EnumArrayprintFlags = 1
-	ArrayprintIndex   EnumArrayprintFlags = 2
-	ArrayprintLimit   EnumArrayprintFlags = 4
-	ArrayprintDate    EnumArrayprintFlags = 16
-	ArrayprintMinutes EnumArrayprintFlags = 32
-	ArrayprintSeconds EnumArrayprintFlags = 64
-)
-
 var _ Arrays = ArraysStub{}
 
 func (self ArraysStub) ArrayPrint(array any, digits Uint, separator string,

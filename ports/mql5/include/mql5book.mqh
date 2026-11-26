@@ -172,7 +172,7 @@ int _AppliedTo;          // Type of data the indicator is calculated on (indicat
 #define IS_PROFILE_MODE 0 // Non-zero when the program runs in profiling mode (set by the compiler)
 
 //--- Web colors mentioned in the book (color literal C'R,G,B')
-#define clrNone -1 // No color
+// #define clrNone -1 // No color. Deprecated: absent in MetaTrader 5 build 6332, use clrNONE
 #define clrBlack C '0,0,0'
 #define clrWhite C '255,255,255'
 #define clrRed C '255,0,0'
@@ -428,10 +428,11 @@ enum ENUM_TERMINAL_INFO_INTEGER {
     THEME_COLOR_TESTER_BALANCE,     // Color theme: Tester balance line [color] (doc)
     THEME_COLOR_TESTER_EQUITY,      // Color theme: Tester equity line [color] (doc)
     THEME_COLOR_TESTER_MARGIN,      // Color theme: Tester deposit load graph [color] (doc)
-    THEME_COLOR_PROFILER_CALL,      // Color theme: Profiler: code line with a call [color] (doc)
-    THEME_COLOR_PROFILER_CALLSEL, // Color theme: Profiler: selected code line with a call [color] (doc)
-    THEME_COLOR_PROFILER_LINE,   // Color theme: Profiler Journal line [color] (doc)
-    THEME_COLOR_PROFILER_LINESEL // Color theme: Profiler Journal selected line [color] (doc)
+    // NOTE: Deprecated: absent in MetaTrader 5 build 6332.
+    // THEME_COLOR_PROFILER_CALL,    // Color theme: Profiler: code line with a call [color] (doc)
+    // THEME_COLOR_PROFILER_CALLSEL, // Color theme: Profiler: selected code line with a call [color] (doc)
+    // THEME_COLOR_PROFILER_LINE,    // Color theme: Profiler Journal line [color] (doc)
+    // THEME_COLOR_PROFILER_LINESEL  // Color theme: Profiler Journal selected line [color] (doc)
 };
 
 //--- Double properties of the terminal (TerminalInfoDouble)
@@ -1470,8 +1471,9 @@ enum ENUM_SYMBOL_INDUSTRY {
     INDUSTRY_UTILITIES_REGULATED_ELECTRIC, // Utilities: regulated electric
     INDUSTRY_UTILITIES_REGULATED_GAS,      // Utilities: regulated gas
     INDUSTRY_UTILITIES_REGULATED_WATER,    // Utilities: regulated water
-    INDUSTRY_UTILITIES_FIRST, // First utilities type (= INDUSTRY_UTILITIES_DIVERSIFIED)
-    INDUSTRY_UTILITIES_LAST   // Last utilities type (= INDUSTRY_UTILITIES_REGULATED_WATER)
+    // NOTE: Deprecated: absent in MetaTrader 5 build 6332.
+    // INDUSTRY_UTILITIES_FIRST, // First utilities type (= INDUSTRY_UTILITIES_DIVERSIFIED)
+    // INDUSTRY_UTILITIES_LAST   // Last utilities type (= INDUSTRY_UTILITIES_REGULATED_WATER)
 };
 
 //--- Depth of Market record types (MqlBookInfo.type)
@@ -2284,8 +2286,7 @@ enum ENUM_RUNTIME_ERRORS {
     ERR_RESOURCE_NAME_DUPLICATED = 4015,  // Names of a dynamic and a static resource match
     ERR_RESOURCE_NOT_FOUND = 4016,        // Resource with this name is not found in EX5
     ERR_RESOURCE_UNSUPPORTED_TYPE = 4017, // Unsupported resource type or size over 16 Mb
-    ERR_RESOURCE_UNSUPPOTED_TYPE =
-        4017, // Same as ERR_RESOURCE_UNSUPPORTED_TYPE (spelling used in the book)
+    // ERR_RESOURCE_UNSUPPOTED_TYPE = 4017, // Deprecated: absent in MetaTrader 5 build 6332, use ERR_RESOURCE_UNSUPPORTED_TYPE
     ERR_RESOURCE_NAME_IS_TOO_LONG = 4018,    // Resource name is longer than 63 characters
     ERR_MATH_OVERFLOW = 4019,                // Overflow in a math function
     ERR_SLEEP_ERROR = 4020,                  // Sleep went past the test end date
@@ -2347,7 +2348,7 @@ enum ENUM_RUNTIME_ERRORS {
     ERR_FTP_FILE_ERROR = 4521,            // File not found in MQL5/Files
     ERR_FTP_CONNECT_FAILED = 4522,        // FTP connection failed
     ERR_FTP_CHANGEDIR = 4523,             // FTP path not found on the server
-    ERR_FTP_CLOSED = 4524, // FTP connection closed (listed in the book, absent in the docs table)
+    // ERR_FTP_CLOSED = 4524, // FTP connection closed. Deprecated: absent in MetaTrader 5 build 6332
     ERR_BUFFERS_NO_MEMORY = 4601,            // Not enough memory for indicator buffers
     ERR_BUFFERS_WRONG_INDEX = 4602,          // Wrong indicator buffer index
     ERR_CUSTOM_WRONG_PROPERTY = 4603,        // Wrong custom indicator property ID

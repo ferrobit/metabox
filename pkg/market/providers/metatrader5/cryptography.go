@@ -9,17 +9,6 @@ type Cryptography interface {
 
 type CryptographyStub struct{}
 
-const (
-	CryptBase64 EnumCryptMethod = iota
-	CryptDes
-	CryptAes128
-	CryptAes256
-	CryptHashMd5
-	CryptHashSha1
-	CryptHashSha256
-	CryptArchZip
-)
-
 var _ Cryptography = CryptographyStub{}
 
 func (self CryptographyStub) CryptEncode(method EnumCryptMethod, data, key []Uchar,

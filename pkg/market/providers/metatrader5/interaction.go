@@ -17,47 +17,6 @@ type Interaction interface {
 
 type InteractionStub struct{}
 
-const (
-	MbOk                EnumMbButtons = 0x0000
-	MbOkcancel          EnumMbButtons = 0x0001
-	MbAbortretryignore  EnumMbButtons = 0x0002
-	MbYesnocancel       EnumMbButtons = 0x0003
-	MbYesno             EnumMbButtons = 0x0004
-	MbRetrycancel       EnumMbButtons = 0x0005
-	MbCanceltrycontinue EnumMbButtons = 0x0006
-	MbHelp              EnumMbButtons = 0x4000
-)
-
-const (
-	MbIconstop        EnumMbIcons = 0x0010
-	MbIconerror       EnumMbIcons = 0x0010
-	MbIconhand        EnumMbIcons = 0x0010
-	MbIconquestion    EnumMbIcons = 0x0020
-	MbIconexclamation EnumMbIcons = 0x0030
-	MbIconwarning     EnumMbIcons = 0x0030
-	MbIconinformation EnumMbIcons = 0x0040
-	MbIconasterisk    EnumMbIcons = 0x0040
-)
-
-const (
-	MbDefbutton1 EnumMbDefault = 0x0000
-	MbDefbutton2 EnumMbDefault = 0x0100
-	MbDefbutton3 EnumMbDefault = 0x0200
-	MbDefbutton4 EnumMbDefault = 0x0300
-)
-
-const (
-	Idok       EnumMbResult = 1
-	Idcancel   EnumMbResult = 2
-	Idabort    EnumMbResult = 3
-	Idretry    EnumMbResult = 4
-	Idignore   EnumMbResult = 5
-	Idyes      EnumMbResult = 6
-	Idno       EnumMbResult = 7
-	Idtryagain EnumMbResult = 10
-	Idcontinue EnumMbResult = 11
-)
-
 var _ Interaction = InteractionStub{}
 
 func (self InteractionStub) Print(args ...any) {

@@ -54,58 +54,6 @@ type Files interface {
 
 type FilesStub struct{}
 
-const (
-	SeekSet EnumFilePosition = iota
-	SeekCur
-	SeekEnd
-)
-
-const (
-	FileExists EnumFilePropertyInteger = iota
-	FileCreateDate
-	FileModifyDate
-	FileAccessDate
-	FileSize
-	FilePosition
-	FileEnd
-	FileLineEnd
-	FileIsCommon
-	FileIsText
-	FileIsBinary
-	FileIsCsv
-	FileIsAnsi
-	FileIsReadable
-	FileIsWritable
-)
-
-const (
-	FileRead       EnumFileOpenFlags = 1
-	FileWrite      EnumFileOpenFlags = 2
-	FileBin        EnumFileOpenFlags = 4
-	FileCsv        EnumFileOpenFlags = 8
-	FileTxt        EnumFileOpenFlags = 16
-	FileAnsi       EnumFileOpenFlags = 32
-	FileUnicode    EnumFileOpenFlags = 64
-	FileShareRead  EnumFileOpenFlags = 128
-	FileShareWrite EnumFileOpenFlags = 256
-	FileRewrite    EnumFileOpenFlags = 512
-	FileCommon     EnumFileOpenFlags = 4096
-)
-
-const (
-	CharValue  EnumFileIntegerSize = 1
-	ShortValue EnumFileIntegerSize = 2
-	IntValue   EnumFileIntegerSize = 4
-)
-
-const (
-	FsdWriteFile EnumFsdFlags = iota
-	FsdSelectFolder
-	FsdAllowMultiselect
-	FsdFileMustExist
-	FsdCommonFolder
-)
-
 var _ Files = FilesStub{}
 
 func (self FilesStub) FileSave(filename string, data any, flag Int) bool {

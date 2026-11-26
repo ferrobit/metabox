@@ -1032,14 +1032,6 @@ void MetaboxConstantsEnvironment(string &result) {
               IntegerToString((long)THEME_COLOR_TESTER_EQUITY) + "\n";
     result += "\tThemeColorTesterMargin            EnumTerminalInfoInteger = " +
               IntegerToString((long)THEME_COLOR_TESTER_MARGIN) + "\n";
-    result += "\tThemeColorProfilerCall            EnumTerminalInfoInteger = " +
-              IntegerToString((long)THEME_COLOR_PROFILER_CALL) + "\n";
-    result += "\tThemeColorProfilerCallsel         EnumTerminalInfoInteger = " +
-              IntegerToString((long)THEME_COLOR_PROFILER_CALLSEL) + "\n";
-    result += "\tThemeColorProfilerLine            EnumTerminalInfoInteger = " +
-              IntegerToString((long)THEME_COLOR_PROFILER_LINE) + "\n";
-    result += "\tThemeColorProfilerLinesel         EnumTerminalInfoInteger = " +
-              IntegerToString((long)THEME_COLOR_PROFILER_LINESEL) + "\n";
     result += ")\n";
     result += "\nconst (\n";
     result += "\tTerminalCommunityBalance EnumTerminalInfoDouble = " +
@@ -1106,8 +1098,6 @@ void MetaboxConstantsEnvironment(string &result) {
               IntegerToString((long)ERR_RESOURCE_NOT_FOUND) + "\n";
     result += "\tErrResourceUnsupportedType    EnumRuntimeErrors = " +
               IntegerToString((long)ERR_RESOURCE_UNSUPPORTED_TYPE) + "\n";
-    result += "\tErrResourceUnsuppotedType     EnumRuntimeErrors = " +
-              IntegerToString((long)ERR_RESOURCE_UNSUPPOTED_TYPE) + "\n";
     result += "\tErrResourceNameIsTooLong      EnumRuntimeErrors = " +
               IntegerToString((long)ERR_RESOURCE_NAME_IS_TOO_LONG) + "\n";
     result += "\tErrMathOverflow               EnumRuntimeErrors = " +
@@ -1228,8 +1218,6 @@ void MetaboxConstantsEnvironment(string &result) {
               IntegerToString((long)ERR_FTP_CONNECT_FAILED) + "\n";
     result += "\tErrFtpChangedir               EnumRuntimeErrors = " +
               IntegerToString((long)ERR_FTP_CHANGEDIR) + "\n";
-    result += "\tErrFtpClosed                  EnumRuntimeErrors = " +
-              IntegerToString((long)ERR_FTP_CLOSED) + "\n";
     result += "\tErrBuffersNoMemory            EnumRuntimeErrors = " +
               IntegerToString((long)ERR_BUFFERS_NO_MEMORY) + "\n";
     result += "\tErrBuffersWrongIndex          EnumRuntimeErrors = " +
@@ -1899,7 +1887,7 @@ void MetaboxConstantsInterfaces(string &result) {
     result += "\tMSqrt2          = " + MetaboxConstantsDouble(M_SQRT2) + "\n";
     result += "\tMSqrt12         = " + MetaboxConstantsDouble(M_SQRT1_2) + "\n";
     result += "\tChartsMax       = " + IntegerToString((long)CHARTS_MAX) + "\n";
-    result += "\tClrNone         = " + MetaboxConstantsColor(clrNone) + "\n";
+    result += "\tClrNone         = " + MetaboxConstantsColor(clrNONE) + "\n";
     result += "\tEmptyValue      = " + MetaboxConstantsDouble(EMPTY_VALUE) + "\n";
     result += "\tInvalidHandle   = " + IntegerToString((long)INVALID_HANDLE) + "\n";
     result += "\tWholeArray      = " + IntegerToString((long)WHOLE_ARRAY) + "\n";
@@ -3139,10 +3127,6 @@ void MetaboxConstantsSymbols(string &result) {
               IntegerToString((long)INDUSTRY_UTILITIES_REGULATED_GAS) + "\n";
     result += "\tIndustryUtilitiesRegulatedWater    EnumSymbolIndustry = " +
               IntegerToString((long)INDUSTRY_UTILITIES_REGULATED_WATER) + "\n";
-    result += "\tIndustryUtilitiesFirst             EnumSymbolIndustry = " +
-              IntegerToString((long)INDUSTRY_UTILITIES_FIRST) + "\n";
-    result += "\tIndustryUtilitiesLast              EnumSymbolIndustry = " +
-              IntegerToString((long)INDUSTRY_UTILITIES_LAST) + "\n";
     result += ")\n";
     result += "\nconst (\n";
     result += "\tTickFlagBid    EnumTickFlags = " + IntegerToString((long)TICK_FLAG_BID) + "\n";
@@ -3868,7 +3852,7 @@ int OnInit() {
         PrintFormat("failed to write '%s': error %d", InpFileName, GetLastError());
         return INIT_FAILED;
     }
-    PrintFormat("1824 constants are written to '%s\\Files\\%s'",
+    PrintFormat("1816 constants are written to '%s\\Files\\%s'",
                 TerminalInfoString(TERMINAL_COMMONDATA_PATH), InpFileName);
     ExpertRemove();
     return INIT_SUCCEEDED;

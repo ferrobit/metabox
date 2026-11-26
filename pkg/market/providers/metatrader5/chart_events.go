@@ -10,22 +10,6 @@ type ChartEvents interface {
 
 type ChartEventsStub struct{}
 
-const (
-	CharteventKeydown EnumChartEvent = iota
-	CharteventMouseMove
-	CharteventMouseWheel
-	CharteventClick
-	CharteventObjectCreate
-	CharteventObjectChange
-	CharteventObjectDelete
-	CharteventObjectClick
-	CharteventObjectDrag
-	CharteventObjectEndedit
-	CharteventChartChange
-	CharteventCustom
-	CharteventCustomLast
-)
-
 var _ ChartEvents = ChartEventsStub{}
 
 func (self ChartEventsStub) TranslateKey(key Int) Short {

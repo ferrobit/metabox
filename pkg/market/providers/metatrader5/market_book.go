@@ -17,13 +17,6 @@ type MarketBook interface {
 
 type MarketBookStub struct{}
 
-const (
-	BookTypeSell EnumBookType = iota
-	BookTypeBuy
-	BookTypeSellMarket
-	BookTypeBuyMarket
-)
-
 var _ MarketBook = MarketBookStub{}
 
 func (self MarketBookStub) MarketBookAdd(symbol string) bool {

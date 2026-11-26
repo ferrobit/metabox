@@ -29,10 +29,6 @@ type Network interface {
 
 type NetworkStub struct{}
 
-const (
-	SocketDefault EnumSocketFlags = iota
-)
-
 var _ Network = NetworkStub{}
 
 func (self NetworkStub) SendNotification(text string) bool {

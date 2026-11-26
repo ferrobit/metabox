@@ -122,28 +122,6 @@ type Matrix[T Scalar] interface {
 
 type MatrixStub[T Scalar] struct{}
 
-const (
-	MatrixNormFrobenius EnumMatrixNorm = iota
-	MatrixNormSpectral
-	MatrixNormNuclear
-	MatrixNormInf
-	MatrixNormMinusInf
-	MatrixNormP1
-	MatrixNormMinusP1
-	MatrixNormP2
-	MatrixNormMinusP2
-)
-
-const (
-	RegressionMae EnumRegressionMetric = iota
-	RegressionMse
-	RegressionRmse
-	RegressionR2
-	RegressionMape
-	RegressionMspe
-	RegressionRmsle
-)
-
 var (
 	_ Matrix[Double]  = MatrixStub[Double]{}
 	_ Matrix[Float]   = MatrixStub[Float]{}

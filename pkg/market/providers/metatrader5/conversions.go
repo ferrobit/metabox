@@ -23,17 +23,6 @@ type Conversions interface {
 
 type ConversionsStub struct{}
 
-const (
-	CpAcp  EnumCodePage = 0
-	CpUtf8 EnumCodePage = 65001
-)
-
-const (
-	TimeDate    EnumTimeFormat = 1
-	TimeMinutes EnumTimeFormat = 2
-	TimeSeconds EnumTimeFormat = 4
-)
-
 var _ Conversions = ConversionsStub{}
 
 func (self ConversionsStub) StringToDouble(text string) Double {

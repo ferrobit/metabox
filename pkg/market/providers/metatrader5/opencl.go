@@ -24,12 +24,6 @@ type OpenCL interface {
 
 type OpenCLStub struct{}
 
-const (
-	ClUseAny EnumOpenclFlags = iota
-	ClMemReadWrite
-	ClMemReadOnly
-)
-
 var _ OpenCL = OpenCLStub{}
 
 func (self OpenCLStub) CLContextCreate(device Int) Int {

@@ -668,726 +668,138 @@ struct MetaboxSetUserErrorRequest {
 #include "packet.mqh"
 
 int MetaboxWireAccountInfoDouble(const ENUM_ACCOUNT_INFO_DOUBLE value) {
-    switch (value) {
-        case ACCOUNT_MARGIN:
-            return 0;
-        case ACCOUNT_MARGIN_FREE:
-            return 1;
-        case ACCOUNT_MARGIN_LEVEL:
-            return 2;
-        case ACCOUNT_MARGIN_SO_CALL:
-            return 3;
-        case ACCOUNT_MARGIN_SO_SO:
-            return 4;
-        case ACCOUNT_MARGIN_INITIAL:
-            return 5;
-        case ACCOUNT_MARGIN_MAINTENANCE:
-            return 6;
-        case ACCOUNT_BALANCE:
-            return 7;
-        case ACCOUNT_PROFIT:
-            return 8;
-        case ACCOUNT_EQUITY:
-            return 9;
-        case ACCOUNT_CREDIT:
-            return 10;
-        case ACCOUNT_ASSETS:
-            return 11;
-        case ACCOUNT_LIABILITIES:
-            return 12;
-        case ACCOUNT_COMMISSION_BLOCKED:
-            return 13;
-    }
-    return -1;
+    return (int)value;
 }
 
 ENUM_ACCOUNT_INFO_DOUBLE MetaboxNativeAccountInfoDouble(const int value) {
-    switch (value) {
-        case 0:
-            return ACCOUNT_MARGIN;
-        case 1:
-            return ACCOUNT_MARGIN_FREE;
-        case 2:
-            return ACCOUNT_MARGIN_LEVEL;
-        case 3:
-            return ACCOUNT_MARGIN_SO_CALL;
-        case 4:
-            return ACCOUNT_MARGIN_SO_SO;
-        case 5:
-            return ACCOUNT_MARGIN_INITIAL;
-        case 6:
-            return ACCOUNT_MARGIN_MAINTENANCE;
-        case 7:
-            return ACCOUNT_BALANCE;
-        case 8:
-            return ACCOUNT_PROFIT;
-        case 9:
-            return ACCOUNT_EQUITY;
-        case 10:
-            return ACCOUNT_CREDIT;
-        case 11:
-            return ACCOUNT_ASSETS;
-        case 12:
-            return ACCOUNT_LIABILITIES;
-        case 13:
-            return ACCOUNT_COMMISSION_BLOCKED;
-    }
     return (ENUM_ACCOUNT_INFO_DOUBLE)value;
 }
 
 int MetaboxWireAccountInfoInteger(const ENUM_ACCOUNT_INFO_INTEGER value) {
-    switch (value) {
-        case ACCOUNT_LOGIN:
-            return 0;
-        case ACCOUNT_CURRENCY_DIGITS:
-            return 1;
-        case ACCOUNT_TRADE_ALLOWED:
-            return 2;
-        case ACCOUNT_TRADE_EXPERT:
-            return 3;
-        case ACCOUNT_LIMIT_ORDERS:
-            return 4;
-        case ACCOUNT_FIFO_CLOSE:
-            return 5;
-        case ACCOUNT_LEVERAGE:
-            return 6;
-        case ACCOUNT_MARGIN_SO_MODE:
-            return 7;
-        case ACCOUNT_TRADE_MODE:
-            return 8;
-        case ACCOUNT_MARGIN_MODE:
-            return 9;
-    }
-    return -1;
+    return (int)value;
 }
 
 ENUM_ACCOUNT_INFO_INTEGER MetaboxNativeAccountInfoInteger(const int value) {
-    switch (value) {
-        case 0:
-            return ACCOUNT_LOGIN;
-        case 1:
-            return ACCOUNT_CURRENCY_DIGITS;
-        case 2:
-            return ACCOUNT_TRADE_ALLOWED;
-        case 3:
-            return ACCOUNT_TRADE_EXPERT;
-        case 4:
-            return ACCOUNT_LIMIT_ORDERS;
-        case 5:
-            return ACCOUNT_FIFO_CLOSE;
-        case 6:
-            return ACCOUNT_LEVERAGE;
-        case 7:
-            return ACCOUNT_MARGIN_SO_MODE;
-        case 8:
-            return ACCOUNT_TRADE_MODE;
-        case 9:
-            return ACCOUNT_MARGIN_MODE;
-    }
     return (ENUM_ACCOUNT_INFO_INTEGER)value;
 }
 
 int MetaboxWireAccountInfoString(const ENUM_ACCOUNT_INFO_STRING value) {
-    switch (value) {
-        case ACCOUNT_NAME:
-            return 0;
-        case ACCOUNT_SERVER:
-            return 1;
-        case ACCOUNT_COMPANY:
-            return 2;
-        case ACCOUNT_CURRENCY:
-            return 3;
-    }
-    return -1;
+    return (int)value;
 }
 
 ENUM_ACCOUNT_INFO_STRING MetaboxNativeAccountInfoString(const int value) {
-    switch (value) {
-        case 0:
-            return ACCOUNT_NAME;
-        case 1:
-            return ACCOUNT_SERVER;
-        case 2:
-            return ACCOUNT_COMPANY;
-        case 3:
-            return ACCOUNT_CURRENCY;
-    }
     return (ENUM_ACCOUNT_INFO_STRING)value;
 }
 
 int MetaboxWireAccountMarginMode(const ENUM_ACCOUNT_MARGIN_MODE value) {
-    switch (value) {
-        case ACCOUNT_MARGIN_MODE_RETAIL_NETTING:
-            return 0;
-        case ACCOUNT_MARGIN_MODE_EXCHANGE:
-            return 1;
-        case ACCOUNT_MARGIN_MODE_RETAIL_HEDGING:
-            return 2;
-    }
-    return -1;
+    return (int)value;
 }
 
 ENUM_ACCOUNT_MARGIN_MODE MetaboxNativeAccountMarginMode(const int value) {
-    switch (value) {
-        case 0:
-            return ACCOUNT_MARGIN_MODE_RETAIL_NETTING;
-        case 1:
-            return ACCOUNT_MARGIN_MODE_EXCHANGE;
-        case 2:
-            return ACCOUNT_MARGIN_MODE_RETAIL_HEDGING;
-    }
     return (ENUM_ACCOUNT_MARGIN_MODE)value;
 }
 
 int MetaboxWireAccountStopoutMode(const ENUM_ACCOUNT_STOPOUT_MODE value) {
-    switch (value) {
-        case ACCOUNT_STOPOUT_MODE_PERCENT:
-            return 0;
-        case ACCOUNT_STOPOUT_MODE_MONEY:
-            return 1;
-    }
-    return -1;
+    return (int)value;
 }
 
 ENUM_ACCOUNT_STOPOUT_MODE MetaboxNativeAccountStopoutMode(const int value) {
-    switch (value) {
-        case 0:
-            return ACCOUNT_STOPOUT_MODE_PERCENT;
-        case 1:
-            return ACCOUNT_STOPOUT_MODE_MONEY;
-    }
     return (ENUM_ACCOUNT_STOPOUT_MODE)value;
 }
 
 int MetaboxWireAccountTradeMode(const ENUM_ACCOUNT_TRADE_MODE value) {
-    switch (value) {
-        case ACCOUNT_TRADE_MODE_DEMO:
-            return 0;
-        case ACCOUNT_TRADE_MODE_CONTEST:
-            return 1;
-        case ACCOUNT_TRADE_MODE_REAL:
-            return 2;
-    }
-    return -1;
+    return (int)value;
 }
 
 ENUM_ACCOUNT_TRADE_MODE MetaboxNativeAccountTradeMode(const int value) {
-    switch (value) {
-        case 0:
-            return ACCOUNT_TRADE_MODE_DEMO;
-        case 1:
-            return ACCOUNT_TRADE_MODE_CONTEST;
-        case 2:
-            return ACCOUNT_TRADE_MODE_REAL;
-    }
     return (ENUM_ACCOUNT_TRADE_MODE)value;
 }
 
 int MetaboxWireDealEntry(const ENUM_DEAL_ENTRY value) {
-    switch (value) {
-        case DEAL_ENTRY_IN:
-            return 0;
-        case DEAL_ENTRY_OUT:
-            return 1;
-        case DEAL_ENTRY_INOUT:
-            return 2;
-        case DEAL_ENTRY_OUT_BY:
-            return 3;
-    }
-    return -1;
+    return (int)value;
 }
 
 ENUM_DEAL_ENTRY MetaboxNativeDealEntry(const int value) {
-    switch (value) {
-        case 0:
-            return DEAL_ENTRY_IN;
-        case 1:
-            return DEAL_ENTRY_OUT;
-        case 2:
-            return DEAL_ENTRY_INOUT;
-        case 3:
-            return DEAL_ENTRY_OUT_BY;
-    }
     return (ENUM_DEAL_ENTRY)value;
 }
 
 int MetaboxWireDealPropertyDouble(const ENUM_DEAL_PROPERTY_DOUBLE value) {
-    switch (value) {
-        case DEAL_VOLUME:
-            return 0;
-        case DEAL_PRICE:
-            return 1;
-        case DEAL_COMMISSION:
-            return 2;
-        case DEAL_SWAP:
-            return 3;
-        case DEAL_PROFIT:
-            return 4;
-        case DEAL_FEE:
-            return 5;
-        case DEAL_SL:
-            return 6;
-        case DEAL_TP:
-            return 7;
-    }
-    return -1;
+    return (int)value;
 }
 
 ENUM_DEAL_PROPERTY_DOUBLE MetaboxNativeDealPropertyDouble(const int value) {
-    switch (value) {
-        case 0:
-            return DEAL_VOLUME;
-        case 1:
-            return DEAL_PRICE;
-        case 2:
-            return DEAL_COMMISSION;
-        case 3:
-            return DEAL_SWAP;
-        case 4:
-            return DEAL_PROFIT;
-        case 5:
-            return DEAL_FEE;
-        case 6:
-            return DEAL_SL;
-        case 7:
-            return DEAL_TP;
-    }
     return (ENUM_DEAL_PROPERTY_DOUBLE)value;
 }
 
 int MetaboxWireDealPropertyInteger(const ENUM_DEAL_PROPERTY_INTEGER value) {
-    switch (value) {
-        case DEAL_TICKET:
-            return 0;
-        case DEAL_ORDER:
-            return 1;
-        case DEAL_TIME:
-            return 2;
-        case DEAL_TIME_MSC:
-            return 3;
-        case DEAL_TYPE:
-            return 4;
-        case DEAL_ENTRY:
-            return 5;
-        case DEAL_MAGIC:
-            return 6;
-        case DEAL_REASON:
-            return 7;
-        case DEAL_POSITION_ID:
-            return 8;
-    }
-    return -1;
+    return (int)value;
 }
 
 ENUM_DEAL_PROPERTY_INTEGER MetaboxNativeDealPropertyInteger(const int value) {
-    switch (value) {
-        case 0:
-            return DEAL_TICKET;
-        case 1:
-            return DEAL_ORDER;
-        case 2:
-            return DEAL_TIME;
-        case 3:
-            return DEAL_TIME_MSC;
-        case 4:
-            return DEAL_TYPE;
-        case 5:
-            return DEAL_ENTRY;
-        case 6:
-            return DEAL_MAGIC;
-        case 7:
-            return DEAL_REASON;
-        case 8:
-            return DEAL_POSITION_ID;
-    }
     return (ENUM_DEAL_PROPERTY_INTEGER)value;
 }
 
 int MetaboxWireDealPropertyString(const ENUM_DEAL_PROPERTY_STRING value) {
-    switch (value) {
-        case DEAL_SYMBOL:
-            return 0;
-        case DEAL_COMMENT:
-            return 1;
-        case DEAL_EXTERNAL_ID:
-            return 2;
-    }
-    return -1;
+    return (int)value;
 }
 
 ENUM_DEAL_PROPERTY_STRING MetaboxNativeDealPropertyString(const int value) {
-    switch (value) {
-        case 0:
-            return DEAL_SYMBOL;
-        case 1:
-            return DEAL_COMMENT;
-        case 2:
-            return DEAL_EXTERNAL_ID;
-    }
     return (ENUM_DEAL_PROPERTY_STRING)value;
 }
 
 int MetaboxWireDealReason(const ENUM_DEAL_REASON value) {
-    switch (value) {
-        case DEAL_REASON_CLIENT:
-            return 0;
-        case DEAL_REASON_MOBILE:
-            return 1;
-        case DEAL_REASON_WEB:
-            return 2;
-        case DEAL_REASON_EXPERT:
-            return 3;
-        case DEAL_REASON_SL:
-            return 4;
-        case DEAL_REASON_TP:
-            return 5;
-        case DEAL_REASON_SO:
-            return 6;
-        case DEAL_REASON_ROLLOVER:
-            return 7;
-        case DEAL_REASON_VMARGIN:
-            return 8;
-        case DEAL_REASON_SPLIT:
-            return 9;
-        case DEAL_REASON_CORPORATE_ACTION:
-            return 10;
-    }
-    return -1;
+    return (int)value;
 }
 
 ENUM_DEAL_REASON MetaboxNativeDealReason(const int value) {
-    switch (value) {
-        case 0:
-            return DEAL_REASON_CLIENT;
-        case 1:
-            return DEAL_REASON_MOBILE;
-        case 2:
-            return DEAL_REASON_WEB;
-        case 3:
-            return DEAL_REASON_EXPERT;
-        case 4:
-            return DEAL_REASON_SL;
-        case 5:
-            return DEAL_REASON_TP;
-        case 6:
-            return DEAL_REASON_SO;
-        case 7:
-            return DEAL_REASON_ROLLOVER;
-        case 8:
-            return DEAL_REASON_VMARGIN;
-        case 9:
-            return DEAL_REASON_SPLIT;
-        case 10:
-            return DEAL_REASON_CORPORATE_ACTION;
-    }
     return (ENUM_DEAL_REASON)value;
 }
 
 int MetaboxWireDealType(const ENUM_DEAL_TYPE value) {
-    switch (value) {
-        case DEAL_TYPE_BUY:
-            return 0;
-        case DEAL_TYPE_SELL:
-            return 1;
-        case DEAL_TYPE_BALANCE:
-            return 2;
-        case DEAL_TYPE_CREDIT:
-            return 3;
-        case DEAL_TYPE_CHARGE:
-            return 4;
-        case DEAL_TYPE_CORRECTION:
-            return 5;
-        case DEAL_TYPE_BONUS:
-            return 6;
-        case DEAL_TYPE_COMMISSION:
-            return 7;
-        case DEAL_TYPE_COMMISSION_DAILY:
-            return 8;
-        case DEAL_TYPE_COMMISSION_MONTHLY:
-            return 9;
-        case DEAL_TYPE_COMMISSION_AGENT_DAILY:
-            return 10;
-        case DEAL_TYPE_COMMISSION_AGENT_MONTHLY:
-            return 11;
-        case DEAL_TYPE_INTEREST:
-            return 12;
-        case DEAL_TYPE_BUY_CANCELED:
-            return 13;
-        case DEAL_TYPE_SELL_CANCELED:
-            return 14;
-        case DEAL_DIVIDEND:
-            return 15;
-        case DEAL_DIVIDEND_FRANKED:
-            return 16;
-        case DEAL_TAX:
-            return 17;
-    }
-    return -1;
+    return (int)value;
 }
 
 ENUM_DEAL_TYPE MetaboxNativeDealType(const int value) {
-    switch (value) {
-        case 0:
-            return DEAL_TYPE_BUY;
-        case 1:
-            return DEAL_TYPE_SELL;
-        case 2:
-            return DEAL_TYPE_BALANCE;
-        case 3:
-            return DEAL_TYPE_CREDIT;
-        case 4:
-            return DEAL_TYPE_CHARGE;
-        case 5:
-            return DEAL_TYPE_CORRECTION;
-        case 6:
-            return DEAL_TYPE_BONUS;
-        case 7:
-            return DEAL_TYPE_COMMISSION;
-        case 8:
-            return DEAL_TYPE_COMMISSION_DAILY;
-        case 9:
-            return DEAL_TYPE_COMMISSION_MONTHLY;
-        case 10:
-            return DEAL_TYPE_COMMISSION_AGENT_DAILY;
-        case 11:
-            return DEAL_TYPE_COMMISSION_AGENT_MONTHLY;
-        case 12:
-            return DEAL_TYPE_INTEREST;
-        case 13:
-            return DEAL_TYPE_BUY_CANCELED;
-        case 14:
-            return DEAL_TYPE_SELL_CANCELED;
-        case 15:
-            return DEAL_DIVIDEND;
-        case 16:
-            return DEAL_DIVIDEND_FRANKED;
-        case 17:
-            return DEAL_TAX;
-    }
     return (ENUM_DEAL_TYPE)value;
 }
 
 int MetaboxWireOrderPropertyDouble(const ENUM_ORDER_PROPERTY_DOUBLE value) {
-    switch (value) {
-        case ORDER_VOLUME_INITIAL:
-            return 0;
-        case ORDER_VOLUME_CURRENT:
-            return 1;
-        case ORDER_PRICE_OPEN:
-            return 2;
-        case ORDER_SL:
-            return 3;
-        case ORDER_TP:
-            return 4;
-        case ORDER_PRICE_CURRENT:
-            return 5;
-        case ORDER_PRICE_STOPLIMIT:
-            return 6;
-    }
-    return -1;
+    return (int)value;
 }
 
 ENUM_ORDER_PROPERTY_DOUBLE MetaboxNativeOrderPropertyDouble(const int value) {
-    switch (value) {
-        case 0:
-            return ORDER_VOLUME_INITIAL;
-        case 1:
-            return ORDER_VOLUME_CURRENT;
-        case 2:
-            return ORDER_PRICE_OPEN;
-        case 3:
-            return ORDER_SL;
-        case 4:
-            return ORDER_TP;
-        case 5:
-            return ORDER_PRICE_CURRENT;
-        case 6:
-            return ORDER_PRICE_STOPLIMIT;
-    }
     return (ENUM_ORDER_PROPERTY_DOUBLE)value;
 }
 
 int MetaboxWireOrderPropertyInteger(const ENUM_ORDER_PROPERTY_INTEGER value) {
-    switch (value) {
-        case ORDER_TICKET:
-            return 0;
-        case ORDER_TIME_SETUP:
-            return 1;
-        case ORDER_TYPE:
-            return 2;
-        case ORDER_STATE:
-            return 3;
-        case ORDER_TIME_EXPIRATION:
-            return 4;
-        case ORDER_TIME_DONE:
-            return 5;
-        case ORDER_TIME_SETUP_MSC:
-            return 6;
-        case ORDER_TIME_DONE_MSC:
-            return 7;
-        case ORDER_TYPE_FILLING:
-            return 8;
-        case ORDER_TYPE_TIME:
-            return 9;
-        case ORDER_MAGIC:
-            return 10;
-        case ORDER_REASON:
-            return 11;
-        case ORDER_POSITION_ID:
-            return 12;
-        case ORDER_POSITION_BY_ID:
-            return 13;
-    }
-    return -1;
+    return (int)value;
 }
 
 ENUM_ORDER_PROPERTY_INTEGER MetaboxNativeOrderPropertyInteger(const int value) {
-    switch (value) {
-        case 0:
-            return ORDER_TICKET;
-        case 1:
-            return ORDER_TIME_SETUP;
-        case 2:
-            return ORDER_TYPE;
-        case 3:
-            return ORDER_STATE;
-        case 4:
-            return ORDER_TIME_EXPIRATION;
-        case 5:
-            return ORDER_TIME_DONE;
-        case 6:
-            return ORDER_TIME_SETUP_MSC;
-        case 7:
-            return ORDER_TIME_DONE_MSC;
-        case 8:
-            return ORDER_TYPE_FILLING;
-        case 9:
-            return ORDER_TYPE_TIME;
-        case 10:
-            return ORDER_MAGIC;
-        case 11:
-            return ORDER_REASON;
-        case 12:
-            return ORDER_POSITION_ID;
-        case 13:
-            return ORDER_POSITION_BY_ID;
-    }
     return (ENUM_ORDER_PROPERTY_INTEGER)value;
 }
 
 int MetaboxWireOrderPropertyString(const ENUM_ORDER_PROPERTY_STRING value) {
-    switch (value) {
-        case ORDER_SYMBOL:
-            return 0;
-        case ORDER_COMMENT:
-            return 1;
-        case ORDER_EXTERNAL_ID:
-            return 2;
-    }
-    return -1;
+    return (int)value;
 }
 
 ENUM_ORDER_PROPERTY_STRING MetaboxNativeOrderPropertyString(const int value) {
-    switch (value) {
-        case 0:
-            return ORDER_SYMBOL;
-        case 1:
-            return ORDER_COMMENT;
-        case 2:
-            return ORDER_EXTERNAL_ID;
-    }
     return (ENUM_ORDER_PROPERTY_STRING)value;
 }
 
 int MetaboxWireOrderReason(const ENUM_ORDER_REASON value) {
-    switch (value) {
-        case ORDER_REASON_CLIENT:
-            return 0;
-        case ORDER_REASON_EXPERT:
-            return 1;
-        case ORDER_REASON_MOBILE:
-            return 2;
-        case ORDER_REASON_WEB:
-            return 3;
-        case ORDER_REASON_SL:
-            return 4;
-        case ORDER_REASON_TP:
-            return 5;
-        case ORDER_REASON_SO:
-            return 6;
-    }
-    return -1;
+    return (int)value;
 }
 
 ENUM_ORDER_REASON MetaboxNativeOrderReason(const int value) {
-    switch (value) {
-        case 0:
-            return ORDER_REASON_CLIENT;
-        case 1:
-            return ORDER_REASON_EXPERT;
-        case 2:
-            return ORDER_REASON_MOBILE;
-        case 3:
-            return ORDER_REASON_WEB;
-        case 4:
-            return ORDER_REASON_SL;
-        case 5:
-            return ORDER_REASON_TP;
-        case 6:
-            return ORDER_REASON_SO;
-    }
     return (ENUM_ORDER_REASON)value;
 }
 
 int MetaboxWireOrderState(const ENUM_ORDER_STATE value) {
-    switch (value) {
-        case ORDER_STATE_STARTED:
-            return 0;
-        case ORDER_STATE_PLACED:
-            return 1;
-        case ORDER_STATE_CANCELED:
-            return 2;
-        case ORDER_STATE_PARTIAL:
-            return 3;
-        case ORDER_STATE_FILLED:
-            return 4;
-        case ORDER_STATE_REJECTED:
-            return 5;
-        case ORDER_STATE_EXPIRED:
-            return 6;
-        case ORDER_STATE_REQUEST_ADD:
-            return 7;
-        case ORDER_STATE_REQUEST_MODIFY:
-            return 8;
-        case ORDER_STATE_REQUEST_CANCEL:
-            return 9;
-    }
-    return -1;
+    return (int)value;
 }
 
 ENUM_ORDER_STATE MetaboxNativeOrderState(const int value) {
-    switch (value) {
-        case 0:
-            return ORDER_STATE_STARTED;
-        case 1:
-            return ORDER_STATE_PLACED;
-        case 2:
-            return ORDER_STATE_CANCELED;
-        case 3:
-            return ORDER_STATE_PARTIAL;
-        case 4:
-            return ORDER_STATE_FILLED;
-        case 5:
-            return ORDER_STATE_REJECTED;
-        case 6:
-            return ORDER_STATE_EXPIRED;
-        case 7:
-            return ORDER_STATE_REQUEST_ADD;
-        case 8:
-            return ORDER_STATE_REQUEST_MODIFY;
-        case 9:
-            return ORDER_STATE_REQUEST_CANCEL;
-    }
     return (ENUM_ORDER_STATE)value;
 }
 
@@ -1400,30 +812,10 @@ ENUM_ORDER_TYPE MetaboxNativeOrderType(const int value) {
 }
 
 int MetaboxWireOrderTypeFilling(const ENUM_ORDER_TYPE_FILLING value) {
-    switch (value) {
-        case ORDER_FILLING_FOK:
-            return 0;
-        case ORDER_FILLING_IOC:
-            return 1;
-        case ORDER_FILLING_BOC:
-            return 2;
-        case ORDER_FILLING_RETURN:
-            return 3;
-    }
-    return -1;
+    return (int)value;
 }
 
 ENUM_ORDER_TYPE_FILLING MetaboxNativeOrderTypeFilling(const int value) {
-    switch (value) {
-        case 0:
-            return ORDER_FILLING_FOK;
-        case 1:
-            return ORDER_FILLING_IOC;
-        case 2:
-            return ORDER_FILLING_BOC;
-        case 3:
-            return ORDER_FILLING_RETURN;
-    }
     return (ENUM_ORDER_TYPE_FILLING)value;
 }
 
@@ -1436,268 +828,68 @@ ENUM_ORDER_TYPE_TIME MetaboxNativeOrderTypeTime(const int value) {
 }
 
 int MetaboxWirePositionPropertyDouble(const ENUM_POSITION_PROPERTY_DOUBLE value) {
-    switch (value) {
-        case POSITION_VOLUME:
-            return 0;
-        case POSITION_PRICE_OPEN:
-            return 1;
-        case POSITION_SL:
-            return 2;
-        case POSITION_TP:
-            return 3;
-        case POSITION_PRICE_CURRENT:
-            return 4;
-        case POSITION_SWAP:
-            return 5;
-        case POSITION_PROFIT:
-            return 6;
-        case POSITION_COMMISSION:
-            return 7;
-    }
-    return -1;
+    return (int)value;
 }
 
 ENUM_POSITION_PROPERTY_DOUBLE MetaboxNativePositionPropertyDouble(const int value) {
-    switch (value) {
-        case 0:
-            return POSITION_VOLUME;
-        case 1:
-            return POSITION_PRICE_OPEN;
-        case 2:
-            return POSITION_SL;
-        case 3:
-            return POSITION_TP;
-        case 4:
-            return POSITION_PRICE_CURRENT;
-        case 5:
-            return POSITION_SWAP;
-        case 6:
-            return POSITION_PROFIT;
-        case 7:
-            return POSITION_COMMISSION;
-    }
     return (ENUM_POSITION_PROPERTY_DOUBLE)value;
 }
 
 int MetaboxWirePositionPropertyInteger(const ENUM_POSITION_PROPERTY_INTEGER value) {
-    switch (value) {
-        case POSITION_TICKET:
-            return 0;
-        case POSITION_TIME:
-            return 1;
-        case POSITION_TIME_MSC:
-            return 2;
-        case POSITION_TIME_UPDATE:
-            return 3;
-        case POSITION_TIME_UPDATE_MSC:
-            return 4;
-        case POSITION_TYPE:
-            return 5;
-        case POSITION_MAGIC:
-            return 6;
-        case POSITION_IDENTIFIER:
-            return 7;
-        case POSITION_REASON:
-            return 8;
-    }
-    return -1;
+    return (int)value;
 }
 
 ENUM_POSITION_PROPERTY_INTEGER MetaboxNativePositionPropertyInteger(const int value) {
-    switch (value) {
-        case 0:
-            return POSITION_TICKET;
-        case 1:
-            return POSITION_TIME;
-        case 2:
-            return POSITION_TIME_MSC;
-        case 3:
-            return POSITION_TIME_UPDATE;
-        case 4:
-            return POSITION_TIME_UPDATE_MSC;
-        case 5:
-            return POSITION_TYPE;
-        case 6:
-            return POSITION_MAGIC;
-        case 7:
-            return POSITION_IDENTIFIER;
-        case 8:
-            return POSITION_REASON;
-    }
     return (ENUM_POSITION_PROPERTY_INTEGER)value;
 }
 
 int MetaboxWirePositionPropertyString(const ENUM_POSITION_PROPERTY_STRING value) {
-    switch (value) {
-        case POSITION_SYMBOL:
-            return 0;
-        case POSITION_COMMENT:
-            return 1;
-        case POSITION_EXTERNAL_ID:
-            return 2;
-    }
-    return -1;
+    return (int)value;
 }
 
 ENUM_POSITION_PROPERTY_STRING MetaboxNativePositionPropertyString(const int value) {
-    switch (value) {
-        case 0:
-            return POSITION_SYMBOL;
-        case 1:
-            return POSITION_COMMENT;
-        case 2:
-            return POSITION_EXTERNAL_ID;
-    }
     return (ENUM_POSITION_PROPERTY_STRING)value;
 }
 
 int MetaboxWirePositionReason(const ENUM_POSITION_REASON value) {
-    switch (value) {
-        case POSITION_REASON_CLIENT:
-            return 0;
-        case POSITION_REASON_MOBILE:
-            return 1;
-        case POSITION_REASON_WEB:
-            return 2;
-        case POSITION_REASON_EXPERT:
-            return 3;
-    }
-    return -1;
+    return (int)value;
 }
 
 ENUM_POSITION_REASON MetaboxNativePositionReason(const int value) {
-    switch (value) {
-        case 0:
-            return POSITION_REASON_CLIENT;
-        case 1:
-            return POSITION_REASON_MOBILE;
-        case 2:
-            return POSITION_REASON_WEB;
-        case 3:
-            return POSITION_REASON_EXPERT;
-    }
     return (ENUM_POSITION_REASON)value;
 }
 
 int MetaboxWirePositionType(const ENUM_POSITION_TYPE value) {
-    switch (value) {
-        case POSITION_TYPE_BUY:
-            return 0;
-        case POSITION_TYPE_SELL:
-            return 1;
-    }
-    return -1;
+    return (int)value;
 }
 
 ENUM_POSITION_TYPE MetaboxNativePositionType(const int value) {
-    switch (value) {
-        case 0:
-            return POSITION_TYPE_BUY;
-        case 1:
-            return POSITION_TYPE_SELL;
-    }
     return (ENUM_POSITION_TYPE)value;
 }
 
 int MetaboxWireTradeRequestActions(const ENUM_TRADE_REQUEST_ACTIONS value) {
-    switch (value) {
-        case TRADE_ACTION_DEAL:
-            return 0;
-        case TRADE_ACTION_PENDING:
-            return 1;
-        case TRADE_ACTION_SLTP:
-            return 2;
-        case TRADE_ACTION_MODIFY:
-            return 3;
-        case TRADE_ACTION_REMOVE:
-            return 4;
-        case TRADE_ACTION_CLOSE_BY:
-            return 5;
-    }
-    return -1;
+    return (int)value;
 }
 
 ENUM_TRADE_REQUEST_ACTIONS MetaboxNativeTradeRequestActions(const int value) {
-    switch (value) {
-        case 0:
-            return TRADE_ACTION_DEAL;
-        case 1:
-            return TRADE_ACTION_PENDING;
-        case 2:
-            return TRADE_ACTION_SLTP;
-        case 3:
-            return TRADE_ACTION_MODIFY;
-        case 4:
-            return TRADE_ACTION_REMOVE;
-        case 5:
-            return TRADE_ACTION_CLOSE_BY;
-    }
     return (ENUM_TRADE_REQUEST_ACTIONS)value;
 }
 
 int MetaboxWireTradeTransactionType(const ENUM_TRADE_TRANSACTION_TYPE value) {
-    switch (value) {
-        case TRADE_TRANSACTION_ORDER_ADD:
-            return 0;
-        case TRADE_TRANSACTION_ORDER_UPDATE:
-            return 1;
-        case TRADE_TRANSACTION_ORDER_DELETE:
-            return 2;
-        case TRADE_TRANSACTION_DEAL_ADD:
-            return 3;
-        case TRADE_TRANSACTION_DEAL_UPDATE:
-            return 4;
-        case TRADE_TRANSACTION_DEAL_DELETE:
-            return 5;
-        case TRADE_TRANSACTION_HISTORY_ADD:
-            return 6;
-        case TRADE_TRANSACTION_HISTORY_UPDATE:
-            return 7;
-        case TRADE_TRANSACTION_HISTORY_DELETE:
-            return 8;
-        case TRADE_TRANSACTION_POSITION:
-            return 9;
-        case TRADE_TRANSACTION_REQUEST:
-            return 10;
-    }
-    return -1;
+    return (int)value;
 }
 
 ENUM_TRADE_TRANSACTION_TYPE MetaboxNativeTradeTransactionType(const int value) {
-    switch (value) {
-        case 0:
-            return TRADE_TRANSACTION_ORDER_ADD;
-        case 1:
-            return TRADE_TRANSACTION_ORDER_UPDATE;
-        case 2:
-            return TRADE_TRANSACTION_ORDER_DELETE;
-        case 3:
-            return TRADE_TRANSACTION_DEAL_ADD;
-        case 4:
-            return TRADE_TRANSACTION_DEAL_UPDATE;
-        case 5:
-            return TRADE_TRANSACTION_DEAL_DELETE;
-        case 6:
-            return TRADE_TRANSACTION_HISTORY_ADD;
-        case 7:
-            return TRADE_TRANSACTION_HISTORY_UPDATE;
-        case 8:
-            return TRADE_TRANSACTION_HISTORY_DELETE;
-        case 9:
-            return TRADE_TRANSACTION_POSITION;
-        case 10:
-            return TRADE_TRANSACTION_REQUEST;
-    }
     return (ENUM_TRADE_TRANSACTION_TYPE)value;
 }
 
 long MetaboxWireAccountInfoIntegerValue(const int property, const long value) {
     switch (property) {
-        case 7:
+        case 44:
             return MetaboxWireAccountStopoutMode((ENUM_ACCOUNT_STOPOUT_MODE)value);
-        case 8:
+        case 32:
             return MetaboxWireAccountTradeMode((ENUM_ACCOUNT_TRADE_MODE)value);
-        case 9:
+        case 53:
             return MetaboxWireAccountMarginMode((ENUM_ACCOUNT_MARGIN_MODE)value);
     }
     return value;
@@ -1705,11 +897,11 @@ long MetaboxWireAccountInfoIntegerValue(const int property, const long value) {
 
 long MetaboxWireDealPropertyIntegerValue(const int property, const long value) {
     switch (property) {
-        case 4:
+        case 3:
             return MetaboxWireDealType((ENUM_DEAL_TYPE)value);
-        case 5:
+        case 4:
             return MetaboxWireDealEntry((ENUM_DEAL_ENTRY)value);
-        case 7:
+        case 16:
             return MetaboxWireDealReason((ENUM_DEAL_REASON)value);
     }
     return value;
@@ -1717,15 +909,15 @@ long MetaboxWireDealPropertyIntegerValue(const int property, const long value) {
 
 long MetaboxWireOrderPropertyIntegerValue(const int property, const long value) {
     switch (property) {
-        case 2:
+        case 4:
             return MetaboxWireOrderType((ENUM_ORDER_TYPE)value);
-        case 3:
+        case 14:
             return MetaboxWireOrderState((ENUM_ORDER_STATE)value);
-        case 8:
+        case 5:
             return MetaboxWireOrderTypeFilling((ENUM_ORDER_TYPE_FILLING)value);
-        case 9:
+        case 6:
             return MetaboxWireOrderTypeTime((ENUM_ORDER_TYPE_TIME)value);
-        case 11:
+        case 23:
             return MetaboxWireOrderReason((ENUM_ORDER_REASON)value);
     }
     return value;
@@ -1733,9 +925,9 @@ long MetaboxWireOrderPropertyIntegerValue(const int property, const long value) 
 
 long MetaboxWirePositionPropertyIntegerValue(const int property, const long value) {
     switch (property) {
-        case 5:
+        case 2:
             return MetaboxWirePositionType((ENUM_POSITION_TYPE)value);
-        case 8:
+        case 18:
             return MetaboxWirePositionReason((ENUM_POSITION_REASON)value);
     }
     return value;

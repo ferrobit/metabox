@@ -38,48 +38,6 @@ type Database interface {
 
 type DatabaseStub struct{}
 
-const (
-	DatabaseOpenReadonly EnumDatabaseOpenFlags = iota
-	DatabaseOpenReadwrite
-	DatabaseOpenCreate
-	DatabaseOpenMemory
-	DatabaseOpenCommon
-)
-
-const (
-	DatabaseFieldTypeInvalid EnumDatabaseFieldType = iota
-	DatabaseFieldTypeInteger
-	DatabaseFieldTypeFloat
-	DatabaseFieldTypeText
-	DatabaseFieldTypeBlob
-	DatabaseFieldTypeNull
-)
-
-const (
-	DatabaseImportHeader EnumDatabaseImportFlags = iota
-	DatabaseImportCrlf
-	DatabaseImportAppend
-	DatabaseImportQuotedStrings
-	DatabaseImportCommonFolder
-)
-
-const (
-	DatabaseExportHeader EnumDatabaseExportFlags = iota
-	DatabaseExportIndex
-	DatabaseExportNoBom
-	DatabaseExportCrlf
-	DatabaseExportAppend
-	DatabaseExportQuotedStrings
-	DatabaseExportCommonFolder
-)
-
-const (
-	DatabasePrintNoHeader EnumDatabasePrintFlags = iota
-	DatabasePrintNoIndex
-	DatabasePrintNoFrame
-	DatabasePrintStringsRight
-)
-
 var _ Database = DatabaseStub{}
 
 func (self DatabaseStub) DatabaseOpen(filename string, flags Uint) Int {

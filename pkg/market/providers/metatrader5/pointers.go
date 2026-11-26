@@ -9,12 +9,6 @@ type Pointers interface {
 
 type PointersStub struct{}
 
-const (
-	PointerInvalid EnumPointerType = iota
-	PointerDynamic
-	PointerAutomatic
-)
-
 var _ Pointers = PointersStub{}
 
 func (self PointersStub) CheckPointer(pointer any) EnumPointerType {

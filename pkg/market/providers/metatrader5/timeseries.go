@@ -80,50 +80,6 @@ type Timeseries interface {
 
 type TimeseriesStub struct{}
 
-const (
-	PeriodCurrent EnumTimeframes = 0
-	PeriodM1      EnumTimeframes = 1
-	PeriodM2      EnumTimeframes = 2
-	PeriodM3      EnumTimeframes = 3
-	PeriodM4      EnumTimeframes = 4
-	PeriodM5      EnumTimeframes = 5
-	PeriodM6      EnumTimeframes = 6
-	PeriodM10     EnumTimeframes = 10
-	PeriodM12     EnumTimeframes = 12
-	PeriodM15     EnumTimeframes = 15
-	PeriodM20     EnumTimeframes = 20
-	PeriodM30     EnumTimeframes = 30
-	PeriodH1      EnumTimeframes = 16385
-	PeriodH2      EnumTimeframes = 16386
-	PeriodH3      EnumTimeframes = 16387
-	PeriodH4      EnumTimeframes = 16388
-	PeriodH6      EnumTimeframes = 16390
-	PeriodH8      EnumTimeframes = 16392
-	PeriodH12     EnumTimeframes = 16396
-	PeriodD1      EnumTimeframes = 16408
-	PeriodW1      EnumTimeframes = 32769
-	PeriodMn1     EnumTimeframes = 49153
-)
-
-const (
-	SeriesBarsCount EnumSeriesInfoInteger = iota
-	SeriesFirstdate
-	SeriesLastbarDate
-	SeriesSynchronized
-	SeriesServerFirstdate
-	SeriesTerminalFirstdate
-)
-
-const (
-	ModeOpen EnumSeriesmode = iota
-	ModeLow
-	ModeHigh
-	ModeClose
-	ModeVolume
-	ModeRealVolume
-	ModeSpread
-)
-
 var _ Timeseries = TimeseriesStub{}
 
 func (self TimeseriesStub) PeriodSeconds(period EnumTimeframes) Int {

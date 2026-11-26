@@ -17,12 +17,6 @@ type Resources interface {
 
 type ResourcesStub struct{}
 
-const (
-	ColorFormatXrgbNoalpha EnumColorFormat = iota
-	ColorFormatArgbRaw
-	ColorFormatArgbNormalize
-)
-
 var _ Resources = ResourcesStub{}
 
 func (self ResourcesStub) ResourceCreate(resource, filepath string) bool {

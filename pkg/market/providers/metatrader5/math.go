@@ -68,14 +68,6 @@ type Math interface {
 
 type MathStub struct{}
 
-const (
-	FpSubnormal EnumFpClass = iota
-	FpNormal
-	FpZero
-	FpInfinite
-	FpNan
-)
-
 var _ Math = MathStub{}
 
 func (self MathStub) MathAbs(value any) any {
