@@ -163,68 +163,6 @@ const workbench = (() => {
     gui.post("state");
   }
 
-  function closeDialog(dialog) {
-    const buttons = [...dialog.querySelectorAll("form menu button")].filter((button) =>
-      !button.hidden && !button.disabled);
-    const cancel = buttons.find((button) => button.value === "cancel" || button.value === "close") ||
-      (buttons.length === 1 ? buttons[0] : null);
-    if (cancel) {
-      cancel.click();
-    } else if (dialog.dispatchEvent(new Event("cancel", { cancelable: true }))) {
-      dialog.close("cancel");
-    }
-  }
-
-  function addDialogClose(dialog) {
-    let button = dialog.querySelector(":scope > .dialog-close");
-    if (!button) {
-      button = element("button", "icon-button dialog-close");
-      button.type = "button";
-      button.title = "Close (Escape)";
-      button.setAttribute("aria-label", "Close");
-      button.append(element("span", "codicon codicon-close"));
-      button.addEventListener("click", () => closeDialog(dialog));
-    }
-    if (dialog.lastElementChild !== button) {
-      dialog.append(button);
-    }
-  }
-
-  // NOTE: A modal dialog starts in its first field, or on its main button when it has no fields:
-  // the browser default (first focusable element) lands on tabs, links and the close button.
-  function focusDialog(dialog) {
-    const scope = dialog.querySelector(".database-pane:not([hidden])") || dialog;
-    const target = dialog.querySelector("[autofocus]") ||
-      [...scope.querySelectorAll("input:not([type=hidden], [type=file], [type=checkbox], [type=radio]), textarea")]
-        .find((control) => !control.disabled && control.offsetParent !== null) ||
-      dialog.querySelector("form > menu button.primary:not([hidden], :disabled)") ||
-      dialog.querySelector("form > menu button:not([hidden], :disabled)");
-    if (target) {
-      target.focus({ preventScroll: true });
-    }
-  }
-
-  const showModal = HTMLDialogElement.prototype.showModal;
-  HTMLDialogElement.prototype.showModal = function showModalFocused() {
-    showModal.call(this);
-    focusDialog(this);
-  };
-
-  function watchDialogs() {
-    document.querySelectorAll("dialog").forEach(addDialogClose);
-    document.querySelectorAll("dialog .settings-page").forEach(watchEdges);
-    new MutationObserver((records) => {
-      for (const record of records) {
-        for (const node of record.addedNodes) {
-          if (node instanceof HTMLDialogElement) {
-            addDialogClose(node);
-            node.querySelectorAll(".settings-page").forEach(watchEdges);
-          }
-        }
-      }
-    }).observe(document.body, { childList: true });
-  }
-
   function updateEdges(area) {
     area.classList.toggle("scrolled", area.scrollTop > 0);
     area.classList.toggle("more", area.scrollTop + area.clientHeight < area.scrollHeight - 1);
@@ -252,6 +190,5 @@ const workbench = (() => {
 
   document.addEventListener("DOMContentLoaded", create);
   document.addEventListener("DOMContentLoaded", createWindowControls);
-  document.addEventListener("DOMContentLoaded", watchDialogs);
-  return { refresh };
+  return { refresh, watchEdges };
 })();

@@ -1,0 +1,218 @@
+# UI development guide
+
+How to change the metabox interface (`web/`). The rules of how it must look are in
+`docs/ui-guidelines.md`; this file tells where things live and how to add a new one. Read both
+before the first change.
+
+## 1. Ground rules
+
+- **No build step.** Plain JavaScript, plain CSS, one `index.html`. Files are loaded with
+  `<script>` tags in a fixed order and share the global scope. No frameworks, no bundler, no
+  packages from the network: everything third party is vendored in `web/vendor`.
+- **Every new file is named in three places:** `web/index.html` (the tag), `web/web.go` (the
+  `//go:embed` list, lines up to 100 characters) and section 2 of this guide.
+- **File and folder names are lowercase.**
+- **A view never talks to the server or to another view directly.** It runs a command, calls
+  `api(...)` for test data, or reads the desk through `desk.*` and its events.
+- **Text is English**, sentence case for sentences, Title Case for commands and buttons.
+- **Look at the result.** A change is not done until its scenes are shot and looked at
+  (section 9).
+
+## 2. Files and load order
+
+Style sheets, in this order (a later file may refine an earlier one, never the other way):
+
+| File | What it holds |
+| --- | --- |
+| `vendor/codicon.css` | the icon font |
+| `workbench.css` | tokens, themes, window chrome, buttons, inputs, pills, menus, palette |
+| `dialogs.css` | the dialog kit: title bar, lead, groups, option cards, split pane, footer |
+| `style.css` | side bar, trees, tables, import and dictionary parts |
+| `desk.css` | lists, pages, tiles, cards of the trading desk, the order dialog |
+| `chart.css` | chart overlay, legend, popovers, switches, indicator picker |
+| `settings.css` | settings pages |
+| `messages.css` | server messages |
+
+Scripts, in this order:
+
+| File | What it holds |
+| --- | --- |
+| `menu.js` | menu engine: `menus.context`, `menus.dropdown` |
+| `workbench.js` | own dockview themes, activity bar, window buttons of the desktop window |
+| `desk.js` | `desk`: the demo model of the trading desk and its events |
+| `deskviews.js` | helpers (`icon`, `pill`, `money`, `listRow`, `emptyState`), side views, bottom tables, pages |
+| `dialogs.js` | the dialog kit: `dialogs`, `formDialog`, `confirmDialog`, `group`, `field`, `optionCards`, … |
+| `deskdialogs.js` | dialogs of the desk: order, robot, test run, terminal, provider |
+| `chart.js` | `ChartStudy`, indicators, popovers, `switchControl`, chart options |
+| `app.js` | `element`, `api`, `state`, dock layout, `SymbolView`, commands, menus, import, dictionary |
+| `settings.js` | the Settings dialog and its pages |
+| `messages.js` | long poll of server messages |
+
+A function may use anything from a file loaded later, as long as it is called after the page is
+loaded. Code that runs while the file is loaded may use only what is above it.
+
+## 3. A command
+
+Every action starts here. Add one entry to `commands` in `web/app.js`:
+
+```js
+{ id: "robots.pauseAll", category: "Robots", label: "Pause All Robots", shortcut: "Ctrl+Alt+P",
+  run: () => desk.setAllRobots("paused") },
+```
+
+- The id is `<menu>.<verb><Object>`. The label ends with `…` when a dialog follows.
+- The palette shows the command at once. Put it into a menu with `commandItem("robots.pauseAll")`
+  in `menubarEntries()`; context menus and buttons call `runCommand(id)` or the same function.
+- A shortcut must be free: search `shortcut:` in `web/app.js`. The Keyboard page of Settings
+  lists commands by itself.
+
+## 4. A dialog
+
+A dialog is a small window (guidelines, section 4). Build it with `formDialog`. The example is
+made up: `openPauseDialog` and `desk.pauseRobot` do not exist.
+
+```js
+function openPauseDialog(id) {
+  const worker = desk.instance(id);
+  formDialog({
+    title: "Pause Robot", icon: "debug-pause", className: "wide",
+    lead: { icon: "robot", title: desk.instanceTitle(worker),
+      text: "The robot stops opening positions." },
+    submit: "Pause", submitIcon: "debug-pause",
+    build: (context) => {
+      const minutes = inputOf("text", "30", { inputMode: "decimal" });
+      const mode = optionCards([
+        { key: "keep", icon: "lock", title: "Keep positions",
+          text: "Open positions stay as they are." },
+        { key: "close", icon: "close-all", title: "Close positions",
+          text: "Everything is closed at market.", tone: "warning" },
+      ], "keep");
+      context.body.append(
+        group("clock", "Duration", fieldRow(field("Minutes", minutes))),
+        group("shield", "Open positions", mode));
+      context.side.append(menuNote("beaker", "Demo: only the demo desk changes."));
+      context.read = () => ({ minutes: numberValue(minutes, "Minutes", 1), mode: mode.value });
+    },
+    onSubmit: (context) => desk.pauseRobot(id, context.read()),
+  });
+}
+```
+
+What the builders give:
+
+| Builder | Result |
+| --- | --- |
+| `formDialog(options)` | the window: title bar, lead, body, error band, footer. `onSubmit` may throw: the text of the error is shown in the band and the dialog stays open |
+| `confirmDialog({ title, icon, tone, question, text, label, danger, action })` | one question with an icon tile |
+| `dialogLead({ icon, title, text, tone, aside })` | the lead; `lead.set({...})` changes it later |
+| `group(icon, title, note?, ...nodes)` | a caption with an icon and the nodes under it; `{ collapsed }` instead of the note makes it foldable |
+| `field(label, control, hint?)`, `fieldRow(...fields)` | a labeled control; two or three of them in a row |
+| `inputOf(type, value, attributes)`, `selectOf(options, value)`, `inputWithIcon(icon, input)` | controls with the shared classes |
+| `optionCards(options, value, onChange)` | a choice of cards; `.value`, `.select(key)`, `.enable(key, on)` |
+| `stepList(labels)` | the steps of a dialog; `.set(index)` |
+| `splitPane(first, second, key)` | two panes with a dragged line; the width is stored under `key` |
+| `sideNavItem(icon, label, count?)` | an item of the navigation of a split dialog |
+| `alertBox(tone, text)`, `menuNote(icon, text)`, `buttonIcon(button, icon)`, `iconTile(icon, tone)` | small parts |
+
+Rules of the code:
+
+- The dialog gets its title bar, close button, moving and focus by itself (`dialogs.decorate`
+  runs in `showModal`). Do not add a close button and do not style `h2`.
+- A static dialog in `web/index.html` has the same skeleton: `dialog[data-icon] > form > h2,
+  .dialog-lead, .dialog-body, p.error, menu`. Add the class `resizable` and an `id` to a dialog
+  that may be resized.
+- Left part of the footer: `context.side`. Never put a secondary button between Cancel and the
+  primary button.
+- Validation: read the fields in `context.read`, throw `new Error("Field: what to enter.")`.
+- A dialog that opens another dialog closes itself first (`context.dialog.close("cancel")`).
+- A dialog that listens to the desk unsubscribes in `context.onClose(desk.on(...))`.
+
+## 5. A side view, a page, a bottom tab
+
+- **Side view** (a list or a tree): a class with `element`, `actions` (icon buttons of the
+  header) and `dispose()`, registered in `SIDE_VIEWS` of `web/deskviews.js` with a title and an
+  icon. Add the icon to `items` in `web/workbench.js` and a command `view.<name>`. Rows are built
+  with `listRow`; an empty list with `emptyState`.
+- **Page** (one thing in detail): a class like `RobotView` in `web/deskviews.js`, registered in
+  `createComponent` of `web/app.js`, opened with `openPage(id, component, title, params)`. The
+  page id is `<kind>:<id>`, so that the same thing is never opened twice.
+- **Bottom tab**: a mode of `TradeView`; add its id to `BOTTOM_IDS`.
+- A view subscribes with `desk.on(name, handler)`, keeps the returned function and calls it in
+  `dispose()`. A view that is not disposed leaks a subscription and repaints a dead element.
+
+## 6. The desk model
+
+`web/desk.js` is the stand-in for the server API of trading. Views use only what it exports.
+
+- Read: `desk.model.*`, `desk.quote(terminal, symbol)`, `desk.instance(id)`, `desk.provider(id)`,
+  `desk.summary()`, `desk.chartMarks(params, source, digits)`.
+- Change: `desk.placeOrder`, `desk.attachRobot`, `desk.startRun`, `desk.saveTerminal`, … Every
+  change ends with `emit(name)`; views repaint from the event, never from the return value.
+- Events: `quotes`, `trade`, `robots`, `terminals`, `runs`, `journal`, `providers`.
+- When the server gets the real API, the functions of `desk` keep their names and start to call
+  it. A view must not notice.
+- Test data is real already: `api("GET", "/api/...")` in `web/app.js`. A new endpoint gets a mock
+  in `scripts/uishots/mock.js` in the same change.
+
+## 7. The chart
+
+- A new indicator is one entry of `INDICATORS` in `web/chart.js`: `key`, `short`, `title`,
+  `group` (`price` or `pane`), `format`, `about`, `inputs` (`[name, label, default, min, max,
+  step]`) and `compute(source, inputs)` that returns `{ parts }`. A part is a `line`, `bars` or
+  a `band`; `colored: true` paints it by direction. Nothing else has to change: the picker, the
+  legend chip, the settings popover and the storage read the registry.
+- A new mark on the chart comes from `desk.chartMarks`: `{ type, time, price, level, title, text,
+  source, facts }`. Its popover is built in `openMarkPopover`.
+- A popover: `popover.open({ anchor | x, y, icon, level, title, subtitle, build(body) })` with
+  `popoverFacts`, `switchControl` and `popoverActions` inside.
+- A chart option: a field of `CHART_OPTION_DEFAULTS`, an item in `chartOptionItems` and, when it
+  is worth a row, in the Charts page of Settings. Change it only with `setChartOption`.
+
+## 8. Settings
+
+A page of Settings is `{ id, label, icon, build }` in `SETTINGS_SECTIONS` of `web/settings.js`.
+
+- A row is `settingsRow(title, description, control)`: text on the left, control on the right.
+- A caption of a section is `settingsCaption(icon, title)`.
+- A setting applies at once and is stored at once. There is no Save button and no "saved" text;
+  only an error is shown.
+- A subscription or a timer of a page goes into `settings.watch`, so that it stops when the page
+  or the dialog is left.
+
+## 9. Check
+
+```
+node --check web/<file>.js                 syntax of the changed script
+go build ./web                             the embed list is complete
+make shots SHOTS="dialog settings"         shoot the scenes whose name has one of the words
+make shots                                 shoot everything
+node scripts/uiaudit.js                    heights, paddings, radii, font sizes of the controls
+```
+
+- The stand serves `web/` with a mocked API and a frozen demo desk, so the screenshots repeat.
+  Output: `/tmp/metabox-ui/shots/<tag>/*.png`, the gallery `/tmp/metabox-ui/shots/index.html`.
+- Shoot `--tag before` first, then the default tag; keys 1–9 of the gallery switch the sets.
+- A new dialog, page, popover or state gets a scene in `scripts/uishots/scenes.js`:
+
+  ```js
+  { group: 'Dialogs', name: 'dialog-pause', title: 'Pause a robot', run: (page) =>
+    page.evaluate(() => openPauseDialog(desk.model.instances[0].id)) },
+  ```
+
+  Helpers there: `command(id)`, `settings(section)`, `steps(...)`, `drag(selector, x, y)`,
+  `chart(...)`, `clickMark(type, level)`. A scene may set `theme`, `size`, `storage`, `mock`.
+- The run must end with `0 with problems`: a problem is an error in the console, a failed
+  request or a scene that threw.
+- Look at the dark and the light theme and at 1000×640. Then go through the review checklist of
+  `docs/ui-guidelines.md`.
+
+## 10. Mistakes that were made here already
+
+- A value typed into CSS instead of a token: the next dialog gets a different height. Add a
+  token to `:root` and to the guidelines, or use an existing one.
+- A grid cell with an input and no `minmax(0, 1fr)`: the input pushes the row out of the dialog.
+- A chart or a canvas drawn before its host has a size: draw from a `ResizeObserver`.
+- An object returned from `page.evaluate` in a scene: return nothing or plain data.
+- A handler left on `desk` after the view is closed.
+- A file added to `web/` and not to `web/web.go`: it works on the stand and is missing in the
+  program.

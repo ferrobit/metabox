@@ -55,6 +55,10 @@
 
 - Follow `docs/ui-guidelines.md` for every change in `web/`: window anatomy, tokens, control
   classes, dialogs, popovers, charts. Values outside it are bugs.
+- `docs/ui-development.md` tells where things live and how to add a command, a dialog, a view,
+  an indicator, a settings page and a scene of the stand. Read it before the first change.
+- A dialog is a small window: build it with `formDialog`, `group`, `optionCards` and the other
+  builders of `web/dialogs.js`; never style a dialog in place.
 - Every action is a command (`commands` in `web/app.js`); menus, the palette, shortcuts and
   buttons only run commands.
 - `web/desk.js` is the demo model of the trading desk (terminals, quotes, robots, runs, trades,

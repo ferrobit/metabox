@@ -1,0 +1,847 @@
+/* Dialog kit: a dialog is a small window. Title bar like the title bar of the main window (icon,
+   title, close button), optional lead band, body made of groups, error band, footer with buttons.
+   The dialog is moved by its title bar and, when it has the class `resizable`, resized by its
+   corner. Builders live in dialogs.js. */
+
+:root {
+  --dialog-title-height: var(--title-bar-height);
+  --dialog-min-width: 360px;
+  --dialog-min-height: 220px;
+  --dialog-settings-height: 660px;
+  --window-button-width: 46px;
+  --icon-tile-size: 40px;
+  --step-mark-size: 18px;
+  --step-line-width: 24px;
+  --option-card-min: 128px;
+  --split-size: 190px;
+  --split-handle-size: 9px;
+  --grip-size: 14px;
+}
+
+body {
+  --tone: var(--mb-accent);
+  --accent-soft: color-mix(in srgb, var(--mb-accent) 14%, transparent);
+  --warning-soft: color-mix(in srgb, var(--warning-color) 16%, transparent);
+  --error-soft: color-mix(in srgb, var(--error-color) 14%, transparent);
+  --success-soft: color-mix(in srgb, var(--success-color) 14%, transparent);
+  --tone-soft: var(--accent-soft);
+}
+
+.tone-warning {
+  --tone: var(--warning-color);
+  --tone-soft: var(--warning-soft);
+}
+
+.tone-error {
+  --tone: var(--error-color);
+  --tone-soft: var(--error-soft);
+}
+
+.tone-success {
+  --tone: var(--success-color);
+  --tone-soft: var(--success-soft);
+}
+
+.tone-up {
+  --tone: var(--up);
+  --tone-soft: var(--up-soft);
+}
+
+.tone-down {
+  --tone: var(--down);
+  --tone-soft: var(--down-soft);
+}
+
+/* Window. */
+
+dialog {
+  box-sizing: border-box;
+  width: min(var(--dialog-width), calc(100vw - 2 * var(--space-16)));
+  min-width: min(var(--dialog-min-width), calc(100vw - 2 * var(--space-16)));
+  max-width: calc(100vw - 2 * var(--space-16));
+  max-height: calc(100vh - 2 * var(--space-16));
+  padding: 0;
+  border: 1px solid var(--dialog-border);
+  border-radius: var(--radius-outer);
+  background: var(--dialog-background);
+  color: var(--text);
+  box-shadow: var(--menu-shadow);
+  overflow: hidden;
+}
+
+dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+dialog.wide {
+  width: min(var(--dialog-width-wide), calc(100vw - 2 * var(--space-16)));
+}
+
+dialog.huge {
+  width: min(var(--dialog-width-huge), calc(100vw - 2 * var(--space-16)));
+}
+
+dialog.resizable {
+  min-height: min(var(--dialog-min-height), calc(100vh - 2 * var(--space-16)));
+}
+
+dialog.moved {
+  right: auto;
+  bottom: auto;
+  margin: 0;
+}
+
+dialog::backdrop {
+  background: rgba(0, 0, 0, 0.45);
+}
+
+dialog > form {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  margin: 0;
+}
+
+/* Title bar. */
+
+dialog h2 {
+  margin: 0;
+  font-size: var(--font-size);
+  font-weight: 600;
+}
+
+dialog > form > h2 {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: var(--space-8);
+  box-sizing: border-box;
+  height: var(--dialog-title-height);
+  padding: 0 calc(var(--window-button-width) + var(--space-8)) 0 var(--space-12);
+  border-bottom: 1px solid var(--title-divider);
+  background: var(--mb-chrome);
+  color: var(--text-strong);
+  white-space: nowrap;
+  user-select: none;
+  cursor: default;
+}
+
+.dialog-title-icon {
+  flex: none;
+  color: var(--tone);
+}
+
+.dialog-title-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dialog-title-note {
+  flex: none;
+  color: var(--muted);
+  font-size: var(--font-size-small);
+  font-weight: 400;
+}
+
+.dialog-close {
+  position: absolute;
+  top: 0;
+  right: 0;
+  display: grid;
+  place-items: center;
+  width: var(--window-button-width);
+  height: var(--dialog-title-height);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--text);
+  cursor: default;
+  transition: background-color 0.1s;
+}
+
+.dialog-close:hover {
+  background: var(--danger-color);
+  color: var(--danger-text);
+}
+
+.dialog-grip {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: var(--grip-size);
+  height: var(--grip-size);
+  background: linear-gradient(135deg, transparent 0 50%, var(--border-strong) 50% 58%, transparent 58% 70%,
+    var(--border-strong) 70% 78%, transparent 78%);
+  cursor: nwse-resize;
+}
+
+/* Tabs under the title bar. */
+
+.dialog-tabs {
+  display: flex;
+  flex: none;
+  gap: var(--space-4);
+  padding: 0 var(--space-12);
+  border-bottom: 1px solid var(--title-divider);
+  background: var(--mb-chrome);
+}
+
+.dialog-tabs[hidden] {
+  display: none;
+}
+
+.dialog-tab .codicon {
+  color: var(--mb-icon);
+}
+
+.dialog-tab.active .codicon {
+  color: var(--mb-accent);
+}
+
+/* Lead: what the dialog is about, with a picture. */
+
+.icon-tile {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: var(--icon-tile-size);
+  height: var(--icon-tile-size);
+  border-radius: var(--radius-outer);
+  background: var(--tone-soft);
+  color: var(--tone);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tone) 32%, transparent);
+}
+
+.icon-tile .codicon {
+  font-size: var(--icon-size-large);
+}
+
+.dialog-lead {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: var(--space-12);
+  padding: var(--space-12) var(--space-16);
+  border-bottom: 1px solid var(--title-divider);
+  background: linear-gradient(100deg, var(--tone-soft), transparent 64%), var(--mb-card);
+}
+
+.dialog-lead-text {
+  display: grid;
+  flex: 1;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.dialog-lead-title {
+  color: var(--text-strong);
+  font-size: var(--font-size-title);
+  font-weight: 600;
+}
+
+.dialog-lead-about {
+  color: var(--text-secondary);
+  font-size: var(--font-size-small);
+  line-height: var(--line-height);
+}
+
+.dialog-lead-aside {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: var(--space-8);
+}
+
+/* Steps of a dialog that replaces its pages. */
+
+.steps {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: var(--space-6);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--muted);
+  font-size: var(--font-size-small);
+}
+
+.step {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+  white-space: nowrap;
+}
+
+.step + .step::before {
+  content: "";
+  width: var(--step-line-width);
+  height: 1px;
+  background: var(--border-strong);
+}
+
+.step-mark {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: var(--step-mark-size);
+  height: var(--step-mark-size);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  font-family: var(--mono);
+  font-size: var(--font-size-caption);
+}
+
+.step-mark .codicon {
+  font-size: var(--icon-size-dense);
+}
+
+.step.current {
+  color: var(--text-strong);
+  font-weight: 600;
+}
+
+.step.current .step-mark {
+  border-color: var(--mb-accent);
+  background: var(--mb-accent);
+  color: var(--mb-accent-text);
+}
+
+.step.done {
+  color: var(--text-secondary);
+}
+
+.step.done .step-mark {
+  border-color: transparent;
+  background: var(--success-soft);
+  color: var(--success-color);
+}
+
+/* Body. */
+
+.dialog-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-16);
+  min-height: 0;
+  padding: var(--space-16);
+  overflow: auto;
+}
+
+.dialog-body[hidden] {
+  display: none;
+}
+
+.dialog-body.flush {
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+.dialog-text {
+  margin: 0;
+  line-height: 1.5;
+}
+
+dialog label,
+.field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+  margin: 0;
+}
+
+.dialog-message {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-16);
+}
+
+.dialog-message-text {
+  display: grid;
+  gap: var(--space-8);
+  min-width: 0;
+  align-self: center;
+}
+
+.dialog-message-title {
+  color: var(--text-strong);
+  font-size: var(--font-size-title);
+  font-weight: 600;
+}
+
+/* Groups: fields that belong together, under a caption with an icon. */
+
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.group[hidden] {
+  display: none;
+}
+
+.group-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  color: var(--text-secondary);
+  font-size: var(--font-size-caption);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  list-style: none;
+  user-select: none;
+}
+
+.group-head::-webkit-details-marker {
+  display: none;
+}
+
+.group-head > .codicon {
+  color: var(--tone);
+}
+
+.group-line {
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
+
+.group-note {
+  color: var(--muted);
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+details.group > .group-head {
+  cursor: pointer;
+}
+
+details.group > .group-head > .group-chevron {
+  color: var(--mb-icon);
+  transition: transform 0.1s;
+}
+
+details.group[open] > .group-head > .group-chevron {
+  transform: rotate(90deg);
+}
+
+details.group:not([open]) {
+  gap: 0;
+}
+
+.group-box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+  padding: var(--space-12);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-inner);
+  background: var(--mb-card);
+}
+
+/* Option cards: a choice of two to four things that need an icon and a sentence. */
+
+.option-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(var(--option-card-min), 1fr));
+  gap: var(--space-8);
+}
+
+.option-cards.two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.option-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-content: center;
+  align-items: center;
+  column-gap: var(--space-8);
+  row-gap: var(--space-2);
+  box-sizing: border-box;
+  min-height: calc(2 * var(--control-height));
+  padding: var(--space-8) var(--space-12);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-inner);
+  background: var(--mb-card);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.option-card > .codicon {
+  grid-row: 1 / span 2;
+  color: var(--mb-icon);
+  font-size: var(--icon-size-large);
+}
+
+.option-card.plain {
+  min-height: var(--control-height-large);
+}
+
+.option-card.plain > .codicon {
+  grid-row: 1;
+  font-size: var(--icon-size);
+}
+
+.option-title {
+  font-weight: 600;
+}
+
+.option-text {
+  grid-column: 2;
+  color: var(--text-secondary);
+  font-size: var(--font-size-small);
+  line-height: var(--line-height);
+}
+
+.option-card:hover:not(:disabled, .active) {
+  background: var(--row-hover);
+}
+
+.option-card.active {
+  border-color: var(--tone);
+  background: var(--tone-soft);
+  box-shadow: inset 0 0 0 1px var(--tone);
+}
+
+.option-card.active > .codicon {
+  color: var(--tone);
+}
+
+.option-card:disabled {
+  opacity: var(--disabled-opacity);
+  cursor: default;
+}
+
+.option-card:focus-visible {
+  outline: 1px solid var(--mb-accent);
+  outline-offset: 1px;
+}
+
+/* Fields with an icon inside. */
+
+.input-icon {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+}
+
+.input-icon > .codicon {
+  position: absolute;
+  top: 50%;
+  left: var(--space-8);
+  color: var(--mb-icon);
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.input-icon > :is(input, select) {
+  flex: 1;
+  min-width: 0;
+  padding-left: calc(var(--icon-size) + 2 * var(--space-8)) !important;
+}
+
+/* Split panes inside a dialog. */
+
+.split {
+  display: grid;
+  grid-template-columns: var(--split-size) 0 minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+}
+
+.split-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.split-handle {
+  position: relative;
+  z-index: 2;
+  width: var(--split-handle-size);
+  margin-left: calc(var(--split-handle-size) / -2);
+  cursor: col-resize;
+}
+
+.split-handle::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(50% - 0.5px);
+  width: 1px;
+  background: var(--border);
+  transition: background-color 0.1s;
+}
+
+.split-handle:is(:hover, .active, :focus-visible)::after {
+  left: calc(50% - 1.5px);
+  width: 3px;
+  background: var(--mb-accent);
+}
+
+.split-handle:focus-visible {
+  outline: none;
+}
+
+.side-nav {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-height: 0;
+  padding: var(--space-8);
+  background: var(--mb-sidebar);
+  overflow: auto;
+}
+
+.side-nav-item {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: var(--space-8);
+  box-sizing: border-box;
+  height: var(--control-height);
+  padding: 0 var(--space-8);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  color: var(--text-secondary);
+  font: inherit;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.side-nav-item > .codicon {
+  flex: none;
+  color: var(--mb-icon);
+}
+
+.side-nav-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.side-nav-item:hover {
+  background: var(--row-hover);
+  color: var(--text);
+}
+
+.side-nav-item.active {
+  background: var(--selected);
+  color: var(--text-strong);
+  font-weight: 600;
+}
+
+.side-nav-item.active > .codicon {
+  color: var(--mb-accent);
+}
+
+.side-nav-item:focus-visible {
+  outline: 1px solid var(--mb-accent);
+  outline-offset: -1px;
+}
+
+.side-nav-caption {
+  flex: none;
+  padding: var(--space-8) var(--space-8) var(--space-4);
+  color: var(--muted);
+  font-size: var(--font-size-caption);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+/* Error band and footer. */
+
+dialog > form > p.error {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: var(--space-8);
+  margin: 0;
+  padding: var(--space-8) var(--space-16);
+  border-top: 1px solid var(--title-divider);
+  background: var(--error-soft);
+  color: var(--text);
+}
+
+dialog > form > p.error::before {
+  content: "\ea87";
+  flex: none;
+  color: var(--error-color);
+  font: normal normal normal var(--icon-size) / 1 codicon;
+}
+
+dialog > form > p.error:empty {
+  display: none;
+}
+
+dialog > form > menu {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex: none;
+  gap: var(--space-8);
+  margin: 0;
+  padding: var(--space-12) var(--space-16);
+  border-top: 1px solid var(--title-divider);
+  background: var(--dialog-footer);
+}
+
+dialog.resizable > form > menu {
+  padding-right: calc(var(--space-16) + var(--grip-size) / 2);
+}
+
+.menu-side {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  min-width: 0;
+  margin-right: auto;
+}
+
+.menu-side:empty {
+  display: none;
+}
+
+.menu-note {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+  min-width: 0;
+  color: var(--muted);
+  font-size: var(--font-size-small);
+}
+
+.menu-note > .codicon {
+  flex: none;
+}
+
+dialog > form > menu button > .codicon {
+  margin-right: var(--space-6);
+  margin-left: calc(-1 * var(--space-2));
+}
+
+/* Parts shared by several dialogs. */
+
+.split-pane > * {
+  flex: 1;
+  min-height: 0;
+}
+
+.dialog-note {
+  margin: 0;
+  padding: var(--space-16);
+}
+
+.pill-row {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4) var(--space-6);
+}
+
+.dialog-lead-about {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.alert:is(.tone-warning, .tone-success) {
+  border-color: transparent;
+  background: var(--tone-soft);
+  color: var(--text);
+}
+
+.alert:is(.tone-warning, .tone-success) .codicon {
+  color: var(--tone);
+}
+
+.dialog-body.flush > .alert {
+  margin: var(--space-16);
+}
+
+div.provider-info {
+  position: relative;
+  box-sizing: border-box;
+  min-height: calc(var(--icon-tile-size) + 2 * var(--space-12));
+  padding-left: calc(var(--icon-tile-size) + 2 * var(--space-12));
+  align-content: center;
+}
+
+.formats-body > .split {
+  --split-size: 250px;
+}
+
+.provider-info > .icon-tile {
+  position: absolute;
+  top: var(--space-12);
+  left: var(--space-12);
+}
+
+dialog:is(#dictionary-dialog, #formats-dialog) {
+  height: min(var(--dialog-settings-height), calc(100vh - 2 * var(--space-16)));
+}
+
+.dictionary-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-16);
+  padding: var(--space-16);
+}
+
+.dictionary-main > .dictionary-page {
+  flex: 1;
+  height: auto;
+  min-height: 0;
+}
+
+.dictionary-check {
+  flex: none;
+}
+
+.formats-detail {
+  padding: var(--space-16);
+  overflow: auto;
+}
+
+.formats-detail > .format-card {
+  border: 0;
+  padding: 0;
+  background: none;
+}
+
+.server-message-body {
+  user-select: text;
+}
+
+dialog .form-grid {
+  align-items: start;
+}
+
+.provider-glyph {
+  flex: none;
+  color: var(--mb-accent);
+}

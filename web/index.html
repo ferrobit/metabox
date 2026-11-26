@@ -7,6 +7,7 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="vendor/codicon.css">
 <link rel="stylesheet" href="workbench.css">
+<link rel="stylesheet" href="dialogs.css">
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="desk.css">
 <link rel="stylesheet" href="chart.css">
@@ -39,86 +40,122 @@
   <input id="palette-input" type="text" placeholder="Type a command" autocomplete="off" spellcheck="false">
   <ul id="palette-list" class="palette-list" role="listbox"></ul>
 </div>
-<dialog id="provider-dialog">
+<dialog id="provider-dialog" data-icon="new-folder">
   <form method="dialog" id="provider-form">
-    <h2>New data provider</h2>
-    <label>Name <input id="provider-name" required pattern="[A-Za-z0-9][A-Za-z0-9._\-]{0,63}" placeholder="dukascopy" list="provider-catalog" autocomplete="off" spellcheck="false"></label>
-    <datalist id="provider-catalog"></datalist>
-    <p class="hint">A folder for test data of one source. Pick a provider of the catalog or type a new name: letters, digits, dot, dash and underscore, stored in lowercase.</p>
+    <h2>New Data Provider</h2>
+    <div class="dialog-lead">
+      <span class="icon-tile"><span class="codicon codicon-database"></span></span>
+      <div class="dialog-lead-text"><div class="dialog-lead-title">A folder for test data</div><div class="dialog-lead-about">Quotes of one source are stored in the test database under the name of its provider.</div></div>
+    </div>
+    <div class="dialog-body">
+      <label class="field"><span class="field-label">Name</span><span class="input-icon"><span class="codicon codicon-folder"></span><input id="provider-name" required pattern="[A-Za-z0-9][A-Za-z0-9._\-]{0,63}" placeholder="dukascopy" list="provider-catalog" autocomplete="off" spellcheck="false"></span><span class="hint">Pick a provider of the catalog or type a new name: letters, digits, dot, dash and underscore, stored in lowercase.</span></label>
+      <datalist id="provider-catalog"></datalist>
+    </div>
     <p id="provider-error" class="error"></p>
-    <menu><button value="cancel" formnovalidate>Cancel</button><button value="ok" class="primary">Create</button></menu>
+    <menu><button value="cancel" formnovalidate>Cancel</button><button value="ok" class="primary"><span class="codicon codicon-add"></span>Create</button></menu>
   </form>
 </dialog>
-<dialog id="import-dialog" class="wide">
+<dialog id="import-dialog" class="wide" data-icon="cloud-upload">
   <form method="dialog" id="import-form">
-    <h2>Upload quotes file</h2>
-    <p class="hint">Sends one file from this computer to the server. For big files, archives and folders use Import Test Data: it reads them on the server and never loads them into the window.</p>
-    <label>Quotes file (ticks or candles) <input id="import-file" type="file" accept=".csv,.txt,.tsv" required></label>
-    <div id="import-formats" class="format-list"></div>
-    <label>Provider <select id="import-provider" required></select></label>
-    <label>Symbol <input id="import-name" required pattern="[A-Za-z0-9][A-Za-z0-9._\-]{0,63}" placeholder="EURUSD"></label>
+    <h2>Upload Quotes File</h2>
+    <div class="dialog-lead">
+      <span class="icon-tile"><span class="codicon codicon-cloud-upload"></span></span>
+      <div class="dialog-lead-text"><div class="dialog-lead-title">One file from this computer</div><div class="dialog-lead-about">The file is sent to the server through this window. For big files, archives and folders use Import Test Data: it reads them on the server.</div></div>
+    </div>
+    <div class="dialog-body">
+      <section class="group"><header class="group-head"><span class="codicon codicon-file"></span><span class="group-title">File</span><span class="group-line"></span><span class="group-note">ticks or candles</span></header>
+        <label class="field"><span class="field-label">Quotes file</span><input id="import-file" type="file" accept=".csv,.txt,.tsv" required></label>
+        <div id="import-formats" class="format-list"></div>
+      </section>
+      <section class="group"><header class="group-head"><span class="codicon codicon-database"></span><span class="group-title">Destination</span><span class="group-line"></span></header>
+        <div class="form-grid">
+          <label class="field"><span class="field-label">Provider</span><select id="import-provider" required></select></label>
+          <label class="field"><span class="field-label">Symbol</span><input id="import-name" required pattern="[A-Za-z0-9][A-Za-z0-9._\-]{0,63}" placeholder="EURUSD"></label>
+        </div>
+      </section>
+    </div>
     <p id="import-error" class="error"></p>
-    <menu><button value="cancel" formnovalidate>Cancel</button><button value="ok" class="primary">Upload</button></menu>
+    <menu><button value="cancel" formnovalidate>Cancel</button><button value="ok" class="primary"><span class="codicon codicon-cloud-upload"></span>Upload</button></menu>
   </form>
 </dialog>
-<dialog id="formats-dialog" class="wide">
+<dialog id="formats-dialog" class="huge resizable" data-icon="file-code">
   <form method="dialog">
-    <h2>Supported import formats</h2>
-    <p class="hint">The format of an imported file is detected automatically from its first kilobyte.</p>
-    <div id="formats-list" class="format-list format-scroll"></div>
+    <h2>Supported Import Formats</h2>
+    <div class="dialog-lead">
+      <span class="icon-tile"><span class="codicon codicon-file-code"></span></span>
+      <div class="dialog-lead-text"><div class="dialog-lead-title">Formats metabox can read</div><div class="dialog-lead-about">The format of an imported file is detected automatically from its first kilobyte.</div></div>
+      <div class="dialog-lead-aside"><span id="formats-count" class="pill"></span></div>
+    </div>
+    <div id="formats-list" class="dialog-body flush formats-body"></div>
     <menu><button value="close" class="primary">Close</button></menu>
   </form>
 </dialog>
-<dialog id="disk-dialog" class="huge">
+<dialog id="disk-dialog" class="huge resizable" data-icon="cloud-download">
   <form method="dialog" id="disk-form">
-    <h2>Import test data</h2>
-    <div class="form-grid">
-      <label class="field"><span class="field-label">Provider</span><span class="input-row"><select id="disk-provider"></select><button type="button" id="disk-provider-new" class="button" title="Open the provider catalog in Settings">Catalog…</button></span></label>
-      <div class="field"><span class="field-label">Source</span><div id="disk-sources" class="segmented" role="tablist"></div></div>
+    <h2>Import Test Data</h2>
+    <div class="dialog-lead">
+      <span class="icon-tile"><span class="codicon codicon-cloud-download"></span></span>
+      <div class="dialog-lead-text"><div class="dialog-lead-title">Quotes for the tester</div><div class="dialog-lead-about">Files are read on the server and stored in the test database of one provider. Nothing is loaded into this window.</div></div>
+      <div class="dialog-lead-aside"><span id="disk-steps"></span></div>
     </div>
-    <div id="disk-provider-info" class="provider-info"></div>
-    <section id="disk-browse" class="disk-step">
-      <div id="disk-local" class="disk-source">
-        <label class="field"><span id="disk-path-label" class="field-label">Path</span><span class="input-row"><input id="disk-path" type="text" spellcheck="false" autocomplete="off" list="disk-path-list"><button type="button" id="disk-browse-button" class="button"><span class="codicon codicon-folder-opened"></span>Browse…</button></span></label>
-        <datalist id="disk-path-list"></datalist>
-        <p id="disk-hint" class="hint"></p>
-        <p id="disk-typing" class="hint">Type or paste the path as the server sees it: the system file dialog works in the desktop window (metabox --gui).</p>
-        <button type="button" id="disk-upload" class="link-button"><span class="codicon codicon-cloud-upload"></span>Upload a file from this computer instead…</button>
-      </div>
-      <div id="disk-download" class="disk-source" hidden>
-        <div class="form-grid three">
-          <label class="field"><span class="field-label">Symbols</span><input type="text" placeholder="EURUSD, GBPUSD" spellcheck="false" disabled></label>
-          <label class="field"><span class="field-label">From (UTC)</span><input type="text" placeholder="2025-01-01" disabled></label>
-          <label class="field"><span class="field-label">To (UTC)</span><input type="text" placeholder="2026-01-01" disabled></label>
+    <div class="dialog-body">
+      <section class="group"><header class="group-head"><span class="codicon codicon-organization"></span><span class="group-title">Provider</span><span class="group-line"></span><span class="group-note">whose quotes these are</span></header>
+        <span class="input-row"><select id="disk-provider" aria-label="Provider"></select><button type="button" id="disk-provider-new" class="button" title="Open the provider catalog in Settings"><span class="codicon codicon-library"></span>Catalog…</button></span>
+        <div id="disk-provider-info" class="provider-info"></div>
+      </section>
+      <section id="disk-browse" class="disk-step group"><header class="group-head"><span class="codicon codicon-folder-opened"></span><span class="group-title">Source</span><span class="group-line"></span></header>
+        <div id="disk-sources" class="option-cards" role="radiogroup"></div>
+        <div id="disk-local" class="disk-source">
+          <label class="field"><span id="disk-path-label" class="field-label">Path</span><span class="input-row"><span class="input-icon"><span id="disk-path-icon" class="codicon codicon-folder"></span><input id="disk-path" type="text" spellcheck="false" autocomplete="off" list="disk-path-list"></span><button type="button" id="disk-browse-button" class="button"><span class="codicon codicon-folder-opened"></span>Browse…</button></span></label>
+          <datalist id="disk-path-list"></datalist>
+          <p id="disk-hint" class="hint"></p>
+          <p id="disk-typing" class="hint">Type or paste the path as the server sees it: the system file dialog works in the desktop window (metabox --gui).</p>
+          <button type="button" id="disk-upload" class="link-button"><span class="codicon codicon-cloud-upload"></span>Upload a file from this computer instead…</button>
         </div>
-        <div class="alert"><span class="codicon codicon-info"></span><span>Downloading from providers is not implemented yet. Download the files from the provider's site and import them as a file, an archive or a folder.</span></div>
-      </div>
-    </section>
-    <section id="disk-plan" class="disk-step" hidden>
-      <p id="disk-summary" class="hint"></p>
-      <div class="dictionary-table-wrap"><table id="disk-groups" class="dictionary-table disk-groups"></table></div>
-      <details id="disk-skipped" class="disk-skipped"><summary></summary><ul></ul></details>
-    </section>
-    <section id="disk-progress" class="disk-step" hidden>
-      <progress id="disk-bar" max="1" value="0"></progress>
-      <p id="disk-status"></p>
-      <p id="disk-current" class="hint"></p>
-      <ul id="disk-errors" class="disk-errors"></ul>
-    </section>
+        <div id="disk-download" class="disk-source" hidden>
+          <div class="form-grid three">
+            <label class="field"><span class="field-label">Symbols</span><input type="text" placeholder="EURUSD, GBPUSD" spellcheck="false" disabled></label>
+            <label class="field"><span class="field-label">From (UTC)</span><input type="text" placeholder="2025-01-01" disabled></label>
+            <label class="field"><span class="field-label">To (UTC)</span><input type="text" placeholder="2026-01-01" disabled></label>
+          </div>
+          <div class="alert"><span class="codicon codicon-info"></span><span>Downloading from providers is not implemented yet. Download the files from the provider's site and import them as a file, an archive or a folder.</span></div>
+        </div>
+      </section>
+      <section id="disk-plan" class="disk-step group" hidden><header class="group-head"><span class="codicon codicon-checklist"></span><span class="group-title">Preview</span><span class="group-line"></span><span class="group-note">what will be imported</span></header>
+        <p id="disk-summary" class="hint"></p>
+        <div class="dictionary-table-wrap"><table id="disk-groups" class="dictionary-table disk-groups"></table></div>
+        <details id="disk-skipped" class="disk-skipped"><summary></summary><ul></ul></details>
+      </section>
+      <section id="disk-progress" class="disk-step group" hidden><header class="group-head"><span class="codicon codicon-sync"></span><span class="group-title">Import</span><span class="group-line"></span></header>
+        <progress id="disk-bar" max="1" value="0"></progress>
+        <p id="disk-status"></p>
+        <p id="disk-current" class="hint"></p>
+        <ul id="disk-errors" class="disk-errors"></ul>
+      </section>
+    </div>
     <p id="disk-error" class="error"></p>
-    <menu><button type="button" id="disk-back" hidden>Back</button><button type="button" id="disk-stop" hidden>Stop</button><button type="button" id="disk-scan" title="Read the first kilobyte of every file and show what will be imported">Preview</button><button value="close">Close</button><button type="button" id="disk-auto" class="primary" title="Import everything in one pass, as it lies">Import</button><button type="button" id="disk-run" class="primary" hidden>Import</button></menu>
+    <menu><button type="button" id="disk-back" hidden><span class="codicon codicon-arrow-left"></span>Back</button><button type="button" id="disk-stop" hidden><span class="codicon codicon-debug-stop"></span>Stop</button><button type="button" id="disk-scan" title="Read the first kilobyte of every file and show what will be imported"><span class="codicon codicon-eye"></span>Preview</button><button value="close">Close</button><button type="button" id="disk-auto" class="primary" title="Import everything in one pass, as it lies">Import</button><button type="button" id="disk-run" class="primary" hidden><span class="codicon codicon-cloud-download"></span>Import</button></menu>
   </form>
 </dialog>
-<dialog id="dictionary-dialog" class="huge">
+<dialog id="dictionary-dialog" class="huge resizable" data-icon="book">
   <form method="dialog" id="dictionary-form">
-    <h2>Symbol dictionary</h2>
-    <p id="dictionary-path" class="hint"></p>
-    <div id="dictionary-tabs" class="dictionary-tabs" role="tablist"></div>
-    <div id="dictionary-page" class="dictionary-page"></div>
-    <label>Check a path <input id="dictionary-check" type="text" spellcheck="false" autocomplete="off" placeholder="audjpy/DAT_ASCII_AUDJPY_T_200208.csv"></label>
-    <div id="dictionary-result" class="dictionary-result"></div>
+    <h2>Symbol Dictionary</h2>
+    <div class="dialog-lead">
+      <span class="icon-tile"><span class="codicon codicon-book"></span></span>
+      <div class="dialog-lead-text"><div class="dialog-lead-title">How file names become symbols</div><div class="dialog-lead-about"><span id="dictionary-path"></span></div></div>
+    </div>
+    <div id="dictionary-body" class="dialog-body flush">
+      <nav id="dictionary-tabs" class="side-nav" role="tablist" aria-orientation="vertical"></nav>
+      <div id="dictionary-main" class="dictionary-main">
+        <div id="dictionary-page" class="dictionary-page"></div>
+        <section class="group dictionary-check"><header class="group-head"><span class="codicon codicon-search"></span><span class="group-title">Check a path</span><span class="group-line"></span><span class="group-note">how a file would be recognized</span></header>
+          <span class="input-icon"><span class="codicon codicon-file"></span><input id="dictionary-check" type="text" spellcheck="false" autocomplete="off" aria-label="Path to check" placeholder="audjpy/DAT_ASCII_AUDJPY_T_200208.csv"></span>
+          <div id="dictionary-result" class="dictionary-result"></div>
+        </section>
+      </div>
+    </div>
     <p id="dictionary-error" class="error"></p>
-    <menu><button type="button" id="dictionary-reload" title="Read the dictionary file again">Reload File</button><button value="close" class="primary">Close</button></menu>
+    <menu><button type="button" id="dictionary-reload" title="Read the dictionary file again"><span class="codicon codicon-refresh"></span>Reload File</button><button value="close" class="primary">Close</button></menu>
   </form>
 </dialog>
 <script src="ping.js"></script>
@@ -128,6 +165,7 @@
 <script src="workbench.js"></script>
 <script src="desk.js"></script>
 <script src="deskviews.js"></script>
+<script src="dialogs.js"></script>
 <script src="deskdialogs.js"></script>
 <script src="chart.js"></script>
 <script src="app.js"></script>

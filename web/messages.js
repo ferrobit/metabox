@@ -3,6 +3,7 @@
 // NOTE: Server subsystems queue messages; a long poll delivers them to the console or a popup.
 const serverMessages = (() => {
   const RETRY_DELAY = 2000;
+  const LEVELS = { info: "info", warning: "warning", error: "error" };
   const popups = [];
   let last = 0;
   let current = null;
@@ -24,33 +25,38 @@ const serverMessages = (() => {
   }
 
   function buildPopup(message) {
+    const tone = LEVELS[message.level] ? message.level : "info";
     const dialog = document.createElement("dialog");
-    dialog.className = `server-message server-message-${message.level}`;
+    dialog.className = `server-message server-message-${message.level} tone-${tone}`;
+    dialog.dataset.icon = LEVELS[tone];
     const form = document.createElement("form");
     form.method = "dialog";
     const title = document.createElement("h2");
     title.textContent = message.title || "metabox";
-    const body = document.createElement("div");
-    body.className = "server-message-text";
+    const text = document.createElement("div");
+    text.className = "server-message-text";
     if (message.html) {
-      body.innerHTML = message.text;
+      text.innerHTML = message.text;
     } else {
-      body.textContent = message.text;
+      text.textContent = message.text;
     }
-    form.append(title, body);
+    const content = [text];
     if (message.details) {
       const details = document.createElement("pre");
       details.className = "server-message-details";
       details.textContent = message.details;
-      form.append(details);
+      content.push(details);
     }
+    const body = document.createElement("div");
+    body.className = "dialog-body server-message-body";
+    body.append(messageBody(tone, "", ...content));
     const menu = document.createElement("menu");
     const button = document.createElement("button");
     button.value = "ok";
     button.className = "primary";
     button.textContent = "OK";
     menu.append(button);
-    form.append(menu);
+    form.append(title, body, menu);
     dialog.append(form);
     dialog.addEventListener("cancel", (event) => event.preventDefault());
     dialog.addEventListener("close", () => {

@@ -1,63 +1,6 @@
 dialog.settings-dialog {
   width: min(var(--dialog-width-huge), calc(100vw - 2 * var(--space-16)));
-  height: min(660px, calc(100vh - 2 * var(--space-16)));
-  padding: 0;
-  overflow: hidden;
-}
-
-.settings-form {
-  display: flex;
-  flex-direction: column;
-  gap: 0;
-  height: 100%;
-}
-
-.settings-header h2 {
-  margin: 0;
-}
-
-.settings-body {
-  flex: 1;
-  min-height: 0;
-  display: grid;
-  grid-template-columns: 190px 1fr;
-}
-
-.settings-nav {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  padding: var(--space-8);
-  border-right: 1px solid var(--grid, var(--border));
-  overflow: auto;
-}
-
-.settings-nav-item {
-  flex: none;
-  box-sizing: border-box;
-  height: var(--control-height);
-  text-align: left;
-  border: 0;
-  border-radius: var(--radius-control);
-  background: none;
-  color: var(--text-secondary);
-  font: inherit;
-  padding: 0 var(--space-8);
-  cursor: pointer;
-}
-
-.settings-nav-item:hover {
-  background: var(--row-hover);
-  color: var(--text);
-}
-
-.settings-nav-item.active {
-  color: var(--text);
-  font-weight: 600;
-}
-
-.settings-nav-item:not(.active):focus-visible {
-  outline: none;
+  height: min(var(--dialog-settings-height), calc(100vh - 2 * var(--space-16)));
 }
 
 .settings-page {
@@ -74,13 +17,21 @@ dialog.settings-dialog {
   position: sticky;
   top: calc(-1 * var(--space-16));
   z-index: 2;
+  display: flex;
+  align-items: center;
   flex: none;
+  gap: var(--space-12);
   margin: calc(-1 * var(--space-16)) calc(-1 * var(--space-16)) var(--space-12);
   padding: var(--space-16) var(--space-16) var(--space-12);
   border-bottom: 1px solid var(--title-divider);
   background: var(--dialog-background);
   font-size: var(--font-size-page-title);
   font-weight: 600;
+}
+
+.settings-title > .codicon {
+  color: var(--mb-accent);
+  font-size: var(--icon-size-large);
 }
 
 .settings-title::after {
@@ -203,16 +154,8 @@ dialog.settings-dialog {
   color: var(--muted);
 }
 
-.settings-form > menu {
-  margin: 0;
-  padding: var(--space-16);
-  border-top: 1px solid var(--grid, var(--border));
-}
-
 .settings-subtitle {
-  margin: var(--space-8) 0 0;
-  font-size: var(--font-size);
-  font-weight: 600;
+  margin: var(--space-8) 0 var(--space-4);
 }
 
 .settings-wide {
@@ -251,7 +194,7 @@ dialog.settings-dialog {
 }
 
 .settings-section > .settings-subtitle {
-  margin: 0;
+  margin: 0 0 var(--space-4);
 }
 
 .settings-row-stacked {
@@ -303,16 +246,6 @@ dialog.settings-dialog {
   flex-shrink: 0;
 }
 
-.database-tabs {
-  margin-top: 0;
-}
-
-.database-pane {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-12);
-}
-
 .database-pane[hidden] {
   display: none;
 }
@@ -321,24 +254,7 @@ dialog.settings-dialog {
   align-self: flex-start;
 }
 
-.database-options {
-  max-height: min(60vh, 520px);
-  overflow: auto;
-  padding-right: var(--space-4);
-}
-
 @media (max-width: 640px) {
-  .settings-body {
-    grid-template-columns: 1fr;
-    grid-template-rows: auto 1fr;
-  }
-
-  .settings-nav {
-    flex-direction: row;
-    border-right: 0;
-    border-bottom: 1px solid var(--grid, var(--border));
-  }
-
   .settings-row {
     grid-template-columns: minmax(0, 1fr);
   }

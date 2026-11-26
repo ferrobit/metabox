@@ -807,7 +807,7 @@ dialog input[type="file"]::file-selector-button {
 
 #disk-plan,
 #disk-progress {
-  height: min(50vh, 420px);
+  flex: 1 1 320px;
   min-height: 220px;
 }
 

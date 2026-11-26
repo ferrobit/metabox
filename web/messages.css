@@ -2,14 +2,6 @@ dialog.server-message {
   width: min(var(--dialog-width-wide), calc(100vw - 2 * var(--space-16)));
 }
 
-dialog.server-message-error h2 {
-  color: var(--error-color);
-}
-
-dialog.server-message-warning h2 {
-  color: var(--warning-color);
-}
-
 .server-message-text {
   line-height: var(--line-height);
 }

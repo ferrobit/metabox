@@ -1,12 +1,12 @@
 "use strict";
 
 const SETTINGS_SECTIONS = [
-  { id: "appearance", label: "Appearance", build: buildAppearanceSettings },
-  { id: "charts", label: "Charts", build: buildChartSettings },
-  { id: "providers", label: "Providers", build: buildProviderSettings },
-  { id: "terminals", label: "Terminals", build: buildTerminalSettings },
-  { id: "database", label: "Database", build: buildDatabaseSettings },
-  { id: "keyboard", label: "Keyboard", build: buildKeyboardSettings },
+  { id: "appearance", label: "Appearance", icon: "paintcan", build: buildAppearanceSettings },
+  { id: "charts", label: "Charts", icon: "graph-line", build: buildChartSettings },
+  { id: "providers", label: "Providers", icon: "organization", build: buildProviderSettings },
+  { id: "terminals", label: "Terminals", icon: "plug", build: buildTerminalSettings },
+  { id: "database", label: "Database", icon: "database", build: buildDatabaseSettings },
+  { id: "keyboard", label: "Keyboard", icon: "keyboard", build: buildKeyboardSettings },
 ];
 const PROVIDER_FILTERS = [["all", "All"], ["data", "With test data"], ["live", "Live trading"], ["user", "Added by you"]];
 const SETTINGS_SECTION_KEY = "metabox.settings.section";
@@ -31,21 +31,17 @@ function openSettings(section) {
 }
 
 function createSettingsDialog() {
-  const dialog = element("dialog", "settings-dialog");
+  const dialog = element("dialog", "settings-dialog resizable");
   dialog.id = "settings-dialog";
+  dialog.dataset.icon = "settings-gear";
   const form = element("form", "settings-form");
   form.method = "dialog";
-  const header = element("div", "settings-header");
-  header.append(element("h2", "", "Settings"));
-  const body = element("div", "settings-body");
-  const nav = element("nav", "settings-nav");
+  const nav = element("nav", "side-nav settings-nav");
   nav.setAttribute("role", "tablist");
   nav.setAttribute("aria-orientation", "vertical");
   for (const section of SETTINGS_SECTIONS) {
-    const button = element("button", "settings-nav-item", section.label);
-    button.type = "button";
+    const button = sideNavItem(section.icon, section.label);
     button.dataset.section = section.id;
-    button.setAttribute("role", "tab");
     button.addEventListener("click", () => showSettingsSection(section.id));
     nav.append(button);
   }
@@ -61,12 +57,13 @@ function createSettingsDialog() {
   });
   const page = element("div", "settings-page");
   page.setAttribute("role", "tabpanel");
-  body.append(nav, page);
+  const body = element("div", "dialog-body flush settings-body");
+  body.append(splitPane(nav, page, "settings"));
   const menu = element("menu");
   const close = element("button", "primary", "Close");
   close.value = "close";
   menu.append(close);
-  form.append(header, body, menu);
+  form.append(element("h2", "", "Settings"), body, menu);
   dialog.append(form);
   dialog.addEventListener("close", disposeSettingsPreview);
   dialog.addEventListener("close", stopSettingsWatch);
@@ -78,6 +75,7 @@ function showSettingsSection(id) {
   const section = SETTINGS_SECTIONS.find((item) => item.id === id) || SETTINGS_SECTIONS[0];
   settings.section = section.id;
   storageSet(SETTINGS_SECTION_KEY, section.id);
+  dialogs.setTitle(settings.dialog, "Settings", section.label);
   for (const button of settings.nav.children) {
     const active = button.dataset.section === section.id;
     button.classList.toggle("active", active);
@@ -86,7 +84,9 @@ function showSettingsSection(id) {
   }
   disposeSettingsPreview();
   stopSettingsWatch();
-  settings.page.replaceChildren(element("h3", "settings-title", section.label));
+  const title = element("h3", "settings-title");
+  title.append(icon(section.icon), element("span", "", section.label));
+  settings.page.replaceChildren(title);
   section.build(settings.page);
 }
 
@@ -106,6 +106,12 @@ function settingsButton(label, action, className) {
 function leaveSettings(action) {
   settings.dialog.close();
   action();
+}
+
+function settingsCaption(name, title) {
+  const head = element("h4", "group-head settings-subtitle");
+  head.append(icon(name), element("span", "group-title", title), element("span", "group-line"));
+  return head;
 }
 
 function settingsRow(title, description, control) {
@@ -435,7 +441,7 @@ function buildDatabaseSettings(page) {
       renderDatabaseSettings(body, record);
     }
   }).catch((error) => {
-    body.replaceChildren(element("p", "error", error.message));
+    body.replaceChildren(alertBox("error", error.message));
   });
 }
 
@@ -495,9 +501,9 @@ function renderDatabaseSettings(body, record) {
   const resetRow = settingsRow("Restore Defaults", "Puts page size, cache, prefetch, compression and journal for " +
     "new databases back to the built-in values. The database folder and existing databases stay as they are.", reset);
   const folderSection = element("section", "settings-section");
-  folderSection.append(folderRow);
+  folderSection.append(settingsCaption("folder", "Storage"), folderRow);
   const databaseSection = element("section", "settings-section");
-  databaseSection.append(element("h4", "settings-subtitle", "New Databases"),
+  databaseSection.append(settingsCaption("database", "New Databases"),
     element("p", "settings-description", "Every new database takes these settings. The import dialog can change them " +
       "for one import. Existing databases keep the page size they were created with."),
     form.element, resetRow, status);
@@ -531,7 +537,7 @@ function buildBenchmarkPanel(record, form, save) {
   const host = element("div", "benchmark-chart");
   const result = element("div", "benchmark-result");
   result.append(progress, live, host);
-  panel.append(element("h4", "settings-subtitle", "Benchmark"), description, result,
+  panel.append(settingsCaption("dashboard", "Benchmark"), description, result,
     settingsRow("Test Data", "How much data the benchmark writes for every page size.", size), controls);
   const bench = { host, chart: null, timer: 0, status: null, cores: record.cores,
     observer: new ResizeObserver(() => bench.chart ? bench.chart.resize() : drawBenchmarkChart(bench, bench.status)) };
@@ -724,27 +730,24 @@ function disposeBenchmark() {
 
 const importDatabase = {};
 
-function installDatabaseTab(dialogId, lastId) {
+// NOTE: The dialog gets two tabs under its title bar: its own body and the settings of the
+// databases that the import creates.
+function installDatabaseTab(dialogId) {
   const dialog = byId(dialogId);
-  const form = dialog.querySelector("form");
-  const title = form.querySelector("h2");
-  const tabs = element("div", "dictionary-tabs database-tabs");
+  const main = dialog.querySelector(":scope > form > .dialog-body");
+  const tabs = element("div", "dialog-tabs database-tabs");
   tabs.setAttribute("role", "tablist");
-  const main = element("div", "database-pane");
-  const pane = element("div", "database-pane database-options");
+  main.classList.add("database-pane");
+  const pane = element("div", "dialog-body database-pane database-options");
   pane.hidden = true;
-  let node = title.nextSibling;
-  const stop = byId(lastId);
-  while (node && node !== stop) {
-    const next = node.nextSibling;
-    main.append(node);
-    node = next;
-  }
-  title.after(tabs, main, pane);
-  const buttons = [["Import", main], ["New Database", pane]].map(([label, target]) => {
-    const button = element("button", "dictionary-tab", label);
+  dialog.querySelector(":scope > form > h2").after(tabs);
+  main.after(pane);
+  const buttons = [["Import", "cloud-download", main], ["New Database", "database", pane]].map(([label, glyph,
+    target]) => {
+    const button = element("button", "dialog-tab");
     button.type = "button";
     button.setAttribute("role", "tab");
+    button.append(icon(glyph), element("span", "", label));
     button.addEventListener("click", () => showTab(target));
     tabs.append(button);
     return [button, target];
@@ -780,7 +783,7 @@ async function resetImportDatabase(dialogId) {
       "import creates. Existing databases keep their own. Saved defaults are in Settings → Database."),
     entry.form.element, reset);
   } catch (error) {
-    entry.pane.replaceChildren(element("p", "error", error.message));
+    entry.pane.replaceChildren(alertBox("error", error.message));
   }
 }
 
@@ -811,8 +814,8 @@ function updateDiskDatabaseTab() {
   }
 }
 
-installDatabaseTab("import-dialog", "import-error");
-installDatabaseTab("disk-dialog", "disk-error");
+installDatabaseTab("import-dialog");
+installDatabaseTab("disk-dialog");
 byId("disk-groups").addEventListener("input", updateDiskDatabaseTab);
 byId("disk-groups").addEventListener("change", updateDiskDatabaseTab);
 
@@ -877,7 +880,8 @@ function providerCard(item) {
   site.target = "_blank";
   site.rel = "noopener";
   site.textContent = item.website.replace(/^https?:\/\//, "");
-  head.append(element("span", "provider-name", item.name), pill(desk.PROVIDER_KINDS[item.kind] || item.kind),
+  head.append(icon(PROVIDER_ICONS[item.kind] || "organization", "provider-glyph"),
+    element("span", "provider-name", item.name), pill(desk.PROVIDER_KINDS[item.kind] || item.kind),
     ...item.markets.map((market) => pill(market, "accent")));
   if (item.origin === "user") {
     head.append(pill("added by you", "warn"));
@@ -903,8 +907,10 @@ function providerCard(item) {
   }
   if (item.origin === "user") {
     actions.append(settingsButton("Edit…", () => openProviderEditor(item.id)),
-      settingsButton("Remove", () => confirmDialog("Remove provider", `Remove “${item.name}” from the catalog? ` +
-        "Imported data and terminals stay as they are.", "Remove", () => desk.removeProvider(item.id))));
+      settingsButton("Remove…", () => confirmDialog({ title: "Remove Provider", icon: "trash", tone: "error",
+        danger: true, label: "Remove", labelIcon: "trash", question: `Remove “${item.name}” from the catalog?`,
+        text: "Only the card of the catalog is removed. Imported data and terminals stay as they are.",
+        action: () => desk.removeProvider(item.id) })));
   }
   card.append(head, element("p", "provider-text", item.description || "No description."), facts, actions);
   return card;
@@ -963,12 +969,14 @@ function terminalCard(item) {
   const provider = desk.provider(item.provider);
   const account = desk.account(item.id);
   const head = element("div", "provider-head");
-  head.append(statusDot(kind, title), element("span", "provider-name", item.name),
+  head.append(statusDot(kind, title), icon(PROVIDER_ICONS[provider ? provider.kind : "custom"] || "plug",
+    "provider-glyph"), element("span", "provider-name", item.name),
     pill(item.mode === "demo" ? "demo" : "real", item.mode === "demo" ? "" : "warn"),
     pill(title, connected ? "ok" : ""));
   const facts = element("dl", "provider-facts");
   providerFact(facts, "Provider", provider ? provider.name : item.provider);
-  providerFact(facts, "Connection", `${TERMINAL_LINKS[item.link][0]} · ${item.address}`);
+  providerFact(facts, "Connection", `${(TERMINAL_LINKS.find((link) => link.key === item.link) ||
+    TERMINAL_LINKS[0]).title} · ${item.address}`);
   providerFact(facts, "Server", `${item.server} · account ${item.account}`);
   providerFact(facts, "Symbols", `${item.symbols.length} in the market watch`);
   providerFact(facts, "State", connected ? `${money(account.equity)} ${item.currency} equity · ping ${item.ping} ms` :

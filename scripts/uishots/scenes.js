@@ -123,10 +123,21 @@ const chooseFile = (name) => async (page) => {
 
 const disk = (source, path) => async (page) => {
   await page.evaluate(() => openDiskDialog('dukascopy'));
-  await page.locator('#disk-sources .segment', { hasText: source }).click();
+  await page.locator('#disk-sources .option-title', { hasText: source }).click();
   if (path) {
     await page.locator('#disk-path').fill(path);
   }
+};
+
+// NOTE: Drags an element by its middle like a user does: press, move in steps, release.
+const drag = (selector, shiftX, shiftY) => async (page) => {
+  const box = await page.locator(selector).first().boundingBox();
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + shiftX, y + shiftY, { steps: 6 });
+  await page.mouse.up();
 };
 
 const firstRobot = (page) => page.evaluate(() => openRobot(desk.model.instances[0].id).id);
@@ -288,7 +299,7 @@ const scenes = [
   { group: 'Dialogs', name: 'dialog-order-limit', title: 'New order: limit with stop loss and take profit',
     run: async (page) => {
       await page.evaluate(() => openOrderDialog({ terminal: 'mt5-main', symbol: 'XAUUSD' }));
-      await page.locator('dialog[open] select').nth(2).selectOption('limit');
+      await page.locator('dialog[open] .option-title', { hasText: 'Limit' }).click();
     } },
   { group: 'Dialogs', name: 'dialog-order-offline', title: 'New order without a connected terminal', run: steps(
     command('terminals.disconnectAll'), command('trade.newOrder')) },
@@ -352,17 +363,24 @@ const scenes = [
   { group: 'Dialogs', name: 'dialog-dictionary-crypto', title: 'Symbol dictionary: downloadable list',
     run: async (page) => {
       await command('tools.dictionary')(page);
-      await page.locator('.dictionary-tab', { hasText: 'Crypto' }).click();
+      await page.locator('#dictionary-tabs .side-nav-item', { hasText: 'Crypto' }).click();
     } },
   { group: 'Dialogs', name: 'dialog-dictionary-rules', title: 'Symbol dictionary: rules', run: async (page) => {
     await command('tools.dictionary')(page);
-    await page.locator('.dictionary-tab', { hasText: 'Rules' }).click();
+    await page.locator('#dictionary-tabs .side-nav-item', { hasText: 'Rules' }).click();
   } },
   { group: 'Dialogs', name: 'dialog-dictionary-check', title: 'Symbol dictionary: path check', run: async (page) => {
     await command('tools.dictionary')(page);
     await page.locator('#dictionary-check').fill('audjpy/DAT_ASCII_EURUSD_T_200208.csv');
     await page.locator('.dictionary-candidate').first().waitFor();
   } },
+  { group: 'Dialogs', name: 'dialog-moved', title: 'A dialog dragged by its title bar', run: steps((page) =>
+    page.evaluate(() => openOrderDialog({ terminal: 'mt5-main', symbol: 'GBPUSD' })),
+  drag('dialog[open] > form > h2', -330, -90)) },
+  { group: 'Dialogs', name: 'dialog-resized', title: 'A dialog resized by its corner', run: steps(
+    command('help.formats'), drag('dialog[open] .dialog-grip', 150, 90)) },
+  { group: 'Dialogs', name: 'dialog-split', title: 'A dialog with a moved splitter', run: steps(
+    command('tools.dictionary'), drag('dialog[open] .split-handle', 110, 0)) },
   { group: 'Dialogs', name: 'dialog-message-error', title: 'Server message: error with details',
     messages: [mock.MESSAGES.error] },
   { group: 'Dialogs', name: 'dialog-message-info', title: 'Server message: information',

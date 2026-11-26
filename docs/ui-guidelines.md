@@ -1,9 +1,10 @@
 # UI guidelines
 
 The rules of the metabox interface (`web/`). They describe the product as it is built now, not a
-wish list: every value below is a token in `web/workbench.css` or a class in the style sheets.
-A value that is not listed here is a bug. When a rule and the code disagree, fix one of them in
-the same change.
+wish list: every value below is a token in `web/workbench.css` or `web/dialogs.css`, or a class
+in the style sheets. A value that is not listed here is a bug. When a rule and the code disagree,
+fix one of them in the same change. How to add things in code is told in
+`docs/ui-development.md`.
 
 The interface is a trading desk in the style of an IDE (VS Code is the reference): dense, flat,
 quiet. Color means something (direction of the price, state, the primary action) and is never
@@ -57,6 +58,9 @@ Only these steps: `2, 4, 6, 8, 12, 16, 20, 24, 32, 40` (`--space-N`).
 | `--tab-height`, `--side-header-height` | 35 | tabs and the header of the side bar |
 | `--icon-size` / `--icon-button-size` | 16 / 22 | an icon and its hit area |
 | `--dialog-width`, `-wide`, `-huge` | 440 / 620 / 960 | the only dialog widths |
+| `--dialog-title-height` | 36 | the title bar of a dialog, equal to the window title bar |
+| `--icon-tile-size` | 40 | the picture of a lead, a confirmation, a provider card |
+| `--split-size` | 190 | the default width of the left pane of a split dialog |
 
 ### Radius
 
@@ -105,9 +109,11 @@ exception.
 - Classes, not ad hoc styles: `.button` (+ `.primary`, `.danger`, `.buy`, `.sell`, `.ghost`,
   `.compact`, `.large`), `.text-button` (toolbar), `.icon-button`, `.link-button`, `.input`,
   `.select`, `.segmented` + `.segment`, `.switch`, `.pill`, `.dot`, `.field` + `.field-label`,
-  `.form-grid`, `.check`.
+  `.form-grid`, `.check`, `.group` + `.group-head`, `.option-cards` + `.option-card`, `.icon-tile`,
+  `.input-icon`, `.side-nav` + `.side-nav-item`, `.steps`, `.alert`.
 - One primary button per dialog or page. Destructive actions are `.danger` and never primary.
-- A choice of two to four exclusive options is a segmented control. More options are a select.
+- A choice of two to four exclusive options is a segmented control; when every option needs an
+  icon and a sentence, it is a row of option cards. More options are a select.
 - A setting that applies at once is a switch (`switchControl` in `web/chart.js`). A checkbox
   lives only inside a form that has a submit button.
 - Icons are Codicons (`web/vendor/codicon.css`), 16 px, the color of the text. An icon-only button
@@ -117,20 +123,58 @@ exception.
 
 ## 4. Dialogs
 
-- A dialog is `dialog > form > h2 … menu`: a 40 px title row with the close button, the body with
-  16 px padding and 12 px between fields, a footer band with the buttons.
-- Buttons in the footer: secondary actions on the left (`.menu-left`), then Cancel, then the
+A dialog is a small window of the same program, not a web form. Its parts, top to bottom:
+
+```
+title bar   icon · title · note                                      close button     36 px
+tabs        only when the dialog has pages of equal rank (Import | New Database)       30 px
+lead        picture (icon tile 40 px) · headline · one or two sentences · aside
+body        groups: a caption with an icon and a line, then the fields of the group
+error       a red band with an icon, only while there is an error
+footer      notes and secondary buttons on the left · Cancel · primary button
+```
+
+- **The title bar is the title bar of the main window in small**: the same height, background
+  and close button (red on hover), a Codicon of the task on the left, the title in Title Case.
+  The note after the title names the current page (`Settings  Database`).
+- **A dialog is moved by its title bar** and stays where it was put until it is closed; a double
+  click on the title bar puts it back to the center. The title bar never leaves the window.
+- **Big dialogs are resized by the corner** (class `resizable`: Settings, Symbol Dictionary,
+  Import Test Data, Supported Import Formats). The size is remembered per dialog; a double click
+  on the corner restores the default.
+- **The lead says what the dialog is about** in the words of the user and shows the thing it
+  works on: the symbol with its direction in the order dialog, the robot with its style and
+  version, the provider with its markets. A confirmation has no lead: its body is one icon tile,
+  one question in bold and one sentence about the consequence.
+- **Fields are grouped by meaning, never by layout.** A group is a caption with an icon
+  (`group`), at most six fields, and a note at the right end of the caption when something has to
+  be said about the whole group (`optional`, `5 parameters`). Two or three short fields share a
+  row; a field with a long value takes the whole row. The order of the groups is the order in
+  which the user thinks: what → where → how → options.
+- **A choice that needs an explanation is a row of option cards** (`optionCards`): an icon, a
+  title and a sentence per option, two to four options. A real account, a destructive choice or
+  anything costly takes the warning tone.
+- **A long list next to its detail is a split pane** (`splitPane`): navigation with icons on the
+  left, the page on the right, a line between them that is dragged with the mouse or moved with
+  the arrow keys. The width is remembered.
+- **Steps replace each other inside one dialog** (the import: Source → Preview → Import). The
+  lead shows the steps (`stepList`), the footer keeps Back and the action.
+- **Footer:** notes (`menuNote`) and secondary buttons on the left, then Cancel, then the one
   primary button on the right. The primary button names the action (`Attach`, `Start Test`,
-  `Import`), never `OK`.
-- The first field or the primary button gets the focus. Escape closes. An error is shown above
-  the footer in `p.error` and keeps the dialog open.
-- Build forms with `formDialog` and `field` (`web/deskdialogs.js`) and confirmations with
-  `confirmDialog`. Deleting something asks first and says what stays.
+  `Import`), never `OK`, and may carry an icon. A destructive action is `.danger`, and the focus
+  starts on Cancel.
+- The first field or the primary button gets the focus. Escape closes. An error is shown in the
+  band above the footer, keeps the dialog open and goes away with the next input.
+- Tone is told by the icon and the color together: `tone-warning`, `tone-error`,
+  `tone-success` on the dialog, the lead, a group or an option card.
+- Build dialogs with `formDialog`, `confirmDialog`, `group`, `field`, `fieldRow`, `optionCards`,
+  `stepList`, `splitPane` (`web/dialogs.js`); static dialogs of `web/index.html` use the same
+  classes. Deleting something asks first and says what stays.
 - **Files and folders are chosen with the system dialog**, through `window.metaboxGui.chooseFile`
   and `chooseFolder` of the desktop window. In a plain browser the path is typed into a mono
   field with completion; a Browse button is hidden there. Never build an own file browser.
-- A dialog does one job. If it needs steps, they replace each other inside the same dialog
-  (the import: source → preview → progress), the footer keeps Back and the action.
+- A dialog does one job. Settings pages follow the same rules: sections with a caption and an
+  icon, rows "text on the left, control on the right".
 
 ## 5. Popovers and menus
 
@@ -216,6 +260,7 @@ One chart is one price plot with linked panes below it. The code is `ChartStudy`
 - [ ] Only tokens: no new spacing, size, radius, font size or hex color.
 - [ ] Existing control classes and builders are used; nothing is restyled in place.
 - [ ] One primary button; the footer order is secondary · Cancel · primary.
+- [ ] A dialog has an icon in the title bar, a lead or a message, and fields in groups with icons.
 - [ ] Numbers are mono, right aligned, with a sign and a direction mark where they are results.
 - [ ] State is told by more than color.
 - [ ] Empty, loading, error and offline states exist and say what to do.

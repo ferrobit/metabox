@@ -1684,9 +1684,9 @@ function renderDetection() {
   } else if (detection.status === "busy") {
     target.append(element("p", "hint", "Detecting format…"));
   } else if (detection.status === "error") {
-    target.append(element("p", "error", detection.error));
+    target.append(alertBox("error", detection.error));
   } else if (detection.matches.length === 0) {
-    target.append(element("p", "error", "Unknown file format. See Help → Supported Import Formats."));
+    target.append(alertBox("error", "Unknown file format. See Help → Supported Import Formats."));
   } else {
     if (detection.matches.length > 1) {
       target.append(element("p", "hint", "Several formats fit this file. Choose one:"));
@@ -1755,15 +1755,61 @@ async function detectImportFormat() {
   }
 }
 
+// NOTE: The formats are a list on the left and one format in detail on the right.
+function renderFormats(formats) {
+  const nav = element("nav", "side-nav");
+  nav.setAttribute("role", "tablist");
+  nav.setAttribute("aria-orientation", "vertical");
+  const detail = element("div", "formats-detail");
+  const show = (index) => {
+    for (const [position, button] of [...nav.querySelectorAll(".side-nav-item")].entries()) {
+      button.classList.toggle("active", position === index);
+      button.setAttribute("aria-selected", String(position === index));
+    }
+    detail.replaceChildren(formatCard(formats[index], { documents: true }));
+    detail.scrollTop = 0;
+  };
+  let provider = "";
+  for (const [index, info] of formats.entries()) {
+    if (info.provider !== provider) {
+      provider = info.provider;
+      nav.append(element("div", "side-nav-caption", provider));
+    }
+    const button = sideNavItem(info.data === "candles" ? "graph" : "pulse", info.title);
+    button.title = info.title;
+    button.addEventListener("click", () => show(index));
+    nav.append(button);
+  }
+  nav.addEventListener("keydown", (event) => {
+    const buttons = [...nav.querySelectorAll(".side-nav-item")];
+    const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
+    const index = buttons.indexOf(document.activeElement);
+    if (step && index >= 0) {
+      event.preventDefault();
+      const next = (index + step + buttons.length) % buttons.length;
+      show(next);
+      buttons[next].focus();
+    }
+  });
+  byId("formats-list").replaceChildren(splitPane(nav, detail, "formats"));
+  show(0);
+}
+
 async function openFormatsDialog() {
   const list = byId("formats-list");
-  list.replaceChildren(element("p", "hint", "Loading…"));
+  list.replaceChildren(element("p", "hint dialog-note", "Loading…"));
+  byId("formats-count").textContent = "";
   byId("formats-dialog").showModal();
   try {
     const formats = await api("GET", "/api/import/formats");
-    list.replaceChildren(...formats.map((info) => formatCard(info, { documents: true })));
+    byId("formats-count").textContent = `${formats.length} formats`;
+    if (formats.length === 0) {
+      list.replaceChildren(element("p", "hint dialog-note", "The server reports no import formats."));
+    } else {
+      renderFormats(formats);
+    }
   } catch (error) {
-    list.replaceChildren(element("p", "error", error.message));
+    list.replaceChildren(alertBox("error", error.message));
   }
 }
 
@@ -1824,13 +1870,13 @@ async function submitImport(event) {
 }
 
 const DICTIONARY_TABS = [
-  ["currency", "Currencies"],
-  ["metal", "Metals"],
-  ["crypto", "Crypto"],
-  ["future", "Futures"],
-  ["cfd", "CFDs"],
-  ["stock", "Stocks"],
-  ["rules", "Rules"],
+  ["currency", "Currencies", "credit-card"],
+  ["metal", "Metals", "ruby"],
+  ["crypto", "Crypto", "circuit-board"],
+  ["future", "Futures", "calendar"],
+  ["cfd", "CFDs", "arrow-swap"],
+  ["stock", "Stocks", "graph-line"],
+  ["rules", "Rules", "regex"],
 ];
 const DICTIONARY_ROWS = 500;
 const DICTIONARY_COLUMNS = {
@@ -1861,7 +1907,8 @@ async function loadDictionary(reload) {
   try {
     dictionary.info = await api(reload ? "POST" : "GET", reload ? "/api/dictionary/reload" : "/api/dictionary");
     dictionary.entries = {};
-    byId("dictionary-path").textContent = `File: ${dictionary.info.path || "built-in defaults"}`;
+    byId("dictionary-path").textContent = `Categories, lists and rules are read from ${dictionary.info.path ||
+      "the built-in defaults"}.`;
     if (reload) {
       log("Symbol dictionary reloaded.");
     }
@@ -1877,16 +1924,12 @@ function dictionarySummary(tab) {
 }
 
 function renderDictionaryTabs() {
-  byId("dictionary-tabs").replaceChildren(...DICTIONARY_TABS.map(([key, title]) => {
+  byId("dictionary-tabs").replaceChildren(element("div", "side-nav-caption", "Categories"),
+    ...DICTIONARY_TABS.map(([key, title, glyph]) => {
     const summary = dictionarySummary(key);
-    const button = element("button", key === dictionary.tab ? "dictionary-tab active" : "dictionary-tab");
-    button.type = "button";
-    button.setAttribute("role", "tab");
+    const button = sideNavItem(glyph, title, summary ? summary.count : null);
+    button.classList.toggle("active", key === dictionary.tab);
     button.setAttribute("aria-selected", String(key === dictionary.tab));
-    button.append(element("span", "", title));
-    if (summary) {
-      button.append(element("span", "dictionary-count", String(summary.count)));
-    }
     button.addEventListener("click", () => showDictionaryTab(key));
     return button;
   }));
@@ -1906,7 +1949,7 @@ async function showDictionaryTab(tab) {
     try {
       dictionary.entries[tab] = await api("GET", `/api/dictionary/symbols/${tab}`);
     } catch (error) {
-      page.replaceChildren(element("p", "error", error.message));
+      page.replaceChildren(alertBox("error", error.message));
       return;
     }
   }
@@ -2059,7 +2102,7 @@ async function checkDictionaryPath() {
       return;
     }
     if (candidates.length === 0) {
-      target.replaceChildren(element("p", "error", "No symbol recognized."));
+      target.replaceChildren(alertBox("error", "No symbol recognized."));
       return;
     }
     target.replaceChildren(...candidates.map((candidate, index) => {
@@ -2073,7 +2116,7 @@ async function checkDictionaryPath() {
     }));
   } catch (error) {
     if (token === dictionary.checkToken) {
-      target.replaceChildren(element("p", "error", error.message));
+      target.replaceChildren(alertBox("error", error.message));
     }
   }
 }
@@ -2093,21 +2136,26 @@ const DISK_POLL = 500;
 const DISK_COMPLETE_DELAY = 150;
 const SYMBOL_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const DISK_SOURCES = {
-  file: { label: "File", icon: "file", choose: "chooseFile", placeholder: "/home/user/quotes/EURUSD_Ticks.csv",
+  file: { label: "File", icon: "file", text: "One CSV or text file, plain or compressed.",
+    choose: "chooseFile", placeholder: "/home/user/quotes/EURUSD_Ticks.csv",
     hint: "One file with ticks or candles: CSV or text, plain or compressed (gz, bz2, xz, zst). " +
       "The format is detected from the first kilobyte, the symbol from the file name." },
-  archive: { label: "Archive", icon: "file-zip", choose: "chooseFile", placeholder: "/home/user/quotes.zip",
+  archive: { label: "Archive", icon: "file-zip", text: "zip, 7z, rar or tar with many symbols.",
+    choose: "chooseFile", placeholder: "/home/user/quotes.zip",
     hint: "A zip, 7z, rar or tar archive. It may hold many symbols and nested archives: it is read on the " +
       "server in one pass, symbols are recognized by the dictionary." },
-  folder: { label: "Folder", icon: "folder", choose: "chooseFolder", placeholder: "/home/user/quotes",
+  folder: { label: "Folder", icon: "folder", text: "Files and archives, read recursively.",
+    choose: "chooseFolder", placeholder: "/home/user/quotes",
     hint: "A folder with files and archives of many symbols, read recursively on the server. Existing " +
       "symbols of the provider are extended, new ones are created." },
-  download: { label: "Download", icon: "cloud-download", choose: "", placeholder: "",
+  download: { label: "Download", icon: "cloud-download", text: "Straight from the provider. Not ready yet.",
+    choose: "", placeholder: "",
     hint: "Fetch history straight from the provider. Not implemented yet: this page only shows the plan." },
 };
 
+const DISK_STEPS = ["browse", "plan", "progress"];
 const disk = { source: "folder", plan: null, rows: [], job: 0, timer: 0, auto: false, completeTimer: 0,
-  completeToken: 0 };
+  completeToken: 0, steps: null };
 
 function formatBytes(value) {
   const units = ["B", "KB", "MB", "GB", "TB"];
@@ -2140,6 +2188,7 @@ function showDiskStep(step) {
   byId("disk-provider").disabled = step !== "browse";
   byId("disk-provider-new").disabled = step !== "browse";
   byId("disk-error").textContent = "";
+  disk.steps.set(DISK_STEPS.indexOf(step));
   if (typeof updateDiskDatabaseTab === "function") {
     updateDiskDatabaseTab();
   }
@@ -2152,7 +2201,7 @@ function renderDiskProvider() {
   if (known) {
     info.replaceChildren(...providerFacts(known));
   } else {
-    info.replaceChildren(element("strong", "", name), pill("Custom"),
+    info.replaceChildren(iconTile("organization"), element("strong", "", name), pill("Custom"),
       element("span", "provider-about", "This provider is not in the catalog. Add it in Settings → Providers " +
         "to keep its website and markets."));
   }
@@ -2165,7 +2214,9 @@ function setDiskSource(source) {
   const gui = window.metaboxGui;
   for (const button of byId("disk-sources").children) {
     button.classList.toggle("active", button.dataset.source === disk.source);
+    button.setAttribute("aria-checked", String(button.dataset.source === disk.source));
   }
+  byId("disk-path-icon").className = `codicon codicon-${info.icon}`;
   const download = disk.source === "download";
   byId("disk-local").hidden = download;
   byId("disk-download").hidden = !download;
@@ -2175,7 +2226,7 @@ function setDiskSource(source) {
   byId("disk-browse-button").hidden = !(gui && gui[info.choose]);
   byId("disk-upload").hidden = disk.source !== "file";
   byId("disk-typing").hidden = !!(gui && gui[info.choose]);
-  byId("disk-auto").textContent = download ? "Download" : "Import";
+  byId("disk-auto").replaceChildren(icon("cloud-download"), download ? "Download" : "Import");
   byId("disk-scan").hidden = download || byId("disk-browse").hidden;
   byId("disk-error").textContent = "";
 }
@@ -2471,8 +2522,10 @@ function confirmCloseAll() {
     log("There are no open positions.");
     return;
   }
-  confirmDialog("Close all positions", `Close ${desk.model.positions.length} open positions at market on every ` +
-    "terminal? Robots keep running and may open new ones.", "Close All", () => desk.closeAll());
+  confirmDialog({ title: "Close All Positions", icon: "close-all", tone: "warning", danger: true,
+    label: "Close All", question: `Close ${desk.model.positions.length} open positions at market?`,
+    text: "Every position on every connected terminal is closed at the current price. Robots keep running " +
+      "and may open new ones.", action: () => desk.closeAll() });
 }
 
 const commands = [
@@ -2880,13 +2933,18 @@ function start() {
   byId("import-form").addEventListener("submit", submitImport);
   byId("import-file").addEventListener("change", detectImportFormat);
   for (const [source, info] of Object.entries(DISK_SOURCES)) {
-    const button = element("button", "segment");
+    const button = element("button", "option-card");
     button.type = "button";
     button.dataset.source = source;
-    button.append(icon(info.icon), element("span", "", info.label));
+    button.setAttribute("role", "radio");
+    button.append(icon(info.icon), element("span", "option-title", info.label),
+      element("span", "option-text", info.text));
     button.addEventListener("click", () => setDiskSource(source));
     byId("disk-sources").append(button);
   }
+  disk.steps = stepList(["Source", "Preview", "Import"]);
+  byId("disk-steps").replaceWith(disk.steps);
+  byId("dictionary-body").append(splitPane(byId("dictionary-tabs"), byId("dictionary-main"), "dictionary"));
   byId("disk-provider").addEventListener("change", renderDiskProvider);
   byId("disk-provider-new").addEventListener("click", () => {
     byId("disk-dialog").close();

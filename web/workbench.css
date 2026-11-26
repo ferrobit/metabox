@@ -1268,104 +1268,7 @@ progress::-moz-progress-bar {
   color: var(--muted);
 }
 
-/* Dialogs: title bar, body, footer with the buttons. */
-
-dialog {
-  box-sizing: border-box;
-  width: min(var(--dialog-width), calc(100vw - 2 * var(--space-16)));
-  max-height: calc(100vh - 2 * var(--space-16));
-  padding: var(--space-16);
-  border: 1px solid var(--dialog-border);
-  border-radius: var(--radius-outer);
-  background: var(--dialog-background);
-  color: var(--text);
-  box-shadow: var(--menu-shadow);
-}
-
-dialog.wide {
-  width: min(var(--dialog-width-wide), calc(100vw - 2 * var(--space-16)));
-}
-
-dialog.huge {
-  width: min(var(--dialog-width-huge), calc(100vw - 2 * var(--space-16)));
-}
-
-dialog::backdrop {
-  background: rgba(0, 0, 0, 0.45);
-}
-
-dialog h2 {
-  margin: 0;
-  font-size: var(--font-size);
-  font-weight: 600;
-}
-
-dialog > form {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-12);
-  min-height: 0;
-}
-
-dialog > form > h2,
-.settings-header {
-  display: flex;
-  align-items: center;
-  flex: none;
-  box-sizing: border-box;
-  height: 40px;
-  margin: calc(-1 * var(--space-16)) calc(-1 * var(--space-16)) var(--space-4);
-  padding: 0 calc(var(--icon-button-size) + 2 * var(--space-12)) 0 var(--space-16);
-  border-bottom: 1px solid var(--title-divider);
-  color: var(--text-strong);
-  font-size: var(--font-size);
-  font-weight: 600;
-}
-
-.settings-header {
-  margin: 0;
-}
-
-.settings-header h2 {
-  font-size: inherit;
-}
-
-.dialog-close {
-  position: absolute;
-  top: calc((40px - var(--icon-button-size)) / 2);
-  right: var(--space-12);
-  color: var(--mb-icon);
-}
-
-.dialog-close:hover {
-  color: var(--text);
-}
-
-dialog label {
-  display: grid;
-  gap: var(--space-4);
-  margin: 0;
-}
-
-dialog label + .hint {
-  margin-top: calc(var(--space-4) - var(--space-12));
-}
-
-dialog > form > menu {
-  display: flex;
-  justify-content: flex-end;
-  flex: none;
-  gap: var(--space-8);
-  margin: var(--space-4) calc(-1 * var(--space-16)) calc(-1 * var(--space-16));
-  padding: var(--space-12) var(--space-16);
-  border-top: 1px solid var(--title-divider);
-  border-radius: 0 0 calc(var(--radius-outer) - 1px) calc(var(--radius-outer) - 1px);
-  background: var(--dialog-footer);
-}
-
-dialog > form > menu .menu-left {
-  margin-right: auto;
-}
+/* Dialogs live in dialogs.css. */
 
 .hint {
   color: var(--text-secondary);
@@ -1376,14 +1279,6 @@ dialog > form > menu .menu-left {
 .error {
   color: var(--error-color);
   margin: var(--space-8) 0 0;
-}
-
-dialog p.error {
-  margin: 0;
-}
-
-dialog p.error:empty {
-  display: none;
 }
 
 .dialog-tabs,
