@@ -61,6 +61,19 @@
 - [ ] TODO: Later consider returning mapped regions directly (zero copy),
       including a list of regions when the range spans several files.
 
+### Step 4: Open flags and locking
+
+- [x] One constructor `New(path, flags, config)` instead of `Create` and
+      `Open`; flags are aliases of `os.O_*` (`FlagReadOnly`, `FlagWriteOnly`,
+      `FlagReadWrite`, `FlagCreate`, `FlagExclusive`, `FlagTruncate`).
+- [x] Read-only databases cannot be created or truncated; `Write` fails on a
+      read-only database and `Read` fails on a write-only one.
+- [x] `FlagTruncate` removes all data files and keeps the config.
+- [x] Exclusive lock file `sequence.lock` (`flock`): one owner at a time;
+      the kernel releases it if the process dies; `Free` removes it.
+- [ ] Shared lock mode: many readers at once, or a single writer and no
+      readers.
+
 ## Web interface (`web`, `pkg/server`)
 
 - [x] Serve the web interface from the `metabox` executable on HTTP port 8800.

@@ -2,7 +2,9 @@ package sequence
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -25,9 +27,11 @@ type Config struct {
 type database struct {
 	locker sync.RWMutex
 	path   string
+	flags  int
 	config Config
 	files  []dataFile
 	writer *os.File
+	lock   *os.File
 	last   uint64
 }
 
@@ -41,7 +45,16 @@ type dataFile struct {
 const (
 	ConfigName      = "sequence.toml"
 	DefaultFileSize = 2 << 20
+	FlagAccessMode  = FlagReadOnly | FlagWriteOnly | FlagReadWrite
+	FlagCreate      = os.O_CREATE
+	FlagExclusive   = os.O_EXCL
+	FlagReadOnly    = os.O_RDONLY
+	FlagReadWrite   = os.O_RDWR
+	FlagTruncate    = os.O_TRUNC
+	FlagWriteOnly   = os.O_WRONLY
 	KeySize         = int(unsafe.Sizeof(uint64(0)))
+	LockAttempts    = 3
+	LockName        = "sequence.lock"
 	NameLength      = 20
 	QuoteSize       = int(unsafe.Sizeof(quote.Tick{}))
 )
@@ -49,64 +62,12 @@ const (
 func NilFreeFunc() {
 }
 
-func Create(path string, config Config) (Database, FreeFunc, error) {
-	database, err := internalCreate(path, config)
-	if err != nil {
-		return nil, NilFreeFunc, fmt.Errorf("sequence.Create failed: %w", err)
+func New(path string, flags int, config Config) (Database, FreeFunc, error) {
+	result := &database{}
+	if err := result.internalNew(path, flags, config); err != nil {
+		return nil, NilFreeFunc, fmt.Errorf("sequence.New failed: %w", err)
 	}
-	return database, database.Free, nil
-}
-
-func Open(path string) (Database, FreeFunc, error) {
-	database, err := internalOpen(path)
-	if err != nil {
-		return nil, NilFreeFunc, fmt.Errorf("sequence.Open failed: %w", err)
-	}
-	return database, database.Free, nil
-}
-
-func internalCreate(path string, config Config) (*database, error) {
-	config.FileSize = max(config.FileSize, 0)
-	if config.FileSize == 0 {
-		config.FileSize = DefaultFileSize
-	}
-	if config.RecordSize == 0 {
-		config.RecordSize = QuoteSize
-	}
-	if config.RecordSize < KeySize {
-		return nil, fmt.Errorf("record size is less than key size (%v)", config.RecordSize)
-	} else if config.FileSize < config.RecordSize {
-		return nil, fmt.Errorf("file size is less than record size (%v)", config.FileSize)
-	} else if err := os.MkdirAll(path, 0o755); err != nil {
-		return nil, fmt.Errorf("failed to create directory '%v': %w", path, err)
-	}
-	configPath := filepath.Join(path, ConfigName)
-	file, err := os.OpenFile(configPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create config '%v': %w", configPath, err)
-	}
-	defer file.Close()
-	if err = toml.NewEncoder(file).Encode(config); err != nil {
-		return nil, fmt.Errorf("failed to write config '%v': %w", configPath, err)
-	} else if err = file.Close(); err != nil {
-		return nil, fmt.Errorf("failed to close config '%v': %w", configPath, err)
-	}
-	return &database{path: path, config: config}, nil
-}
-
-func internalOpen(path string) (*database, error) {
-	result := &database{path: path}
-	configPath := filepath.Join(path, ConfigName)
-	if _, err := toml.DecodeFile(configPath, &result.config); err != nil {
-		return nil, fmt.Errorf("failed to read config '%v': %w", configPath, err)
-	} else if result.config.RecordSize < KeySize ||
-		result.config.FileSize < result.config.RecordSize {
-		return nil, fmt.Errorf("invalid config '%v'", configPath)
-	} else if err = result.scan(); err != nil {
-		result.Free()
-		return nil, fmt.Errorf("failed to scan directory '%v': %w", path, err)
-	}
-	return result, nil
+	return result, result.Free, nil
 }
 
 func compareKeys(first, second uint64) int {
@@ -144,6 +105,18 @@ func mapFile(file *os.File, size int, writable bool) ([]byte, FreeFunc, error) {
 	return data, func() { _ = syscall.Munmap(data) }, nil
 }
 
+func sameFile(file *os.File, path string) (bool, error) {
+	if opened, err := file.Stat(); err != nil {
+		return false, fmt.Errorf("failed to stat lock file: %w", err)
+	} else if current, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	} else if err != nil {
+		return false, fmt.Errorf("failed to stat '%v': %w", path, err)
+	} else {
+		return os.SameFile(opened, current), nil
+	}
+}
+
 func (self *database) Config() Config {
 	return self.config
 }
@@ -166,6 +139,17 @@ func (self *database) Free() {
 	}
 	self.files = nil
 	self.closeWriter()
+	self.unlockDatabase()
+}
+
+func (self *database) checkAccess(denied int) error {
+	if self.flags&FlagAccessMode != denied {
+		return nil
+	} else if denied == FlagReadOnly {
+		return errors.New("database is opened read-only")
+	} else {
+		return errors.New("database is opened write-only")
+	}
 }
 
 func (self *database) closeWriter() {
@@ -175,8 +159,102 @@ func (self *database) closeWriter() {
 	}
 }
 
+func (self *database) createConfig(configPath string, config Config) error {
+	config.FileSize = max(config.FileSize, 0)
+	if config.FileSize == 0 {
+		config.FileSize = DefaultFileSize
+	}
+	if config.RecordSize == 0 {
+		config.RecordSize = QuoteSize
+	}
+	if config.RecordSize < KeySize {
+		return fmt.Errorf("record size is less than key size (%v)", config.RecordSize)
+	} else if config.FileSize < config.RecordSize {
+		return fmt.Errorf("file size is less than record size (%v)", config.FileSize)
+	}
+	file, err := os.OpenFile(configPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return fmt.Errorf("failed to create config '%v': %w", configPath, err)
+	}
+	defer file.Close()
+	if err = toml.NewEncoder(file).Encode(config); err != nil {
+		return fmt.Errorf("failed to write config '%v': %w", configPath, err)
+	} else if err = file.Close(); err != nil {
+		return fmt.Errorf("failed to close config '%v': %w", configPath, err)
+	}
+	self.config = config
+	return nil
+}
+
 func (self *database) filePath(file *dataFile) string {
 	return filepath.Join(self.path, makeFileName(file.start))
+}
+
+func (self *database) internalNew(path string, flags int, config Config) error {
+	if flags&^(FlagAccessMode|FlagCreate|FlagExclusive|FlagTruncate) != 0 {
+		return fmt.Errorf("unsupported flags (%#x)", flags)
+	} else if access := flags & FlagAccessMode; access == FlagAccessMode {
+		return fmt.Errorf("invalid access mode (%#x)", access)
+	} else if access == FlagReadOnly && flags&(FlagCreate|FlagTruncate) != 0 {
+		return errors.New("read-only database cannot be created or truncated")
+	} else if flags&FlagExclusive != 0 && flags&FlagCreate == 0 {
+		return errors.New("exclusive flag requires create flag")
+	}
+	self.path, self.flags = path, flags
+	configPath := filepath.Join(path, ConfigName)
+	_, err := os.Stat(configPath)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("failed to stat config '%v': %w", configPath, err)
+	}
+	exists := err == nil
+	if exists && flags&FlagExclusive != 0 {
+		return fmt.Errorf("database '%v' already exists: %w", path, os.ErrExist)
+	} else if !exists && flags&FlagCreate == 0 {
+		return fmt.Errorf("database '%v' does not exist: %w", path, os.ErrNotExist)
+	} else if err = os.MkdirAll(path, 0o755); err != nil {
+		return fmt.Errorf("failed to create directory '%v': %w", path, err)
+	} else if err = self.lockDatabase(); err != nil {
+		return fmt.Errorf("failed to lock database '%v': %w", path, err)
+	}
+	dispose := true
+	defer func() {
+		if dispose {
+			self.Free()
+		}
+	}()
+	if !exists {
+		err = self.createConfig(configPath, config)
+	} else if err = self.readConfig(configPath, config); err == nil && flags&FlagTruncate != 0 {
+		err = self.truncate()
+	}
+	if err != nil {
+		return fmt.Errorf("failed to prepare database '%v': %w", path, err)
+	} else if err = self.scan(); err != nil {
+		return fmt.Errorf("failed to scan directory '%v': %w", path, err)
+	}
+	dispose = false
+	return nil
+}
+
+func (self *database) lockDatabase() error {
+	path := filepath.Join(self.path, LockName)
+	for range LockAttempts {
+		file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o644)
+		if err != nil {
+			return fmt.Errorf("failed to open lock file '%v': %w", path, err)
+		} else if err = syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+			_ = file.Close()
+			return fmt.Errorf("database is locked by another owner: %w", err)
+		} else if same, err := sameFile(file, path); err != nil {
+			_ = file.Close()
+			return fmt.Errorf("failed to check lock file '%v': %w", path, err)
+		} else if same {
+			self.lock = file
+			return nil
+		}
+		_ = file.Close()
+	}
+	return fmt.Errorf("lock file '%v' keeps changing", path)
 }
 
 func (self *database) openFile(file *dataFile, flags int) error {
@@ -195,6 +273,18 @@ func (self *database) openFile(file *dataFile, flags int) error {
 	}
 	self.closeWriter()
 	self.writer = handle
+	return nil
+}
+
+func (self *database) readConfig(configPath string, config Config) error {
+	if _, err := toml.DecodeFile(configPath, &self.config); err != nil {
+		return fmt.Errorf("failed to read config '%v': %w", configPath, err)
+	} else if self.config.RecordSize < KeySize || self.config.FileSize < self.config.RecordSize {
+		return fmt.Errorf("invalid config '%v'", configPath)
+	} else if (config.FileSize != 0 && config.FileSize != self.config.FileSize) ||
+		(config.RecordSize != 0 && config.RecordSize != self.config.RecordSize) {
+		return fmt.Errorf("config does not match '%v'", configPath)
+	}
 	return nil
 }
 
@@ -227,7 +317,7 @@ func (self *database) scan() error {
 	for index := range self.files {
 		file := &self.files[index]
 		flags := os.O_RDONLY
-		if index == len(self.files)-1 {
+		if index == len(self.files)-1 && self.flags&FlagAccessMode != FlagReadOnly {
 			flags = os.O_RDWR
 		}
 		if err = self.openFile(file, flags); err != nil {
@@ -237,4 +327,29 @@ func (self *database) scan() error {
 		}
 	}
 	return nil
+}
+
+func (self *database) truncate() error {
+	entries, err := os.ReadDir(self.path)
+	if err != nil {
+		return fmt.Errorf("failed to read directory '%v': %w", self.path, err)
+	}
+	for _, entry := range entries {
+		if _, ok := parseFileName(entry.Name()); !ok || !entry.Type().IsRegular() {
+			continue
+		}
+		path := filepath.Join(self.path, entry.Name())
+		if err = os.Remove(path); err != nil {
+			return fmt.Errorf("failed to remove data file '%v': %w", path, err)
+		}
+	}
+	return nil
+}
+
+func (self *database) unlockDatabase() {
+	if self.lock != nil {
+		_ = os.Remove(self.lock.Name())
+		_ = self.lock.Close()
+		self.lock = nil
+	}
 }

@@ -16,7 +16,9 @@ func (self *database) Write(source Slice) error {
 
 func (self *database) write(source Slice) error {
 	recordSize, data := self.config.RecordSize, source.data
-	if err := self.checkSlice(source); err != nil {
+	if err := self.checkAccess(FlagReadOnly); err != nil {
+		return fmt.Errorf("failed to check access: %w", err)
+	} else if err := self.checkSlice(source); err != nil {
 		return fmt.Errorf("failed to check source slice: %w", err)
 	} else if err := self.checkOrder(data); err != nil {
 		return fmt.Errorf("failed to check record order: %w", err)
