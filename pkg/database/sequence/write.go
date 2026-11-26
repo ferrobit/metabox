@@ -3,31 +3,21 @@ package sequence
 import (
 	"fmt"
 	"os"
-
-	"orion.io/tools/metabox/pkg/market/quote"
 )
 
-func (self *fileDatabase) Write(data []byte) error {
+func (self *fileDatabase) Write(source Slice) error {
 	self.locker.Lock()
 	defer self.locker.Unlock()
-	if err := self.write(data); err != nil {
+	if err := self.write(source); err != nil {
 		return fmt.Errorf("sequence.Write failed: %w", err)
 	}
 	return nil
 }
 
-func (self *fileDatabase) WriteQuotes(quotes []quote.Tick) error {
-	if self.config.RecordSize != QuoteSize {
-		return fmt.Errorf("sequence.WriteQuotes failed: record size is not quote size (%v)",
-			self.config.RecordSize)
-	}
-	return self.Write(quoteBytes(quotes))
-}
-
-func (self *fileDatabase) write(data []byte) error {
-	recordSize := self.config.RecordSize
-	if len(data)%recordSize != 0 {
-		return fmt.Errorf("data size is not a multiple of record size (%v)", len(data))
+func (self *fileDatabase) write(source Slice) error {
+	recordSize, data := self.config.RecordSize, source.data
+	if err := self.checkSlice(source); err != nil {
+		return fmt.Errorf("failed to check source slice: %w", err)
 	} else if err := self.checkOrder(data); err != nil {
 		return fmt.Errorf("failed to check record order: %w", err)
 	}

@@ -144,13 +144,6 @@ func mapFile(file *os.File, size int, writable bool) ([]byte, FreeFunc, error) {
 	return data, func() { _ = syscall.Munmap(data) }, nil
 }
 
-func quoteBytes(quotes []quote.Tick) []byte {
-	if len(quotes) == 0 {
-		return nil
-	}
-	return unsafe.Slice((*byte)(unsafe.Pointer(&quotes[0])), len(quotes)*QuoteSize)
-}
-
 func (self *fileDatabase) Config() Config {
 	return self.config
 }

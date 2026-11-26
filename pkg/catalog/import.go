@@ -72,7 +72,7 @@ func importTicks(path string, reader io.Reader) (int, error) {
 			batch = append(batch, record)
 		}
 		if len(batch) == ImportBatch {
-			if err = database.WriteQuotes(batch); err != nil {
+			if err = database.Write(sequence.MakeSlice(batch)); err != nil {
 				return result, fmt.Errorf("failed to write quotes at line %v: %w", line, err)
 			}
 			result, batch = result+len(batch), batch[:0]
@@ -80,7 +80,7 @@ func importTicks(path string, reader io.Reader) (int, error) {
 	}
 	if err = scanner.Err(); err != nil {
 		return result, fmt.Errorf("failed to read file: %w", err)
-	} else if err = database.WriteQuotes(batch); err != nil {
+	} else if err = database.Write(sequence.MakeSlice(batch)); err != nil {
 		return result, fmt.Errorf("failed to write last quotes: %w", err)
 	} else if result += len(batch); result == 0 {
 		return 0, errors.New("file has no quotes")

@@ -1,12 +1,12 @@
 package quote
 
-type Mql5 struct {
-	Time    Time
+type MqlRate struct {
+	Time    Datetime
 	Open    Double
 	High    Double
 	Low     Double
 	Close   Double
-	TickVol Double
-	Vol     Double
-	Spread  Double
+	TickVol Long
+	Spread  Int
+	Vol     Long
 }

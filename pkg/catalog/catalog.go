@@ -122,7 +122,7 @@ func (self *Catalog) ReadQuotes(kind, provider, symbol string, from uint64,
 	if err != nil {
 		return 0, fmt.Errorf("catalog.ReadQuotes failed: %w", err)
 	}
-	count, err := database.ReadQuotes(from, target)
+	count, err := database.Read(from, sequence.MakeSlice(target))
 	if err != nil {
 		return count, fmt.Errorf("catalog.ReadQuotes failed to read '%v': %w", symbol, err)
 	}

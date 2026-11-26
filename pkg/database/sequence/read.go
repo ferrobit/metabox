@@ -3,34 +3,24 @@ package sequence
 import (
 	"fmt"
 	"slices"
-
-	"orion.io/tools/metabox/pkg/market/quote"
 )
 
-func (self *fileDatabase) Read(key uint64, buffer []byte) (int, error) {
+func (self *fileDatabase) Read(key uint64, target Slice) (int, error) {
 	self.locker.RLock()
 	defer self.locker.RUnlock()
-	count, err := self.read(key, buffer)
+	count, err := self.read(key, target)
 	if err != nil {
 		return count, fmt.Errorf("sequence.Read failed: %w", err)
 	}
 	return count, nil
 }
 
-func (self *fileDatabase) ReadQuotes(key uint64, quotes []quote.Tick) (int, error) {
-	if self.config.RecordSize != QuoteSize {
-		return 0, fmt.Errorf("sequence.ReadQuotes failed: record size is not quote size (%v)",
-			self.config.RecordSize)
+func (self *fileDatabase) read(key uint64, target Slice) (int, error) {
+	if err := self.checkSlice(target); err != nil {
+		return 0, fmt.Errorf("failed to check target slice: %w", err)
 	}
-	return self.Read(key, quoteBytes(quotes))
-}
-
-func (self *fileDatabase) read(key uint64, buffer []byte) (int, error) {
-	recordSize := self.config.RecordSize
-	if len(buffer)%recordSize != 0 {
-		return 0, fmt.Errorf("buffer size is not a multiple of record size (%v)", len(buffer))
-	}
-	limit, result := len(buffer)/recordSize, 0
+	recordSize, buffer := self.config.RecordSize, target.data
+	limit, result := target.count, 0
 	fileIdx, found := slices.BinarySearchFunc(self.files, key,
 		func(file dataFile, key uint64) int {
 			return compareKeys(file.start, key)
