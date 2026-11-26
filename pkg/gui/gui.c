@@ -1,0 +1,334 @@
+#include <dlfcn.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "gui.h"
+
+#define GDK_BUTTON_PRESS 4
+#define GDK_2BUTTON_PRESS 5
+#define GTK_WINDOW_TOPLEVEL 0
+#define GDK_WINDOW_STATE_MAXIMIZED 4
+
+typedef struct {
+    int type;
+    void *window;
+    int8_t send_event;
+    uint32_t time;
+    double x;
+    double y;
+    double *axes;
+    unsigned int state;
+    unsigned int button;
+    void *device;
+    double x_root;
+    double y_root;
+} metabox_button_event;
+
+typedef struct {
+    int type;
+    void *window;
+    int8_t send_event;
+    uint32_t time;
+    double x;
+    double y;
+    double *axes;
+    unsigned int state;
+    int16_t is_hint;
+    void *device;
+    double x_root;
+    double y_root;
+} metabox_motion_event;
+
+typedef struct {
+    int type;
+    void *window;
+    int8_t send_event;
+    unsigned int changed_mask;
+    unsigned int new_window_state;
+} metabox_window_state_event;
+
+typedef void (*callback_func)(void);
+
+static struct {
+    int (*gtk_init_check)(int *, char ***);
+    void *(*gtk_window_new)(int);
+    void (*gtk_window_set_title)(void *, const char *);
+    void (*gtk_window_set_default_size)(void *, int, int);
+    void (*gtk_window_move)(void *, int, int);
+    void (*gtk_window_get_size)(void *, int *, int *);
+    void (*gtk_window_get_position)(void *, int *, int *);
+    void (*gtk_window_set_decorated)(void *, int);
+    void (*gtk_window_maximize)(void *);
+    void (*gtk_window_unmaximize)(void *);
+    void (*gtk_window_iconify)(void *);
+    void (*gtk_window_close)(void *);
+    void (*gtk_window_begin_move_drag)(void *, int, int, int, uint32_t);
+    void (*gtk_window_begin_resize_drag)(void *, int, int, int, int, uint32_t);
+    void (*gtk_container_add)(void *, void *);
+    void (*gtk_widget_show_all)(void *);
+    void (*gtk_main)(void);
+    void (*gtk_main_quit)(void);
+    unsigned long (*g_signal_connect_data)(void *, const char *, callback_func, void *, void *, int);
+    void (*g_set_prgname)(const char *);
+    void (*g_free)(void *);
+    void *(*webkit_user_content_manager_new)(void);
+    int (*webkit_user_content_manager_register_script_message_handler)(void *, const char *);
+    void (*webkit_user_content_manager_add_script)(void *, void *);
+    void *(*webkit_user_script_new)(const char *, int, int, const char *const *, const char *const *);
+    void (*webkit_user_script_unref)(void *);
+    void *(*webkit_web_view_new_with_user_content_manager)(void *);
+    void (*webkit_web_view_load_uri)(void *, const char *);
+    void (*webkit_web_view_run_javascript)(void *, const char *, void *, void *, void *);
+    void *(*webkit_javascript_result_get_js_value)(void *);
+    char *(*jsc_value_to_string)(void *);
+} api;
+
+static struct {
+    void *window;
+    void *view;
+    char region[16];
+    int pending;
+    int button;
+    double x_root;
+    double y_root;
+    metabox_geometry geometry;
+    metabox_geometry previous;
+} state;
+
+static const char *libraries[] = {"libwebkit2gtk-4.1.so.0", "libwebkit2gtk-4.0.so.37"};
+
+static const char *script =
+    "window.metaboxGui = {"
+    "post: (message) => window.webkit.messageHandlers.metabox.postMessage(message),"
+    "maximized: false, listeners: [],"
+    "onState(maximized) { this.maximized = !!maximized;"
+    " for (const listener of this.listeners) { listener(this.maximized); } } };";
+
+#define LOAD(handle, name)                                                                         \
+    if ((*(void **)&api.name = dlsym(handle, #name)) == NULL) {                                    \
+        return "missing symbol " #name;                                                            \
+    }
+
+const char *metabox_gui_open(void) {
+    setenv("WEBKIT_DISABLE_DMABUF_RENDERER", "1", 0);
+    void *handle = NULL;
+    for (size_t index = 0; index < sizeof(libraries) / sizeof(libraries[0]) && !handle; index++) {
+        handle = dlopen(libraries[index], RTLD_NOW | RTLD_GLOBAL);
+    }
+    if (!handle) {
+        return "WebKitGTK library is not installed (libwebkit2gtk-4.1)";
+    }
+    LOAD(handle, gtk_init_check);
+    LOAD(handle, gtk_window_new);
+    LOAD(handle, gtk_window_set_title);
+    LOAD(handle, gtk_window_set_default_size);
+    LOAD(handle, gtk_window_move);
+    LOAD(handle, gtk_window_get_size);
+    LOAD(handle, gtk_window_get_position);
+    LOAD(handle, gtk_window_set_decorated);
+    LOAD(handle, gtk_window_maximize);
+    LOAD(handle, gtk_window_unmaximize);
+    LOAD(handle, gtk_window_iconify);
+    LOAD(handle, gtk_window_close);
+    LOAD(handle, gtk_window_begin_move_drag);
+    LOAD(handle, gtk_window_begin_resize_drag);
+    LOAD(handle, gtk_container_add);
+    LOAD(handle, gtk_widget_show_all);
+    LOAD(handle, gtk_main);
+    LOAD(handle, gtk_main_quit);
+    LOAD(handle, g_signal_connect_data);
+    LOAD(handle, g_set_prgname);
+    LOAD(handle, g_free);
+    LOAD(handle, webkit_user_content_manager_new);
+    LOAD(handle, webkit_user_content_manager_register_script_message_handler);
+    LOAD(handle, webkit_user_content_manager_add_script);
+    LOAD(handle, webkit_user_script_new);
+    LOAD(handle, webkit_user_script_unref);
+    LOAD(handle, webkit_web_view_new_with_user_content_manager);
+    LOAD(handle, webkit_web_view_load_uri);
+    LOAD(handle, webkit_web_view_run_javascript);
+    LOAD(handle, webkit_javascript_result_get_js_value);
+    LOAD(handle, jsc_value_to_string);
+    return NULL;
+}
+
+static void connect(void *instance, const char *signal, void *handler) {
+    api.g_signal_connect_data(instance, signal, (callback_func)handler, NULL, NULL, 0);
+}
+
+static void push_state(void) {
+    const char *source = state.geometry.maximized
+                             ? "window.metaboxGui && metaboxGui.onState(true)"
+                             : "window.metaboxGui && metaboxGui.onState(false)";
+    api.webkit_web_view_run_javascript(state.view, source, NULL, NULL, NULL);
+}
+
+static void toggle_maximize(void) {
+    if (state.geometry.maximized) {
+        api.gtk_window_unmaximize(state.window);
+    } else {
+        api.gtk_window_maximize(state.window);
+    }
+}
+
+static void on_message(void *manager, void *result, void *data) {
+    (void)manager;
+    (void)data;
+    char *text = api.jsc_value_to_string(api.webkit_javascript_result_get_js_value(result));
+    if (!text) {
+        return;
+    }
+    if (strncmp(text, "region:", 7) == 0) {
+        strncpy(state.region, text + 7, sizeof(state.region) - 1);
+        state.region[sizeof(state.region) - 1] = 0;
+    } else if (strcmp(text, "minimize") == 0) {
+        api.gtk_window_iconify(state.window);
+    } else if (strcmp(text, "maximize") == 0) {
+        toggle_maximize();
+    } else if (strcmp(text, "close") == 0) {
+        api.gtk_window_close(state.window);
+    } else if (strcmp(text, "state") == 0) {
+        push_state();
+    }
+    api.g_free(text);
+}
+
+static int region_edge(const char *region) {
+    static const char *edges[] = {"nw", "n", "ne", "w", "e", "sw", "s", "se"};
+    for (int index = 0; index < 8; index++) {
+        if (strcmp(region, edges[index]) == 0) {
+            return index;
+        }
+    }
+    return -1;
+}
+
+static int on_button_press(void *widget, metabox_button_event *event, void *data) {
+    (void)widget;
+    (void)data;
+    if (event->button != 1) {
+        return 0;
+    }
+    int edge = region_edge(state.region);
+    if (edge >= 0 && !state.geometry.maximized) {
+        if (event->type == GDK_BUTTON_PRESS) {
+            api.gtk_window_begin_resize_drag(state.window, edge, (int)event->button,
+                                             (int)event->x_root, (int)event->y_root, event->time);
+        }
+        return 1;
+    }
+    if (strcmp(state.region, "drag") != 0) {
+        return 0;
+    }
+    if (event->type == GDK_2BUTTON_PRESS) {
+        state.pending = 0;
+        toggle_maximize();
+    } else if (event->type == GDK_BUTTON_PRESS) {
+        state.pending = 1;
+        state.button = (int)event->button;
+        state.x_root = event->x_root;
+        state.y_root = event->y_root;
+    }
+    return 1;
+}
+
+static int on_motion(void *widget, metabox_motion_event *event, void *data) {
+    (void)widget;
+    (void)data;
+    if (!state.pending) {
+        return 0;
+    }
+    double dx = event->x_root - state.x_root;
+    double dy = event->y_root - state.y_root;
+    if (dx * dx + dy * dy < 16) {
+        return 1;
+    }
+    state.pending = 0;
+    api.gtk_window_begin_move_drag(state.window, state.button, (int)state.x_root, (int)state.y_root,
+                                   event->time);
+    return 1;
+}
+
+static int on_button_release(void *widget, metabox_button_event *event, void *data) {
+    (void)widget;
+    (void)event;
+    (void)data;
+    if (!state.pending) {
+        return 0;
+    }
+    state.pending = 0;
+    return 1;
+}
+
+static int on_configure(void *widget, void *event, void *data) {
+    (void)widget;
+    (void)event;
+    (void)data;
+    if (!state.geometry.maximized) {
+        state.previous = state.geometry;
+        api.gtk_window_get_size(state.window, &state.geometry.width, &state.geometry.height);
+        api.gtk_window_get_position(state.window, &state.geometry.x, &state.geometry.y);
+    }
+    return 0;
+}
+
+static int on_window_state(void *widget, metabox_window_state_event *event, void *data) {
+    (void)widget;
+    (void)data;
+    if (!(event->changed_mask & GDK_WINDOW_STATE_MAXIMIZED)) {
+        return 0;
+    }
+    int maximized = (event->new_window_state & GDK_WINDOW_STATE_MAXIMIZED) != 0;
+    if (maximized && !state.geometry.maximized && state.previous.width > 0) {
+        state.geometry = state.previous;
+    }
+    state.geometry.maximized = maximized;
+    push_state();
+    return 0;
+}
+
+static void on_destroy(void *widget, void *data) {
+    (void)widget;
+    (void)data;
+    api.gtk_main_quit();
+}
+
+int metabox_gui_run(const char *title, const char *url, metabox_geometry *geometry) {
+    if (!api.gtk_init_check(NULL, NULL)) {
+        return -1;
+    }
+    api.g_set_prgname("metabox");
+    memset(&state, 0, sizeof(state));
+    state.geometry = *geometry;
+    state.previous = *geometry;
+    void *manager = api.webkit_user_content_manager_new();
+    api.webkit_user_content_manager_register_script_message_handler(manager, "metabox");
+    connect(manager, "script-message-received::metabox", (void *)on_message);
+    void *user_script = api.webkit_user_script_new(script, 1, 0, NULL, NULL);
+    api.webkit_user_content_manager_add_script(manager, user_script);
+    api.webkit_user_script_unref(user_script);
+    state.window = api.gtk_window_new(GTK_WINDOW_TOPLEVEL);
+    state.view = api.webkit_web_view_new_with_user_content_manager(manager);
+    api.gtk_window_set_title(state.window, title);
+    api.gtk_window_set_decorated(state.window, 0);
+    api.gtk_window_set_default_size(state.window, geometry->width, geometry->height);
+    if (geometry->x >= 0 && geometry->y >= 0) {
+        api.gtk_window_move(state.window, geometry->x, geometry->y);
+    }
+    if (geometry->maximized) {
+        api.gtk_window_maximize(state.window);
+    }
+    api.gtk_container_add(state.window, state.view);
+    connect(state.view, "button-press-event", (void *)on_button_press);
+    connect(state.view, "button-release-event", (void *)on_button_release);
+    connect(state.view, "motion-notify-event", (void *)on_motion);
+    connect(state.window, "configure-event", (void *)on_configure);
+    connect(state.window, "window-state-event", (void *)on_window_state);
+    connect(state.window, "destroy", (void *)on_destroy);
+    api.webkit_web_view_load_uri(state.view, url);
+    api.gtk_widget_show_all(state.window);
+    api.gtk_main();
+    *geometry = state.geometry;
+    return 0;
+}

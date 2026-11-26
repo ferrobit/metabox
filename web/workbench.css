@@ -17,7 +17,9 @@ body {
 .dockview-theme-arc-plus {
   color-scheme: dark;
   --arc-chrome: #1f2227;
-  --arc-header: #2c3038;
+  --arc-header: #333741;
+  --arc-tab-border: #262a2f;
+  --arc-tab-hover: #3a3e49;
   --arc-content: #262a2f;
   --arc-sidebar: #2b2f37;
   --arc-raised: #333741;
@@ -27,7 +29,7 @@ body {
   --arc-text-muted: #8b919a;
   --dv-paneview-active-outline-color: #0976bc;
   --dv-tabs-and-actions-container-font-size: 13px;
-  --dv-tabs-and-actions-container-height: 34px;
+  --dv-tabs-and-actions-container-height: 35px;
   --dv-drag-over-background-color: rgba(15, 134, 216, 0.18);
   --dv-drag-over-border-color: var(--arc-accent);
   --dv-edge-dock-indicator-color: rgba(15, 134, 216, 0.9);
@@ -59,10 +61,10 @@ body {
   --dv-spacing-padding: 4px;
   --dv-tab-font-size: 13px;
   --dv-border-radius: 8px;
-  --dv-tab-margin-block: 4px;
-  --dv-tab-margin-inline: 2px;
-  --dv-tab-margin: var(--dv-tab-margin-block) var(--dv-tab-margin-inline);
-  --dv-tab-border-radius: 6px;
+  --dv-tab-margin-block: 0px;
+  --dv-tab-margin-inline: 0px;
+  --dv-tab-margin: 0;
+  --dv-tab-border-radius: 0px;
   --dv-sash-border-radius: 2px;
   --dv-dropdown-border-radius: 6px;
   --dv-tab-close-icon-size: 10px;
@@ -102,7 +104,7 @@ body.dockview-theme-arc-plus {
   --border: var(--arc-border);
   --mb-accent: var(--arc-accent);
   --mb-chrome: var(--arc-chrome);
-  --mb-sidebar: var(--arc-sidebar);
+  --mb-sidebar: var(--arc-content);
   --mb-content: var(--arc-content);
   --mb-input: #22252a;
   --mb-icon: #8b919a;
@@ -157,18 +159,10 @@ body.dockview-theme-arc-plus {
 .dockview-theme-arc-plus .dv-groupview {
   border-radius: var(--dv-border-radius);
   overflow: hidden;
-  outline: 1px solid transparent;
-  outline-offset: -1px;
-  transition: outline-color 0.15s;
-}
-
-.dockview-theme-arc-plus .dv-groupview.dv-active-group {
-  outline-color: rgba(15, 134, 216, 0.35);
 }
 
 .dockview-theme-arc-plus .dv-groupview .dv-tabs-and-actions-container {
-  padding: 0 4px;
-  border-bottom: 1px solid rgba(0, 0, 0, 0.25);
+  padding: 0;
 }
 
 .dockview-theme-arc-plus .dv-groupview .dv-content-container {
@@ -176,19 +170,17 @@ body.dockview-theme-arc-plus {
 }
 
 .dockview-theme-arc-plus .dv-tab {
-  border-radius: var(--dv-tab-border-radius);
-  margin: var(--dv-tab-margin);
-  height: calc(var(--dv-tabs-and-actions-container-height) - 2 * var(--dv-tab-margin-block));
+  box-sizing: border-box;
+  height: var(--dv-tabs-and-actions-container-height);
+  margin: 0;
+  border-radius: 0;
+  border-right: 1px solid var(--arc-tab-border);
   transition: background-color 0.1s, color 0.1s;
 }
 
 .dockview-theme-arc-plus .dv-tab.dv-inactive-tab:hover {
-  background-color: rgba(255, 255, 255, 0.06);
+  background-color: var(--arc-tab-hover);
   color: var(--arc-text);
-}
-
-.dockview-theme-arc-plus .dv-active-group .dv-tab.dv-active-tab {
-  box-shadow: inset 0 -2px 0 var(--arc-accent);
 }
 
 .dockview-theme-arc-plus .dv-tab .dv-svg {
@@ -197,7 +189,9 @@ body.dockview-theme-arc-plus {
 }
 
 .dockview-theme-arc-plus .dv-tabs-container-vertical .dv-tab {
-  margin: var(--dv-tab-margin-inline) var(--dv-tab-margin-block);
+  height: auto;
+  border-right: 0;
+  border-bottom: 1px solid var(--arc-tab-border);
 }
 
 /* Title bar, activity bar and status bar. */
@@ -296,6 +290,53 @@ body.dockview-theme-arc-plus .statusbar {
 .status-item {
   border-radius: 3px;
 }
+
+/* Window controls in desktop mode (metabox --gui). */
+
+.window-controls {
+  display: flex;
+  align-self: stretch;
+  margin-right: -8px;
+}
+
+.palette-button {
+  flex: none;
+}
+
+.window-control {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  cursor: default;
+  transition: background-color 0.1s;
+}
+
+.window-control svg {
+  width: 16px;
+  height: 16px;
+}
+
+.window-control:hover {
+  background: var(--hover);
+}
+
+.window-close:hover {
+  background: #e81123;
+  color: #ffffff;
+}
+
+html.gui:not(.maximized) body {
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+
+html[data-window-edge="n"] *, html[data-window-edge="s"] * { cursor: ns-resize !important; }
+html[data-window-edge="e"] *, html[data-window-edge="w"] * { cursor: ew-resize !important; }
+html[data-window-edge="nw"] *, html[data-window-edge="se"] * { cursor: nwse-resize !important; }
+html[data-window-edge="ne"] *, html[data-window-edge="sw"] * { cursor: nesw-resize !important; }
 
 /* Views. */
 

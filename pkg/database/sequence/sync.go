@@ -23,19 +23,32 @@ func (self *database) sync() error {
 	for index := range self.files {
 		if file := &self.files[index]; !file.dirty {
 			continue
+		} else if file.packed {
+			if err := self.storeFile(file, self.dataPath(file.name)); err != nil {
+				return fmt.Errorf("failed to store packed data file: %w", err)
+			} else if err = syncPath(self.dataPath(file.name)); err != nil {
+				return fmt.Errorf("failed to sync packed data file: %w", err)
+			}
 		} else if err := syncData(file.data[:file.offset+file.count*self.config.RecordSize]); err != nil {
 			return fmt.Errorf("failed to sync data file '%v': %w", self.dataPath(file.name), err)
 		} else {
 			file.dirty = false
 		}
 	}
-	directory, err := os.Open(self.path)
-	if err != nil {
-		return fmt.Errorf("failed to open directory '%v': %w", self.path, err)
+	if err := syncPath(self.path); err != nil {
+		return fmt.Errorf("failed to sync directory: %w", err)
 	}
-	defer directory.Close()
-	if err = directory.Sync(); err != nil {
-		return fmt.Errorf("failed to sync directory '%v': %w", self.path, err)
+	return nil
+}
+
+func syncPath(path string) error {
+	handle, err := os.Open(path)
+	if err != nil {
+		return fmt.Errorf("failed to open '%v': %w", path, err)
+	}
+	defer handle.Close()
+	if err = handle.Sync(); err != nil {
+		return fmt.Errorf("failed to sync '%v': %w", path, err)
 	}
 	return nil
 }

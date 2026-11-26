@@ -1,20 +1,36 @@
 package main
 
 import (
+	"errors"
+	"flag"
 	"fmt"
+	"net"
 	"os"
+	"path/filepath"
+	"time"
 
 	"orion.io/tools/metabox/pkg/catalog"
 	"orion.io/tools/metabox/pkg/config"
+	"orion.io/tools/metabox/pkg/gui"
 	"orion.io/tools/metabox/pkg/market/imports/symbols"
 	"orion.io/tools/metabox/pkg/server"
 )
 
+const (
+	ServerTimeout = 5 * time.Second
+	WindowTitle   = "metabox"
+)
+
 func main() {
-	os.Exit(run())
+	os.Exit(run(os.Args[1:]))
 }
 
-func run() int {
+func run(arguments []string) int {
+	flags := flag.NewFlagSet("metabox", flag.ContinueOnError)
+	window := flags.Bool("gui", false, "open the user interface in a desktop window")
+	if err := flags.Parse(arguments); err != nil {
+		return 2
+	}
 	settings, err := config.Load()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "metabox: %v\n", err)
@@ -27,9 +43,66 @@ func run() int {
 	}
 	library := catalog.NewCatalog(settings.DataPath)
 	defer library.Free()
-	if err = server.Run(server.DefaultAddress, library, dictionary); err != nil {
+	if *window {
+		err = runWindow(library, dictionary)
+	} else {
+		err = server.Run(server.DefaultAddress, library, dictionary)
+	}
+	if err != nil {
 		fmt.Fprintf(os.Stderr, "metabox: %v\n", err)
 		return 1
 	}
 	return 0
+}
+
+func runWindow(library *catalog.Catalog, dictionary *symbols.Database) error {
+	failures := make(chan error, 1)
+	go func() {
+		failures <- server.Run(server.DefaultAddress, library, dictionary)
+	}()
+	if err := waitServer(server.DefaultAddress, failures); err != nil {
+		return fmt.Errorf("failed to start server '%v': %w", server.DefaultAddress, err)
+	}
+	path, err := geometryPath()
+	if err != nil {
+		return fmt.Errorf("failed to find window settings: %w", err)
+	}
+	geometry, err := gui.LoadGeometry(path)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "metabox: %v\n", err)
+	}
+	url := "http://" + server.DefaultAddress + "/"
+	if geometry, err = gui.Run(WindowTitle, url, geometry); err != nil {
+		return fmt.Errorf("failed to run window: %w", err)
+	} else if err = gui.SaveGeometry(path, geometry); err != nil {
+		return fmt.Errorf("failed to save window settings: %w", err)
+	}
+	return nil
+}
+
+func waitServer(address string, failures chan error) error {
+	deadline := time.Now().Add(ServerTimeout)
+	for time.Now().Before(deadline) {
+		select {
+		case err := <-failures:
+			if err == nil {
+				return errors.New("server stopped")
+			}
+			return err
+		default:
+		}
+		if connection, err := net.DialTimeout("tcp", address, 100*time.Millisecond); err == nil {
+			return connection.Close()
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	return fmt.Errorf("server did not answer in %v", ServerTimeout)
+}
+
+func geometryPath() (string, error) {
+	directory, err := os.UserConfigDir()
+	if err != nil {
+		return "", fmt.Errorf("failed to find user config directory: %w", err)
+	}
+	return filepath.Join(directory, config.DirectoryName, gui.GeometryName), nil
 }

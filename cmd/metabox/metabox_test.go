@@ -14,12 +14,12 @@ func TestMetabox_PortBusy(t *testing.T) {
 	if listener, err := net.Listen("tcp", server.DefaultAddress); err == nil {
 		defer listener.Close()
 	}
-	require.Equal(t, 1, run())
+	require.Equal(t, 1, run(nil))
 }
 
 func TestMetabox_BadConfig(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", "")
 	t.Setenv("HOME", "")
 	require.NoError(t, os.Unsetenv("HOME"))
-	require.Equal(t, 1, run())
+	require.Equal(t, 1, run(nil))
 }

@@ -14,21 +14,34 @@ URL := http://localhost:$(PORT)/
 metabox: cmd/metabox/metabox.go
 	$(GO) build -ldflags "$(LDFLAGS)" $<
 
-run:
+define stop_metabox
 	pkill -x metabox || true
 	@for attempt in $$(seq 50); do pgrep -x metabox > /dev/null || break; sleep 0.1; done
-	$(MAKE) --no-print-directory metabox
-	nohup ./metabox > metabox.log 2>&1 &
+endef
+
+define wait_metabox
 	@for attempt in $$(seq 50); do \
 		sleep 0.1; \
 		pgrep -x metabox > /dev/null || break; \
 		if curl -s $(URL) | grep -q '<title>metabox</title>'; then \
 			echo "metabox is running at $(URL)"; \
-			xdg-open $(URL) > /dev/null 2>&1 & \
 			exit 0; \
 		fi; \
 	done; \
 	echo "metabox did not start, see metabox.log:" >&2; cat metabox.log >&2; exit 1
+endef
+
+run:
+	$(stop_metabox)
+	$(MAKE) --no-print-directory metabox
+	nohup ./metabox --gui > metabox.log 2>&1 &
+	$(wait_metabox)
+
+serve:
+	$(stop_metabox)
+	$(MAKE) --no-print-directory metabox
+	nohup ./metabox > metabox.log 2>&1 &
+	$(wait_metabox)
 
 mql5:
 	$(GO) run ./cmd/mql5gen
@@ -65,4 +78,4 @@ tidy:
 vendor:
 	$(GO) mod vendor
 
-.PHONY: metabox run mql5 format mt5expert test stress clean tidy vendor
+.PHONY: metabox run serve mql5 format mt5expert test stress clean tidy vendor

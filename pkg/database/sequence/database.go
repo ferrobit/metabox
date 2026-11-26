@@ -5,10 +5,12 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,12 +25,16 @@ import (
 type FreeFunc func() // NOTE: Always call returned FreeFunc with defer.
 
 type Config struct {
-	Version      int           `toml:"version"`
-	FileSize     int           `toml:"file_size"`
-	RecordSize   int           `toml:"record_size"`
-	BatchSize    int           `toml:"batch_size"`
-	BatchCount   int           `toml:"batch_count"`
-	BatchTimeout time.Duration `toml:"batch_timeout"`
+	Version          int           `toml:"version"`
+	FileSize         int           `toml:"file_size"`
+	RecordSize       int           `toml:"record_size"`
+	BatchSize        int           `toml:"batch_size"`
+	BatchCount       int           `toml:"batch_count"`
+	BatchTimeout     time.Duration `toml:"batch_timeout"`
+	Compression      string        `toml:"compression"`
+	CompressionLevel string        `toml:"compression_level"`
+	CompressionDelay time.Duration `toml:"compression_delay"`
+	CacheFiles       int           `toml:"cache_files"`
 }
 
 type Mode int
@@ -46,6 +52,8 @@ const (
 type database struct {
 	locker    sync.RWMutex
 	compactor sync.Mutex
+	cache     sync.Mutex
+	packer    *packer
 	path      string
 	mode      Mode
 	config    Config
@@ -62,8 +70,11 @@ type dataFile struct {
 	name     uint64
 	start    uint64
 	offset   int
+	last     uint64
 	count    int
 	dirty    bool
+	packed   bool
+	used     uint64
 	data     []byte
 	freeFunc FreeFunc
 }
@@ -74,13 +85,14 @@ const (
 	CurrentVersion  = 2
 	DefaultTimeout  = time.Second
 	DefaultFileSize = 2 << 20
-	HeaderMagic     = uint64(0x3171657378626f6d) // NOTE: Bytes "mboxseq1" on little-endian.
+	HeaderMagic     = uint64(0x3171657378626f6d) // NOTE: Bytes "mobxseq1" on little-endian.
 	HeaderSize      = 2 * KeySize
 	KeySize         = int(unsafe.Sizeof(uint64(0)))
 	LockAttempts    = 3
 	LockName        = "sequence.lock"
 	NameLength      = 20
 	QuoteSize       = int(unsafe.Sizeof(quote.Tick{}))
+	MergeSuffix     = ".merge" + TempSuffix
 	TempSuffix      = ".tmp"
 )
 
@@ -146,6 +158,35 @@ func sameFile(file *os.File, path string) (bool, error) {
 	}
 }
 
+func applyCompression(target *Config, source Config) error {
+	if source.Compression != "" {
+		target.Compression = source.Compression
+	} else if target.Compression == "" {
+		target.Compression = CompressionNone
+	}
+	if source.CompressionLevel != "" {
+		target.CompressionLevel = source.CompressionLevel
+	} else if target.CompressionLevel == "" {
+		target.CompressionLevel = LevelFastest
+	}
+	if source.CompressionDelay > 0 {
+		target.CompressionDelay = source.CompressionDelay
+	} else if target.CompressionDelay <= 0 {
+		target.CompressionDelay = DefaultCompressionDelay
+	}
+	if source.CacheFiles > 0 {
+		target.CacheFiles = source.CacheFiles
+	} else if target.CacheFiles <= 0 {
+		target.CacheFiles = DefaultCacheFiles
+	}
+	if target.Compression != CompressionNone && target.Compression != CompressionZstd {
+		return fmt.Errorf("unsupported compression '%v'", target.Compression)
+	} else if _, err := encoderLevel(target.CompressionLevel); err != nil {
+		return fmt.Errorf("failed to check compression level: %w", err)
+	}
+	return nil
+}
+
 func writeFile(path string, chunks ...[]byte) error {
 	temp := path + TempSuffix
 	if err := os.WriteFile(temp, bytes.Join(chunks, nil), 0o644); err != nil {
@@ -164,8 +205,8 @@ func (self *database) Count() int {
 	self.locker.RLock()
 	defer self.locker.RUnlock()
 	result := 0
-	for _, file := range self.files {
-		result += file.count
+	for index := range self.files {
+		result += self.files[index].count
 	}
 	return result
 }
@@ -174,8 +215,12 @@ func (self *database) Free() {
 	self.stopCompactor()
 	self.locker.Lock()
 	defer self.locker.Unlock()
+	if self.writable() {
+		// NOTE: Free cannot report errors; call Sync before Free to check them.
+		_ = self.flushFiles()
+	}
 	for index := range self.files {
-		self.files[index].freeFunc()
+		self.releaseFile(&self.files[index])
 	}
 	self.files = nil
 	self.unlockDatabase()
@@ -216,6 +261,9 @@ func (self *database) createConfig(configPath string, config Config) error {
 	if config.BatchTimeout == 0 {
 		config.BatchTimeout = DefaultTimeout
 	}
+	if err := applyCompression(&config, Config{}); err != nil {
+		return fmt.Errorf("failed to apply compression config: %w", err)
+	}
 	file, err := os.OpenFile(configPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
 		return fmt.Errorf("failed to create config '%v': %w", configPath, err)
@@ -235,7 +283,7 @@ func (self *database) dataPath(name uint64) string {
 }
 
 func (self *database) dropFile(file *dataFile) error {
-	file.freeFunc()
+	self.releaseFile(file)
 	if !self.writable() {
 		return nil
 	} else if err := os.Remove(self.dataPath(file.name)); err != nil {
@@ -294,7 +342,7 @@ func (self *database) internalNew(path string, mode Mode, config Config) error {
 }
 
 func (self *database) lastKey(file *dataFile) uint64 {
-	return self.recordKey(self.records(file), file.count-1)
+	return file.last
 }
 
 func (self *database) lockDatabase() error {
@@ -323,8 +371,12 @@ func (self *database) normalize() error {
 	for index := range self.files {
 		file := self.files[index]
 		position := 0
-		if previous >= 0 && file.count != 0 {
-			key := self.lastKey(&result[previous])
+		if key := uint64(0); previous >= 0 && file.count != 0 &&
+			file.start <= self.lastKey(&result[previous]) {
+			key = self.lastKey(&result[previous])
+			if err := self.loadFile(&file); err != nil {
+				return fmt.Errorf("failed to load data file %v: %w", index, err)
+			}
 			position = self.searchRecord(self.records(&file), file.count, key)
 			if position < file.count && self.recordKey(self.records(&file), position) == key {
 				position++
@@ -338,7 +390,9 @@ func (self *database) normalize() error {
 			}
 			continue
 		}
-		file.start = self.recordKey(self.records(&file), 0)
+		if position != 0 {
+			file.start = self.recordKey(self.records(&file), 0)
+		}
 		if self.writable() {
 			if position != 0 {
 				self.writeHeader(&file)
@@ -356,6 +410,66 @@ func (self *database) normalize() error {
 }
 
 func (self *database) openFile(file *dataFile) error {
+	if packed, err := self.packedFile(file); err != nil {
+		return fmt.Errorf("failed to detect data file format: %w", err)
+	} else if packed && (!self.writable() || self.compressing()) {
+		return nil
+	} else if packed {
+		if err = self.unpackFile(file); err != nil {
+			return fmt.Errorf("failed to unpack data file: %w", err)
+		}
+	}
+	if err := self.mapRaw(file); err != nil {
+		return fmt.Errorf("failed to map data file: %w", err)
+	} else if !self.writable() || !self.compressing() || file.count == 0 {
+		return nil
+	}
+	file.packed, file.dirty = true, true
+	err := self.storeFile(file, self.dataPath(file.name))
+	file.freeFunc()
+	file.freeFunc, file.data, file.offset = NilFreeFunc, nil, HeaderSize
+	if err != nil {
+		return fmt.Errorf("failed to pack data file: %w", err)
+	}
+	return nil
+}
+
+func (self *database) packedFile(file *dataFile) (bool, error) {
+	path := self.dataPath(file.name)
+	handle, err := os.Open(path)
+	if err != nil {
+		return false, fmt.Errorf("failed to open data file '%v': %w", path, err)
+	}
+	defer handle.Close()
+	magic := make([]byte, KeySize)
+	if _, err = io.ReadFull(handle, magic); err != nil || binary.NativeEndian.Uint64(magic) !=
+		PackedMagic {
+		return false, nil
+	} else if _, err = handle.Seek(0, io.SeekStart); err != nil {
+		return false, fmt.Errorf("failed to seek data file '%v': %w", path, err)
+	} else if err = self.openPacked(file, handle); err != nil {
+		return false, fmt.Errorf("failed to open packed data file '%v': %w", path, err)
+	}
+	return true, nil
+}
+
+func (self *database) unpackFile(file *dataFile) error {
+	if err := self.loadFile(file); err != nil {
+		return fmt.Errorf("failed to load packed data file: %w", err)
+	}
+	defer self.releaseFile(file)
+	file.packed = false
+	if err := writeFile(self.dataPath(file.name),
+		file.data[:HeaderSize+file.count*self.config.RecordSize]); err != nil {
+		file.packed = true
+		return fmt.Errorf("failed to write raw data file: %w", err)
+	}
+	file.packed = true
+	return nil
+}
+
+func (self *database) mapRaw(file *dataFile) error {
+	file.packed = false
 	path := self.dataPath(file.name)
 	flags, writable := os.O_RDONLY, self.writable()
 	if writable {
@@ -407,6 +521,9 @@ func (self *database) readConfig(configPath string, config Config) error {
 	} else if self.config.BatchTimeout <= 0 {
 		self.config.BatchTimeout = DefaultTimeout
 	}
+	if err := applyCompression(&self.config, config); err != nil {
+		return fmt.Errorf("failed to apply compression config: %w", err)
+	}
 	return nil
 }
 
@@ -434,6 +551,7 @@ func (self *database) readHeader(file *dataFile, size int) error {
 	}
 	if file.count != 0 {
 		file.start = self.recordKey(self.records(file), 0)
+		file.last = self.recordKey(self.records(file), file.count-1)
 	}
 	return nil
 }
@@ -498,10 +616,20 @@ func (self *database) scan() error {
 	})
 	if err = self.normalize(); err != nil {
 		return fmt.Errorf("failed to normalize data files: %w", err)
+	} else if err = self.trimCache(); err != nil {
+		return fmt.Errorf("failed to trim cache: %w", err)
 	} else if length := len(self.files); length != 0 {
 		self.last = self.lastKey(&self.files[length-1])
 	}
 	return nil
+}
+
+func (self *database) searchFile(key uint64) (int, bool) {
+	// NOTE: Files are indexed in place because the cache updates them under RLock.
+	result := sort.Search(len(self.files), func(index int) bool {
+		return self.files[index].start >= key
+	})
+	return result, result < len(self.files) && self.files[result].start == key
 }
 
 func (self *database) truncate() error {

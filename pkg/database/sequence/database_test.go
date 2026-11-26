@@ -17,7 +17,15 @@ import (
 
 const modeNew = ModeReadWrite | ModeCreate | ModeExclusive
 
+var packedConfig = Config{Compression: CompressionZstd}
+
 type foreignBatch struct{}
+
+type tickWalk struct {
+	state uint64
+	time  uint64
+	price int64
+}
 
 var _ Batch = foreignBatch{}
 
@@ -88,15 +96,13 @@ func benchmarkBatch(b *testing.B, batch int) {
 	buffer, bufferFunc, err := database.NewBatch()
 	defer bufferFunc()
 	require.NoError(b, err)
-	source := make([]quote.Tick, batch)
-	key := uint64(0)
+	source, walk := make([]quote.Tick, batch), makeTickWalk()
 	b.SetBytes(int64(batch * QuoteSize))
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
 		for index := range source {
-			key++
-			source[index].Time = quote.NewTime(key, 0)
+			source[index] = walk.next()
 		}
 		if err := database.WriteBatch(buffer, MakeSlice(source)); err != nil {
 			b.Fatal(err)
@@ -106,13 +112,14 @@ func benchmarkBatch(b *testing.B, batch int) {
 	b.ReportMetric(float64(b.N*batch)/b.Elapsed().Seconds(), "records/s")
 }
 
-func benchmarkMerge(b *testing.B, batch int) {
-	database, freeFunc, err := New(diskDir(b), modeNew, Config{})
+func benchmarkMerge(b *testing.B, batch int, config Config) {
+	path := diskDir(b)
+	database, freeFunc, err := New(path, modeNew, config)
 	defer freeFunc()
 	require.NoError(b, err)
 	count := 16 * (DefaultFileSize / QuoteSize)
-	fillDatabase(b, database, count, 2)
-	source := make([]quote.Tick, batch)
+	fillTicks(b, database, count, 2)
+	source, walk := make([]quote.Tick, batch), makeTickWalk()
 	cursor, limit := uint64(0), uint64(2*count)
 	b.SetBytes(int64(batch * QuoteSize))
 	b.ReportAllocs()
@@ -123,20 +130,21 @@ func benchmarkMerge(b *testing.B, batch int) {
 		}
 		for index := range source {
 			cursor++
-			source[index].Time = quote.NewTime(cursor, 0)
+			source[index] = walk.tick(cursor)
 		}
 		if err := database.Write(MakeSlice(source)); err != nil {
 			b.Fatal(err)
 		}
 	}
-	b.ReportMetric(float64(b.N*batch)/b.Elapsed().Seconds(), "records/s")
+	reportStorage(b, database, path, batch)
 }
 
-func benchmarkRead(b *testing.B, batch int) {
-	database, freeFunc, err := New(diskDir(b), modeNew, Config{})
+func benchmarkRead(b *testing.B, batch int, config Config) {
+	path := diskDir(b)
+	database, freeFunc, err := New(path, modeNew, config)
 	defer freeFunc()
 	require.NoError(b, err)
-	fillDatabase(b, database, 64*(DefaultFileSize/QuoteSize), 1)
+	fillTicks(b, database, 64*(DefaultFileSize/QuoteSize), 1)
 	target := make([]quote.Tick, batch)
 	cursor := uint64(0)
 	b.SetBytes(int64(batch * QuoteSize))
@@ -152,28 +160,27 @@ func benchmarkRead(b *testing.B, batch int) {
 			cursor = target[count-1].Time.Microsecond() + 1
 		}
 	}
-	b.ReportMetric(float64(b.N*batch)/b.Elapsed().Seconds(), "records/s")
+	reportStorage(b, database, path, batch)
 }
 
-func benchmarkWrite(b *testing.B, batch int) {
-	database, freeFunc, err := New(diskDir(b), modeNew, Config{})
+func benchmarkWrite(b *testing.B, batch int, config Config) {
+	path := diskDir(b)
+	database, freeFunc, err := New(path, modeNew, config)
 	defer freeFunc()
 	require.NoError(b, err)
-	source := make([]quote.Tick, batch)
-	key := uint64(0)
+	source, walk := make([]quote.Tick, batch), makeTickWalk()
 	b.SetBytes(int64(batch * QuoteSize))
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
 		for index := range source {
-			key++
-			source[index].Time = quote.NewTime(key, 0)
+			source[index] = walk.next()
 		}
 		if err := database.Write(MakeSlice(source)); err != nil {
 			b.Fatal(err)
 		}
 	}
-	b.ReportMetric(float64(b.N*batch)/b.Elapsed().Seconds(), "records/s")
+	reportStorage(b, database, path, batch)
 }
 
 func diskDir(tb testing.TB) string {
@@ -196,6 +203,60 @@ func fillDatabase(tb testing.TB, database Database, count int, step uint64) {
 	}
 }
 
+func fillTicks(b *testing.B, database Database, count int, step uint64) {
+	source, walk := make([]quote.Tick, 1<<16), makeTickWalk()
+	for key := uint64(0); count > 0; count -= len(source) {
+		source = source[:min(len(source), count)]
+		for index := range source {
+			key += step
+			source[index] = walk.tick(key)
+		}
+		require.NoError(b, database.Write(MakeSlice(source)))
+	}
+}
+
+func reportStorage(b *testing.B, database Database, path string, batch int) {
+	b.ReportMetric(float64(b.N*batch)/b.Elapsed().Seconds(), "records/s")
+	b.StopTimer()
+	require.NoError(b, database.Sync())
+	entries, err := os.ReadDir(path)
+	require.NoError(b, err)
+	size := int64(0)
+	for _, entry := range entries {
+		if _, ok := parseFileName(entry.Name()); ok {
+			info, err := entry.Info()
+			require.NoError(b, err)
+			size += info.Sys().(*syscall.Stat_t).Blocks * 512
+		}
+	}
+	if size != 0 {
+		b.ReportMetric(float64(database.Count()*QuoteSize)/float64(size), "ratio")
+	}
+}
+
+func makeTickWalk() *tickWalk {
+	return &tickWalk{state: 0x9e3779b97f4a7c15, time: 1_700_000_000_000_000, price: 108_000}
+}
+
+func (self *tickWalk) next() quote.Tick {
+	self.time += 1 + self.random()%250_000
+	return self.tick(self.time)
+}
+
+func (self *tickWalk) random() uint64 {
+	self.state ^= self.state << 13
+	self.state ^= self.state >> 7
+	self.state ^= self.state << 17
+	return self.state
+}
+
+func (self *tickWalk) tick(key uint64) quote.Tick {
+	self.price += int64(self.random()%7) - 3
+	spread := int64(1 + self.random()%15)
+	return quote.Tick{Time: quote.NewTime(key, 0), Price: quote.Price{
+		Ask: quote.Double(self.price+spread) / 100_000, Bid: quote.Double(self.price) / 100_000}}
+}
+
 func BenchmarkBatch_Large(b *testing.B) {
 	benchmarkBatch(b, 4096)
 }
@@ -208,44 +269,84 @@ func BenchmarkBatch_Small(b *testing.B) {
 	benchmarkBatch(b, 1)
 }
 
+func BenchmarkMergePacked_Large(b *testing.B) {
+	benchmarkMerge(b, 4096, packedConfig)
+}
+
+func BenchmarkMergePacked_Medium(b *testing.B) {
+	benchmarkMerge(b, 64, packedConfig)
+}
+
 func BenchmarkMerge_Large(b *testing.B) {
-	benchmarkMerge(b, 4096)
+	benchmarkMerge(b, 4096, Config{})
 }
 
 func BenchmarkMerge_Medium(b *testing.B) {
-	benchmarkMerge(b, 64)
+	benchmarkMerge(b, 64, Config{})
+}
+
+func BenchmarkReadPacked_Huge(b *testing.B) {
+	benchmarkRead(b, 65536, packedConfig)
+}
+
+func BenchmarkReadPacked_Large(b *testing.B) {
+	benchmarkRead(b, 4096, packedConfig)
+}
+
+func BenchmarkReadPacked_Medium(b *testing.B) {
+	benchmarkRead(b, 64, packedConfig)
+}
+
+func BenchmarkReadPacked_Small(b *testing.B) {
+	benchmarkRead(b, 1, packedConfig)
 }
 
 func BenchmarkRead_Huge(b *testing.B) {
-	benchmarkRead(b, 65536)
+	benchmarkRead(b, 65536, Config{})
 }
 
 func BenchmarkRead_Large(b *testing.B) {
-	benchmarkRead(b, 4096)
+	benchmarkRead(b, 4096, Config{})
 }
 
 func BenchmarkRead_Medium(b *testing.B) {
-	benchmarkRead(b, 64)
+	benchmarkRead(b, 64, Config{})
 }
 
 func BenchmarkRead_Small(b *testing.B) {
-	benchmarkRead(b, 1)
+	benchmarkRead(b, 1, Config{})
+}
+
+func BenchmarkWritePacked_Huge(b *testing.B) {
+	benchmarkWrite(b, 65536, packedConfig)
+}
+
+func BenchmarkWritePacked_Large(b *testing.B) {
+	benchmarkWrite(b, 4096, packedConfig)
+}
+
+func BenchmarkWritePacked_Medium(b *testing.B) {
+	benchmarkWrite(b, 64, packedConfig)
+}
+
+func BenchmarkWritePacked_Small(b *testing.B) {
+	benchmarkWrite(b, 1, packedConfig)
 }
 
 func BenchmarkWrite_Huge(b *testing.B) {
-	benchmarkWrite(b, 65536)
+	benchmarkWrite(b, 65536, Config{})
 }
 
 func BenchmarkWrite_Large(b *testing.B) {
-	benchmarkWrite(b, 4096)
+	benchmarkWrite(b, 4096, Config{})
 }
 
 func BenchmarkWrite_Medium(b *testing.B) {
-	benchmarkWrite(b, 64)
+	benchmarkWrite(b, 64, Config{})
 }
 
 func BenchmarkWrite_Small(b *testing.B) {
-	benchmarkWrite(b, 1)
+	benchmarkWrite(b, 1, Config{})
 }
 
 func TestBatch_Allocations(t *testing.T) {
@@ -480,6 +581,130 @@ func TestCompactor_Idle(t *testing.T) {
 	engine.Free()
 }
 
+func TestCompression_Modes(t *testing.T) {
+	path := t.TempDir()
+	packed := Config{FileSize: 64 * QuoteSize, Compression: CompressionZstd, CacheFiles: 1,
+		CompressionDelay: 10 * time.Millisecond}
+	database, freeFunc, err := New(path, modeNew, packed)
+	defer freeFunc()
+	require.NoError(t, err)
+	keys := make([]uint64, 1000)
+	for index := range keys {
+		keys[index] = uint64(1000 + 3*index)
+	}
+	require.NoError(t, database.Write(MakeSlice(makeQuotes(keys...))))
+	require.NoError(t, database.Write(MakeSlice(makeQuotes(1, 1001, 1002, 5000))))
+	keys = append([]uint64{1}, keys...)
+	keys = slices.Insert(keys, 2, 1001, 1002)
+	keys = append(keys, 5000)
+	require.Equal(t, keys, quoteKeys(readAll(t, database)))
+	require.NoError(t, database.Sync())
+	magic := func(name string) (uint64, int64) {
+		data, err := os.ReadFile(filepath.Join(path, name))
+		require.NoError(t, err)
+		require.GreaterOrEqual(t, len(data), KeySize)
+		return binary.NativeEndian.Uint64(data), int64(len(data))
+	}
+	names := dataNames(t, path)
+	require.Greater(t, len(names), 10)
+	for _, name := range names {
+		value, size := magic(name)
+		require.Equal(t, PackedMagic, value)
+		require.Less(t, size, int64(HeaderSize+64*QuoteSize))
+	}
+	require.NoError(t, database.Write(MakeSlice(makeQuotes(6000))))
+	keys = append(keys, 6000)
+	require.Eventually(t, func() bool {
+		engine := internalOf(database)
+		engine.locker.RLock()
+		defer engine.locker.RUnlock()
+		return !slices.ContainsFunc(engine.files, func(file dataFile) bool { return file.dirty })
+	}, 5*time.Second, 5*time.Millisecond)
+	freeFunc()
+	{
+		reader, freeFunc, err := New(path, ModeReadOnly, Config{Compression: CompressionNone})
+		defer freeFunc()
+		require.NoError(t, err)
+		require.Equal(t, keys, quoteKeys(readAll(t, reader)))
+		value, _ := magic(names[0])
+		require.Equal(t, PackedMagic, value)
+		freeFunc()
+	}
+	{
+		raw, freeFunc, err := New(path, ModeReadWrite, Config{Compression: CompressionNone})
+		defer freeFunc()
+		require.NoError(t, err)
+		require.Equal(t, keys, quoteKeys(readAll(t, raw)))
+		for _, name := range dataNames(t, path) {
+			value, size := magic(name)
+			require.Equal(t, HeaderMagic, value)
+			require.Equal(t, int64(HeaderSize+64*QuoteSize), size)
+		}
+		freeFunc()
+	}
+	{
+		reader, freeFunc, err := New(path, ModeReadOnly, packed)
+		defer freeFunc()
+		require.NoError(t, err)
+		require.Equal(t, keys, quoteKeys(readAll(t, reader)))
+		freeFunc()
+	}
+	{
+		repacked, freeFunc, err := New(path, ModeReadWrite, packed)
+		defer freeFunc()
+		require.NoError(t, err)
+		require.Equal(t, CompressionZstd, repacked.Config().Compression)
+		require.Equal(t, keys, quoteKeys(readAll(t, repacked)))
+		require.NoError(t, repacked.Compact())
+		require.Equal(t, keys, quoteKeys(readAll(t, repacked)))
+		freeFunc()
+	}
+	for _, name := range dataNames(t, path) {
+		value, _ := magic(name)
+		require.Equal(t, PackedMagic, value)
+	}
+	{
+		_, freeFunc, err := New(path, ModeReadWrite, Config{Compression: "lz4"})
+		defer freeFunc()
+		require.Error(t, err)
+		_, freeFunc, err = New(path, ModeReadWrite, Config{CompressionLevel: "turbo"})
+		defer freeFunc()
+		require.Error(t, err)
+		_, freeFunc, err = New(t.TempDir(), modeNew, Config{Compression: "lz4"})
+		defer freeFunc()
+		require.Error(t, err)
+	}
+	for _, level := range []string{LevelDefault, LevelBetter, LevelBest} {
+		_, err := encoderLevel(level)
+		require.NoError(t, err)
+	}
+	{
+		name := filepath.Join(path, dataNames(t, path)[0])
+		data, err := os.ReadFile(name)
+		require.NoError(t, err)
+		corrupted := slices.Clone(data)
+		binary.NativeEndian.PutUint64(corrupted[KeySize:], 0)
+		require.NoError(t, os.WriteFile(name, corrupted, 0o644))
+		_, freeFunc, err := New(path, ModeReadOnly, Config{})
+		defer freeFunc()
+		require.Error(t, err)
+		corrupted = slices.Clone(data)
+		corrupted[len(corrupted)-1] ^= 0xff
+		require.NoError(t, os.WriteFile(name, corrupted, 0o644))
+		reader, freeFunc, err := New(path, ModeReadOnly, Config{})
+		defer freeFunc()
+		require.NoError(t, err)
+		_, err = reader.Read(0, MakeSlice(make([]quote.Tick, 10)))
+		require.Error(t, err)
+		require.Error(t, reader.Check())
+		require.NoError(t, os.WriteFile(name, data[:PackedHeaderSize-1], 0o644))
+		freeFunc()
+		_, freeFunc, err = New(path, ModeReadOnly, Config{})
+		defer freeFunc()
+		require.Error(t, err)
+	}
+}
+
 func TestDatabase_Concurrent(t *testing.T) {
 	database, freeFunc, err := New(t.TempDir(), modeNew, Config{FileSize: 4 * QuoteSize})
 	defer freeFunc()
@@ -535,7 +760,9 @@ func TestNew_Config(t *testing.T) {
 		defer freeFunc()
 		require.NoError(t, err)
 		require.Equal(t, Config{Version: CurrentVersion, FileSize: DefaultFileSize,
-			RecordSize: QuoteSize, BatchSize: DefaultFileSize, BatchTimeout: DefaultTimeout}, database.Config())
+			RecordSize: QuoteSize, BatchSize: DefaultFileSize, BatchTimeout: DefaultTimeout,
+			Compression: CompressionNone, CompressionLevel: LevelFastest,
+			CompressionDelay: DefaultCompressionDelay, CacheFiles: DefaultCacheFiles}, database.Config())
 		require.FileExists(t, filepath.Join(path, ConfigName))
 		_, freeFunc, err = New(path, modeNew, Config{})
 		defer freeFunc()
@@ -937,9 +1164,9 @@ func TestWrite_Failures(t *testing.T) {
 		database, freeFunc, path := prepare(10, 20, 30, 40, 50)
 		defer freeFunc()
 		require.NoError(t, database.Write(MakeSlice(makeQuotes(25))))
-		require.NoError(t, os.Mkdir(filepath.Join(path, makeFileName(30)+TempSuffix), 0o755))
+		require.NoError(t, os.Mkdir(filepath.Join(path, makeFileName(30)+MergeSuffix), 0o755))
 		require.Error(t, database.Compact())
-		require.NoError(t, os.Remove(filepath.Join(path, makeFileName(30)+TempSuffix)))
+		require.NoError(t, os.Remove(filepath.Join(path, makeFileName(30)+MergeSuffix)))
 		require.NoError(t, database.Compact())
 		require.Equal(t, []uint64{10, 20, 25, 30, 40, 50}, quoteKeys(readAll(t, database)))
 	}
@@ -1000,8 +1227,16 @@ func TestWrite_Insert(t *testing.T) {
 }
 
 func TestWrite_Merge(t *testing.T) {
+	testMerge(t, Config{})
+}
+
+func TestWrite_MergePacked(t *testing.T) {
+	testMerge(t, Config{Compression: CompressionZstd, CacheFiles: 2})
+}
+
+func testMerge(t *testing.T, config Config) {
 	path := diskDir(t)
-	database, freeFunc, err := New(path, modeNew, Config{})
+	database, freeFunc, err := New(path, modeNew, config)
 	defer freeFunc()
 	require.NoError(t, err)
 	capacity := DefaultFileSize / QuoteSize
@@ -1053,7 +1288,7 @@ func TestWrite_Merge(t *testing.T) {
 	require.LessOrEqual(t, len(dataNames(t, path)), files)
 	verify(database)
 	freeFunc()
-	reopened, freeFunc, err := New(path, ModeReadWrite, Config{})
+	reopened, freeFunc, err := New(path, ModeReadWrite, config)
 	defer freeFunc()
 	require.NoError(t, err)
 	verify(reopened)

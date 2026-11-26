@@ -2,7 +2,6 @@ package sequence
 
 import (
 	"fmt"
-	"slices"
 )
 
 func (self *database) Read(key uint64, target Slice) (int, error) {
@@ -41,20 +40,30 @@ func (self *database) read(key uint64, target Slice) (int, error) {
 	}
 	recordSize, buffer := self.config.RecordSize, target.data
 	limit, result := target.count, 0
-	fileIdx, found := slices.BinarySearchFunc(self.files, key,
-		func(file dataFile, key uint64) int {
-			return compareKeys(file.start, key)
-		})
+	fileIdx, found := self.searchFile(key)
 	if !found {
 		fileIdx = max(fileIdx-1, 0)
 	}
 	for ; fileIdx < len(self.files) && result < limit; fileIdx++ {
-		result += self.readFile(&self.files[fileIdx], key, buffer[result*recordSize:])
+		if count, err := self.readFile(&self.files[fileIdx], key,
+			buffer[result*recordSize:]); err != nil {
+			return result, fmt.Errorf("failed to read data file %v: %w", fileIdx, err)
+		} else {
+			result += count
+		}
 	}
 	return result, nil
 }
 
-func (self *database) readFile(file *dataFile, key uint64, buffer []byte) int {
+func (self *database) readFile(file *dataFile, key uint64, buffer []byte) (int, error) {
+	if file.packed {
+		self.cache.Lock()
+		defer self.cache.Unlock()
+		if err := self.loadFile(file); err != nil {
+			return 0, fmt.Errorf("failed to load data file: %w", err)
+		}
+		defer func() { _ = self.trimCache() }()
+	}
 	recordSize, records := self.config.RecordSize, self.records(file)
 	position := 0
 	if key > file.start {
@@ -62,7 +71,7 @@ func (self *database) readFile(file *dataFile, key uint64, buffer []byte) int {
 	}
 	count := min(file.count-position, len(buffer)/recordSize)
 	copy(buffer, records[position*recordSize:(position+count)*recordSize])
-	return count
+	return count, nil
 }
 
 func (self *database) searchRecord(data []byte, count int, key uint64) int {

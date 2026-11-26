@@ -19,7 +19,7 @@ func (self *database) check() error {
 	var previous uint64
 	for index := range self.files {
 		file := &self.files[index]
-		if err := self.checkFile(file); err != nil {
+		if err := self.checkLoaded(file); err != nil {
 			return fmt.Errorf("failed to check data file %v '%v': %w", index, file.name, err)
 		} else if index != 0 && file.start <= previous {
 			return fmt.Errorf("data file %v start '%v' is not greater than '%v'",
@@ -31,6 +31,20 @@ func (self *database) check() error {
 		return fmt.Errorf("last key '%v' does not match '%v'", self.last, previous)
 	}
 	return nil
+}
+
+func (self *database) checkLoaded(file *dataFile) error {
+	if !file.packed {
+		return self.checkFile(file)
+	}
+	self.cache.Lock()
+	defer self.cache.Unlock()
+	if err := self.loadFile(file); err != nil {
+		return fmt.Errorf("failed to load packed data file: %w", err)
+	} else if err = self.checkFile(file); err != nil {
+		return err
+	}
+	return self.trimCache()
 }
 
 func (self *database) checkFile(file *dataFile) error {
@@ -45,6 +59,8 @@ func (self *database) checkFile(file *dataFile) error {
 		return fmt.Errorf("name is greater than start '%v'", file.start)
 	} else if key := self.recordKey(records, 0); key != file.start {
 		return fmt.Errorf("start '%v' does not match first key '%v'", file.start, key)
+	} else if key = self.recordKey(records, file.count-1); key != file.last {
+		return fmt.Errorf("last '%v' does not match last key '%v'", file.last, key)
 	}
 	for index := 1; index < file.count; index++ {
 		if key, previous := self.recordKey(records, index),
@@ -70,7 +86,9 @@ func (self *database) checkFile(file *dataFile) error {
 	} else if end+KeySize <= size && binary.NativeEndian.Uint64(file.data[end:]) != 0 {
 		return fmt.Errorf("record %v after the last one is not empty", file.count)
 	}
-	if info, err := os.Stat(self.dataPath(file.name)); err != nil {
+	if file.packed {
+		return nil
+	} else if info, err := os.Stat(self.dataPath(file.name)); err != nil {
 		return fmt.Errorf("failed to stat data file: %w", err)
 	} else if actual := int(info.Size()); actual != size && (self.writable() || actual < end) {
 		return fmt.Errorf("file size (%v) does not match expected size (%v)", actual, size)

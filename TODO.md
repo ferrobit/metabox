@@ -105,6 +105,25 @@
 - [x] Stress test (`make stress`, tmpfs, `-stress.duration`, `-stress.seed`)
       compares the database with an in-memory model under concurrent readers,
       inserts, overwrites, reopens and compaction.
+- [x] `Sync()` flushes dirty files (`msync` for mapped files, store and
+      `fsync` for packed files) and the directory.
+- [x] Optional write batch: `NewBatch()` allocates a fixed buffer
+      (`batch_size`, one file by default); `WriteBatch`/`ReadBatch` take it,
+      `Write`/`Read` pass nil. The buffer is flushed when it is full, after
+      `batch_count` records, after `batch_timeout` (1 s), before the last file
+      overflows and before a read through the same batch.
+- [x] Compression (`compression = "zstd"`, `none` by default): data files are
+      kept packed on disk (header `mobxseqz`: count, first key, last key, raw
+      size, then zstd of byte-shuffled records) and unpacked into memory
+      buffers on demand. Writes go to the buffer and mark it dirty; dirty
+      files are packed and written `compression_delay` (5 s) after the last
+      write, on `Sync()` and on `Free()`. At most `cache_files` (16) buffers
+      stay in memory (LRU). `compression_level`: `fastest` (default),
+      `default`, `better`, `best`. A writable open converts files between
+      mapped and packed form when the option changes; a read-only open reads
+      both. Only zstd (klauspost/compress) is supported now.
+- [ ] TODO: Store prices as integer deltas before compression; float64
+      prices limit zstd to about 2x on ticks.
 - [ ] TODO: Region locks instead of the global lock, if compaction pauses
       become noticeable.
 - [ ] TODO: Huge databases map every file; `vm.max_map_count` (65530 by

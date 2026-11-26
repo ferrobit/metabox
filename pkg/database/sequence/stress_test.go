@@ -174,8 +174,8 @@ func (self *stressState) create() {
 	}
 	self.fileSize = 1 + self.random.IntN(32)
 	path := fmt.Sprintf("%v/%v", self.path, self.stats["create"])
-	self.open(path, modeNew, Config{FileSize: self.fileSize * int(unsafe.Sizeof(stressRecord{})),
-		RecordSize: int(unsafe.Sizeof(stressRecord{}))})
+	self.open(path, modeNew, self.packing(Config{FileSize: self.fileSize *
+		int(unsafe.Sizeof(stressRecord{})), RecordSize: int(unsafe.Sizeof(stressRecord{}))}))
 	self.model, self.keys = map[uint64]stressRecord{}, nil
 	self.stats["create"]++
 }
@@ -197,6 +197,17 @@ func (self *stressState) insert() {
 	}
 	slices.Sort(keys)
 	self.write(slices.Compact(keys))
+}
+
+func (self *stressState) packing(config Config) Config {
+	config.Compression = CompressionNone
+	if self.random.IntN(2) == 0 {
+		config.Compression = CompressionZstd
+		self.stats["packed"]++
+	}
+	config.CacheFiles = 1 + self.random.IntN(4)
+	config.CompressionDelay = time.Duration(1+self.random.IntN(20)) * time.Millisecond
+	return config
 }
 
 func (self *stressState) open(path string, mode Mode, config Config) {
@@ -282,7 +293,7 @@ func (self *stressState) reopen() {
 		self.close()
 		self.stats["reader"]++
 	}
-	self.open(path, ModeReadWrite, Config{})
+	self.open(path, ModeReadWrite, self.packing(Config{}))
 	self.stats["reopen"]++
 }
 

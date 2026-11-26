@@ -35,6 +35,8 @@ func (self *database) writeRecords(source Slice) error {
 	defer self.locker.Unlock()
 	if err := self.write(source); err != nil {
 		return err
+	} else if err = self.trimCache(); err != nil {
+		return fmt.Errorf("failed to trim cache: %w", err)
 	}
 	select {
 	case self.kick <- struct{}{}:
@@ -84,11 +86,14 @@ func (self *database) appendRecords(data []byte) error {
 			length++
 		}
 		file := &self.files[length-1]
+		if err := self.loadFile(file); err != nil {
+			return fmt.Errorf("failed to load last data file: %w", err)
+		}
 		count := min(self.room(length-1), (len(data)-offset)/recordSize)
 		position := file.offset + file.count*recordSize
 		copy(file.data[position:position+count*recordSize], data[offset:offset+count*recordSize])
 		file.count += count
-		file.dirty = true
+		file.last, file.dirty = self.recordKey(data[offset:], count-1), true
 		offset += count * recordSize
 	}
 	self.last = self.recordKey(data[len(data)-recordSize:], 0)
@@ -116,6 +121,12 @@ func (self *database) createFile(index int, name uint64) error {
 	}
 	file := dataFile{name: name, start: name, offset: HeaderSize, freeFunc: NilFreeFunc}
 	defer handle.Close()
+	if self.compressing() {
+		file.packed, file.data = true, self.getBuffer()
+		self.writeHeader(&file)
+		self.files = slices.Insert(self.files, index, file)
+		return self.loadFile(&self.files[index])
+	}
 	if err = handle.Truncate(int64(HeaderSize + self.config.FileSize)); err != nil {
 		return fmt.Errorf("failed to resize data file '%v': %w", path, err)
 	} else if file.data, file.freeFunc, err = mapFile(handle, HeaderSize+self.config.FileSize,
@@ -139,6 +150,9 @@ func (self *database) insertRecords(data []byte) error {
 	count, target := len(data)/recordSize, self.findFile(self.recordKey(data, 0))-1
 	for index := 0; index < count; {
 		key, next := self.recordKey(data, index), target+1
+		if err := self.loadFiles(target, next); err != nil {
+			return fmt.Errorf("failed to load data files %v-%v: %w", target, next, err)
+		}
 		if next < len(self.files) && self.files[next].start == key {
 			copy(self.records(&self.files[next]), data[index*recordSize:(index+1)*recordSize])
 			self.files[next].dirty = true
@@ -189,6 +203,15 @@ func (self *database) insertRecords(data []byte) error {
 	return nil
 }
 
+func (self *database) loadFiles(first, last int) error {
+	for index := max(first, 0); index <= last && index < len(self.files); index++ {
+		if err := self.loadFile(&self.files[index]); err != nil {
+			return fmt.Errorf("failed to load data file %v: %w", index, err)
+		}
+	}
+	return nil
+}
+
 func (self *database) mergeRecords(target int, data []byte) (int, error) {
 	recordSize, file, source := self.config.RecordSize, &self.files[target], &self.files[target+1]
 	count, limit := len(data)/recordSize, ^uint64(0)
@@ -226,6 +249,9 @@ func (self *database) resizeFile(index, count int) {
 		clear(file.data[file.offset+count*recordSize : file.offset+file.count*recordSize])
 	}
 	file.count, file.dirty = count, true
+	if count != 0 {
+		file.last = self.recordKey(self.records(file), count-1)
+	}
 }
 
 func (self *database) splitFile(index, position int) error {

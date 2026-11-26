@@ -51,8 +51,8 @@ func (self *database) compactGroup(cursor uint64) (uint64, bool, error) {
 	self.locker.Lock()
 	defer self.locker.Unlock()
 	if self.changes != changes {
-		merged.freeFunc()
-		if err = os.Remove(self.dataPath(merged.name) + TempSuffix); err != nil {
+		self.releaseFile(&merged)
+		if err = os.Remove(self.dataPath(merged.name) + MergeSuffix); err != nil {
 			return 0, false, fmt.Errorf("failed to remove merged data file: %w", err)
 		}
 		return 0, false, nil
@@ -63,26 +63,39 @@ func (self *database) compactGroup(cursor uint64) (uint64, bool, error) {
 }
 
 func (self *database) runCompactor(delay time.Duration, kick, done <-chan struct{}) {
-	timer := time.NewTimer(delay)
+	timer, flusher := time.NewTimer(delay), time.NewTimer(self.config.CompressionDelay)
 	defer timer.Stop()
+	defer flusher.Stop()
 	for {
 		select {
 		case <-done:
 			return
 		case <-kick:
 			timer.Reset(delay)
+			flusher.Reset(self.config.CompressionDelay)
 		case <-timer.C:
 			// NOTE: A failed background pass is retried after the next write or reopen.
 			_ = self.compact(done)
+		case <-flusher.C:
+			_ = self.flushPacked()
 		}
 	}
 }
 
+func (self *database) flushPacked() error {
+	self.locker.Lock()
+	defer self.locker.Unlock()
+	if err := self.flushFiles(); err != nil {
+		return fmt.Errorf("failed to flush packed data files: %w", err)
+	} else if err = self.trimCache(); err != nil {
+		return fmt.Errorf("failed to trim cache: %w", err)
+	}
+	return nil
+}
+
 func (self *database) findGroup(cursor uint64) (int, int) {
 	capacity := self.capacity()
-	first, _ := slices.BinarySearchFunc(self.files, cursor, func(file dataFile, key uint64) int {
-		return compareKeys(file.start, key)
-	})
+	first, _ := self.searchFile(cursor)
 	for first < len(self.files) {
 		last, total := first, 0
 		for last < len(self.files) && total+self.files[last].count <= capacity {
@@ -99,39 +112,56 @@ func (self *database) findGroup(cursor uint64) (int, int) {
 
 func (self *database) mergeFiles(first, last int) (dataFile, error) {
 	name := self.files[first].name
-	path := self.dataPath(name) + TempSuffix
-	handle, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o644)
-	if err != nil {
-		return dataFile{}, fmt.Errorf("failed to create merged data file '%v': %w", path, err)
-	}
-	defer handle.Close()
-	result := dataFile{name: name, start: self.files[first].start, offset: HeaderSize,
-		freeFunc: NilFreeFunc}
+	path := self.dataPath(name) + MergeSuffix
+	result := dataFile{name: name, start: self.files[first].start,
+		last: self.files[last-1].last, offset: HeaderSize, freeFunc: NilFreeFunc}
 	for index := first; index < last; index++ {
 		result.count += self.files[index].count
 	}
-	if err = handle.Truncate(int64(HeaderSize + self.config.FileSize)); err != nil {
-		return dataFile{}, fmt.Errorf("failed to resize merged data file '%v': %w", path, err)
-	} else if result.data, result.freeFunc, err = mapFile(handle, HeaderSize+self.config.FileSize,
-		true); err != nil {
-		return dataFile{}, fmt.Errorf("failed to map merged data file '%v': %w", path, err)
+	self.cache.Lock()
+	defer self.cache.Unlock()
+	if self.compressing() {
+		result.packed, result.data = true, self.getBuffer()
+	} else if handle, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_TRUNC,
+		0o644); err != nil {
+		return dataFile{}, fmt.Errorf("failed to create merged data file '%v': %w", path, err)
+	} else {
+		defer handle.Close()
+		if err = handle.Truncate(int64(HeaderSize + self.config.FileSize)); err != nil {
+			return dataFile{}, fmt.Errorf("failed to resize merged data file '%v': %w", path, err)
+		} else if result.data, result.freeFunc, err = mapFile(handle,
+			HeaderSize+self.config.FileSize, true); err != nil {
+			return dataFile{}, fmt.Errorf("failed to map merged data file '%v': %w", path, err)
+		}
 	}
 	self.writeHeader(&result)
 	offset := HeaderSize
 	for index := first; index < last; index++ {
-		offset += copy(result.data[offset:], self.records(&self.files[index]))
+		file := &self.files[index]
+		if err := self.loadFile(file); err != nil {
+			self.releaseFile(&result)
+			return dataFile{}, fmt.Errorf("failed to load data file %v: %w", index, err)
+		}
+		offset += copy(result.data[offset:], self.records(file))
+	}
+	if err := self.storeFile(&result, path); err != nil {
+		self.releaseFile(&result)
+		return dataFile{}, fmt.Errorf("failed to store merged data file: %w", err)
+	} else if err = self.trimCache(); err != nil {
+		self.releaseFile(&result)
+		return dataFile{}, fmt.Errorf("failed to trim cache: %w", err)
 	}
 	return result, nil
 }
 
 func (self *database) replaceFiles(first, last int, merged dataFile) error {
 	path := self.dataPath(merged.name)
-	if err := os.Rename(path+TempSuffix, path); err != nil {
-		merged.freeFunc()
+	if err := os.Rename(path+MergeSuffix, path); err != nil {
+		self.releaseFile(&merged)
 		return fmt.Errorf("failed to rename merged data file '%v': %w", path, err)
 	}
 	removed := slices.Clone(self.files[first+1 : last])
-	self.files[first].freeFunc()
+	self.releaseFile(&self.files[first])
 	self.files = slices.Replace(self.files, first, last, merged)
 	var result error
 	for index := range removed {

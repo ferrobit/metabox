@@ -99,6 +99,84 @@ const workbench = (() => {
     refresh();
   }
 
+  const windowIcons = {
+    minimize: '<path d="M3 8.5h10"/>',
+    maximize: '<rect x="3.5" y="3.5" width="9" height="9"/>',
+    restore: '<rect x="3.5" y="5.5" width="7" height="7"/><path d="M5.5 5.5v-2h7v7h-2"/>',
+    close: '<path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/>',
+  };
+  const edgeSize = 5;
+  const noDrag = "button, input, select, textarea, a, [data-window-nodrag]";
+  let region = "none";
+
+  function windowSvg(name) {
+    return `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1">${windowIcons[name]}</svg>`;
+  }
+
+  function edgeAt(event, gui) {
+    if (gui.maximized) {
+      return "";
+    }
+    const vertical = event.clientY < edgeSize ? "n" : event.clientY >= window.innerHeight - edgeSize ? "s" : "";
+    const horizontal = event.clientX < edgeSize ? "w" : event.clientX >= window.innerWidth - edgeSize ? "e" : "";
+    return vertical + horizontal;
+  }
+
+  function setRegion(gui, name) {
+    if (name === region) {
+      return;
+    }
+    region = name;
+    document.documentElement.dataset.windowEdge = name.length <= 2 && name !== "none" ? name : "";
+    gui.post(`region:${name}`);
+  }
+
+  function trackRegion(gui, event) {
+    const edge = edgeAt(event, gui);
+    if (edge) {
+      setRegion(gui, edge);
+    } else if (event.target.closest && event.target.closest("[data-window-drag]") &&
+      !event.target.closest(noDrag)) {
+      setRegion(gui, "drag");
+    } else {
+      setRegion(gui, "none");
+    }
+  }
+
+  function createWindowControls() {
+    const gui = window.metaboxGui;
+    const titlebar = document.querySelector(".titlebar");
+    if (!gui || !titlebar) {
+      return;
+    }
+    document.documentElement.classList.add("gui");
+    titlebar.dataset.windowDrag = "";
+    const controls = element("div", "window-controls");
+    const actions = [["minimize", "Minimize"], ["maximize", "Maximize"], ["close", "Close"]];
+    const controlButtons = {};
+    for (const [name, title] of actions) {
+      const button = element("button", `window-control window-${name}`);
+      button.type = "button";
+      button.title = title;
+      button.setAttribute("aria-label", title);
+      button.innerHTML = windowSvg(name);
+      button.addEventListener("click", () => gui.post(name));
+      controlButtons[name] = button;
+      controls.append(button);
+    }
+    titlebar.append(controls);
+    gui.listeners.push((maximized) => {
+      document.documentElement.classList.toggle("maximized", maximized);
+      controlButtons.maximize.innerHTML = windowSvg(maximized ? "restore" : "maximize");
+      controlButtons.maximize.title = maximized ? "Restore" : "Maximize";
+    });
+    document.addEventListener("mousemove", (event) => trackRegion(gui, event), { passive: true });
+    document.addEventListener("mouseover", (event) => trackRegion(gui, event), { passive: true });
+    document.documentElement.addEventListener("mouseleave", () => setRegion(gui, "none"));
+    gui.post("state");
+  }
+
   document.addEventListener("DOMContentLoaded", create);
+  document.addEventListener("DOMContentLoaded", createWindowControls);
   return { refresh };
 })();
