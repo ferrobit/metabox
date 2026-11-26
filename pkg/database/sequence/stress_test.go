@@ -1,0 +1,306 @@
+package sequence
+
+import (
+	"flag"
+	"fmt"
+	"math/rand/v2"
+	"os"
+	"slices"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+	"unsafe"
+
+	"github.com/stretchr/testify/require"
+)
+
+type stressRecord struct {
+	Key        uint64
+	Generation uint64
+	Sum        uint64
+}
+
+type stressState struct {
+	t          *testing.T
+	random     *rand.Rand
+	path       string
+	engine     *database
+	model      map[uint64]stressRecord
+	keys       []uint64
+	generation uint64
+	fileSize   int
+	failure    atomic.Pointer[error]
+	stop       chan struct{}
+	readers    sync.WaitGroup
+	stats      map[string]int
+	upper      atomic.Uint64
+}
+
+const (
+	stressLimit   = 20000
+	stressReaders = 4
+)
+
+var stressFlags = struct {
+	duration *time.Duration
+	dir      *string
+	seed     *uint64
+}{
+	duration: flag.Duration("stress.duration", 2*time.Second, "sequence stress test duration"),
+	dir:      flag.String("stress.dir", "/dev/shm", "sequence stress test directory (tmpfs)"),
+	seed:     flag.Uint64("stress.seed", 0, "sequence stress test seed (0 is random)"),
+}
+
+func makeStressRecord(key, generation uint64) stressRecord {
+	return stressRecord{Key: key, Generation: generation, Sum: stressSum(key, generation)}
+}
+
+func stressSum(key, generation uint64) uint64 {
+	return (key*0x9e3779b97f4a7c15 ^ generation) * 0xbf58476d1ce4e5b9
+}
+
+func TestStress_Random(t *testing.T) {
+	seed := *stressFlags.seed
+	if seed == 0 {
+		seed = rand.Uint64()
+	}
+	dir := *stressFlags.dir
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		dir = t.TempDir()
+	}
+	path, err := os.MkdirTemp(dir, "sequence-stress-")
+	require.NoError(t, err)
+	defer os.RemoveAll(path)
+	t.Logf("seed %v, directory '%v', duration %v", seed, path, *stressFlags.duration)
+	state := &stressState{t: t, random: rand.New(rand.NewPCG(seed, seed^0x5eed)), path: path,
+		stats: map[string]int{}}
+	defer state.close()
+	state.create()
+	for deadline := time.Now().Add(*stressFlags.duration); time.Now().Before(deadline); {
+		state.step()
+	}
+	state.verify()
+	t.Logf("stats %v, records %v, files %v", state.stats, len(state.keys),
+		len(state.engine.files))
+}
+
+func (self *stressState) append() {
+	last := uint64(0)
+	if length := len(self.keys); length != 0 {
+		last = self.keys[length-1]
+	}
+	count := 1 + self.random.IntN(3*self.fileSize)
+	keys := make([]uint64, count)
+	for index := range keys {
+		last += 1 + self.random.Uint64N(5)
+		keys[index] = last
+	}
+	self.write(keys)
+}
+
+func (self *stressState) checkFailure() {
+	if failure := self.failure.Load(); failure != nil {
+		require.NoError(self.t, *failure)
+	}
+}
+
+func (self *stressState) close() {
+	self.stopReaders()
+	if self.engine != nil {
+		self.engine.Free()
+		self.engine = nil
+	}
+}
+
+func (self *stressState) create() {
+	self.close()
+	if count := self.stats["create"]; count != 0 {
+		require.NoError(self.t, os.RemoveAll(fmt.Sprintf("%v/%v", self.path, count-1)))
+	}
+	self.fileSize = 1 + self.random.IntN(32)
+	path := fmt.Sprintf("%v/%v", self.path, self.stats["create"])
+	self.open(path, modeNew, Config{FileSize: self.fileSize * int(unsafe.Sizeof(stressRecord{})),
+		RecordSize: int(unsafe.Sizeof(stressRecord{}))})
+	self.model, self.keys = map[uint64]stressRecord{}, nil
+	self.stats["create"]++
+}
+
+func (self *stressState) insert() {
+	count, limit := 1+self.random.IntN(2*self.fileSize+1), uint64(16)
+	if length := len(self.keys); length != 0 {
+		limit = self.keys[length-1] + uint64(self.fileSize)
+	}
+	keys := make([]uint64, count)
+	for index := range keys {
+		keys[index] = self.random.Uint64N(limit)
+	}
+	slices.Sort(keys)
+	self.write(slices.Compact(keys))
+}
+
+func (self *stressState) open(path string, mode Mode, config Config) {
+	engine := &database{}
+	require.NoError(self.t, engine.internalNew(path, mode, config))
+	self.engine = engine
+	if engine.writable() {
+		engine.startCompactor(time.Duration(1+self.random.IntN(20)) * time.Millisecond)
+	}
+	require.NoError(self.t, engine.Check())
+	self.startReaders()
+}
+
+func (self *stressState) overwrite() {
+	if len(self.keys) == 0 {
+		return
+	}
+	count := 1 + self.random.IntN(min(len(self.keys), 2*self.fileSize))
+	keys := make([]uint64, count)
+	for index := range keys {
+		keys[index] = self.keys[self.random.IntN(len(self.keys))]
+	}
+	slices.Sort(keys)
+	self.write(slices.Compact(keys))
+}
+
+func (self *stressState) read() {
+	if len(self.keys) == 0 {
+		return
+	}
+	key := self.keys[self.random.IntN(len(self.keys))] - uint64(self.random.IntN(2))
+	target := make([]stressRecord, 1+self.random.IntN(4*self.fileSize))
+	count, err := self.engine.Read(key, MakeSlice(target))
+	require.NoError(self.t, err)
+	position, _ := slices.BinarySearch(self.keys, key)
+	expected := self.keys[position:min(position+len(target), len(self.keys))]
+	require.Equal(self.t, len(expected), count)
+	for index, key := range expected {
+		require.Equal(self.t, self.model[key], target[index])
+	}
+}
+
+func (self *stressState) reader(engine *database, seed uint64, stop <-chan struct{}) {
+	random := rand.New(rand.NewPCG(seed, seed))
+	target := make([]stressRecord, 64)
+	for {
+		select {
+		case <-stop:
+			return
+		default:
+		}
+		limit := 1 + random.IntN(len(target))
+		count, err := engine.Read(random.Uint64N(self.upper.Load()+2), MakeSlice(target[:limit]))
+		if err == nil {
+			err = validateRecords(target[:count])
+		}
+		if err != nil {
+			self.failure.CompareAndSwap(nil, &err)
+			return
+		}
+	}
+}
+
+func (self *stressState) reopen() {
+	self.close()
+	path := fmt.Sprintf("%v/%v", self.path, self.stats["create"]-1)
+	if self.random.IntN(3) == 0 {
+		self.open(path, ModeReadOnly, Config{})
+		self.verify()
+		self.close()
+		self.stats["reader"]++
+	}
+	self.open(path, ModeReadWrite, Config{})
+	self.stats["reopen"]++
+}
+
+func (self *stressState) startReaders() {
+	self.stop = make(chan struct{})
+	for range stressReaders {
+		engine, seed, stop := self.engine, self.random.Uint64(), self.stop
+		self.readers.Go(func() { self.reader(engine, seed, stop) })
+	}
+}
+
+func (self *stressState) step() {
+	self.checkFailure()
+	switch choice := self.random.IntN(100); {
+	case choice < 30:
+		self.append()
+		self.stats["append"]++
+	case choice < 55:
+		self.insert()
+		self.stats["insert"]++
+	case choice < 65:
+		self.overwrite()
+		self.stats["overwrite"]++
+	case choice < 85:
+		self.read()
+		self.stats["read"]++
+	case choice < 89:
+		require.NoError(self.t, self.engine.Compact())
+		self.stats["compact"]++
+	case choice < 93:
+		time.Sleep(25 * time.Millisecond)
+		self.stats["idle"]++
+	case choice < 97:
+		self.verify()
+		self.stats["verify"]++
+	case choice < 99:
+		self.reopen()
+	default:
+		self.create()
+	}
+	if len(self.keys) > stressLimit {
+		self.create()
+	}
+}
+
+func (self *stressState) stopReaders() {
+	if self.stop != nil {
+		close(self.stop)
+		self.readers.Wait()
+		self.stop = nil
+	}
+}
+
+func (self *stressState) verify() {
+	require.NoError(self.t, self.engine.Check())
+	require.Equal(self.t, len(self.keys), self.engine.Count())
+	target := make([]stressRecord, len(self.keys)+1)
+	count, err := self.engine.Read(0, MakeSlice(target))
+	require.NoError(self.t, err)
+	require.Equal(self.t, len(self.keys), count)
+	for index, key := range self.keys {
+		require.Equal(self.t, self.model[key], target[index])
+	}
+}
+
+func (self *stressState) write(keys []uint64) {
+	self.generation++
+	source := make([]stressRecord, len(keys))
+	for index, key := range keys {
+		source[index] = makeStressRecord(key, self.generation)
+		if _, ok := self.model[key]; !ok {
+			self.keys = append(self.keys, key)
+		}
+		self.model[key] = source[index]
+	}
+	slices.Sort(self.keys)
+	require.NoError(self.t, self.engine.Write(MakeSlice(source)))
+	self.upper.Store(self.keys[len(self.keys)-1])
+	if self.random.IntN(8) == 0 {
+		require.NoError(self.t, self.engine.Check())
+	}
+}
+
+func validateRecords(records []stressRecord) error {
+	for index, record := range records {
+		if record.Sum != stressSum(record.Key, record.Generation) {
+			return fmt.Errorf("record %v key '%v' has invalid sum", index, record.Key)
+		} else if index != 0 && record.Key <= records[index-1].Key {
+			return fmt.Errorf("record %v key '%v' is not greater than '%v'", index, record.Key,
+				records[index-1].Key)
+		}
+	}
+	return nil
+}

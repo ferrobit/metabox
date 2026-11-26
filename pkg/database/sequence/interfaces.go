@@ -1,6 +1,8 @@
 package sequence
 
 type Database interface {
+	Check() error
+	Compact() error
 	Config() Config
 	Count() int
 	Free()

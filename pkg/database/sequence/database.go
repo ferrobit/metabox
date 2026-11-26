@@ -1,6 +1,7 @@
 package sequence
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -9,8 +10,10 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"github.com/BurntSushi/toml"
@@ -20,6 +23,7 @@ import (
 type FreeFunc func() // NOTE: Always call returned FreeFunc with defer.
 
 type Config struct {
+	Version    int `toml:"version"`
 	FileSize   int `toml:"file_size"`
 	RecordSize int `toml:"record_size"`
 }
@@ -37,31 +41,43 @@ const (
 )
 
 type database struct {
-	locker sync.RWMutex
-	path   string
-	mode   Mode
-	config Config
-	files  []dataFile
-	writer *os.File
-	lock   *os.File
-	last   uint64
+	locker    sync.RWMutex
+	compactor sync.Mutex
+	path      string
+	mode      Mode
+	config    Config
+	files     []dataFile
+	writer    *os.File
+	lock      *os.File
+	last      uint64
+	changes   uint64
+	kick      chan struct{}
+	done      chan struct{}
+	group     sync.WaitGroup
 }
 
 type dataFile struct {
+	name     uint64
 	start    uint64
+	offset   int
 	count    int
 	data     []byte
 	freeFunc FreeFunc
 }
 
 const (
+	CompactDelay    = 5 * time.Second
 	ConfigName      = "sequence.toml"
+	CurrentVersion  = 2
 	DefaultFileSize = 2 << 20
+	HeaderMagic     = uint64(0x3171657378626f6d) // NOTE: Bytes "mboxseq1" on little-endian.
+	HeaderSize      = 2 * KeySize
 	KeySize         = int(unsafe.Sizeof(uint64(0)))
 	LockAttempts    = 3
 	LockName        = "sequence.lock"
 	NameLength      = 20
 	QuoteSize       = int(unsafe.Sizeof(quote.Tick{}))
+	TempSuffix      = ".tmp"
 )
 
 var _ Database = &database{}
@@ -73,6 +89,8 @@ func New(path string, mode Mode, config Config) (Database, FreeFunc, error) {
 	result := &database{}
 	if err := result.internalNew(path, mode, config); err != nil {
 		return nil, NilFreeFunc, fmt.Errorf("sequence.New failed: %w", err)
+	} else if result.writable() {
+		result.startCompactor(CompactDelay)
 	}
 	return result, result.Free, nil
 }
@@ -124,6 +142,16 @@ func sameFile(file *os.File, path string) (bool, error) {
 	}
 }
 
+func writeFile(path string, chunks ...[]byte) error {
+	temp := path + TempSuffix
+	if err := os.WriteFile(temp, bytes.Join(chunks, nil), 0o644); err != nil {
+		return fmt.Errorf("failed to write file '%v': %w", temp, err)
+	} else if err = os.Rename(temp, path); err != nil {
+		return fmt.Errorf("failed to rename file '%v': %w", temp, err)
+	}
+	return nil
+}
+
 func (self *database) Config() Config {
 	return self.config
 }
@@ -139,6 +167,7 @@ func (self *database) Count() int {
 }
 
 func (self *database) Free() {
+	self.stopCompactor()
 	self.locker.Lock()
 	defer self.locker.Unlock()
 	for index := range self.files {
@@ -147,6 +176,10 @@ func (self *database) Free() {
 	self.files = nil
 	self.closeWriter()
 	self.unlockDatabase()
+}
+
+func (self *database) capacity() int {
+	return self.config.FileSize / self.config.RecordSize
 }
 
 func (self *database) checkAccess(denied Mode) error {
@@ -167,7 +200,7 @@ func (self *database) closeWriter() {
 }
 
 func (self *database) createConfig(configPath string, config Config) error {
-	config.FileSize = max(config.FileSize, 0)
+	config.Version, config.FileSize = CurrentVersion, max(config.FileSize, 0)
 	if config.FileSize == 0 {
 		config.FileSize = DefaultFileSize
 	}
@@ -193,8 +226,18 @@ func (self *database) createConfig(configPath string, config Config) error {
 	return nil
 }
 
-func (self *database) filePath(file *dataFile) string {
-	return filepath.Join(self.path, makeFileName(file.start))
+func (self *database) dataPath(name uint64) string {
+	return filepath.Join(self.path, makeFileName(name))
+}
+
+func (self *database) dropFile(file *dataFile) error {
+	file.freeFunc()
+	if !self.writable() {
+		return nil
+	} else if err := os.Remove(self.dataPath(file.name)); err != nil {
+		return fmt.Errorf("failed to remove data file '%v': %w", self.dataPath(file.name), err)
+	}
+	return nil
 }
 
 func (self *database) internalNew(path string, mode Mode, config Config) error {
@@ -234,6 +277,9 @@ func (self *database) internalNew(path string, mode Mode, config Config) error {
 	} else if err = self.readConfig(configPath, config); err == nil && mode&ModeTruncate != 0 {
 		err = self.truncate()
 	}
+	if err == nil && self.writable() && self.config.Version < CurrentVersion {
+		err = self.upgrade(configPath)
+	}
 	if err != nil {
 		return fmt.Errorf("failed to prepare database '%v': %w", path, err)
 	} else if err = self.scan(); err != nil {
@@ -241,6 +287,10 @@ func (self *database) internalNew(path string, mode Mode, config Config) error {
 	}
 	dispose = false
 	return nil
+}
+
+func (self *database) lastKey(file *dataFile) uint64 {
+	return self.recordKey(self.records(file), file.count-1)
 }
 
 func (self *database) lockDatabase() error {
@@ -264,22 +314,75 @@ func (self *database) lockDatabase() error {
 	return fmt.Errorf("lock file '%v' keeps changing", path)
 }
 
-func (self *database) openFile(file *dataFile, flags int) error {
-	path := self.filePath(file)
-	handle, err := os.OpenFile(path, flags, 0o644)
+func (self *database) normalize() error {
+	result, previous := self.files[:0], -1
+	for index := range self.files {
+		file := self.files[index]
+		position := 0
+		if previous >= 0 && file.count != 0 {
+			key := self.lastKey(&result[previous])
+			position = self.searchRecord(self.records(&file), file.count, key)
+			if position < file.count && self.recordKey(self.records(&file), position) == key {
+				position++
+			}
+		}
+		file.offset += position * self.config.RecordSize
+		file.count -= position
+		if file.count == 0 {
+			if err := self.dropFile(&file); err != nil {
+				return fmt.Errorf("failed to drop empty data file %v: %w", index, err)
+			}
+			continue
+		}
+		file.start = self.recordKey(self.records(&file), 0)
+		if self.writable() {
+			if position != 0 {
+				self.writeHeader(&file)
+			}
+			if err := self.renameFile(&file); err != nil {
+				return fmt.Errorf("failed to rename data file %v: %w", index, err)
+			}
+		}
+		result = append(result, file)
+		previous++
+	}
+	clear(self.files[len(result):])
+	self.files = result
+	return nil
+}
+
+func (self *database) openFile(file *dataFile) error {
+	path := self.dataPath(file.name)
+	flags, writable := os.O_RDONLY, self.writable()
+	if writable {
+		flags = os.O_RDWR
+	}
+	handle, err := os.OpenFile(path, flags, 0)
 	if err != nil {
 		return fmt.Errorf("failed to open data file '%v': %w", path, err)
 	}
-	writable := flags&os.O_RDWR != 0
-	if file.data, file.freeFunc, err = mapFile(handle, self.config.FileSize,
+	defer handle.Close()
+	if info, err := handle.Stat(); err != nil {
+		return fmt.Errorf("failed to stat data file '%v': %w", path, err)
+	} else if file.data, file.freeFunc, err = mapFile(handle, HeaderSize+self.config.FileSize,
 		writable); err != nil {
-		_ = handle.Close()
 		return fmt.Errorf("failed to map data file '%v': %w", path, err)
-	} else if !writable {
-		return handle.Close()
+	} else if err = self.readHeader(file, int(info.Size())); err != nil {
+		return fmt.Errorf("failed to read header of data file '%v': %w", path, err)
 	}
+	return nil
+}
+
+func (self *database) openWriter() error {
 	self.closeWriter()
-	self.writer = handle
+	if length := len(self.files); length == 0 || !self.writable() {
+		return nil
+	} else if handle, err := os.OpenFile(self.dataPath(self.files[length-1].name), os.O_RDWR,
+		0); err != nil {
+		return fmt.Errorf("failed to open last data file: %w", err)
+	} else {
+		self.writer = handle
+	}
 	return nil
 }
 
@@ -288,9 +391,37 @@ func (self *database) readConfig(configPath string, config Config) error {
 		return fmt.Errorf("failed to read config '%v': %w", configPath, err)
 	} else if self.config.RecordSize < KeySize || self.config.FileSize < self.config.RecordSize {
 		return fmt.Errorf("invalid config '%v'", configPath)
+	} else if self.config.Version > CurrentVersion {
+		return fmt.Errorf("unsupported version (%v) of config '%v'", self.config.Version, configPath)
 	} else if (config.FileSize != 0 && config.FileSize != self.config.FileSize) ||
 		(config.RecordSize != 0 && config.RecordSize != self.config.RecordSize) {
 		return fmt.Errorf("config does not match '%v'", configPath)
+	}
+	self.config.Version = max(self.config.Version, 1)
+	return nil
+}
+
+func (self *database) readHeader(file *dataFile, size int) error {
+	recordSize := self.config.RecordSize
+	if size >= HeaderSize && binary.NativeEndian.Uint64(file.data) == HeaderMagic {
+		if first := binary.NativeEndian.Uint64(file.data[KeySize:]); first > uint64(self.capacity()) {
+			return fmt.Errorf("invalid first record (%v)", first)
+		} else {
+			file.offset = HeaderSize + int(first)*recordSize
+		}
+	} else if self.config.Version < CurrentVersion {
+		file.offset = 0
+	} else if size < HeaderSize {
+		file.offset = size
+	} else {
+		return errors.New("invalid header magic")
+	}
+	if file.offset > size {
+		return fmt.Errorf("file size (%v) is less than data offset (%v)", size, file.offset)
+	}
+	file.count = (size - file.offset) / recordSize
+	if file.count != 0 {
+		file.start = self.recordKey(self.records(file), 0)
 	}
 	return nil
 }
@@ -300,40 +431,65 @@ func (self *database) recordKey(data []byte, index int) uint64 {
 	return binary.NativeEndian.Uint64(data[offset : offset+KeySize])
 }
 
+func (self *database) records(file *dataFile) []byte {
+	return file.data[file.offset : file.offset+file.count*self.config.RecordSize]
+}
+
+func (self *database) renameFile(file *dataFile) error {
+	if file.name == file.start {
+		return nil
+	}
+	source, target := self.dataPath(file.name), self.dataPath(file.start)
+	if err := os.Link(source, target); errors.Is(err, fs.ErrExist) {
+		return nil
+	} else if err != nil {
+		return fmt.Errorf("failed to link data file '%v' to '%v': %w", source, target, err)
+	} else if err = os.Remove(source); err != nil {
+		return fmt.Errorf("failed to remove data file '%v': %w", source, err)
+	}
+	file.name = file.start
+	return nil
+}
+
+func (self *database) room(index int) int {
+	if index < 0 {
+		return 0
+	}
+	file := &self.files[index]
+	return (HeaderSize+self.config.FileSize-file.offset)/self.config.RecordSize - file.count
+}
+
 func (self *database) scan() error {
 	entries, err := os.ReadDir(self.path)
 	if err != nil {
 		return fmt.Errorf("failed to read directory '%v': %w", self.path, err)
 	}
 	for _, entry := range entries {
-		start, ok := parseFileName(entry.Name())
-		if !ok || !entry.Type().IsRegular() {
-			continue
+		if name := entry.Name(); self.writable() && strings.HasSuffix(name, TempSuffix) {
+			if err = os.Remove(filepath.Join(self.path, name)); err != nil {
+				return fmt.Errorf("failed to remove temporary file '%v': %w", name, err)
+			}
+		} else if start, ok := parseFileName(name); ok && entry.Type().IsRegular() {
+			self.files = append(self.files, dataFile{name: start, start: start, freeFunc: NilFreeFunc})
 		}
-		if info, err := entry.Info(); err != nil {
-			return fmt.Errorf("failed to stat file '%v': %w", entry.Name(), err)
-		} else {
-			count := int(info.Size()) / self.config.RecordSize
-			self.files = append(self.files,
-				dataFile{start: start, count: count, freeFunc: NilFreeFunc})
+	}
+	for index := range self.files {
+		if err = self.openFile(&self.files[index]); err != nil {
+			return fmt.Errorf("failed to open data file %v: %w", index, err)
 		}
 	}
 	slices.SortFunc(self.files, func(first, second dataFile) int {
-		return compareKeys(first.start, second.start)
+		if result := compareKeys(first.start, second.start); result != 0 {
+			return result
+		}
+		return compareKeys(first.name, second.name)
 	})
-	for index := range self.files {
-		file := &self.files[index]
-		flags := os.O_RDONLY
-		if index == len(self.files)-1 && self.mode&ModeAccess != ModeReadOnly {
-			flags = os.O_RDWR
-		}
-		if err = self.openFile(file, flags); err != nil {
-			return fmt.Errorf("failed to open data file %v: %w", index, err)
-		} else if file.count != 0 {
-			self.last = self.recordKey(file.data, file.count-1)
-		}
+	if err = self.normalize(); err != nil {
+		return fmt.Errorf("failed to normalize data files: %w", err)
+	} else if length := len(self.files); length != 0 {
+		self.last = self.lastKey(&self.files[length-1])
 	}
-	return nil
+	return self.openWriter()
 }
 
 func (self *database) truncate() error {
@@ -359,4 +515,46 @@ func (self *database) unlockDatabase() {
 		_ = self.lock.Close()
 		self.lock = nil
 	}
+}
+
+func (self *database) upgrade(configPath string) error {
+	entries, err := os.ReadDir(self.path)
+	if err != nil {
+		return fmt.Errorf("failed to read directory '%v': %w", self.path, err)
+	}
+	header := make([]byte, HeaderSize)
+	binary.NativeEndian.PutUint64(header, HeaderMagic)
+	for _, entry := range entries {
+		if _, ok := parseFileName(entry.Name()); !ok || !entry.Type().IsRegular() {
+			continue
+		}
+		path := filepath.Join(self.path, entry.Name())
+		if data, err := os.ReadFile(path); err != nil {
+			return fmt.Errorf("failed to read data file '%v': %w", path, err)
+		} else if len(data) >= HeaderSize && binary.NativeEndian.Uint64(data) == HeaderMagic {
+			continue
+		} else if err = writeFile(path, header, data); err != nil {
+			return fmt.Errorf("failed to upgrade data file '%v': %w", path, err)
+		}
+	}
+	var buffer bytes.Buffer
+	config := self.config
+	config.Version = CurrentVersion
+	if err = toml.NewEncoder(&buffer).Encode(config); err != nil {
+		return fmt.Errorf("failed to encode config: %w", err)
+	} else if err = writeFile(configPath, buffer.Bytes()); err != nil {
+		return fmt.Errorf("failed to write config '%v': %w", configPath, err)
+	}
+	self.config = config
+	return nil
+}
+
+func (self *database) writable() bool {
+	return self.mode&ModeAccess != ModeReadOnly
+}
+
+func (self *database) writeHeader(file *dataFile) {
+	first := (file.offset - HeaderSize) / self.config.RecordSize
+	binary.NativeEndian.PutUint64(file.data, HeaderMagic)
+	binary.NativeEndian.PutUint64(file.data[KeySize:HeaderSize], uint64(first))
 }

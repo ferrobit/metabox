@@ -1,11 +1,14 @@
 package sequence
 
 import (
+	"encoding/binary"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"syscall"
 	"testing"
+	"time"
 	"unsafe"
 
 	"github.com/stretchr/testify/require"
@@ -23,12 +26,160 @@ func makeQuotes(keys ...uint64) []quote.Tick {
 	return result
 }
 
+func dataNames(t *testing.T, path string) []string {
+	entries, err := os.ReadDir(path)
+	require.NoError(t, err)
+	result := []string{}
+	for _, entry := range entries {
+		if _, ok := parseFileName(entry.Name()); ok {
+			result = append(result, entry.Name())
+		}
+	}
+	return result
+}
+
+func readAll(t *testing.T, database Database) []quote.Tick {
+	result := make([]quote.Tick, database.Count()+1)
+	count, err := database.Read(0, MakeSlice(result))
+	require.NoError(t, err)
+	require.Equal(t, len(result)-1, count)
+	require.NoError(t, database.Check())
+	return result[:count]
+}
+
+func writeRaw(t *testing.T, path string, header bool, first int, keys ...uint64) {
+	data := []byte{}
+	if header {
+		data = binary.NativeEndian.AppendUint64(data, HeaderMagic)
+		data = binary.NativeEndian.AppendUint64(data, uint64(first))
+	}
+	quotes := makeQuotes(keys...)
+	data = append(data, MakeSlice(quotes).data...)
+	require.NoError(t, os.WriteFile(filepath.Join(path, makeFileName(keys[0])), data, 0o644))
+}
+
 func quoteKeys(quotes []quote.Tick) []uint64 {
 	result := make([]uint64, len(quotes))
 	for index := range quotes {
 		result[index] = quotes[index].Time.Microsecond()
 	}
 	return result
+}
+
+func TestCheck_Errors(t *testing.T) {
+	instance, freeFunc, err := New(t.TempDir(), modeNew, Config{FileSize: 4 * QuoteSize})
+	defer freeFunc()
+	require.NoError(t, err)
+	require.NoError(t, instance.Write(MakeSlice(makeQuotes(1, 2, 3, 4, 5, 6))))
+	engine := instance.(*database)
+	require.NoError(t, engine.Check())
+	{
+		engine.last++
+		require.Error(t, engine.Check())
+		engine.last--
+	}
+	{
+		engine.files[1].start++
+		require.Error(t, engine.Check())
+		engine.files[1].start--
+	}
+	{
+		records := engine.records(&engine.files[0])
+		binary.NativeEndian.PutUint64(records[QuoteSize:], 9)
+		require.Error(t, engine.Check())
+		binary.NativeEndian.PutUint64(records[QuoteSize:], 2)
+	}
+	{
+		binary.NativeEndian.PutUint64(engine.files[0].data[KeySize:], 1)
+		require.Error(t, engine.Check())
+		binary.NativeEndian.PutUint64(engine.files[0].data[KeySize:], 0)
+	}
+	{
+		binary.NativeEndian.PutUint64(engine.files[0].data, 0)
+		require.Error(t, engine.Check())
+		binary.NativeEndian.PutUint64(engine.files[0].data, HeaderMagic)
+	}
+	{
+		engine.files[0].count = 3
+		require.Error(t, engine.Check())
+		engine.files[0].count = 0
+		require.Error(t, engine.Check())
+		engine.files[0].count = 5
+		require.Error(t, engine.Check())
+		engine.files[0].count = 4
+	}
+	{
+		engine.files[0].name = 2
+		require.Error(t, engine.Check())
+		engine.files[0].name = 1
+	}
+	{
+		engine.files[1].name = 0
+		require.Error(t, engine.Check())
+		engine.files[1].name = 5
+	}
+	{
+		engine.files[0], engine.files[1] = engine.files[1], engine.files[0]
+		require.Error(t, engine.Check())
+		engine.files[0], engine.files[1] = engine.files[1], engine.files[0]
+	}
+	{
+		writer := engine.writer
+		engine.writer = nil
+		require.Error(t, engine.Check())
+		engine.writer = writer
+	}
+	require.NoError(t, engine.Check())
+}
+
+func TestCompact_Groups(t *testing.T) {
+	path := t.TempDir()
+	database, freeFunc, err := New(path, modeNew, Config{FileSize: 8 * QuoteSize})
+	defer freeFunc()
+	require.NoError(t, err)
+	require.NoError(t, database.Write(MakeSlice(makeQuotes(10, 20, 30, 40, 50, 60, 70, 80))))
+	require.NoError(t, database.Write(MakeSlice(makeQuotes(15, 35, 55, 75))))
+	require.Equal(t, []uint64{10, 15, 20, 30, 35, 40, 50, 55, 60, 70, 75, 80},
+		quoteKeys(readAll(t, database)))
+	require.Equal(t, []string{makeFileName(10), makeFileName(60), makeFileName(80)},
+		dataNames(t, path))
+	require.NoError(t, database.Compact())
+	require.Equal(t, []string{makeFileName(10), makeFileName(60)}, dataNames(t, path))
+	require.Equal(t, []uint64{10, 15, 20, 30, 35, 40, 50, 55, 60, 70, 75, 80},
+		quoteKeys(readAll(t, database)))
+	require.NoError(t, database.Write(MakeSlice(makeQuotes(90, 100))))
+	require.NoError(t, database.Compact())
+	require.Equal(t, 14, database.Count())
+	freeFunc()
+	reopened, freeFunc, err := New(path, ModeReadWrite, Config{})
+	defer freeFunc()
+	require.NoError(t, err)
+	require.Equal(t, []uint64{10, 15, 20, 30, 35, 40, 50, 55, 60, 70, 75, 80, 90, 100},
+		quoteKeys(readAll(t, reopened)))
+	freeFunc()
+	reader, freeFunc, err := New(path, ModeReadOnly, Config{})
+	defer freeFunc()
+	require.NoError(t, err)
+	require.Error(t, reader.Compact())
+	require.Equal(t, 14, len(readAll(t, reader)))
+}
+
+func TestCompactor_Idle(t *testing.T) {
+	path := t.TempDir()
+	engine := &database{}
+	require.NoError(t, engine.internalNew(path, modeNew, Config{FileSize: 4 * QuoteSize}))
+	defer engine.Free()
+	engine.startCompactor(50 * time.Millisecond)
+	for _, key := range []uint64{1, 10, 20, 30, 40, 50} {
+		require.NoError(t, engine.Write(MakeSlice(makeQuotes(key))))
+	}
+	require.NoError(t, engine.Write(MakeSlice(makeQuotes(5, 25, 45))))
+	require.Eventually(t, func() bool {
+		return len(dataNames(t, path)) == 3
+	}, 5*time.Second, 10*time.Millisecond)
+	require.Equal(t, []uint64{1, 5, 10, 20, 25, 30, 40, 45, 50}, quoteKeys(readAll(t, engine)))
+	engine.Free()
+	engine.Free()
 }
 
 func TestDatabase_Concurrent(t *testing.T) {
@@ -85,7 +236,8 @@ func TestNew_Config(t *testing.T) {
 		database, freeFunc, err := New(path, modeNew, Config{})
 		defer freeFunc()
 		require.NoError(t, err)
-		require.Equal(t, Config{FileSize: DefaultFileSize, RecordSize: QuoteSize}, database.Config())
+		require.Equal(t, Config{Version: CurrentVersion, FileSize: DefaultFileSize,
+			RecordSize: QuoteSize}, database.Config())
 		require.FileExists(t, filepath.Join(path, ConfigName))
 		_, freeFunc, err = New(path, modeNew, Config{})
 		defer freeFunc()
@@ -205,6 +357,56 @@ func TestNew_Mode(t *testing.T) {
 	}
 }
 
+func TestNew_Recover(t *testing.T) {
+	path := t.TempDir()
+	database, freeFunc, err := New(path, modeNew, Config{FileSize: 4 * QuoteSize})
+	defer freeFunc()
+	require.NoError(t, err)
+	require.NoError(t, database.Write(MakeSlice(makeQuotes(1, 2, 3, 4, 5, 6, 7, 8))))
+	freeFunc()
+	require.NoError(t, os.Link(filepath.Join(path, makeFileName(5)),
+		filepath.Join(path, makeFileName(6))))
+	writeRaw(t, path, true, 0, 7, 8, 9)
+	require.NoError(t, os.WriteFile(filepath.Join(path, makeFileName(20)), nil, 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(path, makeFileName(30)+TempSuffix), nil, 0o644))
+	{
+		reader, freeFunc, err := New(path, ModeReadOnly, Config{})
+		defer freeFunc()
+		require.NoError(t, err)
+		require.Equal(t, []uint64{1, 2, 3, 4, 5, 6, 7, 8, 9}, quoteKeys(readAll(t, reader)))
+		require.Len(t, dataNames(t, path), 5)
+		freeFunc()
+	}
+	{
+		writer, freeFunc, err := New(path, ModeReadWrite, Config{})
+		defer freeFunc()
+		require.NoError(t, err)
+		require.Equal(t, []uint64{1, 2, 3, 4, 5, 6, 7, 8, 9}, quoteKeys(readAll(t, writer)))
+		require.Equal(t, []string{makeFileName(1), makeFileName(5), makeFileName(9)},
+			dataNames(t, path))
+		require.NoFileExists(t, filepath.Join(path, makeFileName(30)+TempSuffix))
+		freeFunc()
+	}
+	{
+		writeRaw(t, path, true, 5, 40)
+		_, freeFunc, err := New(path, ModeReadOnly, Config{})
+		defer freeFunc()
+		require.Error(t, err)
+	}
+	{
+		writeRaw(t, path, true, 2, 40)
+		_, freeFunc, err := New(path, ModeReadOnly, Config{})
+		defer freeFunc()
+		require.Error(t, err)
+	}
+	{
+		writeRaw(t, path, false, 0, 40)
+		_, freeFunc, err := New(path, ModeReadOnly, Config{})
+		defer freeFunc()
+		require.Error(t, err)
+	}
+}
+
 func TestNew_Reopen(t *testing.T) {
 	path := t.TempDir()
 	database, freeFunc, err := New(path, modeNew, Config{FileSize: 4 * QuoteSize})
@@ -223,11 +425,53 @@ func TestNew_Reopen(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 10, reopened.Count())
 	require.Equal(t, database.Config(), reopened.Config())
-	require.Error(t, reopened.Write(MakeSlice(makeQuotes(10))))
+	require.NoError(t, reopened.Write(MakeSlice(makeQuotes(10))))
+	require.Equal(t, 10, reopened.Count())
 	require.NoError(t, reopened.Write(MakeSlice(makeQuotes(11))))
 	require.Equal(t, 11, reopened.Count())
 	{
 		_, freeFunc, err := New(t.TempDir(), ModeReadWrite, Config{})
+		defer freeFunc()
+		require.Error(t, err)
+	}
+}
+
+func TestNew_Upgrade(t *testing.T) {
+	path := t.TempDir()
+	config := []byte("file_size = 96\nrecord_size = 24\n")
+	require.NoError(t, os.WriteFile(filepath.Join(path, ConfigName), config, 0o644))
+	writeRaw(t, path, false, 0, 1, 2, 3, 4)
+	writeRaw(t, path, false, 0, 5, 6)
+	{
+		reader, freeFunc, err := New(path, ModeReadOnly, Config{})
+		defer freeFunc()
+		require.NoError(t, err)
+		require.Equal(t, 1, reader.Config().Version)
+		require.Equal(t, []uint64{1, 2, 3, 4, 5, 6}, quoteKeys(readAll(t, reader)))
+		freeFunc()
+	}
+	writeRaw(t, path, true, 0, 7)
+	{
+		writer, freeFunc, err := New(path, ModeReadWrite, Config{})
+		defer freeFunc()
+		require.NoError(t, err)
+		require.Equal(t, CurrentVersion, writer.Config().Version)
+		require.Equal(t, []uint64{1, 2, 3, 4, 5, 6, 7}, quoteKeys(readAll(t, writer)))
+		require.NoError(t, writer.Write(MakeSlice(makeQuotes(0, 8))))
+		require.Equal(t, []uint64{0, 1, 2, 3, 4, 5, 6, 7, 8}, quoteKeys(readAll(t, writer)))
+		freeFunc()
+	}
+	{
+		reader, freeFunc, err := New(path, ModeReadOnly, Config{})
+		defer freeFunc()
+		require.NoError(t, err)
+		require.Equal(t, 9, len(readAll(t, reader)))
+		freeFunc()
+	}
+	{
+		config = []byte("version = 3\nfile_size = 96\nrecord_size = 24\n")
+		require.NoError(t, os.WriteFile(filepath.Join(path, ConfigName), config, 0o644))
+		_, freeFunc, err := New(path, ModeReadOnly, Config{})
 		defer freeFunc()
 		require.Error(t, err)
 	}
@@ -329,6 +573,123 @@ func TestWrite_Errors(t *testing.T) {
 	require.Error(t, database.Write(MakeSlice(makeQuotes(3, 3))))
 	require.NoError(t, database.Write(MakeSlice[quote.Tick](nil)))
 	require.Zero(t, database.Count())
+}
+
+func TestWrite_Failures(t *testing.T) {
+	prepare := func(keys ...uint64) (Database, FreeFunc, string) {
+		path := t.TempDir()
+		database, freeFunc, err := New(path, modeNew, Config{FileSize: 4 * QuoteSize})
+		require.NoError(t, err)
+		require.NoError(t, database.Write(MakeSlice(makeQuotes(keys...))))
+		return database, freeFunc, path
+	}
+	{
+		database, freeFunc, path := prepare(10, 20, 30, 40, 50, 60, 70, 80)
+		defer freeFunc()
+		require.NoError(t, os.Remove(filepath.Join(path, makeFileName(10))))
+		require.Error(t, database.Write(MakeSlice(makeQuotes(25))))
+	}
+	{
+		database, freeFunc, path := prepare(10, 20, 30, 40, 50, 60, 70, 80)
+		defer freeFunc()
+		require.NoError(t, os.WriteFile(filepath.Join(path, makeFileName(30)), nil, 0o644))
+		require.Error(t, database.Write(MakeSlice(makeQuotes(25))))
+	}
+	{
+		database, freeFunc, path := prepare(10, 20, 30, 40, 50, 60, 70, 80)
+		defer freeFunc()
+		require.NoError(t, database.Write(MakeSlice(makeQuotes(15))))
+		require.NoError(t, os.Remove(filepath.Join(path, makeFileName(10))))
+		require.Error(t, database.Write(MakeSlice(makeQuotes(25))))
+	}
+	{
+		database, freeFunc, path := prepare(10, 20, 30, 40, 50, 60, 70, 80)
+		defer freeFunc()
+		require.NoError(t, database.Write(MakeSlice(makeQuotes(15))))
+		require.NoError(t, os.WriteFile(filepath.Join(path, makeFileName(30)), nil, 0o644))
+		require.NoError(t, database.Write(MakeSlice(makeQuotes(25))))
+		require.Equal(t, []uint64{10, 15, 20, 25, 30, 40, 50, 60, 70, 80},
+			quoteKeys(readAll(t, database)))
+		require.Contains(t, dataNames(t, path), makeFileName(20))
+	}
+	{
+		database, freeFunc, path := prepare(10, 20)
+		defer freeFunc()
+		require.NoError(t, os.Remove(filepath.Join(path, makeFileName(10))))
+		require.Error(t, database.Write(MakeSlice(makeQuotes(15))))
+	}
+	{
+		database, freeFunc, path := prepare(10, 20, 30, 40)
+		defer freeFunc()
+		require.NoError(t, os.WriteFile(filepath.Join(path, makeFileName(90)), nil, 0o644))
+		require.Error(t, database.Write(MakeSlice(makeQuotes(90))))
+		require.NoError(t, os.WriteFile(filepath.Join(path, makeFileName(5)), nil, 0o644))
+		require.Error(t, database.Write(MakeSlice(makeQuotes(5))))
+	}
+	{
+		database, freeFunc, path := prepare(10, 20, 30, 40, 50)
+		defer freeFunc()
+		require.NoError(t, database.Write(MakeSlice(makeQuotes(25))))
+		require.NoError(t, os.Mkdir(filepath.Join(path, makeFileName(30)+TempSuffix), 0o755))
+		require.Error(t, database.Compact())
+		require.NoError(t, os.Remove(filepath.Join(path, makeFileName(30)+TempSuffix)))
+		require.NoError(t, database.Compact())
+		require.Equal(t, []uint64{10, 20, 25, 30, 40, 50}, quoteKeys(readAll(t, database)))
+	}
+}
+
+func TestWrite_Insert(t *testing.T) {
+	path := t.TempDir()
+	database, freeFunc, err := New(path, modeNew, Config{FileSize: 4 * QuoteSize})
+	defer freeFunc()
+	require.NoError(t, err)
+	expected := []uint64{}
+	insert := func(keys ...uint64) {
+		require.NoError(t, database.Write(MakeSlice(makeQuotes(keys...))))
+		for _, key := range keys {
+			if index, found := slices.BinarySearch(expected, key); !found {
+				expected = slices.Insert(expected, index, key)
+			}
+		}
+		require.Equal(t, expected, quoteKeys(readAll(t, database)))
+	}
+	insert(10, 20, 30, 40, 50, 60, 70, 80)
+	insert(5)
+	insert(1, 2, 3)
+	insert(45)
+	insert(41, 42, 43, 44, 46, 47, 48, 49)
+	insert(25, 35, 55, 65, 75, 85, 95)
+	insert(0, 100)
+	insert(56, 57, 58, 59, 61, 62, 63, 64, 66, 67, 68, 69, 71, 72, 73, 74, 76, 77, 78, 79)
+	{
+		source := makeQuotes(20, 30, 31, 200)
+		for index := range source {
+			source[index].Price.Bid = -1
+		}
+		require.NoError(t, database.Write(MakeSlice(source)))
+		index, _ := slices.BinarySearch(expected, 31)
+		expected = append(slices.Insert(expected, index, 31), 200)
+		result := readAll(t, database)
+		require.Equal(t, expected, quoteKeys(result))
+		for _, item := range result {
+			key := item.Time.Microsecond()
+			require.Equal(t, quote.Double(key), item.Price.Ask)
+			if key == 20 || key == 30 || key == 31 || key == 200 {
+				require.Equal(t, quote.Double(-1), item.Price.Bid)
+			} else {
+				require.Equal(t, quote.Double(key)/2, item.Price.Bid)
+			}
+		}
+	}
+	require.NoError(t, database.Compact())
+	require.Equal(t, expected, quoteKeys(readAll(t, database)))
+	freeFunc()
+	reopened, freeFunc, err := New(path, ModeReadWrite, Config{})
+	defer freeFunc()
+	require.NoError(t, err)
+	require.Equal(t, expected, quoteKeys(readAll(t, reopened)))
+	require.NoError(t, reopened.Write(MakeSlice(makeQuotes(300))))
+	require.Equal(t, len(expected)+1, reopened.Count())
 }
 
 func TestWrite_MqlRates(t *testing.T) {

@@ -1,0 +1,159 @@
+package sequence
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"slices"
+	"time"
+)
+
+func (self *database) Compact() error {
+	if err := self.compact(nil); err != nil {
+		return fmt.Errorf("sequence.Compact failed: %w", err)
+	}
+	return nil
+}
+
+func (self *database) compact(done <-chan struct{}) error {
+	if err := self.checkAccess(ModeReadOnly); err != nil {
+		return fmt.Errorf("failed to check access: %w", err)
+	}
+	self.compactor.Lock()
+	defer self.compactor.Unlock()
+	for cursor, more := uint64(0), true; more; {
+		select {
+		case <-done:
+			return nil
+		default:
+		}
+		var err error
+		if cursor, more, err = self.compactGroup(cursor); err != nil {
+			return fmt.Errorf("failed to compact data files: %w", err)
+		}
+	}
+	return nil
+}
+
+func (self *database) compactGroup(cursor uint64) (uint64, bool, error) {
+	self.locker.RLock()
+	first, last := self.findGroup(cursor)
+	if first == last {
+		self.locker.RUnlock()
+		return 0, false, nil
+	}
+	changes := self.changes
+	merged, err := self.mergeFiles(first, last)
+	self.locker.RUnlock()
+	if err != nil {
+		return 0, false, fmt.Errorf("failed to merge data files %v-%v: %w", first, last-1, err)
+	}
+	self.locker.Lock()
+	defer self.locker.Unlock()
+	if self.changes != changes {
+		merged.freeFunc()
+		if err = os.Remove(self.dataPath(merged.name) + TempSuffix); err != nil {
+			return 0, false, fmt.Errorf("failed to remove merged data file: %w", err)
+		}
+		return 0, false, nil
+	} else if err = self.replaceFiles(first, last, merged); err != nil {
+		return 0, false, fmt.Errorf("failed to replace data files %v-%v: %w", first, last-1, err)
+	}
+	return self.lastKey(&merged) + 1, true, nil
+}
+
+func (self *database) runCompactor(delay time.Duration, kick, done <-chan struct{}) {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	for {
+		select {
+		case <-done:
+			return
+		case <-kick:
+			timer.Reset(delay)
+		case <-timer.C:
+			// NOTE: A failed background pass is retried after the next write or reopen.
+			_ = self.compact(done)
+		}
+	}
+}
+
+func (self *database) findGroup(cursor uint64) (int, int) {
+	capacity := self.capacity()
+	first, _ := slices.BinarySearchFunc(self.files, cursor, func(file dataFile, key uint64) int {
+		return compareKeys(file.start, key)
+	})
+	for first < len(self.files) {
+		last, total := first, 0
+		for last < len(self.files) && total+self.files[last].count <= capacity {
+			total += self.files[last].count
+			last++
+		}
+		if last-first >= 2 {
+			return first, last
+		}
+		first = max(last, first+1)
+	}
+	return first, first
+}
+
+func (self *database) mergeFiles(first, last int) (dataFile, error) {
+	name := self.files[first].name
+	path := self.dataPath(name) + TempSuffix
+	handle, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o644)
+	if err != nil {
+		return dataFile{}, fmt.Errorf("failed to create merged data file '%v': %w", path, err)
+	}
+	defer handle.Close()
+	result := dataFile{name: name, start: self.files[first].start, offset: HeaderSize,
+		freeFunc: NilFreeFunc}
+	for index := first; index < last; index++ {
+		result.count += self.files[index].count
+	}
+	if err = handle.Truncate(int64(HeaderSize + result.count*self.config.RecordSize)); err != nil {
+		return dataFile{}, fmt.Errorf("failed to resize merged data file '%v': %w", path, err)
+	} else if result.data, result.freeFunc, err = mapFile(handle, HeaderSize+self.config.FileSize,
+		true); err != nil {
+		return dataFile{}, fmt.Errorf("failed to map merged data file '%v': %w", path, err)
+	}
+	self.writeHeader(&result)
+	offset := HeaderSize
+	for index := first; index < last; index++ {
+		offset += copy(result.data[offset:], self.records(&self.files[index]))
+	}
+	return result, nil
+}
+
+func (self *database) replaceFiles(first, last int, merged dataFile) error {
+	path := self.dataPath(merged.name)
+	if err := os.Rename(path+TempSuffix, path); err != nil {
+		merged.freeFunc()
+		return fmt.Errorf("failed to rename merged data file '%v': %w", path, err)
+	}
+	removed := slices.Clone(self.files[first+1 : last])
+	self.files[first].freeFunc()
+	tail := last == len(self.files)
+	self.files = slices.Replace(self.files, first, last, merged)
+	var result error
+	for index := range removed {
+		result = errors.Join(result, self.dropFile(&removed[index]))
+	}
+	if tail {
+		result = errors.Join(result, self.openWriter())
+	}
+	return result
+}
+
+func (self *database) startCompactor(delay time.Duration) {
+	self.kick, self.done = make(chan struct{}, 1), make(chan struct{})
+	kick, done := self.kick, self.done
+	self.group.Go(func() { self.runCompactor(delay, kick, done) })
+}
+
+func (self *database) stopCompactor() {
+	if self.done != nil {
+		close(self.done)
+		self.group.Wait()
+		self.done = nil
+	}
+}

@@ -37,13 +37,13 @@ func (self *database) read(key uint64, target Slice) (int, error) {
 }
 
 func (self *database) readFile(file *dataFile, key uint64, buffer []byte) int {
-	recordSize := self.config.RecordSize
+	recordSize, records := self.config.RecordSize, self.records(file)
 	position := 0
 	if key > file.start {
-		position = self.searchRecord(file.data, file.count, key)
+		position = self.searchRecord(records, file.count, key)
 	}
 	count := min(file.count-position, len(buffer)/recordSize)
-	copy(buffer, file.data[position*recordSize:(position+count)*recordSize])
+	copy(buffer, records[position*recordSize:(position+count)*recordSize])
 	return count
 }
 
