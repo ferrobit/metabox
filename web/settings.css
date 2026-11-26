@@ -71,7 +71,14 @@ dialog.settings-dialog {
 }
 
 .settings-title {
-  margin: 0 0 var(--space-12);
+  position: sticky;
+  top: calc(-1 * var(--space-16));
+  z-index: 2;
+  flex: none;
+  margin: calc(-1 * var(--space-16)) calc(-1 * var(--space-16)) var(--space-12);
+  padding: var(--space-16) var(--space-16) var(--space-12);
+  border-bottom: 1px solid var(--title-divider);
+  background: var(--dialog-background);
   font-size: var(--font-size-page-title);
   font-weight: 600;
 }
