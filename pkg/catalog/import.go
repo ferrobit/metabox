@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unsafe"
 
+	"orion.io/tools/metabox/pkg/config"
 	"orion.io/tools/metabox/pkg/database/sequence"
 	"orion.io/tools/metabox/pkg/market/imports"
 	"orion.io/tools/metabox/pkg/market/quote"
@@ -24,9 +25,16 @@ const (
 
 func (self *Catalog) ImportSymbol(kind, provider, symbol, file string, importer imports.Importer,
 	reader io.Reader) (string, int, error) {
+	return self.ImportSymbolWith(kind, provider, symbol, file, self.Database(), importer, reader)
+}
+
+func (self *Catalog) ImportSymbolWith(kind, provider, symbol, file string, database config.Database,
+	importer imports.Importer, reader io.Reader) (string, int, error) {
 	path, name, err := self.symbolPath(kind, provider, symbol)
 	if err != nil {
 		return "", 0, fmt.Errorf("catalog.ImportSymbol failed: %w", err)
+	} else if err = database.Validate(); err != nil {
+		return "", 0, fmt.Errorf("catalog.ImportSymbol failed: %w: %w", ErrInvalidName, err)
 	}
 	providerPath, _, _ := self.providerPath(kind, provider)
 	if _, err = os.Stat(providerPath); err != nil {
@@ -37,7 +45,8 @@ func (self *Catalog) ImportSymbol(kind, provider, symbol, file string, importer 
 	if err != nil {
 		return "", 0, fmt.Errorf("catalog.ImportSymbol failed to open '%v': %w", file, err)
 	} else if stream.Data() == quote.DataCandles {
-		if name, count, err := self.importRates(kind, provider, name, stream); err != nil {
+		if name, count, err := self.importRates(kind, provider, name, stream,
+			database.Create(RateSize)); err != nil {
 			return "", 0, fmt.Errorf("catalog.ImportSymbol failed: %w", err)
 		} else {
 			return name, count, nil
@@ -46,7 +55,7 @@ func (self *Catalog) ImportSymbol(kind, provider, symbol, file string, importer 
 		return "", 0, fmt.Errorf("catalog.ImportSymbol failed: symbol '%v' %w", name,
 			os.ErrExist)
 	}
-	count, err := importTicks(path, stream)
+	count, err := importTicks(path, stream, database.Create(TickSize))
 	if err != nil {
 		_ = os.RemoveAll(path)
 		return "", 0, fmt.Errorf("catalog.ImportSymbol failed to import '%v': %w", name, err)
@@ -72,14 +81,14 @@ func RatesName(symbol, timeframe string) (string, error) {
 	}
 }
 
-func openSequence(path string, mode sequence.Mode, recordSize int) (sequence.Database,
+func openSequence(path string, mode sequence.Mode, settings sequence.Config) (sequence.Database,
 	sequence.FreeFunc, error) {
-	return sequence.New(path, mode, sequence.Config{RecordSize: recordSize})
+	return sequence.New(path, mode, settings)
 }
 
-func importTicks(path string, stream *imports.Stream) (int, error) {
+func importTicks(path string, stream *imports.Stream, settings sequence.Config) (int, error) {
 	database, freeFunc, err := openSequence(path,
-		sequence.ModeReadWrite|sequence.ModeCreate|sequence.ModeExclusive, TickSize)
+		sequence.ModeReadWrite|sequence.ModeCreate|sequence.ModeExclusive, settings)
 	defer freeFunc()
 	if err != nil {
 		return 0, fmt.Errorf("failed to create database '%v': %w", path, err)
@@ -102,8 +111,8 @@ func importTicks(path string, stream *imports.Stream) (int, error) {
 	return result, nil
 }
 
-func (self *Catalog) importRates(kind, provider, symbol string, stream *imports.Stream) (string,
-	int, error) {
+func (self *Catalog) importRates(kind, provider, symbol string, stream *imports.Stream,
+	settings sequence.Config) (string, int, error) {
 	batch := make([]quote.MqlRate, ImportBatch)
 	count, err := stream.ReadRates(batch)
 	if errors.Is(err, io.EOF) {
@@ -120,17 +129,17 @@ func (self *Catalog) importRates(kind, provider, symbol string, stream *imports.
 		return "", 0, fmt.Errorf("failed to resolve symbol path: %w", err)
 	} else if _, err = os.Stat(path); err == nil {
 		return "", 0, fmt.Errorf("symbol '%v' %w", name, os.ErrExist)
-	} else if count, err = writeRates(path, stream, batch, count); err != nil {
+	} else if count, err = writeRates(path, stream, batch, count, settings); err != nil {
 		_ = os.RemoveAll(path)
 		return "", 0, fmt.Errorf("failed to import '%v': %w", name, err)
 	}
 	return name, count, nil
 }
 
-func writeRates(path string, stream *imports.Stream, batch []quote.MqlRate,
-	count int) (int, error) {
+func writeRates(path string, stream *imports.Stream, batch []quote.MqlRate, count int,
+	settings sequence.Config) (int, error) {
 	database, freeFunc, err := openSequence(path,
-		sequence.ModeReadWrite|sequence.ModeCreate|sequence.ModeExclusive, RateSize)
+		sequence.ModeReadWrite|sequence.ModeCreate|sequence.ModeExclusive, settings)
 	defer freeFunc()
 	if err != nil {
 		return 0, fmt.Errorf("failed to create database '%v': %w", path, err)

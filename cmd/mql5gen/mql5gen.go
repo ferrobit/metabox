@@ -168,8 +168,18 @@ func run(root string) error {
 			}
 		}
 	}
-	fmt.Printf("mql5gen: %v functions, %v structs, hash %#016x\n", len(model.functions),
-		len(model.structs), hash)
+	if files, err := model.terminalFiles(); err != nil {
+		return fmt.Errorf("failed to generate terminal files: %w", err)
+	} else {
+		for _, name := range terminalOrder {
+			if err = writeFile(filepath.Join(root, terminalPath, name+".go"),
+				files[name]); err != nil {
+				return err
+			}
+		}
+	}
+	fmt.Printf("mql5gen: %v functions, %v structs, %v terminal files, hash %#016x\n",
+		len(model.functions), len(model.structs), len(terminalOrder), hash)
 	return nil
 }
 

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -28,6 +29,7 @@ func main() {
 func run(arguments []string) int {
 	flags := flag.NewFlagSet("metabox", flag.ContinueOnError)
 	serve := flags.Bool("serve", false, "run only the web server without a desktop window")
+	watchdog := flags.Bool("watchdog", false, "exit when the web page stops pinging the server")
 	if err := flags.Parse(arguments); err != nil {
 		return 2
 	}
@@ -52,10 +54,22 @@ func run(arguments []string) int {
 	}
 	library := catalog.NewCatalog(settings.DataPath)
 	defer library.Free()
+	if err = library.SetDatabase(settings.Directory, settings.Database); err != nil {
+		fmt.Fprintf(os.Stderr, "metabox: %v\n", err)
+		return 1
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if *watchdog {
+		go func() {
+			server.WaitIdle(server.PingStartTimeout, server.PingIdleTimeout)
+			cancel()
+		}()
+	}
 	if *serve {
-		err = server.Run(server.DefaultAddress, library, dictionary)
+		err = server.Serve(ctx, server.DefaultAddress, library, dictionary)
 	} else {
-		err = runWindow(library, dictionary)
+		err = runWindow(ctx, library, dictionary)
 	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "metabox: %v\n", err)
@@ -64,14 +78,17 @@ func run(arguments []string) int {
 	return 0
 }
 
-func runWindow(library *catalog.Catalog, dictionary *symbols.Database) error {
+func runWindow(ctx context.Context, library *catalog.Catalog, dictionary *symbols.Database) error {
 	failures := make(chan error, 1)
 	go func() {
-		failures <- server.Run(server.DefaultAddress, library, dictionary)
+		failures <- server.Serve(ctx, server.DefaultAddress, library, dictionary)
 	}()
 	if err := waitServer(server.DefaultAddress, failures); err != nil {
 		return fmt.Errorf("failed to start server '%v': %w", server.DefaultAddress, err)
 	}
+	closed := make(chan struct{})
+	defer close(closed)
+	go stopWindow(ctx, closed, failures, library)
 	path, err := geometryPath()
 	if err != nil {
 		return fmt.Errorf("failed to find window settings: %w", err)
@@ -114,4 +131,24 @@ func geometryPath() (string, error) {
 		return "", fmt.Errorf("failed to find user config directory: %w", err)
 	}
 	return filepath.Join(directory, config.DirectoryName, gui.GeometryName), nil
+}
+
+func stopWindow(ctx context.Context, closed chan struct{}, failures chan error,
+	library *catalog.Catalog) {
+	select {
+	case <-closed:
+		return
+	case <-ctx.Done():
+	}
+	select {
+	case <-closed:
+		return
+	default:
+	}
+	// NOTE: The window loop owns the main thread, so the watchdog ends the process itself.
+	if err := <-failures; err != nil {
+		fmt.Fprintf(os.Stderr, "metabox: %v\n", err)
+	}
+	library.Free()
+	os.Exit(0)
 }

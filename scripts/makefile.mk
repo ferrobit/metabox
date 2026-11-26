@@ -6,6 +6,7 @@ LOCALVERSION := $(shell git describe --dirty 2> /dev/null || echo $(VERSION))
 LDFLAGS :=
 
 MT5CC := x86_64-w64-mingw32-gcc
+WINCC := x86_64-w64-mingw32-gcc
 WINDRES := x86_64-w64-mingw32-windres
 WINDOWS_RESOURCES := cmd/metabox/metabox_windows_amd64.syso
 CLANG_FORMAT := clang-format
@@ -20,7 +21,7 @@ metabox:
 
 metabox.exe:
 	$(WINDRES) -I ports/windows -O coff -o $(WINDOWS_RESOURCES) ports/windows/metabox.rc
-	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 \
+	CGO_ENABLED=1 GOOS=windows GOARCH=amd64 CC=$(WINCC) \
 		$(GO) build -ldflags "$(LDFLAGS) -H windowsgui" -o $@ ./cmd/metabox
 
 define stop_metabox

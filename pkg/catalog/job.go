@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"orion.io/tools/metabox/pkg/config"
 	"orion.io/tools/metabox/pkg/database/sequence"
 	"orion.io/tools/metabox/pkg/market/imports"
 	"orion.io/tools/metabox/pkg/market/imports/symbols"
@@ -28,11 +29,12 @@ type ImportGroup struct {
 }
 
 type ImportRequest struct {
-	Kind     string        `json:"kind"`
-	Provider string        `json:"provider"`
-	Root     string        `json:"root"`
-	Auto     bool          `json:"auto"`
-	Groups   []ImportGroup `json:"groups"`
+	Kind     string           `json:"kind"`
+	Provider string           `json:"provider"`
+	Root     string           `json:"root"`
+	Auto     bool             `json:"auto"`
+	Groups   []ImportGroup    `json:"groups"`
+	Database *config.Database `json:"database"`
 }
 
 type JobStatus struct {
@@ -82,6 +84,7 @@ type importRun struct {
 	dictionary *symbols.Database
 	tasks      map[string]importTask
 	writers    map[string]importWriter
+	database   config.Database
 	batch      []quote.Tick
 	rates      []quote.MqlRate
 }
@@ -119,7 +122,13 @@ func (self *Catalog) internalStartImport(request ImportRequest, factory *imports
 		return JobStatus{}, fmt.Errorf("%w: path '%v' is not absolute", ErrInvalidName,
 			request.Root)
 	}
-	tasks := map[string]importTask{}
+	tasks, database := map[string]importTask{}, self.Database()
+	if request.Database != nil {
+		database = *request.Database
+		if err = database.Validate(); err != nil {
+			return JobStatus{}, fmt.Errorf("%w: %w", ErrInvalidName, err)
+		}
+	}
 	if request.Auto && len(request.Groups) != 0 {
 		return JobStatus{}, fmt.Errorf("%w: automatic import takes no groups", ErrInvalidName)
 	} else if !request.Auto {
@@ -129,6 +138,9 @@ func (self *Catalog) internalStartImport(request ImportRequest, factory *imports
 	}
 	self.mutex.Lock()
 	defer self.mutex.Unlock()
+	if self.benchmark != nil && self.benchmark.Status().State == JobRunning {
+		return JobStatus{}, ErrBenchmarkBusy
+	}
 	for _, job := range self.jobs {
 		if job.Status().State == JobRunning {
 			return JobStatus{}, ErrBusy
@@ -142,7 +154,8 @@ func (self *Catalog) internalStartImport(request ImportRequest, factory *imports
 	self.jobs[job.status.ID] = job
 	run := &importRun{catalog: self, job: job, kind: request.Kind, provider: provider,
 		auto: request.Auto, factory: factory, dictionary: dictionary, tasks: tasks,
-		writers: make(map[string]importWriter), batch: make([]quote.Tick, ImportBatch),
+		writers: make(map[string]importWriter), database: database,
+		batch: make([]quote.Tick, ImportBatch),
 		rates: make([]quote.MqlRate, ImportBatch)}
 	self.running.Add(1)
 	go func() {
@@ -178,12 +191,15 @@ func (self *Catalog) cancelJobs() {
 	for _, job := range self.jobs {
 		job.cancel()
 	}
+	if self.benchmark != nil {
+		self.benchmark.cancel()
+	}
 	self.mutex.Unlock()
 	self.running.Wait()
 }
 
-func (self *Catalog) openWriter(kind, provider, symbol string, recordSize int) (sequence.Database,
-	sequence.FreeFunc, error) {
+func (self *Catalog) openWriter(kind, provider, symbol string, recordSize int,
+	database config.Database) (sequence.Database, sequence.FreeFunc, error) {
 	path, _, err := self.symbolPath(kind, provider, symbol)
 	if err != nil {
 		return nil, sequence.NilFreeFunc, fmt.Errorf("failed to resolve symbol path: %w", err)
@@ -194,12 +210,15 @@ func (self *Catalog) openWriter(kind, provider, symbol string, recordSize int) (
 		delete(self.databases, path)
 	}
 	self.mutex.Unlock()
-	database, freeFunc, err := openSequence(path, sequence.ModeReadWrite|sequence.ModeCreate,
-		recordSize)
+	mode, settings := sequence.ModeReadWrite, database.Open()
+	if _, err = os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		mode, settings = mode|sequence.ModeCreate|sequence.ModeExclusive, database.Create(recordSize)
+	}
+	result, freeFunc, err := openSequence(path, mode, settings)
 	if err != nil {
 		return nil, freeFunc, fmt.Errorf("failed to open symbol '%v': %w", path, err)
 	}
-	return database, freeFunc, nil
+	return result, freeFunc, nil
 }
 
 func makeTasks(groups []ImportGroup, factory *imports.Factory) (map[string]importTask, error) {
@@ -406,7 +425,7 @@ func (self *importRun) writer(symbol string, recordSize int) (sequence.Database,
 		return writer.database, nil
 	}
 	database, freeFunc, err := self.catalog.openWriter(self.kind, self.provider, symbol,
-		recordSize)
+		recordSize, self.database)
 	if err != nil {
 		freeFunc()
 		return nil, err

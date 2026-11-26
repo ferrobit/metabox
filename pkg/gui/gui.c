@@ -1,3 +1,5 @@
+//go:build linux
+
 #include <dlfcn.h>
 #include <stdint.h>
 #include <stdlib.h>

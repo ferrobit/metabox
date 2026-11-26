@@ -10,7 +10,9 @@ import (
 )
 
 type Config struct {
-	DataPath string `toml:"data_path"`
+	DataPath  string   `toml:"data_path"`
+	Directory string   `toml:"-"`
+	Database  Database `toml:"-"`
 }
 
 const (
@@ -39,6 +41,22 @@ func LoadFrom(directory string) (Config, error) {
 	return result, nil
 }
 
+func SaveDataPath(directory, dataPath string) error {
+	if !filepath.IsAbs(dataPath) {
+		return fmt.Errorf("config.SaveDataPath failed: path '%v' is not absolute", dataPath)
+	}
+	result := Config{DataPath: DataName}
+	path := filepath.Join(directory, ConfigName)
+	if _, err := toml.DecodeFile(path, &result); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("config.SaveDataPath failed to read config '%v': %w", path, err)
+	}
+	result.DataPath = filepath.Clean(dataPath)
+	if err := writeToml(directory, ConfigName, result); err != nil {
+		return fmt.Errorf("config.SaveDataPath failed: %w", err)
+	}
+	return nil
+}
+
 func internalLoad(directory string) (Config, error) {
 	result := Config{DataPath: DataName}
 	path := filepath.Join(directory, ConfigName)
@@ -56,6 +74,11 @@ func internalLoad(directory string) (Config, error) {
 		return Config{}, fmt.Errorf("failed to create data directory '%v': %w", result.DataPath,
 			err)
 	}
+	database, err := readDatabase(filepath.Join(directory, DatabaseName))
+	if err != nil {
+		return Config{}, err
+	}
+	result.Directory, result.Database = directory, database
 	return result, nil
 }
 

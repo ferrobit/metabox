@@ -37,10 +37,15 @@
 
 - Everything shared with MQL5 (ids, wire structs, constants) is declared in Go in
   `pkg/market/providers/mt5/proxy`. After changing it, run `make mql5`; it checks the
-  packing rules and regenerates `proxy/hash.go` and `ports/mql5/include/metabox`.
+  packing rules and regenerates `proxy/hash.go`, `ports/mql5/include/metabox` and
+  the handlers of `terminal`.
 - Do not edit generated MQL5 files: `wire.mqh`, `structs.mqh`, `trading.mqh`, `account.mqh`,
   `environment.mqh`, `functions.mqh`, `events.mqh` (one file per `proxy` file) and
   `experts/metabox/constants.mq5`.
+- Do not edit generated Go files of the emulator `pkg/market/providers/mt5/terminal`:
+  `functions.go`, `trading.go`, `account.go`, `environment.go`, `events.go`. Change
+  `cmd/mql5gen/terminal.go` and run `make mql5`. `terminal.go`, `links.go`, `types.go` and
+  the tests stay hand-written.
 - MQL5 files (`.mqh`, `.mql`, `.mq5`) use the C++ style of `.clang-format` in the project
   root (4 spaces, braces on the same line, `return x;`). Run `make format` after editing them;
   `make mql5` formats the generated files itself.

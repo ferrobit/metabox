@@ -10,17 +10,22 @@ import (
 	"strings"
 	"sync"
 
+	"orion.io/tools/metabox/pkg/config"
 	"orion.io/tools/metabox/pkg/database/sequence"
 	"orion.io/tools/metabox/pkg/market/quote"
 )
 
 type Catalog struct {
-	mutex     sync.Mutex
-	running   sync.WaitGroup
-	root      string
-	databases map[string]openDatabase
-	jobs      map[int]*Job
-	jobIndex  int
+	mutex          sync.Mutex
+	running        sync.WaitGroup
+	root           string
+	directory      string
+	settings       config.Database
+	databases      map[string]openDatabase
+	jobs           map[int]*Job
+	jobIndex       int
+	benchmark      *benchmarkJob
+	benchmarkIndex int
 }
 
 type Provider struct {
@@ -52,7 +57,8 @@ var ErrInvalidName = errors.New("invalid name")
 var namePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 
 func NewCatalog(root string) *Catalog {
-	return &Catalog{root: root, databases: make(map[string]openDatabase), jobs: make(map[int]*Job)}
+	return &Catalog{root: root, settings: config.DefaultDatabase(),
+		databases: make(map[string]openDatabase), jobs: make(map[int]*Job)}
 }
 
 func NormalizeName(name string) (string, error) {
@@ -97,17 +103,96 @@ func (self *Catalog) Free() {
 	}
 }
 
+func (self *Catalog) Root() string {
+	self.mutex.Lock()
+	defer self.mutex.Unlock()
+	return self.root
+}
+
+func (self *Catalog) SaveRoot(root string) error {
+	if err := self.internalSaveRoot(root); err != nil {
+		return fmt.Errorf("catalog.SaveRoot failed: %w", err)
+	}
+	return nil
+}
+
+func (self *Catalog) internalSaveRoot(root string) error {
+	if !filepath.IsAbs(root) {
+		return fmt.Errorf("%w: path '%v' is not absolute", ErrInvalidName, root)
+	}
+	root = filepath.Clean(root)
+	self.mutex.Lock()
+	defer self.mutex.Unlock()
+	if root == self.root {
+		return nil
+	} else if self.benchmark != nil && self.benchmark.Status().State == JobRunning {
+		return ErrBenchmarkBusy
+	}
+	for _, job := range self.jobs {
+		if job.Status().State == JobRunning {
+			return ErrBusy
+		}
+	}
+	if info, err := os.Stat(root); err != nil {
+		return fmt.Errorf("failed to find directory '%v': %w", root, err)
+	} else if !info.IsDir() {
+		return fmt.Errorf("%w: path '%v' is not a directory", ErrInvalidName, root)
+	} else if self.directory != "" {
+		if err = config.SaveDataPath(self.directory, root); err != nil {
+			return fmt.Errorf("failed to save data path: %w", err)
+		}
+	}
+	for path, database := range self.databases {
+		database.freeFunc()
+		delete(self.databases, path)
+	}
+	self.root = root
+	return nil
+}
+
+func (self *Catalog) Database() config.Database {
+	self.mutex.Lock()
+	defer self.mutex.Unlock()
+	return self.settings
+}
+
+func (self *Catalog) SetDatabase(directory string, database config.Database) error {
+	if err := database.Validate(); err != nil {
+		return fmt.Errorf("catalog.SetDatabase failed: %w: %w", ErrInvalidName, err)
+	}
+	self.mutex.Lock()
+	defer self.mutex.Unlock()
+	self.directory, self.settings = directory, database
+	return nil
+}
+
+func (self *Catalog) SaveDatabase(database config.Database) error {
+	if err := database.Validate(); err != nil {
+		return fmt.Errorf("catalog.SaveDatabase failed: %w: %w", ErrInvalidName, err)
+	}
+	self.mutex.Lock()
+	defer self.mutex.Unlock()
+	if self.directory != "" {
+		if err := config.SaveDatabase(self.directory, database); err != nil {
+			return fmt.Errorf("catalog.SaveDatabase failed: %w", err)
+		}
+	}
+	self.settings = database
+	return nil
+}
+
 func (self *Catalog) Providers(kind string) ([]Provider, error) {
 	if err := checkKind(kind); err != nil {
 		return nil, fmt.Errorf("catalog.Providers failed: %w", err)
 	}
-	names, err := listDirectories(filepath.Join(self.root, kind))
+	root := self.Root()
+	names, err := listDirectories(filepath.Join(root, kind))
 	if err != nil {
 		return nil, fmt.Errorf("catalog.Providers failed to list providers: %w", err)
 	}
 	result := make([]Provider, 0, len(names))
 	for _, name := range names {
-		if symbols, err := listDirectories(filepath.Join(self.root, kind, name)); err != nil {
+		if symbols, err := listDirectories(filepath.Join(root, kind, name)); err != nil {
 			return nil, fmt.Errorf("catalog.Providers failed to list symbols of '%v': %w", name,
 				err)
 		} else {
@@ -178,7 +263,7 @@ func (self *Catalog) open(kind, provider, symbol string) (sequence.Database, err
 	if opened, ok := self.databases[path]; ok {
 		return opened.database, nil
 	}
-	database, freeFunc, err := openSequence(path, sequence.ModeReadOnly, 0)
+	database, freeFunc, err := openSequence(path, sequence.ModeReadOnly, self.settings.Open())
 	if err != nil {
 		freeFunc()
 		return nil, fmt.Errorf("failed to open symbol '%v': %w", path, err)
@@ -193,7 +278,7 @@ func (self *Catalog) providerPath(kind, provider string) (string, string, error)
 	} else if name, err := NormalizeName(provider); err != nil {
 		return "", "", err
 	} else {
-		return filepath.Join(self.root, kind, name), name, nil
+		return filepath.Join(self.Root(), kind, name), name, nil
 	}
 }
 

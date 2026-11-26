@@ -3,6 +3,7 @@
 const SETTINGS_SECTIONS = [
   { id: "appearance", label: "Appearance", build: buildAppearanceSettings },
   { id: "charts", label: "Charts", build: buildChartSettings },
+  { id: "database", label: "Database", build: buildDatabaseSettings },
   { id: "keyboard", label: "Keyboard", build: buildKeyboardSettings },
 ];
 const SETTINGS_SECTION_KEY = "metabox.settings.section";
@@ -249,6 +250,7 @@ function drawSettingsPreview(reset = false) {
 }
 
 function disposeSettingsPreview() {
+  disposeBenchmark();
   if (settings.observer) {
     settings.observer.disconnect();
     settings.observer = null;
@@ -258,3 +260,540 @@ function disposeSettingsPreview() {
   }
   settings.preview = null;
 }
+
+const MEGABYTE = 1 << 20;
+const DATABASE_PAGE_SIZES = [512 << 10, MEGABYTE, 2 * MEGABYTE, 4 * MEGABYTE, 8 * MEGABYTE, 16 * MEGABYTE,
+  32 * MEGABYTE, 64 * MEGABYTE];
+const DATABASE_JOURNAL_SIZES = [16, 32, 64, 128, 256, 512, 1024].map((size) => size * MEGABYTE);
+const BENCHMARK_DATA_SIZES = [64, 256, 1024].map((size) => size * MEGABYTE);
+const BENCHMARK_POLL = 300;
+const BENCHMARK_COLORS = ["#4e9af1", "#f0a33a", "#3fb68b", "#d0587e"];
+const COMPRESSION_LABELS = { none: "None", s2: "S2 (fast)", zstd: "Zstandard (compact)" };
+
+const databaseSettings = { record: null, benchmark: null };
+
+async function loadDatabaseSettings() {
+  databaseSettings.record = await api("GET", "/api/settings/database");
+  return databaseSettings.record;
+}
+
+function formatMegabytes(value) {
+  return value % MEGABYTE === 0 ? `${value / MEGABYTE} MB` : formatBytes(value);
+}
+
+function sizeOptions(sizes, current) {
+  const values = sizes.includes(current) || !current ? sizes : [...sizes, current].sort((a, b) => a - b);
+  return values.map((value) => [String(value), formatMegabytes(value)]);
+}
+
+function prefetchOptions(cores, current) {
+  const result = [["-1", "Auto"], ["0", "Off"]];
+  for (let count = 1; count <= Math.max(2 * cores, 16, current); count++) {
+    result.push([String(count), `${count} ${count === 1 ? "page" : "pages"} ahead`]);
+  }
+  return result;
+}
+
+function settingsNumber(value, min, max, step) {
+  const input = element("input", "settings-number");
+  input.type = "number";
+  Object.assign(input, { min, max, step: step || 1 });
+  input.value = value;
+  return input;
+}
+
+function databaseForm(record, value) {
+  const root = element("div", "database-form");
+  const options = record.options;
+  const pageSize = settingsSelect(sizeOptions(DATABASE_PAGE_SIZES, value.pageSize), String(value.pageSize), update);
+  const cache = settingsNumber(value.cachePages, 1, 4096);
+  const prefetch = settingsSelect(prefetchOptions(record.cores, value.prefetch), String(value.prefetch), update);
+  const compression = settingsSelect(options.compressions.map((key) => [key, COMPRESSION_LABELS[key] || key]),
+    value.compression, update);
+  const level = settingsSelect(options.levels.map((key) => [key, key[0].toUpperCase() + key.slice(1)]),
+    value.compressionLevel, update);
+  const delay = settingsNumber(value.compressionDelayMs / 1000, 0, 3600, 0.5);
+  const journal = settingsSelect(options.journals.map((key) => [key, key === "sync" ? "Sync (safe)" : "None (fast)"]),
+    value.journal, update);
+  const journalSize = settingsSelect(sizeOptions(DATABASE_JOURNAL_SIZES, value.journalSize), String(value.journalSize),
+    update);
+  const memory = element("div", "settings-description");
+  cache.addEventListener("input", update);
+  root.append(
+    settingsRow("Page Size", "Size of one database file. Bigger pages mean fewer files and longer reads.", pageSize),
+    settingsRow("Cache", "How many pages stay open in memory for reading.", cache),
+    memory,
+    settingsRow("Prefetch", `Pages read ahead in the background. Auto picks it from the CPU (${record.cores} cores).`,
+      prefetch),
+    settingsRow("Compression", "Pages are compressed after they are filled.", compression),
+    settingsRow("Compression Level", "Higher levels are smaller and slower to write.", level),
+    settingsRow("Compression Delay, s", "Wait before a full page is compressed.", delay),
+    settingsRow("Journal", "Sync journal survives a power loss but writes slower.", journal),
+    settingsRow("Journal Size", "Space reserved for the journal.", journalSize));
+  function update() {
+    level.disabled = compression.value === "none";
+    delay.disabled = compression.value === "none";
+    journalSize.disabled = journal.value === "none";
+    const pages = Math.max(1, Number(cache.value) || 1);
+    memory.textContent = `Cache needs up to ${formatBytes(pages * Number(pageSize.value))} of memory per open symbol.`;
+  }
+  update();
+  return {
+    element: root,
+    read() {
+      return {
+        pageSize: Number(pageSize.value),
+        cachePages: Math.min(4096, Math.max(1, Math.round(Number(cache.value) || 1))),
+        prefetch: Number(prefetch.value),
+        compression: compression.value,
+        compressionLevel: level.value,
+        compressionDelayMs: Math.max(0, Math.round((Number(delay.value) || 0) * 1000)),
+        journal: journal.value,
+        journalSize: Number(journalSize.value),
+      };
+    },
+    set(next) {
+      pageSize.replaceChildren(...sizeOptions(DATABASE_PAGE_SIZES, next.pageSize).map(([key, label]) =>
+        new Option(label, key)));
+      pageSize.value = String(next.pageSize);
+      cache.value = next.cachePages;
+      prefetch.replaceChildren(...prefetchOptions(record.cores, next.prefetch).map(([key, label]) =>
+        new Option(label, key)));
+      prefetch.value = String(next.prefetch);
+      compression.value = next.compression;
+      level.value = next.compressionLevel;
+      delay.value = next.compressionDelayMs / 1000;
+      journal.value = next.journal;
+      journalSize.replaceChildren(...sizeOptions(DATABASE_JOURNAL_SIZES, next.journalSize).map(([key, label]) =>
+        new Option(label, key)));
+      journalSize.value = String(next.journalSize);
+      update();
+    },
+  };
+}
+
+function buildDatabaseSettings(page) {
+  const body = element("div", "database-settings");
+  body.append(element("p", "settings-description", "Loading…"));
+  page.append(body);
+  loadDatabaseSettings().then((record) => {
+    if (body.isConnected) {
+      renderDatabaseSettings(body, record);
+    }
+  }).catch((error) => {
+    body.replaceChildren(element("p", "error", error.message));
+  });
+}
+
+function renderDatabaseSettings(body, record) {
+  const folder = element("input", "settings-path");
+  folder.type = "text";
+  folder.spellcheck = false;
+  folder.value = record.dataPath;
+  const browse = element("button", "settings-button", "Browse…");
+  browse.type = "button";
+  browse.addEventListener("click", async () => {
+    const path = await chooseFolder(folder.value);
+    if (path) {
+      folder.value = path;
+    }
+  });
+  const folderControl = element("div", "settings-inline settings-wide");
+  folderControl.append(folder, browse);
+  const folderRow = settingsRow("Database Folder", "Where all databases are stored. The benchmark runs there too.",
+    folderControl);
+  folderRow.classList.add("settings-row-wide");
+  const form = databaseForm(record, record.database);
+  const status = element("span", "settings-description");
+  const save = element("button", "settings-button primary", "Save");
+  save.type = "button";
+  const reset = element("button", "settings-button", "Reset to Defaults");
+  reset.type = "button";
+  reset.addEventListener("click", () => {
+    form.set(record.defaults);
+    status.textContent = "Defaults restored. Press Save to keep them.";
+  });
+  save.addEventListener("click", async () => {
+    save.disabled = true;
+    status.textContent = "Saving…";
+    try {
+      const result = await api("PUT", "/api/settings/database", JSON.stringify({ dataPath: folder.value.trim(),
+        database: form.read() }));
+      databaseSettings.record = result;
+      folder.value = result.dataPath;
+      form.set(result.database);
+      status.textContent = "Saved. New databases use these settings.";
+      if (typeof loadProviders === "function") {
+        loadProviders().catch(() => {});
+      }
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      save.disabled = false;
+    }
+  });
+  const actions = element("div", "settings-inline");
+  actions.append(save, reset, status);
+  body.replaceChildren(folderRow, element("h4", "settings-subtitle", "New Databases"),
+    element("p", "settings-description", "Every new database takes these settings. The import dialog can change them " +
+      "for one import. Existing databases keep the page size they were created with."),
+    form.element, actions, buildBenchmarkPanel(record, form, status));
+}
+
+function buildBenchmarkPanel(record, form, saveStatus) {
+  const panel = element("div", "benchmark-panel");
+  const head = element("div", "benchmark-head");
+  head.append(element("h4", "settings-subtitle", "Benchmark"));
+  const size = settingsSelect(BENCHMARK_DATA_SIZES.map((value) => [String(value), `${formatMegabytes(value)} test data`]),
+    String(BENCHMARK_DATA_SIZES[1]), () => {});
+  const run = element("button", "settings-button primary", "Run Benchmark");
+  run.type = "button";
+  const cancel = element("button", "settings-button", "Cancel");
+  cancel.type = "button";
+  cancel.hidden = true;
+  const apply = element("button", "settings-button", "Apply Result");
+  apply.type = "button";
+  apply.hidden = true;
+  const controls = element("div", "settings-inline");
+  controls.append(size, run, cancel, apply);
+  head.append(controls);
+  const description = element("p", "settings-description", "Writes test ticks into the database folder with " +
+    "pages of 2, 4 and 8 MB, then reads them back raising prefetch until the speed drops. The best page size " +
+    "and prefetch win, the cache becomes twice the prefetch. Compression settings above are used.");
+  const progress = element("progress", "benchmark-progress");
+  progress.max = 1;
+  progress.value = 0;
+  const live = element("div", "benchmark-live");
+  const host = element("div", "benchmark-chart");
+  panel.append(head, description, progress, live, host);
+  const bench = { host, chart: null, timer: 0, status: null, observer: new ResizeObserver(() => bench.chart &&
+    bench.chart.resize()) };
+  bench.observer.observe(host);
+  databaseSettings.benchmark = bench;
+  const render = (status) => {
+    bench.status = status;
+    const running = status && status.state === "running";
+    run.disabled = running;
+    size.disabled = running;
+    cancel.hidden = !running;
+    apply.hidden = !(status && status.result);
+    renderBenchmark(bench, status, progress, live);
+  };
+  const poll = async () => {
+    bench.timer = 0;
+    try {
+      const status = await api("GET", "/api/database/benchmark");
+      if (databaseSettings.benchmark !== bench) {
+        return;
+      }
+      render(status);
+      if (status.state === "running") {
+        bench.timer = setTimeout(poll, BENCHMARK_POLL);
+      }
+    } catch (error) {
+      if (!/not exist/.test(error.message)) {
+        live.textContent = error.message;
+      }
+    }
+  };
+  run.addEventListener("click", async () => {
+    run.disabled = true;
+    live.textContent = "Starting…";
+    try {
+      render(await api("POST", "/api/database/benchmark", JSON.stringify({ database: form.read(),
+        dataSize: Number(size.value) })));
+      clearTimeout(bench.timer);
+      bench.timer = setTimeout(poll, BENCHMARK_POLL);
+    } catch (error) {
+      run.disabled = false;
+      live.textContent = error.message;
+    }
+  });
+  cancel.addEventListener("click", async () => {
+    try {
+      render(await api("POST", "/api/database/benchmark/cancel"));
+    } catch (error) {
+      live.textContent = error.message;
+    }
+  });
+  apply.addEventListener("click", () => {
+    if (bench.status && bench.status.result) {
+      form.set(bench.status.result);
+      saveStatus.textContent = "Benchmark result applied. Press Save to keep it.";
+    }
+  });
+  render(null);
+  poll();
+  return panel;
+}
+
+function benchmarkSeries(status) {
+  return status.pageSizes.map((pageSize, index) => ({
+    pageSize,
+    color: BENCHMARK_COLORS[index % BENCHMARK_COLORS.length],
+    points: status.steps.filter((step) => step.phase === "measure" && step.fileSize === pageSize),
+    fill: status.steps.find((step) => step.phase === "fill" && step.fileSize === pageSize),
+  }));
+}
+
+function renderBenchmark(bench, status, progress, live) {
+  if (!status) {
+    progress.value = 0;
+    live.replaceChildren(element("span", "settings-description", "Not started yet."));
+    drawBenchmarkChart(bench, null);
+    return;
+  }
+  const series = benchmarkSeries(status);
+  const fills = status.steps.filter((step) => step.phase === "fill").length;
+  const active = series[Math.max(0, fills - 1)];
+  const last = status.steps[status.steps.length - 1];
+  const best = status.steps.filter((step) => step.best).pop();
+  const lines = [];
+  if (status.state === "running") {
+    const partial = fills ? Math.min(1, active.points.length / (status.maxPrefetch + 1)) : 0;
+    progress.value = (Math.max(0, fills - 1) + partial) / status.pageSizes.length;
+    if (!last) {
+      lines.push(`Writing ${formatMegabytes(status.dataSize)} of test ticks with ` +
+        `${formatMegabytes(status.pageSizes[0])} pages…`);
+    } else if (last.phase === "fill") {
+      lines.push(`Written with ${formatMegabytes(last.fileSize)} pages, compression ×${last.ratio.toFixed(2)}. ` +
+        "Reading with prefetch 0…");
+    } else {
+      const previous = active.points[active.points.length - 2];
+      const change = previous && previous.throughput > 0 ? (last.throughput / previous.throughput - 1) * 100 : 0;
+      const arrow = !previous ? "" : change > 1 ? " ▲" : change < -1 ? " ▼" : " ≈";
+      lines.push(`Page ${formatMegabytes(last.fileSize)}, prefetch ${last.prefetch}: ` +
+        `${last.throughput.toFixed(0)} MB/s${arrow}${previous ? ` (${change >= 0 ? "+" : ""}${change.toFixed(1)}%)` : ""}` +
+        ". Measuring the next step…");
+    }
+  } else {
+    progress.value = status.state === "done" ? 1 : progress.value;
+    if (status.state === "done" && status.result) {
+      const result = status.result;
+      lines.push(`Done in ${benchmarkSeconds(status)} s. Best: page ${formatMegabytes(result.pageSize)}, ` +
+        `prefetch ${result.prefetch}, cache ${result.cachePages} pages` +
+        (best ? `, ${best.throughput.toFixed(0)} MB/s (${Math.round(best.records).toLocaleString()} ticks/s).` : "."));
+    } else if (status.state === "cancelled") {
+      lines.push("Benchmark cancelled.");
+    } else if (status.state === "failed") {
+      lines.push(`Benchmark failed: ${status.error}`);
+    }
+  }
+  if (best && status.state === "running") {
+    lines.push(`Best so far: page ${formatMegabytes(best.fileSize)}, prefetch ${best.prefetch}, ` +
+      `${best.throughput.toFixed(0)} MB/s.`);
+  }
+  live.replaceChildren(...lines.map((line, index) => element("div", index ? "settings-description" : "", line)));
+  drawBenchmarkChart(bench, status);
+}
+
+function benchmarkSeconds(status) {
+  return Math.max(0, (Date.parse(status.finished) - Date.parse(status.started)) / 1000).toFixed(1);
+}
+
+function drawBenchmarkChart(bench, status) {
+  if (!bench.host.isConnected || typeof echarts === "undefined") {
+    return;
+  }
+  if (!bench.chart) {
+    bench.chart = echarts.init(bench.host, null, { renderer: "canvas", devicePixelRatio: window.devicePixelRatio || 1 });
+  }
+  const colors = SymbolView.prototype.palette.call({ element: bench.host });
+  const series = status ? benchmarkSeries(status) : [];
+  bench.chart.setOption({
+    backgroundColor: "transparent",
+    animation: false,
+    textStyle: { fontFamily: colors.font, color: colors.text, fontSize: 11 },
+    grid: { left: 52, right: 16, top: 30, bottom: 34 },
+    legend: { top: 2, textStyle: { color: colors.text } },
+    tooltip: { trigger: "axis", backgroundColor: colors.background, borderColor: colors.border,
+      textStyle: { color: colors.text, fontFamily: colors.mono, fontSize: 12 },
+      valueFormatter: (value) => `${Number(value).toFixed(0)} MB/s` },
+    xAxis: { type: "value", name: "Prefetch", nameLocation: "middle", nameGap: 22, min: 0,
+      max: status ? status.maxPrefetch : 8, minInterval: 1, axisLine: { lineStyle: { color: colors.grid } },
+      axisLabel: { color: colors.text }, splitLine: { show: false } },
+    yAxis: { type: "value", name: "MB/s", min: 0, axisLabel: { color: colors.text },
+      splitLine: { lineStyle: { color: colors.grid } } },
+    series: series.map((item) => ({
+      name: `Page ${formatMegabytes(item.pageSize)}`,
+      type: "line",
+      color: item.color,
+      showSymbol: true,
+      data: item.points.map((step) => ({ value: [step.prefetch, step.throughput],
+        symbolSize: step.best ? 11 : 6 })),
+    })),
+  }, { notMerge: true });
+}
+
+function disposeBenchmark() {
+  const bench = databaseSettings.benchmark;
+  if (!bench) {
+    return;
+  }
+  clearTimeout(bench.timer);
+  bench.observer.disconnect();
+  if (bench.chart) {
+    bench.chart.dispose();
+  }
+  databaseSettings.benchmark = null;
+}
+
+function chooseFolder(start) {
+  return new Promise((resolve) => {
+    const dialog = element("dialog", "folder-dialog");
+    const form = element("form", "folder-form");
+    form.method = "dialog";
+    const bar = element("div", "disk-bar");
+    const up = element("button", "", "Up");
+    up.type = "button";
+    const home = element("button", "", "Home");
+    home.type = "button";
+    const path = element("input");
+    path.type = "text";
+    path.spellcheck = false;
+    path.setAttribute("aria-label", "Folder");
+    bar.append(up, home, path);
+    const list = element("div", "disk-list folder-list");
+    list.setAttribute("role", "listbox");
+    const error = element("p", "error");
+    const menu = element("menu");
+    const cancel = element("button", "", "Cancel");
+    cancel.value = "cancel";
+    const create = element("button", "primary", "Select Folder");
+    create.value = "ok";
+    menu.append(cancel, create);
+    form.append(element("h2", "", "Choose Database Folder"), bar, list, error, menu);
+    dialog.append(form);
+    document.body.append(dialog);
+    let folder = null;
+    const load = async (target) => {
+      try {
+        folder = await api("GET", `/api/files?path=${encodeURIComponent(target)}`);
+        path.value = folder.path;
+        error.textContent = "";
+        list.replaceChildren();
+        const directories = folder.entries.filter((entry) => entry.kind === "directory");
+        if (directories.length === 0) {
+          list.append(element("p", "hint disk-empty", "No subfolders."));
+        }
+        for (const entry of directories) {
+          const row = element("div", "disk-entry disk-directory");
+          row.setAttribute("role", "option");
+          row.append(element("span", "disk-icon", "▸"), element("span", "disk-name", entry.name));
+          row.addEventListener("click", () => load(joinPath(folder.path, entry.name)));
+          list.append(row);
+        }
+      } catch (reason) {
+        error.textContent = reason.message;
+      }
+    };
+    up.addEventListener("click", () => folder && folder.parent && load(folder.parent));
+    home.addEventListener("click", () => load(folder ? folder.home : ""));
+    path.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        load(path.value.trim());
+      }
+    });
+    dialog.addEventListener("close", () => {
+      dialog.remove();
+      resolve(dialog.returnValue === "ok" && folder ? folder.path : null);
+    });
+    dialog.showModal();
+    load(start || "");
+  });
+}
+
+const importDatabase = {};
+
+function installDatabaseTab(dialogId, lastId) {
+  const dialog = byId(dialogId);
+  const form = dialog.querySelector("form");
+  const title = form.querySelector("h2");
+  const tabs = element("div", "dictionary-tabs database-tabs");
+  tabs.setAttribute("role", "tablist");
+  const main = element("div", "database-pane");
+  const pane = element("div", "database-pane database-options");
+  pane.hidden = true;
+  let node = title.nextSibling;
+  const stop = byId(lastId);
+  while (node && node !== stop) {
+    const next = node.nextSibling;
+    main.append(node);
+    node = next;
+  }
+  title.after(tabs, main, pane);
+  const buttons = [["Import", main], ["New Database", pane]].map(([label, target]) => {
+    const button = element("button", "dictionary-tab", label);
+    button.type = "button";
+    button.setAttribute("role", "tab");
+    button.addEventListener("click", () => showTab(target));
+    tabs.append(button);
+    return [button, target];
+  });
+  const entry = { tabs, main, pane, form: null, visible: true };
+  function showTab(target) {
+    for (const [button, item] of buttons) {
+      button.classList.toggle("active", item === target);
+      button.setAttribute("aria-selected", String(item === target));
+      item.hidden = item !== target;
+    }
+  }
+  entry.showTab = showTab;
+  showTab(main);
+  importDatabase[dialogId] = entry;
+}
+
+async function resetImportDatabase(dialogId) {
+  const entry = importDatabase[dialogId];
+  if (!entry) {
+    return;
+  }
+  entry.showTab(entry.main);
+  entry.form = null;
+  entry.pane.replaceChildren(element("p", "settings-description", "Loading…"));
+  try {
+    const record = await loadDatabaseSettings();
+    entry.form = databaseForm(record, record.database);
+    const reset = element("button", "settings-button", "Use Saved Settings");
+    reset.type = "button";
+    reset.addEventListener("click", () => entry.form.set(record.database));
+    entry.pane.replaceChildren(element("p", "settings-description", "These settings apply only to databases this " +
+      "import creates. Existing databases keep their own. Saved defaults are in Settings → Database."),
+    entry.form.element, reset);
+  } catch (error) {
+    entry.pane.replaceChildren(element("p", "error", error.message));
+  }
+}
+
+function showImportDatabase(dialogId, visible) {
+  const entry = importDatabase[dialogId];
+  if (!entry) {
+    return;
+  }
+  entry.visible = visible;
+  entry.tabs.hidden = !visible;
+  if (!visible) {
+    entry.showTab(entry.main);
+  }
+}
+
+function importDatabaseSettings(dialogId) {
+  const entry = importDatabase[dialogId];
+  return entry && entry.visible && entry.form ? entry.form.read() : undefined;
+}
+
+function updateDiskDatabaseTab() {
+  if (!byId("disk-plan").hidden) {
+    const created = (disk.rows || []).some((row) => row.check.checked &&
+      diskTarget(row.symbol.value, row.group).className === "disk-new");
+    showImportDatabase("disk-dialog", created);
+  } else {
+    showImportDatabase("disk-dialog", !byId("disk-browse").hidden);
+  }
+}
+
+installDatabaseTab("import-dialog", "import-error");
+installDatabaseTab("disk-dialog", "disk-error");
+byId("disk-groups").addEventListener("input", updateDiskDatabaseTab);
+byId("disk-groups").addEventListener("change", updateDiskDatabaseTab);

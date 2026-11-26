@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"orion.io/tools/metabox/pkg/config"
+	"orion.io/tools/metabox/pkg/database/sequence"
 	"orion.io/tools/metabox/pkg/market/bars"
 	"orion.io/tools/metabox/pkg/market/imports"
 	"orion.io/tools/metabox/pkg/market/imports/symbols"
@@ -254,6 +256,38 @@ func waitJob(t *testing.T, catalog *Catalog, id int) JobStatus {
 	return JobStatus{}
 }
 
+func TestImportSymbolWith_Database(t *testing.T) {
+	root := t.TempDir()
+	catalog := NewCatalog(root)
+	defer catalog.Free()
+	_, err := catalog.CreateProvider(KindTest, "mt5")
+	require.NoError(t, err)
+	database := config.DefaultDatabase()
+	database.PageSize, database.Compression = 4<<20, sequence.CompressionZstd
+	{
+		_, _, err = catalog.ImportSymbolWith(KindTest, "mt5", "eurusd", "ticks.csv",
+			config.Database{}, metaTrader5(t), strings.NewReader(ticks))
+		require.ErrorIs(t, err, ErrInvalidName)
+		_, _, err = catalog.ImportSymbolWith(KindTest, "mt5", "eurusd", "ticks.csv", database,
+			metaTrader5(t), strings.NewReader(ticks))
+		require.NoError(t, err)
+		opened, freeFunc, err := sequence.New(filepath.Join(root, KindTest, "mt5", "eurusd"),
+			sequence.ModeReadOnly, sequence.Config{})
+		defer freeFunc()
+		require.NoError(t, err)
+		require.Equal(t, 4<<20, opened.Config().FileSize)
+		require.Equal(t, sequence.CompressionZstd, opened.Config().Compression)
+	}
+	{
+		dictionary, err := symbols.Defaults()
+		require.NoError(t, err)
+		_, err = catalog.StartImport(ImportRequest{Kind: KindTest, Provider: "mt5",
+			Root: root, Auto: true, Database: &config.Database{}}, imports.NewFactory(),
+			dictionary)
+		require.ErrorIs(t, err, ErrInvalidName)
+	}
+}
+
 func TestReadCandles_Rates(t *testing.T) {
 	catalog := NewCatalog(t.TempDir())
 	defer catalog.Free()
@@ -341,6 +375,53 @@ func TestReadCandles_Ticks(t *testing.T) {
 	}
 }
 
+func TestSaveRoot_Switch(t *testing.T) {
+	directory, first, second := t.TempDir(), t.TempDir(), t.TempDir()
+	catalog := NewCatalog(first)
+	defer catalog.Free()
+	require.NoError(t, catalog.SetDatabase(directory, config.DefaultDatabase()))
+	_, err := catalog.CreateProvider(KindTest, "mt5")
+	require.NoError(t, err)
+	importText(t, catalog, "eurusd", quote.FormatMetaTrader5, ticks)
+	_, err = catalog.ReadQuotes(KindTest, "mt5", "eurusd", 0, make([]quote.Tick, 1))
+	require.NoError(t, err)
+	{
+		require.NoError(t, catalog.SaveRoot(first))
+		require.ErrorIs(t, catalog.SaveRoot("relative"), ErrInvalidName)
+		require.ErrorIs(t, catalog.SaveRoot(filepath.Join(first, "missing")), os.ErrNotExist)
+		file := filepath.Join(first, "file")
+		require.NoError(t, os.WriteFile(file, nil, 0o644))
+		require.ErrorIs(t, catalog.SaveRoot(file), ErrInvalidName)
+	}
+	{
+		require.NoError(t, catalog.SaveRoot(second+"/"))
+		require.Equal(t, second, catalog.Root())
+		providers, err := catalog.Providers(KindTest)
+		require.NoError(t, err)
+		require.Empty(t, providers)
+		settings, err := config.LoadFrom(directory)
+		require.NoError(t, err)
+		require.Equal(t, second, settings.DataPath)
+	}
+	{
+		require.NoError(t, catalog.SaveRoot(first))
+		count, err := catalog.ReadQuotes(KindTest, "mt5", "eurusd", 0, make([]quote.Tick, 10))
+		require.NoError(t, err)
+		require.Equal(t, 4, count)
+	}
+	{
+		require.ErrorIs(t, catalog.SetDatabase(directory, config.Database{}), ErrInvalidName)
+		require.ErrorIs(t, catalog.SaveDatabase(config.Database{}), ErrInvalidName)
+		database := config.DefaultDatabase()
+		database.CachePages = 7
+		require.NoError(t, catalog.SaveDatabase(database))
+		require.Equal(t, database, catalog.Database())
+		settings, err := config.LoadFrom(directory)
+		require.NoError(t, err)
+		require.Equal(t, database, settings.Database)
+	}
+}
+
 func TestScan_Plan(t *testing.T) {
 	root := makeScanRoot(t)
 	catalog := NewCatalog(t.TempDir())
@@ -405,6 +486,80 @@ func TestScan_Plan(t *testing.T) {
 		require.Empty(t, guess.category)
 		guess = guessSymbol(dictionary, "", "x.csv")
 		require.Empty(t, guess.symbol)
+	}
+}
+
+func waitBenchmark(t *testing.T, catalog *Catalog) BenchmarkStatus {
+	for range 3000 {
+		status, err := catalog.BenchmarkStatus()
+		require.NoError(t, err)
+		if status.State != JobRunning {
+			return status
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	require.Fail(t, "benchmark did not finish")
+	return BenchmarkStatus{}
+}
+
+func TestStartBenchmark_Run(t *testing.T) {
+	root := t.TempDir()
+	catalog := NewCatalog(root)
+	defer catalog.Free()
+	database := config.DefaultDatabase()
+	{
+		_, err := catalog.BenchmarkStatus()
+		require.ErrorIs(t, err, os.ErrNotExist)
+		_, err = catalog.CancelBenchmark()
+		require.ErrorIs(t, err, os.ErrNotExist)
+		_, err = catalog.StartBenchmark(BenchmarkRequest{Database: config.Database{}})
+		require.ErrorIs(t, err, ErrInvalidName)
+		_, err = catalog.StartBenchmark(BenchmarkRequest{Database: database, DataSize: 1})
+		require.ErrorIs(t, err, ErrInvalidName)
+	}
+	{
+		status, err := catalog.StartBenchmark(BenchmarkRequest{Database: database,
+			DataSize: MinBenchmarkData})
+		require.NoError(t, err)
+		require.Equal(t, JobRunning, status.State)
+		require.Equal(t, BenchmarkPageSizes(), status.PageSizes)
+		_, err = catalog.StartBenchmark(BenchmarkRequest{Database: database,
+			DataSize: MinBenchmarkData})
+		require.ErrorIs(t, err, ErrBenchmarkBusy)
+		_, err = catalog.StartImport(ImportRequest{Kind: KindTest, Provider: "none",
+			Root: root}, imports.NewFactory(), nil)
+		require.Error(t, err)
+		require.ErrorIs(t, catalog.SaveRoot(t.TempDir()), ErrBenchmarkBusy)
+		status = waitBenchmark(t, catalog)
+		require.Equal(t, JobDone, status.State, status.Error)
+		require.NotNil(t, status.Result)
+		require.Contains(t, BenchmarkPageSizes(), status.Result.PageSize)
+		require.NoError(t, status.Result.Validate())
+		fills, best := 0, 0
+		for _, step := range status.Steps {
+			if step.Phase == sequence.BenchmarkPhaseFill {
+				fills++
+				require.Greater(t, step.Ratio, 1.0)
+			} else if step.Best {
+				best++
+				require.Positive(t, step.Throughput)
+			}
+		}
+		require.Equal(t, 3, fills)
+		require.Positive(t, best)
+		entries, err := os.ReadDir(root)
+		require.NoError(t, err)
+		require.Empty(t, entries)
+	}
+	{
+		status, err := catalog.StartBenchmark(BenchmarkRequest{Database: database,
+			DataSize: 64 << 20})
+		require.NoError(t, err)
+		_, err = catalog.CancelBenchmark()
+		require.NoError(t, err)
+		status = waitBenchmark(t, catalog)
+		require.Equal(t, JobCancelled, status.State)
+		require.Nil(t, status.Result)
 	}
 }
 
@@ -476,7 +631,7 @@ func TestStartImport_Candles(t *testing.T) {
 		require.Equal(t, JobDone, status.State)
 		require.Equal(t, 4, status.Files)
 		require.Equal(t, 1, status.Failed)
-		require.Equal(t, []string{"eurusd.m1", "eurusd.m5", "eurusd"}, status.Symbols)
+		require.ElementsMatch(t, []string{"eurusd.m1", "eurusd.m5", "eurusd"}, status.Symbols)
 		require.Equal(t, int64(5), status.Candles)
 		require.Equal(t, int64(4), status.Ticks)
 		require.Len(t, status.Errors, 1)

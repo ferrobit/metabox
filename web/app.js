@@ -1539,6 +1539,7 @@ function openImportDialog(provider) {
   detection.symbol = "";
   detection.guess = "";
   renderDetection();
+  resetImportDatabase("import-dialog");
   byId("import-dialog").showModal();
 }
 
@@ -1736,6 +1737,10 @@ async function submitImport(event) {
     byId("import-error").textContent = "Importing…";
     const query = new URLSearchParams({ name, file: file.name, format: match.info.format,
       version: match.info.version });
+    const database = importDatabaseSettings("import-dialog");
+    if (database) {
+      query.set("database", JSON.stringify(database));
+    }
     const result = await api("POST", `/api/${kind}/providers/${encodeURIComponent(provider)}/symbols?${query}`,
       file, "text/csv");
     byId("import-dialog").close();
@@ -2045,6 +2050,9 @@ function showDiskStep(step) {
   byId("disk-stop").hidden = step !== "progress";
   byId("disk-provider").disabled = step !== "browse";
   byId("disk-error").textContent = "";
+  if (typeof updateDiskDatabaseTab === "function") {
+    updateDiskDatabaseTab();
+  }
 }
 
 function openDiskDialog(provider) {
@@ -2059,6 +2067,7 @@ function openDiskDialog(provider) {
   } else if (state.selected && state.selected.kind === state.kind) {
     select.value = state.selected.provider;
   }
+  resetImportDatabase("disk-dialog");
   byId("disk-dialog").showModal();
   if (disk.job && disk.timer) {
     showDiskStep("progress");
@@ -2257,6 +2266,7 @@ function renderDiskPlan() {
   const list = skipped.querySelector("ul");
   list.replaceChildren(...plan.skipped.map((file) =>
     element("li", "", `${file.path} (${formatBytes(file.size)}): ${file.reason}`)));
+  updateDiskDatabaseTab();
 }
 
 async function startDiskImport() {
@@ -2276,6 +2286,10 @@ async function startDiskImport() {
 }
 
 async function runDiskJob(request, root) {
+  const database = importDatabaseSettings("disk-dialog");
+  if (database) {
+    request.database = database;
+  }
   try {
     const status = await api("POST", "/api/import/run", JSON.stringify(request));
     disk.job = status.id;

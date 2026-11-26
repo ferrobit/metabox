@@ -283,6 +283,20 @@
       `web/settings.css`): sections on the left (Appearance, Charts,
       Keyboard), editor on the right; Charts shows a live preview of the
       candle style on random data.
+- [x] Settings → Database: database folder with Browse (saved to
+      `data_path`, switched at runtime), defaults for new databases (page
+      size, cache, prefetch, compression, level, delay, journal) in
+      `~/.config/metabox/database.toml`; Save and Reset to Defaults.
+- [x] Run Benchmark (`sequence.Benchmark` in the database folder, test ticks
+      as a random walk): pages 2, 4 and 8 MB, prefetch up to 2 × cores,
+      live chart of MB/s per prefetch, Cancel, Apply Result (cache =
+      2 × prefetch). API: `GET/PUT /api/settings/database`,
+      `GET/POST /api/database/benchmark`, `POST .../benchmark/cancel`.
+- [x] Import dialogs have a New Database tab with the same fields; it is
+      shown only when a database will be created and overrides the
+      defaults for that import (`database` in the import request).
+- [ ] Benchmark progress by polling every 300 ms; move to server-sent events
+      if more live views appear.
 - [ ] Tick chart is empty when the zoom window falls inside a weekend gap.
 - [ ] Load older data when dragging to the left edge.
 - [ ] Server-side thinning of ticks for wide windows (min and max per pixel).
@@ -414,5 +428,8 @@ Design and packing rules: `docs/architecture.md`.
 - [x] Data layout: `<data>/<kind>/<provider>/<symbol>/` with lowercase names,
       where kind is `test` or `realtime` and each symbol is a sequence
       database.
+- [x] `database.toml` next to `config.toml` holds the defaults for new
+      databases; `catalog.SaveRoot` changes `data_path` and closes open
+      databases (refused while an import or a benchmark runs).
 - [ ] Fix `quote.Time`: `TimeBits = 24` cannot hold real Unix microseconds;
       the catalog reads the raw 64-bit key instead of `Time.Microsecond()`.

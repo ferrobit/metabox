@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"orion.io/tools/metabox/pkg/catalog"
+	"orion.io/tools/metabox/pkg/config"
 	"orion.io/tools/metabox/pkg/market/imports"
 	"orion.io/tools/metabox/pkg/market/imports/symbols"
 	"orion.io/tools/metabox/pkg/market/quote"
@@ -158,6 +160,80 @@ func TestNewHandler_API(t *testing.T) {
 	}
 }
 
+func TestNewHandler_Database(t *testing.T) {
+	root := t.TempDir()
+	library := catalog.NewCatalog(root)
+	defer library.Free()
+	server := httptest.NewServer(NewHandler(library, makeDictionary(t)))
+	defer server.Close()
+	api := server.URL + "/api/settings/database"
+	{
+		status, body := doRequest(t, "GET", api, "")
+		require.Equal(t, http.StatusOK, status)
+		var record databaseRecord
+		require.NoError(t, json.Unmarshal([]byte(body), &record))
+		require.Equal(t, root, record.DataPath)
+		require.Equal(t, config.DefaultDatabase(), record.Database)
+		require.Equal(t, config.DefaultDatabase(), record.Defaults)
+		require.Equal(t, config.Options(), record.Options)
+		require.Positive(t, record.Cores)
+	}
+	{
+		database := config.DefaultDatabase()
+		database.PageSize, database.Prefetch = 8<<20, 4
+		target := t.TempDir()
+		data, err := json.Marshal(databaseUpdate{DataPath: target, Database: database})
+		require.NoError(t, err)
+		status, body := doRequest(t, "PUT", api, string(data))
+		require.Equal(t, http.StatusOK, status)
+		var record databaseRecord
+		require.NoError(t, json.Unmarshal([]byte(body), &record))
+		require.Equal(t, target, record.DataPath)
+		require.Equal(t, database, record.Database)
+		require.Equal(t, database, library.Database())
+		status, _ = doRequest(t, "PUT", api, "{")
+		require.Equal(t, http.StatusBadRequest, status)
+		status, _ = doRequest(t, "PUT", api, `{"dataPath":"`+target+`","database":{}}`)
+		require.Equal(t, http.StatusBadRequest, status)
+		data, err = json.Marshal(databaseUpdate{DataPath: "relative", Database: database})
+		require.NoError(t, err)
+		status, _ = doRequest(t, "PUT", api, string(data))
+		require.Equal(t, http.StatusBadRequest, status)
+	}
+	{
+		benchmark := server.URL + "/api/database/benchmark"
+		status, _ := doRequest(t, "GET", benchmark, "")
+		require.Equal(t, http.StatusNotFound, status)
+		status, _ = doRequest(t, "POST", benchmark+"/cancel", "")
+		require.Equal(t, http.StatusNotFound, status)
+		status, _ = doRequest(t, "POST", benchmark, "{")
+		require.Equal(t, http.StatusBadRequest, status)
+		status, _ = doRequest(t, "POST", benchmark, `{"database":{}}`)
+		require.Equal(t, http.StatusBadRequest, status)
+		data, err := json.Marshal(catalog.BenchmarkRequest{Database: config.DefaultDatabase(),
+			DataSize: catalog.MinBenchmarkData})
+		require.NoError(t, err)
+		status, _ = doRequest(t, "POST", benchmark, string(data))
+		require.Equal(t, http.StatusAccepted, status)
+		status, _ = doRequest(t, "POST", benchmark, string(data))
+		require.Equal(t, http.StatusConflict, status)
+		var result catalog.BenchmarkStatus
+		for range 3000 {
+			status, body := doRequest(t, "GET", benchmark, "")
+			require.Equal(t, http.StatusOK, status)
+			require.NoError(t, json.Unmarshal([]byte(body), &result))
+			if result.State != catalog.JobRunning {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		require.Equal(t, catalog.JobDone, result.State)
+		require.NotNil(t, result.Result)
+		status, _ = doRequest(t, "POST", benchmark+"/cancel", "")
+		require.Equal(t, http.StatusOK, status)
+	}
+}
+
 func TestNewHandler_Import(t *testing.T) {
 	library := catalog.NewCatalog(t.TempDir())
 	defer library.Free()
@@ -191,6 +267,16 @@ func TestNewHandler_Import(t *testing.T) {
 			"&version=v1", ticks)
 		require.Equal(t, http.StatusCreated, status)
 		require.JSONEq(t, `{"name":"gbpusd","count":2,"format":"metatrader5","data":"ticks"}`, body)
+		database := url.QueryEscape(`{"pageSize":4194304,"compression":"zstd"}`)
+		status, _ = doRequest(t, "POST", api+"/mt5/symbols?name=eurusd&format=metatrader5"+
+			"&database="+database, ticks)
+		require.Equal(t, http.StatusCreated, status)
+		status, _ = doRequest(t, "POST", api+"/mt5/symbols?name=usdcad&format=metatrader5"+
+			"&database={", ticks)
+		require.Equal(t, http.StatusBadRequest, status)
+		status, _ = doRequest(t, "POST", api+"/mt5/symbols?name=usdcad&format=metatrader5"+
+			"&database="+url.QueryEscape(`{"pageSize":1}`), ticks)
+		require.Equal(t, http.StatusBadRequest, status)
 		status, _ = doRequest(t, "POST", api+"/mt5/symbols?name=usdjpy&format=other", ticks)
 		require.Equal(t, http.StatusBadRequest, status)
 		status, _ = doRequest(t, "POST", api+"/mt5/symbols?name=usdjpy", "hello\n")

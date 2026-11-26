@@ -11,11 +11,13 @@ import (
 	"math"
 	"net/http"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
 
 	"orion.io/tools/metabox/pkg/catalog"
+	"orion.io/tools/metabox/pkg/config"
 	"orion.io/tools/metabox/pkg/market/imports"
 	"orion.io/tools/metabox/pkg/market/imports/symbols"
 	"orion.io/tools/metabox/pkg/market/quote"
@@ -39,6 +41,19 @@ type dictionaryRecord struct {
 	Path       string            `json:"path"`
 	Rules      symbols.Rules     `json:"rules"`
 	Categories []symbols.Summary `json:"categories"`
+}
+
+type databaseRecord struct {
+	DataPath string                 `json:"dataPath"`
+	Database config.Database        `json:"database"`
+	Defaults config.Database        `json:"defaults"`
+	Options  config.DatabaseOptions `json:"options"`
+	Cores    int                    `json:"cores"`
+}
+
+type databaseUpdate struct {
+	DataPath string          `json:"dataPath"`
+	Database config.Database `json:"database"`
 }
 
 type quoteRecord struct {
@@ -89,6 +104,11 @@ func NewHandler(catalog *catalog.Catalog, dictionary *symbols.Database) http.Han
 	mux.HandleFunc("POST /api/import/run", api.startImport)
 	mux.HandleFunc("GET /api/import/jobs/{id}", api.readJob)
 	mux.HandleFunc("POST /api/import/jobs/{id}/cancel", api.cancelJob)
+	mux.HandleFunc("GET /api/settings/database", api.readDatabase)
+	mux.HandleFunc("PUT /api/settings/database", api.updateDatabase)
+	mux.HandleFunc("GET /api/database/benchmark", api.readBenchmark)
+	mux.HandleFunc("POST /api/database/benchmark", api.startBenchmark)
+	mux.HandleFunc("POST /api/database/benchmark/cancel", api.cancelBenchmark)
 	mux.HandleFunc("GET /api/dictionary", api.listDictionary)
 	mux.HandleFunc("POST /api/dictionary/reload", api.reloadDictionary)
 	mux.HandleFunc("GET /api/dictionary/classify", api.classifyPath)
@@ -124,7 +144,8 @@ func writeError(writer http.ResponseWriter, err error) {
 	status := http.StatusInternalServerError
 	if errors.Is(err, catalog.ErrInvalidName) || errors.Is(err, symbols.ErrInvalidCategory) {
 		status = http.StatusBadRequest
-	} else if errors.Is(err, os.ErrExist) || errors.Is(err, catalog.ErrBusy) {
+	} else if errors.Is(err, os.ErrExist) || errors.Is(err, catalog.ErrBusy) ||
+		errors.Is(err, catalog.ErrBenchmarkBusy) {
 		status = http.StatusConflict
 	} else if errors.Is(err, os.ErrNotExist) {
 		status = http.StatusNotFound
@@ -233,6 +254,59 @@ func (self *apiHandler) cancelJob(writer http.ResponseWriter, request *http.Requ
 	}
 }
 
+func (self *apiHandler) databaseRecord() databaseRecord {
+	return databaseRecord{DataPath: self.catalog.Root(), Database: self.catalog.Database(),
+		Defaults: config.DefaultDatabase(), Options: config.Options(), Cores: runtime.NumCPU()}
+}
+
+func (self *apiHandler) readDatabase(writer http.ResponseWriter, request *http.Request) {
+	writeJSON(writer, http.StatusOK, self.databaseRecord())
+}
+
+func (self *apiHandler) updateDatabase(writer http.ResponseWriter, request *http.Request) {
+	var body databaseUpdate
+	if err := json.NewDecoder(http.MaxBytesReader(writer, request.Body, MaxRequestSize)).
+		Decode(&body); err != nil {
+		writeJSON(writer, http.StatusBadRequest, map[string]string{"error": err.Error()})
+	} else if err = body.Database.Validate(); err != nil {
+		writeError(writer, fmt.Errorf("%w: %w", catalog.ErrInvalidName, err))
+	} else if err = self.catalog.SaveRoot(body.DataPath); err != nil {
+		writeError(writer, err)
+	} else if err = self.catalog.SaveDatabase(body.Database); err != nil {
+		writeError(writer, err)
+	} else {
+		writeJSON(writer, http.StatusOK, self.databaseRecord())
+	}
+}
+
+func (self *apiHandler) readBenchmark(writer http.ResponseWriter, request *http.Request) {
+	if status, err := self.catalog.BenchmarkStatus(); err != nil {
+		writeError(writer, err)
+	} else {
+		writeJSON(writer, http.StatusOK, status)
+	}
+}
+
+func (self *apiHandler) startBenchmark(writer http.ResponseWriter, request *http.Request) {
+	var body catalog.BenchmarkRequest
+	if err := json.NewDecoder(http.MaxBytesReader(writer, request.Body, MaxRequestSize)).
+		Decode(&body); err != nil {
+		writeJSON(writer, http.StatusBadRequest, map[string]string{"error": err.Error()})
+	} else if status, err := self.catalog.StartBenchmark(body); err != nil {
+		writeError(writer, err)
+	} else {
+		writeJSON(writer, http.StatusAccepted, status)
+	}
+}
+
+func (self *apiHandler) cancelBenchmark(writer http.ResponseWriter, request *http.Request) {
+	if status, err := self.catalog.CancelBenchmark(); err != nil {
+		writeError(writer, err)
+	} else {
+		writeJSON(writer, http.StatusOK, status)
+	}
+}
+
 func (self *apiHandler) listDictionary(writer http.ResponseWriter, request *http.Request) {
 	writeJSON(writer, http.StatusOK, self.dictionaryRecord())
 }
@@ -287,8 +361,13 @@ func (self *apiHandler) importSymbol(writer http.ResponseWriter, request *http.R
 	} else if name == "" {
 		name = symbol
 	}
-	if name, count, err := self.catalog.ImportSymbol(request.PathValue("kind"),
-		request.PathValue("provider"), name, file, importer, reader); err != nil {
+	database, err := readDatabaseQuery(query.Get("database"), self.catalog.Database())
+	if err != nil {
+		writeError(writer, err)
+		return
+	}
+	if name, count, err := self.catalog.ImportSymbolWith(request.PathValue("kind"),
+		request.PathValue("provider"), name, file, database, importer, reader); err != nil {
 		writeError(writer, err)
 	} else {
 		writeJSON(writer, http.StatusCreated, map[string]any{"name": name, "count": count,
@@ -388,6 +467,16 @@ func (self *apiHandler) readCandles(writer http.ResponseWriter, request *http.Re
 			High: float64(record.High), Low: float64(record.Low), Close: float64(record.Close)}
 	}
 	writeJSON(writer, http.StatusOK, result)
+}
+
+func readDatabaseQuery(value string, database config.Database) (config.Database, error) {
+	if value == "" {
+		return database, nil
+	} else if err := json.Unmarshal([]byte(value), &database); err != nil {
+		return config.Database{}, fmt.Errorf("%w: database settings: %w", catalog.ErrInvalidName,
+			err)
+	}
+	return database, nil
 }
 
 func writeBinary(writer http.ResponseWriter, fields string, data []byte) {

@@ -15,8 +15,8 @@ next to a MetaTrader 5 terminal. The terminal side is a small MQL5 expert; the G
 | `pkg/market/providers/mt5/proxy` | Wire format, call packing and unpacking, deferred results, event dispatch. The single source of truth for everything shared with MQL5. |
 | `pkg/market/providers/mt5/direct` | Transport for a DLL loaded by the terminal. Switches between the terminal call and the Go handler with `go-setjmp`. |
 | `pkg/market/providers/mt5/remote` | Transport over UDP. Go is the server and answers the terminal's datagrams. |
-| `pkg/market/providers/mt5/terminal` | Go emulator of the MQL5 side on top of any `mt5.API` (normally `virtual.Virtual`), with direct and UDP links. Used by tests. |
-| `cmd/mql5gen` | Generator: reads the Go sources with `go/ast` and writes the MQL5 side and `proxy/hash.go`. |
+| `pkg/market/providers/mt5/terminal` | Go emulator of the MQL5 side on top of any `mt5.API` (normally `virtual.Virtual`), with direct and UDP links. Used by tests. `functions.go`, `trading.go`, `account.go`, `environment.go` and `events.go` are generated; `terminal.go`, `links.go`, `types.go` are hand-written. |
+| `cmd/mql5gen` | Generator: reads the Go sources with `go/ast` and writes the MQL5 side, the Go handlers of `terminal` and `proxy/hash.go`. |
 | `cmd/mt5expert` | Example DLL (`-buildmode=c-shared`) that exports `MetaboxEntry`. |
 | `ports/mql5/include/metabox` | MQL5 includes: generated `wire.mqh` (ids, header structs, enum converters), `structs.mqh`, `trading.mqh`, `account.mqh`, `environment.mqh` (one per `proxy` file), `functions.mqh` (`MetaboxExecute` dispatcher) and `events.mqh`, hand-written `packet.mqh`, `bridge.mqh`, `direct.mqh`, `remote.mqh`, `expert.mqh`. |
 | `ports/mql5/experts/metabox` | Example experts: `direct.mq5` (DLL) and `remote.mq5` (UDP). |
@@ -35,8 +35,8 @@ constants) and `structs.go` (wire forms of the `Mql*` structs).
   are `<Method>Message`. A field is the parameter name with the first letter in upper case;
   the return value is `Returned`.
 - `make mql5` runs `cmd/mql5gen`. It checks the layout rules below, computes the protocol hash
-  (FNV-1a 64 of all struct layouts, function ids, magic and version), writes `proxy/hash.go`
-  and the MQL5 files. Run it after any change of a wire struct or an id.
+  (FNV-1a 64 of all struct layouts, function ids, magic and version), writes `proxy/hash.go`,
+  the MQL5 files and the call/event handlers of the Go emulator `terminal`. Run it after any change of a wire struct or an id.
 - MQL5 names are derived: `OrderTypeFilling` becomes `order_type_filling`,
   `EnumOrderType` becomes `ENUM_ORDER_TYPE`, `FunctionOrderSend` becomes `METABOX_ORDER_SEND`.
   A method `XValue` is called as the MQL5 overload `X`.
