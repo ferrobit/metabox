@@ -205,29 +205,46 @@ const workbench = (() => {
 
   function watchDialogs() {
     document.querySelectorAll("dialog").forEach(addDialogClose);
+    document.querySelectorAll("dialog .settings-page").forEach(watchEdges);
     new MutationObserver((records) => {
       for (const record of records) {
         for (const node of record.addedNodes) {
           if (node instanceof HTMLDialogElement) {
             addDialogClose(node);
+            node.querySelectorAll(".settings-page").forEach(watchEdges);
           }
         }
       }
     }).observe(document.body, { childList: true });
   }
 
-  function watchScrollTop() {
-    document.addEventListener("scroll", (event) => {
-      const area = event.target;
-      if (area instanceof Element && area.matches(".settings-page")) {
-        area.classList.toggle("scrolled", area.scrollTop > 0);
+  function updateEdges(area) {
+    area.classList.toggle("scrolled", area.scrollTop > 0);
+    area.classList.toggle("more", area.scrollTop + area.clientHeight < area.scrollHeight - 1);
+  }
+
+  function watchEdges(area) {
+    if (area.dataset.edges) {
+      return;
+    }
+    area.dataset.edges = "true";
+    const update = () => updateEdges(area);
+    const resize = new ResizeObserver(update);
+    const observe = () => {
+      resize.disconnect();
+      resize.observe(area);
+      for (const child of area.children) {
+        resize.observe(child);
       }
-    }, { capture: true, passive: true });
+      update();
+    };
+    new MutationObserver(observe).observe(area, { childList: true, subtree: true, characterData: true });
+    area.addEventListener("scroll", update, { passive: true });
+    observe();
   }
 
   document.addEventListener("DOMContentLoaded", create);
   document.addEventListener("DOMContentLoaded", createWindowControls);
   document.addEventListener("DOMContentLoaded", watchDialogs);
-  document.addEventListener("DOMContentLoaded", watchScrollTop);
   return { refresh };
 })();

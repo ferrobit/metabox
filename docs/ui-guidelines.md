@@ -112,9 +112,13 @@ Never mix tiers inside one component and never use other radii.
 
 - The page title (`.settings-title`) stays pinned at the top while the page scrolls: sticky,
   dialog background, a 1px `--title-divider` line under it. Every Settings page has it.
-  Once the page is scrolled (class `.scrolled`, set by `workbench.js`), the title casts the
-  same 12px `--scroll-shadow` gradient as the bottom edge (`::after` under the title),
-  because the title covers the shadow of the scroll area.
+- Scroll shadows of a Settings page lie above the content (inputs, selects, charts), not in
+  the page background: the top one is `.settings-title::after`, the bottom one is a sticky
+  `.settings-page::after`. `workbench.js` sets `.scrolled` (content hidden above) and `.more`
+  (content hidden below) on every `.settings-page` on scroll, resize and content change.
+- A chart that waits for data (the benchmark) is drawn empty at once: axes, grid and units
+  with a placeholder range, never a blank box. Results of an earlier run are not shown when
+  the dialog is opened again; a running benchmark is.
 - Settings are saved at once on every change (select: on change, number and text field:
   on Enter or leaving the field). There is no Save button and no "saved automatically" text:
   the missing button says it. Only a failed save shows a message (error color) under the form.
@@ -147,7 +151,9 @@ Never mix tiers inside one component and never use other radii.
 - Scrollbars are always visible when content overflows: 10px, grey thumb, never overlay
   scrollbars that hide while idle (`::-webkit-scrollbar` in `workbench.css`).
 - A scroll area inside a dialog also shows a scroll shadow at the edge where content is
-  hidden (class `.scroll-shadow`; Settings pages, database options and format lists have it).
+  hidden (class `.scroll-shadow`; database options and format lists have it). This shadow is
+  the area background, so opaque content covers it; Settings pages use overlay shadows
+  (section 7) instead.
   The area needs `--scroll-surface` set to its own background (default `--bar`).
 
 ## 10. Color

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -535,17 +536,22 @@ func TestStartBenchmark_Run(t *testing.T) {
 		require.NotNil(t, status.Result)
 		require.Contains(t, BenchmarkPageSizes(), status.Result.PageSize)
 		require.NoError(t, status.Result.Validate())
-		fills, best := 0, 0
+		require.Equal(t, min(runtime.NumCPU(), config.MaxPrefetch), status.MaxPrefetch)
+		fills, best, measures := 0, 0, 0
 		for _, step := range status.Steps {
 			if step.Phase == sequence.BenchmarkPhaseFill {
 				fills++
 				require.Greater(t, step.Ratio, 1.0)
-			} else if step.Best {
-				best++
-				require.Positive(t, step.Throughput)
+			} else {
+				require.Equal(t, measures%(status.MaxPrefetch+1), step.Prefetch)
+				if measures++; step.Best {
+					best++
+					require.Positive(t, step.Throughput)
+				}
 			}
 		}
 		require.Equal(t, len(BenchmarkPageSizes()), fills)
+		require.Equal(t, len(BenchmarkPageSizes())*(status.MaxPrefetch+1), measures)
 		require.Positive(t, best)
 		entries, err := os.ReadDir(root)
 		require.NoError(t, err)

@@ -844,10 +844,10 @@ dialog::backdrop {
   background: transparent;
 }
 
-/* Scroll shadow: a shadow appears at an edge while content is hidden behind it. */
+/* Scroll shadow: a shadow appears at an edge while content is hidden behind it.
+   Settings pages draw it above the content instead (settings.css). */
 
 .scroll-shadow,
-.settings-page,
 .database-options,
 .format-scroll {
   background:

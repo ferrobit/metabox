@@ -3,7 +3,7 @@ package proxy
 import (
 	"unsafe"
 
-	"orion.io/tools/metabox/pkg/memory"
+	"orion.io/tools/metabox/pkg/utils"
 )
 
 type Allocator interface {
@@ -19,7 +19,7 @@ const InternLength = 64
 
 var (
 	_ Allocator = &Strings{}
-	_ Allocator = &memory.Pool{}
+	_ Allocator = &utils.Pool{}
 )
 
 func NewStrings(limit int) *Strings {

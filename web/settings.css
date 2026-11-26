@@ -99,6 +99,23 @@ dialog.settings-dialog {
   opacity: 1;
 }
 
+.settings-page::after {
+  content: "";
+  position: sticky;
+  bottom: calc(-1 * var(--space-16));
+  z-index: 2;
+  flex: none;
+  height: var(--space-12);
+  margin: calc(-1 * (var(--space-12) + var(--space-4))) calc(-1 * var(--space-16)) 0;
+  background: linear-gradient(transparent, var(--scroll-shadow));
+  opacity: 0;
+  pointer-events: none;
+}
+
+.settings-page.more::after {
+  opacity: 1;
+}
+
 .settings-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(var(--settings-control-min-width), 1fr);

@@ -92,14 +92,17 @@ func (self *Catalog) internalStartBenchmark(request BenchmarkRequest) (Benchmark
 	ctx, cancel := context.WithCancel(context.Background())
 	self.benchmarkIndex++
 	cores := runtime.NumCPU()
+	maxPrefetch := min(cores, config.MaxPrefetch)
 	job := &benchmarkJob{cancel: cancel, status: BenchmarkStatus{ID: self.benchmarkIndex,
 		State: JobRunning, Cores: cores, DataSize: request.DataSize,
-		PageSizes: BenchmarkPageSizes(), MaxPrefetch: min(2*cores, config.MaxPrefetch),
+		PageSizes: BenchmarkPageSizes(), MaxPrefetch: maxPrefetch,
 		Steps: []sequence.BenchmarkStep{}, Started: time.Now().UTC()}}
 	self.benchmark = job
+	// NOTE: Extra above MaxPrefetch turns off the early stop, so every page size is measured
+	// with every prefetch from 0 to the number of cores.
 	options := sequence.BenchmarkOptions{Config: request.Database.Create(TickSize),
-		DataSize: request.DataSize, FileSizes: job.status.PageSizes,
-		MaxPrefetch: job.status.MaxPrefetch, Generate: generator.Fill}
+		DataSize: request.DataSize, FileSizes: job.status.PageSizes, MaxPrefetch: maxPrefetch,
+		Extra: float64(maxPrefetch + 1), Generate: generator.Fill}
 	self.running.Add(1)
 	go func() {
 		defer self.running.Done()

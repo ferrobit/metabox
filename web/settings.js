@@ -7,6 +7,7 @@ const SETTINGS_SECTIONS = [
   { id: "keyboard", label: "Keyboard", build: buildKeyboardSettings },
 ];
 const SETTINGS_SECTION_KEY = "metabox.settings.section";
+const BENCHMARK_SIZE_KEY = "metabox.benchmark.size";
 const PREVIEW_CANDLES = 140;
 const PREVIEW_VISIBLE = 48;
 
@@ -15,6 +16,9 @@ const settings = { dialog: null, nav: null, page: null, section: "", preview: nu
 function openSettings(section) {
   if (!settings.dialog) {
     createSettingsDialog();
+  }
+  if (!settings.dialog.open) {
+    databaseSettings.opened = Date.now();
   }
   showSettingsSection(section || storageGet(SETTINGS_SECTION_KEY) || SETTINGS_SECTIONS[0].id);
   if (!settings.dialog.open) {
@@ -270,7 +274,7 @@ const BENCHMARK_POLL = 300;
 const BENCHMARK_COLORS = ["#c77ce0", "#9b7cf0", "#4e9af1", "#3fb6c8", "#3fb68b", "#f0a33a", "#d0587e"];
 const COMPRESSION_LABELS = { none: "None", s2: "S2 (fast)", zstd: "Zstandard (compact)" };
 
-const databaseSettings = { record: null, benchmark: null };
+const databaseSettings = { record: null, benchmark: null, opened: 0 };
 
 async function loadDatabaseSettings() {
   databaseSettings.record = await api("GET", "/api/settings/database");
@@ -462,8 +466,10 @@ function renderDatabaseSettings(body, record) {
 
 function buildBenchmarkPanel(record, form, save) {
   const panel = element("section", "settings-section benchmark-panel");
+  const stored = storageGet(BENCHMARK_SIZE_KEY);
   const size = settingsSelect(BENCHMARK_DATA_SIZES.map((value) => [String(value), `${formatMegabytes(value)} test data`]),
-    String(BENCHMARK_DATA_SIZES[3]), () => {});
+    BENCHMARK_DATA_SIZES.includes(Number(stored)) ? stored : String(BENCHMARK_DATA_SIZES[3]),
+    (value) => storageSet(BENCHMARK_SIZE_KEY, value));
   const run = element("button", "settings-button", "Run Benchmark");
   run.type = "button";
   const cancel = element("button", "settings-button", "Cancel");
@@ -475,8 +481,8 @@ function buildBenchmarkPanel(record, form, save) {
   const controls = element("div", "benchmark-actions");
   controls.append(run, cancel, apply);
   const description = element("p", "settings-description", "Writes realistic synthetic EURUSD ticks (the same ones every run) into the database folder with " +
-    "pages of 128 KB, 256 KB, 512 KB, 1, 2, 4 and 8 MB, then reads them back raising prefetch a third of the steps past " +
-    "the fastest one. The best page size " +
+    "pages of 128 KB, 256 KB, 512 KB, 1, 2, 4 and 8 MB, then reads every page size back with prefetch from 0 to " +
+    `the number of CPU cores (${record.cores}). The best page size ` +
     "and prefetch win, the cache becomes twice the prefetch. Compression settings above are used.");
   const progress = element("progress", "benchmark-progress");
   progress.max = 1;
@@ -487,8 +493,8 @@ function buildBenchmarkPanel(record, form, save) {
   result.append(progress, live, host);
   panel.append(element("h4", "settings-subtitle", "Benchmark"), description, result,
     settingsRow("Test Data", "How much data the benchmark writes for every page size.", size), controls);
-  const bench = { host, chart: null, timer: 0, status: null, observer: new ResizeObserver(() => bench.chart &&
-    bench.chart.resize()) };
+  const bench = { host, chart: null, timer: 0, status: null, cores: record.cores,
+    observer: new ResizeObserver(() => bench.chart ? bench.chart.resize() : drawBenchmarkChart(bench, bench.status)) };
   bench.observer.observe(host);
   databaseSettings.benchmark = bench;
   const render = (status) => {
@@ -505,6 +511,9 @@ function buildBenchmarkPanel(record, form, save) {
     try {
       const status = await api("GET", "/api/database/benchmark");
       if (databaseSettings.benchmark !== bench) {
+        return;
+      } else if (status.state !== "running" && !bench.status &&
+        Date.parse(status.finished) < databaseSettings.opened) {
         return;
       }
       render(status);
@@ -628,22 +637,24 @@ function drawBenchmarkChart(bench, status) {
   }
   const colors = SymbolView.prototype.palette.call({ element: bench.host });
   const series = status ? benchmarkSeries(status) : [];
+  const maxPrefetch = status ? status.maxPrefetch : Math.max(1, Math.min(bench.cores || 8, 256));
+  const empty = !series.some((item) => item.points.length);
   bench.chart.setOption({
     backgroundColor: "transparent",
     animation: false,
     textStyle: { fontFamily: colors.font, color: colors.text, fontSize: 11 },
     grid: { left: 52, right: 16, top: 46, bottom: 34 },
     legend: { type: "scroll", top: 2, textStyle: { color: colors.text } },
-    tooltip: { trigger: "axis", backgroundColor: colors.background, borderColor: colors.border,
+    tooltip: { show: !empty, trigger: "axis", backgroundColor: colors.background, borderColor: colors.border,
       textStyle: { color: colors.text, fontFamily: colors.mono, fontSize: 12 },
       confine: true,
       formatter: (items) => items.length ? [`Prefetch ${items[0].value[0]}`, ...items.map((item) =>
         `${item.marker}${item.seriesName}: ${Number(item.value[1]).toFixed(0)} MB/s` +
         benchmarkPasses(item.data.step))].join("<br>") : "" },
     xAxis: { type: "value", name: "Prefetch", nameLocation: "middle", nameGap: 22, min: 0,
-      max: status ? status.maxPrefetch : 8, minInterval: 1, axisLine: { lineStyle: { color: colors.grid } },
+      max: maxPrefetch, minInterval: 1, axisLine: { lineStyle: { color: colors.grid } },
       axisLabel: { color: colors.text }, splitLine: { show: false } },
-    yAxis: { type: "value", name: "MB/s", min: 0, axisLabel: { color: colors.text },
+    yAxis: { type: "value", name: "MB/s", min: 0, max: empty ? 1000 : null, axisLabel: { color: colors.text },
       splitLine: { lineStyle: { color: colors.grid } } },
     series: series.map((item) => ({
       name: `Page ${formatMegabytes(item.pageSize)}`,
@@ -652,7 +663,8 @@ function drawBenchmarkChart(bench, status) {
       showSymbol: true,
       data: item.points.map((step) => ({ value: [step.prefetch, step.throughput], step,
         symbolSize: step.best ? 11 : 6 })),
-    })),
+    })).concat(empty ? [{ type: "line", silent: true, showSymbol: false, lineStyle: { opacity: 0 },
+      data: [[0, 0]] }] : []),
   }, { notMerge: true });
 }
 

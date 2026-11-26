@@ -7,7 +7,7 @@ import (
 
 	"orion.io/tools/metabox/pkg/market/providers/mt5"
 	"orion.io/tools/metabox/pkg/market/providers/mt5/types"
-	"orion.io/tools/metabox/pkg/memory"
+	"orion.io/tools/metabox/pkg/utils"
 )
 
 type Transport interface {
@@ -36,7 +36,7 @@ type Proxy struct {
 	calls       *Writer
 	results     *Reader
 	events      *Reader
-	pool        *memory.Pool
+	pool        *utils.Pool
 	batch       uint64
 	received    uint64
 	exchanges   uint64
@@ -63,7 +63,7 @@ func New(config Config, transport Transport) (*Proxy, error) {
 	} else if transport == nil {
 		return nil, errors.New("unexpected <nil> transport")
 	}
-	pool, err := memory.NewPool(config.Block, config.Blocks)
+	pool, err := utils.NewPool(config.Block, config.Blocks)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create memory pool: %w", err)
 	}
@@ -84,7 +84,7 @@ func (self *Proxy) Exchanges() uint64 {
 	return self.exchanges
 }
 
-func (self *Proxy) Memory() memory.Stats {
+func (self *Proxy) Memory() utils.Stats {
 	return self.pool.Stats()
 }
 

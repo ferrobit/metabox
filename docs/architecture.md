@@ -85,7 +85,7 @@ Each record has a 16-byte header, then the fixed part (one wire struct), then th
    form (`TradeRequest`, `TradeResult`, ...) is nested into the request or response.
 8. Buffer sizes are fixed at creation (`proxy.Config`): capacity in bytes and records. A call
    that does not fit flushes the batch first; a call larger than the buffer fails.
-9. Strings of events and results are copied into a `memory.Pool` (`pkg/memory`) of the proxy:
+9. Strings of events and results are copied into a `utils.Pool` (`pkg/utils`) of the proxy:
    fixed blocks (`Config.Block` bytes, `Config.Blocks` allocated at once), 8-byte alignment, no
    heap allocation. `Proxy.Handle` calls `Free` at the start of every event, so such a string
    is valid until the next event; a robot that keeps one longer stores `strings.Clone(text)`.
