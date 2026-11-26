@@ -3,10 +3,12 @@ package server
 import (
 	"bufio"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"strconv"
@@ -60,6 +62,18 @@ const (
 	MaxImportSize     = 1 << 30
 	MaxRequestSize    = 64 << 20
 	ReadHeaderTimeout = 10 * time.Second
+)
+
+const (
+	FormatJSON                 = "json"
+	FieldsHeader               = "X-Record-Fields"
+	QuoteFields                = "time,bid,ask"
+	CandleFields               = "time,index,open,close,low,high"
+	QuoteRecordSize            = 3 * 8
+	CandleRecordSize           = 6 * 8
+	MaxIndex                   = 1 << 40
+	MicrosecondsPerMillisecond = 1000
+	MillisecondsPerSecond      = 1000
 )
 
 func NewHandler(catalog *catalog.Catalog, dictionary *symbols.Database) http.Handler {
@@ -330,6 +344,9 @@ func (self *apiHandler) readQuotes(writer http.ResponseWriter, request *http.Req
 	if err != nil {
 		writeError(writer, err)
 		return
+	} else if request.URL.Query().Get("format") != FormatJSON {
+		writeBinary(writer, QuoteFields, encodeQuotes(target[:count]))
+		return
 	}
 	result := make([]quoteRecord, count)
 	for index := range result {
@@ -341,16 +358,26 @@ func (self *apiHandler) readQuotes(writer http.ResponseWriter, request *http.Req
 }
 
 func (self *apiHandler) readCandles(writer http.ResponseWriter, request *http.Request) {
+	query := request.URL.Query()
 	from, count, err := readPage(request)
 	if err != nil {
 		writeError(writer, err)
 		return
 	}
-	target := make([]quote.MqlRate, count)
-	count, err = self.catalog.ReadRates(request.PathValue("kind"),
-		request.PathValue("provider"), request.PathValue("symbol"), from, target)
+	first, err := readIndex(query.Get("index"))
 	if err != nil {
 		writeError(writer, err)
+		return
+	}
+	target := make([]quote.MqlRate, count)
+	count, err = self.catalog.ReadCandles(request.PathValue("kind"),
+		request.PathValue("provider"), request.PathValue("symbol"), query.Get("timeframe"), from,
+		target)
+	if err != nil {
+		writeError(writer, err)
+		return
+	} else if query.Get("format") != FormatJSON {
+		writeBinary(writer, CandleFields, encodeCandles(target[:count], first))
 		return
 	}
 	result := make([]candleRecord, count)
@@ -360,6 +387,53 @@ func (self *apiHandler) readCandles(writer http.ResponseWriter, request *http.Re
 			High: float64(record.High), Low: float64(record.Low), Close: float64(record.Close)}
 	}
 	writeJSON(writer, http.StatusOK, result)
+}
+
+func writeBinary(writer http.ResponseWriter, fields string, data []byte) {
+	header := writer.Header()
+	header.Set("Content-Type", "application/octet-stream")
+	header.Set("Content-Length", strconv.Itoa(len(data)))
+	header.Set(FieldsHeader, fields)
+	writer.WriteHeader(http.StatusOK)
+	_, _ = writer.Write(data)
+}
+
+func encodeQuotes(source []quote.Tick) []byte {
+	result := make([]byte, 0, len(source)*QuoteRecordSize)
+	for index := range source {
+		record := &source[index]
+		result = appendFloat(result, float64(catalog.QuoteKey(record))/MicrosecondsPerMillisecond)
+		result = appendFloat(appendFloat(result, float64(record.Price.Bid)),
+			float64(record.Price.Ask))
+	}
+	return result
+}
+
+func encodeCandles(source []quote.MqlRate, first int) []byte {
+	result := make([]byte, 0, len(source)*CandleRecordSize)
+	for index := range source {
+		record := &source[index]
+		result = appendFloat(result, float64(record.Time)*MillisecondsPerSecond)
+		result = appendFloat(result, float64(first+index))
+		result = appendFloat(appendFloat(result, float64(record.Open)), float64(record.Close))
+		result = appendFloat(appendFloat(result, float64(record.Low)), float64(record.High))
+	}
+	return result
+}
+
+func appendFloat(target []byte, value float64) []byte {
+	return binary.LittleEndian.AppendUint64(target, math.Float64bits(value))
+}
+
+func readIndex(value string) (int, error) {
+	if value == "" {
+		return 0, nil
+	} else if result, err := strconv.Atoi(value); err != nil || result < -MaxIndex ||
+		result > MaxIndex {
+		return 0, fmt.Errorf("%w: index %q", catalog.ErrInvalidName, value)
+	} else {
+		return result, nil
+	}
 }
 
 func readPage(request *http.Request) (uint64, int, error) {

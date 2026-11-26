@@ -252,6 +252,21 @@
       2.0): candlesticks for candles, bid and ask lines for ticks, crosshair
       with tooltip, wheel zoom, drag, slider, next page loads at the right
       edge; the quotes table shows OHLC or bid and ask.
+- [x] Candles from ticks on the fly (`pkg/market/bars`): the client asks
+      `.../candles?timeframe=m5`, the server builds bars from bid while it
+      reads ticks (open first, high max, low min, close last, TickVol =
+      tick count); nothing is written to disk. Timeframes m1, m5, m15, m30,
+      h1, h4, d1, w1 (week starts on Sunday), mn1 (calendar month). A
+      candle database returns only its own timeframe.
+- [x] Binary quotes over HTTP: little-endian `float64` records ready for
+      ECharts (`Float64Array` in the browser, no parsing). Ticks
+      `time_ms,bid,ask` (24 bytes), candles `time_ms,index,open,close,low,
+      high` (48 bytes, `index` comes from `&index=`); header
+      `X-Record-Fields`; `&format=json` keeps the old JSON for debugging.
+- [x] Chart toolbar: Ticks | Candles toggle for tick databases and an
+      interval list (M1 ... MN1); the choice is kept in the panel layout.
+      Candles use an index axis, so weekends leave no gaps.
+- [ ] WebSocket stream for real-time ticks (binary frames).
 - [ ] Load older data when dragging to the left edge.
 - [ ] Server-side thinning of ticks for wide windows (min and max per pixel).
 - [ ] Trade markers, text labels and clickable objects with pop-ups.

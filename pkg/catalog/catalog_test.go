@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"orion.io/tools/metabox/pkg/market/bars"
 	"orion.io/tools/metabox/pkg/market/imports"
 	"orion.io/tools/metabox/pkg/market/imports/symbols"
 	"orion.io/tools/metabox/pkg/market/quote"
@@ -24,7 +26,7 @@ const ticks = "<DATE>\t<TIME>\t<BID>\t<ASK>\t<LAST>\t<VOLUME>\t<FLAGS>\n" +
 	"\n" +
 	"2024.01.02\t00:00:01\t1.10360\t1.10366\t\t\t6\n"
 
-const bars = "<DATE>\t<TIME>\t<OPEN>\t<HIGH>\t<LOW>\t<CLOSE>\t<TICKVOL>\t<VOL>\t<SPREAD>\n" +
+const mt5Bars = "<DATE>\t<TIME>\t<OPEN>\t<HIGH>\t<LOW>\t<CLOSE>\t<TICKVOL>\t<VOL>\t<SPREAD>\n" +
 	"2024.01.02\t00:00:00\t1.10427\t1.10429\t1.10421\t1.10423\t52\t0\t3\n" +
 	"2024.01.02\t00:05:00\t1.10423\t1.10436\t1.10418\t1.10431\t71\t0\t3\n" +
 	"2024.01.02\t00:10:00\t1.10431\t1.10440\t1.10428\t1.10435\t64\t0\t2\n"
@@ -35,6 +37,15 @@ func metaTrader5(t *testing.T) imports.Importer {
 	importer, err := imports.NewFactory().Find(quote.FormatMetaTrader5, quote.VersionV1)
 	require.NoError(t, err)
 	return importer
+}
+
+func importText(t *testing.T, catalog *Catalog, symbol string, format quote.Format,
+	text string) {
+	importer, err := imports.NewFactory().Find(format, "")
+	require.NoError(t, err)
+	_, _, err = catalog.ImportSymbol(KindTest, "mt5", symbol, "data.csv", importer,
+		strings.NewReader(text))
+	require.NoError(t, err)
 }
 
 func micro(text string) uint64 {
@@ -157,19 +168,19 @@ func TestImportSymbol_Candles(t *testing.T) {
 	_, err = catalog.CreateProvider(KindTest, "mt5")
 	require.NoError(t, err)
 	name, count, err := catalog.ImportSymbol(KindTest, "mt5", "EURUSD", "bars.csv", importer,
-		strings.NewReader(bars))
+		strings.NewReader(mt5Bars))
 	require.NoError(t, err)
 	require.Equal(t, "eurusd.m5", name)
 	require.Equal(t, 3, count)
 	_, _, err = catalog.ImportSymbol(KindTest, "mt5", "EURUSD.M5", "bars.csv", importer,
-		strings.NewReader(bars))
+		strings.NewReader(mt5Bars))
 	require.ErrorIs(t, err, os.ErrExist)
-	header, _, _ := strings.Cut(bars, "\n")
+	header, _, _ := strings.Cut(mt5Bars, "\n")
 	_, _, err = catalog.ImportSymbol(KindTest, "mt5", "EURUSD", "bars.csv", importer,
 		strings.NewReader(header+"\n"))
 	require.ErrorContains(t, err, "no candles")
 	_, _, err = catalog.ImportSymbol(KindTest, "mt5", "EURUSD", "bars.csv", importer,
-		strings.NewReader(bars[:strings.Index(bars, "2024.01.02\t00:05")]))
+		strings.NewReader(mt5Bars[:strings.Index(mt5Bars, "2024.01.02\t00:05")]))
 	require.ErrorIs(t, err, ErrInvalidName)
 	_, _, err = catalog.ImportSymbol(KindTest, "mt5", "EURUSD", "bars.csv", importer,
 		strings.NewReader(header+"\nbad\n"))
@@ -177,7 +188,7 @@ func TestImportSymbol_Candles(t *testing.T) {
 	info, err := catalog.SymbolInfo(KindTest, "mt5", "EURUSD.M5")
 	require.NoError(t, err)
 	require.Equal(t, SymbolInfo{Name: "eurusd.m5", Data: quote.DataCandles, Timeframe: "m5",
-		Count: 3, First: 1704153600}, info)
+		Count: 3, First: 1704153600, Intervals: []string{"m5"}}, info)
 	rates := make([]quote.MqlRate, 10)
 	count, err = catalog.ReadRates(KindTest, "mt5", "eurusd.m5", 1704153900, rates)
 	require.NoError(t, err)
@@ -192,7 +203,7 @@ func TestImportSymbol_Candles(t *testing.T) {
 	info, err = catalog.SymbolInfo(KindTest, "mt5", "eurusd")
 	require.NoError(t, err)
 	require.Equal(t, SymbolInfo{Name: "eurusd", Data: quote.DataTicks, Count: 4,
-		First: micro("2024.01.02 00:00:00.100")}, info)
+		First: micro("2024.01.02 00:00:00.100"), Intervals: bars.Standard}, info)
 	_, err = catalog.ReadRates(KindTest, "mt5", "eurusd", 0, rates)
 	require.Error(t, err)
 	_, err = catalog.ReadRates(KindTest, "mt5", "missing", 0, rates)
@@ -241,6 +252,93 @@ func waitJob(t *testing.T, catalog *Catalog, id int) JobStatus {
 	}
 	require.Fail(t, "job did not finish")
 	return JobStatus{}
+}
+
+func TestReadCandles_Rates(t *testing.T) {
+	catalog := NewCatalog(t.TempDir())
+	defer catalog.Free()
+	_, err := catalog.CreateProvider(KindTest, "mt5")
+	require.NoError(t, err)
+	importText(t, catalog, "EURUSD", quote.FormatMetaTrader5Bars, mt5Bars)
+	target := make([]quote.MqlRate, 10)
+	{
+		count, err := catalog.ReadCandles(KindTest, "mt5", "eurusd.m5", "", 0, target)
+		require.NoError(t, err)
+		require.Equal(t, 3, count)
+		count, err = catalog.ReadCandles(KindTest, "mt5", "eurusd.m5", "m5", 1704153601, target)
+		require.NoError(t, err)
+		require.Equal(t, 2, count)
+		require.Equal(t, quote.Long(71), target[0].TickVol)
+	}
+	{
+		_, err := catalog.ReadCandles(KindTest, "mt5", "eurusd.m5", "m15", 0, target)
+		require.ErrorIs(t, err, ErrInvalidName)
+		_, err = catalog.ReadCandles(KindTest, "mt5", "missing", "m5", 0, target)
+		require.ErrorIs(t, err, os.ErrNotExist)
+	}
+}
+
+func TestReadCandles_Ticks(t *testing.T) {
+	catalog := NewCatalog(t.TempDir())
+	defer catalog.Free()
+	_, err := catalog.CreateProvider(KindTest, "mt5")
+	require.NoError(t, err)
+	var builder strings.Builder
+	builder.WriteString("<DATE>\t<TIME>\t<BID>\t<ASK>\t<LAST>\t<VOLUME>\t<FLAGS>\n")
+	start := time.Date(2024, 1, 2, 0, 0, 0, 0, time.UTC)
+	for index := range 360 {
+		stamp, price := start.Add(time.Duration(index)*20*time.Second), 1.1+float64(index)/1e4
+		fmt.Fprintf(&builder, "%v\t%.5f\t%.5f\t\t\t6\n", stamp.Format("2006.01.02\t15:04:05"),
+			price, price+0.0002)
+	}
+	builder.WriteString("2024.01.02\t02:00:00\t\t1.20000\t\t\t4\n")
+	importText(t, catalog, "EURUSD", quote.FormatMetaTrader5, builder.String())
+	target := make([]quote.MqlRate, 10)
+	{
+		count, err := catalog.ReadCandles(KindTest, "mt5", "eurusd", "m5", 0, target)
+		require.NoError(t, err)
+		require.Equal(t, 10, count)
+		bar := target[1]
+		require.Equal(t, quote.Datetime(start.Unix()+300), bar.Time)
+		require.InDelta(t, 1.1015, float64(bar.Open), 1e-9)
+		require.InDelta(t, 1.1029, float64(bar.High), 1e-9)
+		require.InDelta(t, 1.1015, float64(bar.Low), 1e-9)
+		require.InDelta(t, 1.1029, float64(bar.Close), 1e-9)
+		require.Equal(t, quote.Long(15), bar.TickVol)
+		from := uint64(target[count-1].Time) + 1
+		count, err = catalog.ReadCandles(KindTest, "mt5", "eurusd", "m5", from, target)
+		require.NoError(t, err)
+		require.Equal(t, 10, count)
+		require.Equal(t, quote.Datetime(start.Unix()+3000), target[0].Time)
+		from = uint64(target[count-1].Time) + 1
+		count, err = catalog.ReadCandles(KindTest, "mt5", "eurusd", "m5", from, target)
+		require.NoError(t, err)
+		require.Equal(t, 5, count)
+		require.Equal(t, quote.Datetime(start.Unix()+7200), target[4].Time)
+		require.InDelta(t, 1.1359, float64(target[4].Open), 1e-9)
+		require.Equal(t, quote.Long(1), target[4].TickVol)
+	}
+	{
+		count, err := catalog.ReadCandles(KindTest, "mt5", "eurusd", "h1",
+			uint64(start.Unix()+1), target)
+		require.NoError(t, err)
+		require.Equal(t, 2, count)
+		require.Equal(t, quote.Datetime(start.Unix()+3600), target[0].Time)
+		require.Equal(t, quote.Long(180), target[0].TickVol)
+		require.InDelta(t, 1.1180, float64(target[0].Open), 1e-9)
+		require.InDelta(t, 1.1359, float64(target[0].Close), 1e-9)
+		count, err = catalog.ReadCandles(KindTest, "mt5", "eurusd", "d1", 1<<62, target)
+		require.NoError(t, err)
+		require.Equal(t, 0, count)
+	}
+	{
+		_, err := catalog.ReadCandles(KindTest, "mt5", "eurusd", "", 0, target)
+		require.ErrorIs(t, err, ErrInvalidName)
+		_, err = catalog.ReadCandles(KindTest, "mt5", "eurusd", "m0", 0, target)
+		require.ErrorIs(t, err, ErrInvalidName)
+		_, err = catalog.ReadCandles("bad", "mt5", "eurusd", "m1", 0, target)
+		require.ErrorIs(t, err, ErrInvalidName)
+	}
 }
 
 func TestScan_Plan(t *testing.T) {
@@ -345,7 +443,7 @@ func TestStartImport_Auto(t *testing.T) {
 func TestStartImport_Candles(t *testing.T) {
 	root := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(root, "EURUSD_M5_202401020000.csv"),
-		[]byte(bars), 0o644))
+		[]byte(mt5Bars), 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(root, "DAT_ASCII_EURUSD_M1_2024.csv"),
 		[]byte(minuteBars), 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(root, "DAT_ASCII_GBPUSD_M1_2024.csv"),

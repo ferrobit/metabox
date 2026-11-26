@@ -1,8 +1,10 @@
 package server
 
 import (
+	"encoding/binary"
 	"encoding/json"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -32,6 +34,15 @@ func doRequest(t *testing.T, method, url, body string) (int, string) {
 	data, err := io.ReadAll(response.Body)
 	require.NoError(t, err)
 	return response.StatusCode, string(data)
+}
+
+func floats(t *testing.T, body string) []float64 {
+	require.Zero(t, len(body)%8)
+	result := make([]float64, len(body)/8)
+	for index := range result {
+		result[index] = math.Float64frombits(binary.LittleEndian.Uint64([]byte(body[index*8:])))
+	}
+	return result
 }
 
 func makeDictionary(t *testing.T) *symbols.Database {
@@ -75,14 +86,15 @@ func TestNewHandler_API(t *testing.T) {
 		require.JSONEq(t, `[{"name":"mt5","symbols":["eurusd"]}]`, body)
 	}
 	{
-		status, body := doRequest(t, "GET", api+"/mt5/symbols/eurusd/quotes?count=1", "")
+		status, body := doRequest(t, "GET", api+"/mt5/symbols/eurusd/quotes?count=1&format=json",
+			"")
 		require.Equal(t, http.StatusOK, status)
 		var records []quoteRecord
 		require.NoError(t, json.Unmarshal([]byte(body), &records))
 		require.Equal(t, []quoteRecord{{Time: 1704153600100000, Bid: 1.10372, Ask: 1.10379}},
 			records)
-		status, body = doRequest(t, "GET", api+"/mt5/symbols/eurusd/quotes?from=1704153600100001",
-			"")
+		status, body = doRequest(t, "GET", api+"/mt5/symbols/eurusd/quotes?from=1704153600100001"+
+			"&format=json", "")
 		require.Equal(t, http.StatusOK, status)
 		require.NoError(t, json.Unmarshal([]byte(body), &records))
 		require.Len(t, records, 1)
@@ -92,6 +104,10 @@ func TestNewHandler_API(t *testing.T) {
 		}
 		status, _ = doRequest(t, "GET", api+"/mt5/symbols/missing/quotes", "")
 		require.Equal(t, http.StatusNotFound, status)
+		status, body = doRequest(t, "GET", api+"/mt5/symbols/eurusd/quotes", "")
+		require.Equal(t, http.StatusOK, status)
+		require.Equal(t, []float64{1704153600100, 1.10372, 1.10379, 1704153600200, 1.10373,
+			1.10380}, floats(t, body))
 	}
 	{
 		bars := "20240101 170000;1.1;1.2;1.0;1.15;0\n20240101 170100;1.15;1.3;1.1;1.2;0\n"
@@ -102,18 +118,37 @@ func TestNewHandler_API(t *testing.T) {
 		status, body = doRequest(t, "GET", api+"/mt5/symbols/eurusd.m1", "")
 		require.Equal(t, http.StatusOK, status)
 		require.JSONEq(t, `{"name":"eurusd.m1","data":"candles","timeframe":"m1","count":2,`+
-			`"first":1704146400}`, body)
-		status, body = doRequest(t, "GET", api+"/mt5/symbols/eurusd.m1/candles?from=1704146401",
-			"")
+			`"first":1704146400,"intervals":["m1"]}`, body)
+		status, body = doRequest(t, "GET", api+"/mt5/symbols/eurusd.m1/candles?from=1704146401"+
+			"&format=json", "")
 		require.Equal(t, http.StatusOK, status)
 		require.JSONEq(t, `[{"time":1704146460,"open":1.15,"high":1.3,"low":1.1,"close":1.2}]`,
 			body)
 		status, body = doRequest(t, "GET", api+"/mt5/symbols/eurusd", "")
 		require.Equal(t, http.StatusOK, status)
 		require.JSONEq(t, `{"name":"eurusd","data":"ticks","timeframe":"","count":2,`+
-			`"first":1704153600100000}`, body)
-		status, _ = doRequest(t, "GET", api+"/mt5/symbols/eurusd/candles", "")
-		require.Equal(t, http.StatusInternalServerError, status)
+			`"first":1704153600100000,"intervals":["m1","m5","m15","m30","h1","h4","d1","w1",`+
+			`"mn1"]}`, body)
+		status, body = doRequest(t, "GET", api+"/mt5/symbols/eurusd.m1/candles?index=7", "")
+		require.Equal(t, http.StatusOK, status)
+		require.Equal(t, []float64{1704146400000, 7, 1.1, 1.15, 1.0, 1.2, 1704146460000, 8, 1.15,
+			1.2, 1.1, 1.3}, floats(t, body))
+		status, body = doRequest(t, "GET", api+"/mt5/symbols/eurusd/candles?timeframe=h1", "")
+		require.Equal(t, http.StatusOK, status)
+		require.Equal(t, []float64{1704153600000, 0, 1.10372, 1.10373, 1.10372, 1.10373},
+			floats(t, body))
+		status, body = doRequest(t, "GET", api+"/mt5/symbols/eurusd/candles?timeframe=m1"+
+			"&format=json", "")
+		require.Equal(t, http.StatusOK, status)
+		require.JSONEq(t, `[{"time":1704153600,"open":1.10372,"high":1.10373,"low":1.10372,`+
+			`"close":1.10373}]`, body)
+		for _, query := range []string{"", "?timeframe=x1", "?timeframe=m5&index=x",
+			"?index=99999999999999"} {
+			status, _ = doRequest(t, "GET", api+"/mt5/symbols/eurusd/candles"+query, "")
+			require.Equal(t, http.StatusBadRequest, status, query)
+		}
+		status, _ = doRequest(t, "GET", api+"/mt5/symbols/eurusd.m1/candles?timeframe=m5", "")
+		require.Equal(t, http.StatusBadRequest, status)
 		status, _ = doRequest(t, "GET", api+"/mt5/symbols/eurusd.m1/candles?count=x", "")
 		require.Equal(t, http.StatusBadRequest, status)
 		status, _ = doRequest(t, "GET", api+"/mt5/symbols/missing/candles", "")

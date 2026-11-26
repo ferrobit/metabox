@@ -11,7 +11,6 @@ import (
 	"sync"
 
 	"orion.io/tools/metabox/pkg/database/sequence"
-	"orion.io/tools/metabox/pkg/market/imports"
 	"orion.io/tools/metabox/pkg/market/quote"
 )
 
@@ -35,6 +34,7 @@ type SymbolInfo struct {
 	Timeframe string     `json:"timeframe"`
 	Count     int        `json:"count"`
 	First     uint64     `json:"first"`
+	Intervals []string   `json:"intervals"`
 }
 
 type openDatabase struct {
@@ -161,30 +161,11 @@ func (self *Catalog) SymbolInfo(kind, provider, symbol string) (SymbolInfo, erro
 		return SymbolInfo{}, fmt.Errorf("catalog.SymbolInfo failed: %w", err)
 	}
 	_, name, _ := self.symbolPath(kind, provider, symbol)
-	result := SymbolInfo{Name: name, Data: quote.DataTicks, Count: database.Count()}
-	switch size := database.Config().RecordSize; size {
-	case TickSize:
-		var ticks [1]quote.Tick
-		if count, err := database.Read(0, sequence.MakeSlice(ticks[:])); err != nil {
-			return SymbolInfo{}, fmt.Errorf("catalog.SymbolInfo failed to read '%v': %w", name,
-				err)
-		} else if count != 0 {
-			result.First = QuoteKey(&ticks[0])
-		}
-	case RateSize:
-		rates := make([]quote.MqlRate, imports.ProbeRates)
-		if count, err := database.Read(0, sequence.MakeSlice(rates)); err != nil {
-			return SymbolInfo{}, fmt.Errorf("catalog.SymbolInfo failed to read '%v': %w", name,
-				err)
-		} else if result.Data = quote.DataCandles; count != 0 {
-			result.First = imports.RateKey(&rates[0])
-			result.Timeframe = imports.Timeframe(rates[:count])
-		}
-	default:
-		return SymbolInfo{}, fmt.Errorf("catalog.SymbolInfo failed: unexpected record size (%v)",
-			size)
+	if result, err := readInfo(database, name); err != nil {
+		return SymbolInfo{}, fmt.Errorf("catalog.SymbolInfo failed: %w", err)
+	} else {
+		return result, nil
 	}
-	return result, nil
 }
 
 func (self *Catalog) open(kind, provider, symbol string) (sequence.Database, error) {

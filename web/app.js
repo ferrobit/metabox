@@ -1,8 +1,16 @@
 "use strict";
 
 const PAGE_SIZE = 1000;
+const CHART_PAGE_SIZE = 10000;
 const MAX_RECORDS = 200000;
 const INITIAL_CANDLES = 200;
+const DEFAULT_TIMEFRAME = "m1";
+const TICK_FIELDS = ["time", "bid", "ask"];
+const CANDLE_FIELDS = ["time", "index", "open", "close", "low", "high"];
+const TICK_STRIDE = TICK_FIELDS.length;
+const CANDLE_STRIDE = CANDLE_FIELDS.length;
+const EMPTY_SERIES = new Float64Array(0);
+const LITTLE_ENDIAN = new Uint8Array(new Float64Array([1]).buffer)[7] === 0x3f;
 const LAYOUT_KEY = "metabox.layout.v1";
 const THEME_KEY = "metabox.theme";
 const NAVIGATOR_WIDTH = 260;
@@ -148,17 +156,41 @@ function formatSeconds(seconds, timeframe) {
   return timeframe && timeframe.startsWith("s") ? text.slice(0, 19) : text.slice(0, 16);
 }
 
-function priceDigits(records, candles) {
+function priceDigits(data, stride, first) {
   let result = 2;
-  for (const record of records.slice(0, 200)) {
-    for (const value of candles ? [record.open, record.high, record.low, record.close] : [record.bid, record.ask]) {
-      const text = String(value);
+  const count = Math.min(data.length / stride, 200);
+  for (let index = 0; index < count; index++) {
+    for (let column = first; column < stride; column++) {
+      const text = String(data[index * stride + column]);
       const dot = text.indexOf(".");
       if (dot >= 0 && !text.includes("e")) {
         result = Math.max(result, Math.min(8, text.length - dot - 1));
       }
     }
   }
+  return result;
+}
+
+async function apiSeries(path) {
+  if (!LITTLE_ENDIAN) {
+    throw new Error("binary quotes need a little-endian browser");
+  }
+  const response = await fetch(path);
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(data.error || response.statusText);
+  }
+  const buffer = await response.arrayBuffer();
+  if (buffer.byteLength % Float64Array.BYTES_PER_ELEMENT !== 0) {
+    throw new Error(`unexpected response size (${buffer.byteLength} bytes)`);
+  }
+  return new Float64Array(buffer);
+}
+
+function joinSeries(head, tail) {
+  const result = new Float64Array(head.length + tail.length);
+  result.set(head);
+  result.set(tail, head.length);
   return result;
 }
 
@@ -382,13 +414,27 @@ class SymbolView {
   constructor(name) {
     this.name = name;
     this.info = null;
-    this.records = [];
+    this.data = EMPTY_SERIES;
+    this.mode = "ticks";
+    this.timeframe = DEFAULT_TIMEFRAME;
     this.digits = 5;
     this.done = false;
     this.loading = false;
     this.chart = null;
     this.element = element("div", `view symbol-view ${name}`);
     const toolbar = element("div", "view-toolbar");
+    this.modes = element("div", "segmented series-modes");
+    this.modeButtons = {};
+    for (const [mode, label] of [["ticks", "Ticks"], ["candles", "Candles"]]) {
+      const button = element("button", "segment", label);
+      button.type = "button";
+      button.addEventListener("click", () => this.setMode(mode));
+      this.modeButtons[mode] = button;
+      this.modes.append(button);
+    }
+    this.interval = element("select", "series-interval");
+    this.interval.title = "Candle interval";
+    this.interval.addEventListener("change", () => this.setTimeframe(this.interval.value));
     this.from = element("input");
     this.from.type = "datetime-local";
     this.from.step = "0.001";
@@ -401,11 +447,11 @@ class SymbolView {
     const go = element("button", "text-button", "Go");
     go.addEventListener("click", () => this.load(this.fromValue()));
     this.next = element("button", "text-button", "Next page");
-    this.next.addEventListener("click", () => this.load(this.nextKey()));
+    this.next.addEventListener("click", () => this.load(this.nextKey(), this.nextIndex()));
     this.badge = element("span", "series-badge");
     this.readout = element("span", "readout");
-    toolbar.append(element("span", "view-caption", "From"), this.from, go, this.next, this.badge,
-      this.readout);
+    toolbar.append(this.modes, this.interval, element("span", "view-caption", "From"), this.from, go,
+      this.next, this.badge, this.readout);
     this.element.append(toolbar);
     if (name === "chart") {
       this.host = element("div", "chart-canvas");
@@ -420,11 +466,12 @@ class SymbolView {
       this.element.append(wrap);
     }
     this.element.addEventListener("contextmenu", (event) => {
-      if (event.target.closest("input")) {
+      if (event.target.closest("input, select")) {
         return;
       }
       menus.context(event, () => this.menu());
     });
+    this.updateControls();
   }
 
   init(parameters) {
@@ -442,7 +489,19 @@ class SymbolView {
   }
 
   get candles() {
-    return Boolean(this.info && this.info.data === "candles");
+    return this.mode === "candles";
+  }
+
+  get stride() {
+    return this.candles ? CANDLE_STRIDE : TICK_STRIDE;
+  }
+
+  get count() {
+    return this.data.length / this.stride;
+  }
+
+  get pageSize() {
+    return this.name === "chart" ? CHART_PAGE_SIZE : PAGE_SIZE;
   }
 
   async open() {
@@ -451,11 +510,58 @@ class SymbolView {
     } catch (error) {
       this.info = null;
       log(`${this.params.symbol}: ${error.message}`, "error");
-      this.render();
+      this.updateControls();
+      this.render(true);
       return;
     }
-    this.badge.textContent = this.candles ? `candles ${this.info.timeframe.toUpperCase()}` : "ticks";
-    this.badge.title = `${this.info.count.toLocaleString()} records`;
+    const intervals = this.info.intervals || [];
+    if (this.info.data === "candles") {
+      this.mode = "candles";
+      this.timeframe = this.info.timeframe;
+    } else {
+      this.mode = this.params.mode === "candles" ? "candles" : "ticks";
+      this.timeframe = intervals.includes(this.params.timeframe) ? this.params.timeframe :
+        DEFAULT_TIMEFRAME;
+    }
+    this.interval.replaceChildren(...intervals.map((name) => {
+      const option = element("option", "", name.toUpperCase());
+      option.value = name;
+      return option;
+    }));
+    this.badge.title = `${this.info.count.toLocaleString()} ${this.info.data === "candles" ?
+      "candles" : "ticks"} stored`;
+    this.reload();
+  }
+
+  setMode(mode) {
+    if (!this.info || this.info.data === "candles" || mode === this.mode) {
+      return;
+    }
+    this.mode = mode;
+    this.remember();
+    this.reload();
+  }
+
+  setTimeframe(timeframe) {
+    if (!this.info || timeframe === this.timeframe) {
+      return;
+    }
+    this.timeframe = timeframe;
+    this.remember();
+    this.reload();
+  }
+
+  remember() {
+    this.params.mode = this.mode;
+    this.params.timeframe = this.timeframe;
+    if (this.api && this.api.updateParameters) {
+      this.api.updateParameters({ mode: this.mode, timeframe: this.timeframe });
+    }
+  }
+
+  reload() {
+    this.data = EMPTY_SERIES;
+    this.updateControls();
     if (this.table) {
       this.table.innerHTML = this.candles ?
         "<thead><tr><th>Time (UTC)</th><th>Open</th><th>High</th><th>Low</th><th>Close</th></tr></thead>" :
@@ -463,6 +569,24 @@ class SymbolView {
       this.table.append(this.rows);
     }
     this.load(0);
+  }
+
+  updateControls() {
+    const stored = this.info ? this.info.data : "";
+    this.modes.hidden = stored !== "ticks";
+    for (const [mode, button] of Object.entries(this.modeButtons)) {
+      button.classList.toggle("active", mode === this.mode);
+    }
+    this.interval.hidden = !this.info || !this.candles;
+    this.interval.disabled = this.interval.options.length < 2;
+    this.interval.value = this.timeframe;
+    if (!this.info) {
+      this.badge.textContent = "";
+    } else if (stored === "candles") {
+      this.badge.textContent = `candles ${this.info.timeframe.toUpperCase()}`;
+    } else {
+      this.badge.textContent = this.candles ? "candles from ticks" : "ticks";
+    }
   }
 
   fromValue() {
@@ -476,86 +600,128 @@ class SymbolView {
     return this.candles ? Math.floor(millis / 1000) : millis * 1000;
   }
 
+  timeAt(index) {
+    return this.data[index * this.stride];
+  }
+
   nextKey() {
-    return this.records.length === 0 ? 0 : this.records[this.records.length - 1].time + 1;
+    if (this.count === 0) {
+      return 0;
+    }
+    const last = this.timeAt(this.count - 1);
+    return this.candles ? Math.floor(last / 1000) + 1 : Math.round(last * 1000) + 1;
   }
 
-  pagePath(from) {
-    const kind = this.candles ? "candles" : "quotes";
-    return `${symbolPath(this.params)}/${kind}?from=${from}&count=${PAGE_SIZE}`;
+  nextIndex() {
+    return this.count === 0 ? 0 : this.data[(this.count - 1) * CANDLE_STRIDE + 1] + 1;
   }
 
-  async load(from) {
+  pagePath(from, index = 0) {
+    const base = `${symbolPath(this.params)}/${this.candles ? "candles" : "quotes"}?from=${from}` +
+      `&count=${this.pageSize}`;
+    return this.candles ? `${base}&timeframe=${encodeURIComponent(this.timeframe)}&index=${index}` :
+      base;
+  }
+
+  async fetchPage(from, index) {
+    const mode = this.mode;
+    const timeframe = this.timeframe;
+    const page = await apiSeries(this.pagePath(from, index));
+    if (page.length % this.stride !== 0) {
+      throw new Error(`unexpected response size (${page.byteLength} bytes)`);
+    }
+    return mode === this.mode && timeframe === this.timeframe ? page : null;
+  }
+
+  async load(from, index = 0) {
     if (!this.info) {
       return;
     }
     this.loading = true;
+    let page = EMPTY_SERIES;
     try {
-      this.records = await api("GET", this.pagePath(from));
-      const what = this.candles ? "candles" : "quotes";
-      log(this.records.length === 0 ? `${this.params.symbol}: no ${what} after this time.` :
-        `${this.params.symbol}: ${this.records.length} ${what} from ${this.formatKey(this.records[0].time)}.`);
+      page = await this.fetchPage(from, index);
+      if (page === null) {
+        return;
+      }
+      const what = this.candles ? `${this.timeframe.toUpperCase()} candles` : "ticks";
+      const count = page.length / this.stride;
+      log(count === 0 ? `${this.params.symbol}: no ${what} after this time.` :
+        `${this.params.symbol}: ${count} ${what} from ${this.formatKey(page[0])}.`);
     } catch (error) {
-      this.records = [];
+      page = EMPTY_SERIES;
       log(`${this.params.symbol}: ${error.message}`, "error");
+    } finally {
+      this.loading = false;
     }
-    this.loading = false;
-    this.done = this.records.length < PAGE_SIZE;
+    this.data = page;
+    this.done = this.count < this.pageSize;
     this.next.disabled = this.done;
-    this.digits = priceDigits(this.records, this.candles);
+    this.digits = priceDigits(this.data, this.stride, this.candles ? 2 : 1);
     this.render(true);
   }
 
   async append() {
-    if (this.loading || this.done || this.records.length === 0) {
+    if (this.loading || this.done || this.count === 0) {
       return;
     }
     this.loading = true;
-    let page = [];
+    let page = EMPTY_SERIES;
     try {
-      page = await api("GET", this.pagePath(this.nextKey()));
+      page = await this.fetchPage(this.nextKey(), this.nextIndex());
     } catch (error) {
       log(`${this.params.symbol}: ${error.message}`, "error");
+    } finally {
+      this.loading = false;
     }
-    this.loading = false;
-    this.done = page.length < PAGE_SIZE;
+    if (page === null) {
+      return;
+    }
+    this.done = page.length / this.stride < this.pageSize;
     this.next.disabled = this.done;
     if (page.length === 0) {
       return;
     }
     const zoom = this.chart.getOption().dataZoom[0];
-    this.records = this.records.concat(page);
-    let dropped = 0;
-    if (this.records.length > MAX_RECORDS) {
-      dropped = this.records.length - MAX_RECORDS;
-      this.records = this.records.slice(dropped);
+    let data = joinSeries(this.data, page);
+    if (data.length > MAX_RECORDS * this.stride) {
+      data = data.subarray(data.length - MAX_RECORDS * this.stride);
     }
+    this.data = data;
     this.render(false);
-    if (this.candles) {
-      this.chart.dispatchAction({ type: "dataZoom", startValue: Math.max(0, zoom.startValue - dropped),
-        endValue: Math.max(0, zoom.endValue - dropped) });
-    } else {
-      this.chart.dispatchAction({ type: "dataZoom", startValue: zoom.startValue, endValue: zoom.endValue });
-    }
+    this.chart.dispatchAction({ type: "dataZoom", startValue: zoom.startValue, endValue: zoom.endValue });
   }
 
-  formatKey(key) {
-    return this.candles ? formatSeconds(key, this.info.timeframe) : formatTime(key);
+  formatKey(time) {
+    return this.candles ? formatSeconds(time / 1000, this.timeframe) : formatTime(Math.round(time * 1000));
+  }
+
+  record(index) {
+    const offset = index * this.stride;
+    const data = this.data;
+    if (this.candles) {
+      return { time: data[offset], open: data[offset + 2], close: data[offset + 3], low: data[offset + 4],
+        high: data[offset + 5] };
+    }
+    return { time: data[offset], bid: data[offset + 1], ask: data[offset + 2] };
   }
 
   render(reset) {
+    this.updateControls();
     if (this.name === "chart") {
       this.draw(reset);
       return;
     }
     const fragment = document.createDocumentFragment();
-    for (const record of this.records) {
+    const digits = this.digits;
+    for (let index = 0; index < this.count; index++) {
+      const record = this.record(index);
       const row = element("tr");
       const cells = this.candles ?
-        [this.formatKey(record.time), record.open.toFixed(this.digits), record.high.toFixed(this.digits),
-          record.low.toFixed(this.digits), record.close.toFixed(this.digits)] :
-        [formatTime(record.time), record.bid.toFixed(this.digits), record.ask.toFixed(this.digits),
-          Math.round((record.ask - record.bid) * 10 ** this.digits)];
+        [this.formatKey(record.time), record.open.toFixed(digits), record.high.toFixed(digits),
+          record.low.toFixed(digits), record.close.toFixed(digits)] :
+        [this.formatKey(record.time), record.bid.toFixed(digits), record.ask.toFixed(digits),
+          Math.round((record.ask - record.bid) * 10 ** digits)];
       for (const text of cells) {
         row.append(element("td", "", String(text)));
       }
@@ -576,6 +742,15 @@ class SymbolView {
     };
   }
 
+  candleLabel(value) {
+    const first = this.count === 0 ? 0 : this.data[1];
+    const index = Math.round(value) - first;
+    if (index < 0 || index >= this.count || Math.abs(value - Math.round(value)) > 1e-6) {
+      return "";
+    }
+    return formatSeconds(this.timeAt(index) / 1000, this.timeframe);
+  }
+
   draw(reset = true) {
     if (!this.host || !this.host.isConnected || typeof echarts === "undefined") {
       return;
@@ -590,6 +765,8 @@ class SymbolView {
       });
     }
     const colors = this.palette();
+    const candles = this.candles;
+    const axisLine = { lineStyle: { color: colors.grid } };
     const option = {
       backgroundColor: "transparent",
       animation: true,
@@ -599,22 +776,27 @@ class SymbolView {
       grid: { left: 8, right: 64, top: 12, bottom: 44 },
       tooltip: {
         trigger: "axis",
-        axisPointer: { type: "cross", animation: false, label: { backgroundColor: colors.border } },
+        axisPointer: { type: "cross", animation: false, label: { backgroundColor: colors.border,
+          formatter: (params) => params.axisDimension === "x" && candles ?
+            this.candleLabel(params.value) : params.axisDimension === "x" ?
+            this.formatKey(params.value) : Number(params.value).toFixed(this.digits) } },
         backgroundColor: colors.background,
         borderColor: colors.border,
         textStyle: { color: colors.text, fontFamily: colors.mono, fontSize: 12 },
         formatter: (items) => this.tooltip(items),
       },
-      xAxis: this.candles ? {
-        type: "category",
-        data: this.records.map((record) => formatSeconds(record.time, this.info.timeframe)),
-        boundaryGap: true,
-        axisLine: { lineStyle: { color: colors.grid } },
-        axisLabel: { color: colors.text },
+      xAxis: candles ? {
+        type: "value",
+        scale: true,
+        minInterval: 1,
+        min: (extent) => extent.min - 0.5,
+        max: (extent) => extent.max + 0.5,
+        axisLine,
+        axisLabel: { color: colors.text, hideOverlap: true, formatter: (value) => this.candleLabel(value) },
         splitLine: { show: false },
       } : {
         type: "time",
-        axisLine: { lineStyle: { color: colors.grid } },
+        axisLine,
         axisLabel: { color: colors.text, hideOverlap: true },
         splitLine: { show: true, lineStyle: { color: colors.grid } },
       },
@@ -631,63 +813,66 @@ class SymbolView {
         { type: "slider", xAxisIndex: 0, height: 18, bottom: 8, borderColor: colors.border,
           textStyle: { color: colors.text }, showDetail: false },
       ],
-      series: this.candles ? [{
+      series: candles ? [{
         name: "candles",
         type: "candlestick",
-        data: this.records.map((record) => [record.open, record.close, record.low, record.high]),
+        dimensions: CANDLE_FIELDS,
+        encode: { x: "index", y: ["open", "close", "low", "high"], tooltip: ["open", "close", "low", "high"] },
+        data: this.data,
         itemStyle: { color: colors.up, color0: colors.down, borderColor: colors.up,
           borderColor0: colors.down },
-        large: this.records.length > 5000,
+        large: this.count > 5000,
       }] : [
-        { name: "bid", type: "line", showSymbol: false, sampling: "lttb", step: false,
-          lineStyle: { width: 1.25, color: colors.bid }, itemStyle: { color: colors.bid },
-          data: this.records.map((record) => [record.time / 1000, record.bid]) },
-        { name: "ask", type: "line", showSymbol: false, sampling: "lttb", step: false,
-          lineStyle: { width: 1.25, color: colors.ask }, itemStyle: { color: colors.ask },
-          data: this.records.map((record) => [record.time / 1000, record.ask]) },
+        { name: "bid", type: "line", showSymbol: false, sampling: "lttb", dimensions: TICK_FIELDS,
+          encode: { x: "time", y: "bid" }, data: this.data,
+          lineStyle: { width: 1.25, color: colors.bid }, itemStyle: { color: colors.bid } },
+        { name: "ask", type: "line", showSymbol: false, sampling: "lttb", dimensions: TICK_FIELDS,
+          encode: { x: "time", y: "ask" }, data: this.data,
+          lineStyle: { width: 1.25, color: colors.ask }, itemStyle: { color: colors.ask } },
       ],
-      graphic: this.records.length === 0 ? [{ type: "text", left: 12, top: 12,
+      graphic: this.count === 0 ? [{ type: "text", left: 12, top: 12,
         style: { text: this.info ? "No records" : "Symbol is not available", fill: colors.text } }] : [],
     };
-    if (reset && this.candles && this.records.length > INITIAL_CANDLES) {
-      option.dataZoom[0].startValue = 0;
-      option.dataZoom[0].endValue = INITIAL_CANDLES - 1;
+    if (reset && candles && this.count > INITIAL_CANDLES) {
+      const first = this.data[1];
+      option.dataZoom[0].startValue = first;
+      option.dataZoom[0].endValue = first + INITIAL_CANDLES - 1;
     }
     this.chart.setOption(option, { notMerge: reset, lazyUpdate: false });
   }
 
   tooltip(items) {
-    if (!items.length) {
+    if (!items.length || items[0].dataIndex >= this.count) {
       return "";
     }
-    const record = this.records[items[0].dataIndex];
-    if (!record) {
-      return "";
-    }
+    const record = this.record(items[0].dataIndex);
+    const digits = this.digits;
+    const time = this.formatKey(record.time);
     if (this.candles) {
-      const digits = this.digits;
       const change = record.close - record.open;
-      this.readout.textContent = `${this.formatKey(record.time)}  O ${record.open.toFixed(digits)}  ` +
+      this.readout.textContent = `${time}  O ${record.open.toFixed(digits)}  ` +
         `H ${record.high.toFixed(digits)}  L ${record.low.toFixed(digits)}  C ${record.close.toFixed(digits)}`;
-      return `${this.formatKey(record.time)}<br>Open ${record.open.toFixed(digits)}<br>` +
+      return `${time}<br>Open ${record.open.toFixed(digits)}<br>` +
         `High ${record.high.toFixed(digits)}<br>Low ${record.low.toFixed(digits)}<br>` +
         `Close ${record.close.toFixed(digits)}<br>Change ${change >= 0 ? "+" : ""}${change.toFixed(digits)}`;
     }
-    const spread = Math.round((record.ask - record.bid) * 10 ** this.digits);
-    this.readout.textContent = `${formatTime(record.time)}  bid ${record.bid.toFixed(this.digits)}  ` +
-      `ask ${record.ask.toFixed(this.digits)}`;
-    return `${formatTime(record.time)}<br>Bid ${record.bid.toFixed(this.digits)}<br>` +
-      `Ask ${record.ask.toFixed(this.digits)}<br>Spread ${spread}`;
+    const spread = Math.round((record.ask - record.bid) * 10 ** digits);
+    this.readout.textContent = `${time}  bid ${record.bid.toFixed(digits)}  ask ${record.ask.toFixed(digits)}`;
+    return `${time}<br>Bid ${record.bid.toFixed(digits)}<br>Ask ${record.ask.toFixed(digits)}<br>Spread ${spread}`;
   }
 
   menu() {
     const other = this.name === "chart" ? "quotes" : "chart";
-    return [
+    const items = [
       { label: "Reload", action: () => this.open() },
       { label: other === "chart" ? "Open Chart" : "Open Quotes Table", action: () => openSymbol(other, this.params) },
-      "-",
-      ...panelLayoutItems(dock.getPanel(this.id)),
     ];
+    if (this.info && this.info.data === "ticks") {
+      items.push({ label: this.candles ? "Show Ticks" : "Show Candles",
+        action: () => this.setMode(this.candles ? "ticks" : "candles") });
+    }
+    items.push("-", ...panelLayoutItems(dock.getPanel(this.id)));
+    return items;
   }
 
   dispose() {

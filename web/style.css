@@ -446,6 +446,33 @@ body.scheme-light .statusbar {
   display: none;
 }
 
+.view-toolbar .series-modes {
+  margin: 0;
+}
+
+.view-toolbar .series-modes .segment {
+  flex: none;
+  padding: 2px 10px;
+}
+
+.series-modes[hidden],
+.series-interval[hidden] {
+  display: none;
+}
+
+.view-toolbar .text-button {
+  white-space: nowrap;
+}
+
+.series-interval {
+  font: inherit;
+  color: var(--text);
+  background: var(--bar);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 2px 4px;
+}
+
 .format-candles {
   color: var(--up);
 }
