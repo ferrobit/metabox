@@ -6,41 +6,21 @@
 <title>metabox</title>
 <link rel="stylesheet" href="style.css">
 </head>
-<body>
-<header class="topbar">
+<body class="dockview-theme-dark scheme-dark">
+<header class="titlebar">
   <span class="brand">metabox</span>
-  <span id="status" class="status"></span>
+  <nav id="menubar" class="menubar" role="menubar"></nav>
+  <button id="palette-button" class="palette-button" title="Command palette (Ctrl+Shift+P)">Search commands…</button>
 </header>
-<div class="layout">
-  <aside class="navigator">
-    <div class="tabs" role="tablist">
-      <button class="tab active" data-kind="test" role="tab">Test data</button>
-      <button class="tab" data-kind="realtime" role="tab">Real-time</button>
-    </div>
-    <div class="toolbar">
-      <button id="new-provider">New provider</button>
-      <button id="import-symbol">Import symbol</button>
-    </div>
-    <ul id="tree" class="tree"></ul>
-    <p id="tree-empty" class="empty"></p>
-  </aside>
-  <main class="workspace">
-    <div class="workspace-head">
-      <h1 id="symbol-title">Select a symbol</h1>
-      <div class="controls">
-        <label>From <input id="from" type="datetime-local" step="0.001"></label>
-        <button id="go">Go</button>
-        <button id="next">Next page</button>
-      </div>
-    </div>
-    <canvas id="chart" class="chart"></canvas>
-    <div class="table-wrap">
-      <table class="quotes">
-        <thead><tr><th>Time (UTC)</th><th>Bid</th><th>Ask</th><th>Spread</th></tr></thead>
-        <tbody id="rows"></tbody>
-      </table>
-    </div>
-  </main>
+<div id="dock" class="dock"></div>
+<footer class="statusbar">
+  <span id="status-kind" class="status-item"></span>
+  <span id="status" class="status-item status-main"></span>
+  <span id="status-theme" class="status-item status-click" title="Change theme"></span>
+</footer>
+<div id="palette" class="palette" hidden>
+  <input id="palette-input" type="text" placeholder="Type a command" autocomplete="off" spellcheck="false">
+  <ul id="palette-list" class="palette-list" role="listbox"></ul>
 </div>
 <dialog id="provider-dialog">
   <form method="dialog" id="provider-form">
@@ -62,6 +42,8 @@
     <menu><button value="cancel" formnovalidate>Cancel</button><button value="ok" class="primary">Import</button></menu>
   </form>
 </dialog>
+<script src="vendor/dockview.min.js"></script>
+<script src="menu.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

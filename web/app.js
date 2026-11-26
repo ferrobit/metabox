@@ -1,15 +1,117 @@
 "use strict";
 
 const PAGE_SIZE = 1000;
+const LAYOUT_KEY = "metabox.layout.v1";
+const THEME_KEY = "metabox.theme";
+const NAVIGATOR_WIDTH = 260;
+const OUTPUT_HEIGHT = 150;
+const LOG_LIMIT = 500;
+
+const THEMES = [
+  ["Dark", "themeDark"],
+  ["Light", "themeLight"],
+  ["Visual Studio", "themeVisualStudio"],
+  ["Abyss", "themeAbyss"],
+  ["Dracula", "themeDracula"],
+  ["Nord", "themeNord"],
+  ["Monokai", "themeMonokai"],
+  ["Catppuccin Mocha", "themeCatppuccinMocha"],
+  ["GitHub Dark", "themeGithubDark"],
+  ["GitHub Light", "themeGithubLight"],
+  ["Solarized Light", "themeSolarizedLight"],
+  ["Light (spaced)", "themeLightSpaced"],
+  ["Abyss (spaced)", "themeAbyssSpaced"],
+].filter(([, key]) => dockview[key]);
+
+const ACCENTS = [
+  ["None", ""],
+  ["Blue", "#3794ff"],
+  ["Green", "#2ea043"],
+  ["Yellow", "#d29922"],
+  ["Orange", "#e8803a"],
+  ["Red", "#e5534b"],
+  ["Purple", "#a371f7"],
+  ["Teal", "#26a69a"],
+];
+
+const SIDES = {
+  right: { label: "Split Right", direction: "right", position: "right" },
+  down: { label: "Split Down", direction: "below", position: "bottom" },
+  left: { label: "Split Left", direction: "left", position: "left" },
+  up: { label: "Split Up", direction: "above", position: "top" },
+};
+
+const ICONS = {
+  split: '<svg viewBox="0 0 16 16"><path d="M2 2.5h12v11H2zM8 2.5v11" fill="none" stroke="currentColor"/></svg>',
+  maximize: '<svg viewBox="0 0 16 16"><path d="M3 3h10v10H3z" fill="none" stroke="currentColor"/></svg>',
+  restore: '<svg viewBox="0 0 16 16"><path d="M3 5h8v8H3zM5 5V3h8v8h-2" fill="none" stroke="currentColor"/></svg>',
+  more: '<svg viewBox="0 0 16 16"><circle cx="3.5" cy="8" r="1.2"/><circle cx="8" cy="8" r="1.2"/>' +
+    '<circle cx="12.5" cy="8" r="1.2"/></svg>',
+  close: '<svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.3"/></svg>',
+  add: '<svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.3"/></svg>',
+  import: '<svg viewBox="0 0 16 16"><path d="M8 2v8M4.5 6.5L8 10l3.5-3.5M3 13h10" fill="none" stroke="currentColor"' +
+    ' stroke-width="1.3"/></svg>',
+  refresh: '<svg viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.5-3.5M13 2.5v3h-3" fill="none" stroke="currentColor"' +
+    ' stroke-width="1.3"/></svg>',
+  chevron: '<svg viewBox="0 0 16 16"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>',
+};
 
 const state = {
   kind: "test",
   providers: [],
+  collapsed: new Set(),
   selected: null,
-  quotes: [],
+  theme: "themeDark",
+  logs: [],
 };
 
+const views = new Map();
+const tabs = new Map();
 const byId = (id) => document.getElementById(id);
+let dock = null;
+let saveTimer = 0;
+
+function storageGet(key) {
+  try {
+    return localStorage.getItem(key);
+  } catch (error) {
+    return null;
+  }
+}
+
+function storageSet(key, value) {
+  try {
+    if (value === null) {
+      localStorage.removeItem(key);
+    } else {
+      localStorage.setItem(key, value);
+    }
+  } catch (error) {
+    return;
+  }
+}
+
+function element(tag, className, text) {
+  const result = document.createElement(tag);
+  if (className) {
+    result.className = className;
+  }
+  if (text !== undefined) {
+    result.textContent = text;
+  }
+  return result;
+}
+
+function iconButton(icon, title, action) {
+  const button = element("button", "icon-button");
+  button.innerHTML = ICONS[icon];
+  button.title = title;
+  button.addEventListener("click", (event) => {
+    event.stopPropagation();
+    action(event);
+  });
+  return button;
+}
 
 async function api(method, path, body, contentType) {
   const options = { method, headers: {} };
@@ -25,10 +127,6 @@ async function api(method, path, body, contentType) {
   return data;
 }
 
-function setStatus(text) {
-  byId("status").textContent = text;
-}
-
 function formatTime(micro) {
   const date = new Date(Math.floor(micro / 1000));
   const rest = String(micro % 1000).padStart(3, "0");
@@ -39,169 +137,930 @@ function formatPrice(value) {
   return value.toFixed(5);
 }
 
+function log(text, level) {
+  const now = new Date();
+  state.logs.push({ time: now.toTimeString().slice(0, 8), text, level: level || "info" });
+  if (state.logs.length > LOG_LIMIT) {
+    state.logs.splice(0, state.logs.length - LOG_LIMIT);
+  }
+  const status = byId("status");
+  status.textContent = text;
+  status.classList.toggle("error", level === "error");
+  eachView("output", (view) => view.render());
+}
+
+function eachView(name, callback) {
+  for (const view of views.values()) {
+    if (view.name === name) {
+      callback(view);
+    }
+  }
+}
+
+function symbolPath(params) {
+  return `/api/${params.kind}/providers/${encodeURIComponent(params.provider)}` +
+    `/symbols/${encodeURIComponent(params.symbol)}`;
+}
+
+function sameSymbol(left, right) {
+  return left && right && left.kind === right.kind && left.provider === right.provider &&
+    left.symbol === right.symbol;
+}
+
+function panelName(panel) {
+  const view = panel && views.get(panel.id);
+  return view ? view.name : "";
+}
+
+function panelParams(panel) {
+  const view = panel && views.get(panel.id);
+  return (view && view.params) || (panel && panel.params) || {};
+}
+
+function isSymbolPanel(panel) {
+  const name = panelName(panel);
+  return name === "chart" || name === "quotes";
+}
+
 async function loadProviders() {
   try {
     state.providers = await api("GET", `/api/${state.kind}/providers`);
   } catch (error) {
     state.providers = [];
-    setStatus(error.message);
+    log(error.message, "error");
   }
-  renderTree();
+  renderNavigators();
 }
 
-function renderTree() {
-  const tree = byId("tree");
-  tree.replaceChildren();
-  const realtime = state.kind === "realtime";
-  byId("new-provider").disabled = realtime;
-  byId("import-symbol").disabled = realtime || state.providers.length === 0;
-  byId("tree-empty").textContent = state.providers.length !== 0 ? "" :
-    realtime ? "Real-time quotes are not implemented yet." :
-    "No providers yet. Create one with “New provider”.";
-  for (const provider of state.providers) {
-    const item = document.createElement("li");
-    const title = document.createElement("div");
-    title.className = "provider";
-    title.textContent = provider.name;
-    title.addEventListener("click", () => item.classList.toggle("collapsed"));
-    const list = document.createElement("ul");
-    for (const symbol of provider.symbols) {
-      const entry = document.createElement("li");
-      entry.className = "symbol";
-      entry.textContent = symbol;
-      if (state.selected && state.selected.kind === state.kind &&
-          state.selected.provider === provider.name && state.selected.symbol === symbol) {
-        entry.classList.add("selected");
-      }
-      entry.addEventListener("click", () => selectSymbol(provider.name, symbol));
-      list.append(entry);
-    }
-    if (provider.symbols.length === 0) {
-      const none = document.createElement("li");
-      none.className = "none";
-      none.textContent = "no symbols";
-      list.append(none);
-    }
-    item.append(title, list);
-    tree.append(item);
-  }
-}
-
-function selectSymbol(provider, symbol) {
-  state.selected = { kind: state.kind, provider, symbol };
-  byId("symbol-title").textContent = `${symbol} · ${provider}`;
-  renderTree();
-  loadQuotes(0);
-}
-
-async function loadQuotes(from) {
-  const selected = state.selected;
-  if (!selected) {
-    return;
-  }
-  const path = `/api/${selected.kind}/providers/${encodeURIComponent(selected.provider)}` +
-    `/symbols/${encodeURIComponent(selected.symbol)}/quotes?from=${from}&count=${PAGE_SIZE}`;
-  try {
-    setStatus("Loading…");
-    state.quotes = await api("GET", path);
-    setStatus(state.quotes.length === 0 ? "No quotes after this time." :
-      `${state.quotes.length} quotes from ${formatTime(state.quotes[0].time)}`);
-  } catch (error) {
-    state.quotes = [];
-    setStatus(error.message);
-  }
-  renderQuotes();
-}
-
-function renderQuotes() {
-  const rows = byId("rows");
-  rows.replaceChildren();
-  for (const record of state.quotes) {
-    const row = document.createElement("tr");
-    for (const text of [formatTime(record.time), formatPrice(record.bid),
-        formatPrice(record.ask), Math.round((record.ask - record.bid) * 1e5)]) {
-      const cell = document.createElement("td");
-      cell.textContent = text;
-      row.append(cell);
-    }
-    rows.append(row);
-  }
-  byId("next").disabled = state.quotes.length < PAGE_SIZE;
-  drawChart();
-}
-
-function drawChart() {
-  const canvas = byId("chart");
-  const ratio = window.devicePixelRatio || 1;
-  const width = canvas.clientWidth;
-  const height = canvas.clientHeight;
-  canvas.width = Math.round(width * ratio);
-  canvas.height = Math.round(height * ratio);
-  const context = canvas.getContext("2d");
-  context.setTransform(ratio, 0, 0, ratio, 0, 0);
-  context.clearRect(0, 0, width, height);
-  const quotes = state.quotes;
-  if (quotes.length === 0) {
-    return;
-  }
-  const style = getComputedStyle(document.documentElement);
-  let low = Infinity;
-  let high = -Infinity;
-  for (const record of quotes) {
-    low = Math.min(low, record.bid, record.ask);
-    high = Math.max(high, record.bid, record.ask);
-  }
-  const padding = { left: 8, right: 64, top: 10, bottom: 10 };
-  const range = high - low || 1e-5;
-  const x = (index) => padding.left +
-    (width - padding.left - padding.right) * (quotes.length === 1 ? 0.5 : index / (quotes.length - 1));
-  const y = (price) => padding.top + (height - padding.top - padding.bottom) * (high - price) / range;
-  context.font = "11px system-ui, sans-serif";
-  context.fillStyle = style.getPropertyValue("--muted");
-  context.strokeStyle = style.getPropertyValue("--border");
-  context.lineWidth = 1;
-  for (let step = 0; step <= 4; step++) {
-    const price = low + range * step / 4;
-    const level = Math.round(y(price)) + 0.5;
-    context.beginPath();
-    context.moveTo(padding.left, level);
-    context.lineTo(width - padding.right, level);
-    context.stroke();
-    context.fillText(formatPrice(price), width - padding.right + 6, level + 4);
-  }
-  for (const [field, color] of [["bid", "--bid"], ["ask", "--ask"]]) {
-    context.strokeStyle = style.getPropertyValue(color);
-    context.lineWidth = 1.25;
-    context.beginPath();
-    quotes.forEach((record, index) => {
-      if (index === 0) {
-        context.moveTo(x(index), y(record[field]));
-      } else {
-        context.lineTo(x(index), y(record[field]));
-      }
-    });
-    context.stroke();
-  }
+function renderNavigators() {
+  eachView("navigator", (view) => view.render());
+  byId("status-kind").textContent = state.kind === "test" ? "Test data" : "Real-time";
 }
 
 function switchKind(kind) {
   state.kind = kind;
-  for (const tab of document.querySelectorAll(".tab")) {
-    tab.classList.toggle("active", tab.dataset.kind === kind);
-  }
   loadProviders();
 }
 
+class NavigatorView {
+  constructor() {
+    this.name = "navigator";
+    this.element = element("div", "view navigator");
+    this.kinds = element("div", "segmented");
+    for (const [kind, label] of [["test", "Test data"], ["realtime", "Real-time"]]) {
+      const button = element("button", "segment", label);
+      button.dataset.kind = kind;
+      button.addEventListener("click", () => switchKind(kind));
+      this.kinds.append(button);
+    }
+    this.toolbar = element("div", "view-toolbar");
+    this.addButton = iconButton("add", "New provider…", () => runCommand("file.newProvider"));
+    this.importButton = iconButton("import", "Import symbol…", () => runCommand("file.importSymbol"));
+    this.toolbar.append(element("span", "view-caption", "Providers"), this.addButton, this.importButton,
+      iconButton("refresh", "Refresh", () => loadProviders()));
+    this.tree = element("ul", "tree");
+    this.empty = element("p", "empty");
+    this.element.append(this.kinds, this.toolbar, this.tree, this.empty);
+    this.element.addEventListener("contextmenu", (event) => menus.context(event, () => navigatorMenu()));
+  }
+
+  init(parameters) {
+    this.id = parameters.api.id;
+    views.set(this.id, this);
+    this.render();
+  }
+
+  render() {
+    const realtime = state.kind === "realtime";
+    for (const button of this.kinds.children) {
+      button.classList.toggle("active", button.dataset.kind === state.kind);
+    }
+    this.addButton.disabled = realtime;
+    this.importButton.disabled = realtime || state.providers.length === 0;
+    this.empty.textContent = state.providers.length !== 0 ? "" :
+      realtime ? "Real-time quotes are not implemented yet." :
+      "No providers yet. Right-click here or use File → New provider.";
+    this.tree.replaceChildren();
+    for (const provider of state.providers) {
+      const key = `${state.kind}/${provider.name}`;
+      const collapsed = state.collapsed.has(key);
+      const item = element("li", collapsed ? "collapsed" : "");
+      const row = element("div", "tree-row provider");
+      const chevron = element("span", "chevron");
+      chevron.innerHTML = ICONS.chevron;
+      row.append(chevron, element("span", "tree-label", provider.name),
+        element("span", "tree-count", String(provider.symbols.length)));
+      row.addEventListener("click", () => toggleProvider(key));
+      row.addEventListener("contextmenu", (event) => menus.context(event, () => providerMenu(provider.name, key)));
+      const list = element("ul");
+      for (const symbol of provider.symbols) {
+        const params = { kind: state.kind, provider: provider.name, symbol };
+        const entry = element("li", "tree-row symbol", symbol);
+        entry.tabIndex = 0;
+        if (sameSymbol(state.selected, params)) {
+          entry.classList.add("selected");
+        }
+        entry.addEventListener("click", () => openSymbol("chart", params));
+        entry.addEventListener("keydown", (event) => {
+          if (event.key === "Enter") {
+            openSymbol("chart", params);
+          }
+        });
+        entry.addEventListener("contextmenu", (event) => menus.context(event, () => symbolMenu(params)));
+        list.append(entry);
+      }
+      if (provider.symbols.length === 0) {
+        list.append(element("li", "tree-row none", "no symbols"));
+      }
+      item.append(row, list);
+      this.tree.append(item);
+    }
+  }
+
+  dispose() {
+    views.delete(this.id);
+  }
+}
+
+function toggleProvider(key) {
+  if (state.collapsed.has(key)) {
+    state.collapsed.delete(key);
+  } else {
+    state.collapsed.add(key);
+  }
+  renderNavigators();
+}
+
+function navigatorMenu() {
+  const realtime = state.kind === "realtime";
+  return [
+    { label: "New Provider…", action: () => runCommand("file.newProvider"), disabled: realtime },
+    { label: "Import Symbol…", action: () => runCommand("file.importSymbol"),
+      disabled: realtime || state.providers.length === 0 },
+    "-",
+    { label: "Test Data", checked: !realtime, action: () => switchKind("test") },
+    { label: "Real-time", checked: realtime, action: () => switchKind("realtime") },
+    "-",
+    { label: "Collapse All", action: () => {
+      state.providers.forEach((provider) => state.collapsed.add(`${state.kind}/${provider.name}`));
+      renderNavigators();
+    } },
+    { label: "Expand All", action: () => {
+      state.collapsed.clear();
+      renderNavigators();
+    } },
+    { label: "Refresh", action: () => loadProviders() },
+  ];
+}
+
+function providerMenu(provider, key) {
+  return [
+    { label: "Import Symbol…", action: () => openImportDialog(provider), disabled: state.kind === "realtime" },
+    { label: "New Provider…", action: () => runCommand("file.newProvider"), disabled: state.kind === "realtime" },
+    "-",
+    { label: state.collapsed.has(key) ? "Expand" : "Collapse", action: () => toggleProvider(key) },
+    { label: "Copy Name", action: () => copyText(provider) },
+    "-",
+    { label: "Refresh", action: () => loadProviders() },
+  ];
+}
+
+function symbolMenu(params) {
+  return [
+    { label: "Open Chart", action: () => openSymbol("chart", params) },
+    { label: "Open Quotes Table", action: () => openSymbol("quotes", params) },
+    "-",
+    { label: "Open Chart to the Side", submenu: Object.entries(SIDES).map(([side, info]) => ({
+      label: info.label.replace("Split ", ""),
+      action: () => openSymbol("chart", params, { fresh: true, side }),
+    })) },
+    { label: "Open Quotes to the Side", submenu: Object.entries(SIDES).map(([side, info]) => ({
+      label: info.label.replace("Split ", ""),
+      action: () => openSymbol("quotes", params, { fresh: true, side }),
+    })) },
+    { label: "Open in Floating Window", action: () => openSymbol("chart", params, { fresh: true, floating: true }) },
+    "-",
+    { label: "Copy Name", action: () => copyText(params.symbol) },
+  ];
+}
+
+function copyText(text) {
+  if (navigator.clipboard) {
+    navigator.clipboard.writeText(text).then(() => log(`Copied “${text}”.`), () => log("Clipboard is not available.", "error"));
+  }
+}
+
+class SymbolView {
+  constructor(name) {
+    this.name = name;
+    this.quotes = [];
+    this.hover = -1;
+    this.element = element("div", `view symbol-view ${name}`);
+    const toolbar = element("div", "view-toolbar");
+    this.from = element("input");
+    this.from.type = "datetime-local";
+    this.from.step = "0.001";
+    this.from.title = "First quote time (UTC)";
+    this.from.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        this.load(this.fromValue());
+      }
+    });
+    const go = element("button", "text-button", "Go");
+    go.addEventListener("click", () => this.load(this.fromValue()));
+    this.next = element("button", "text-button", "Next page");
+    this.next.addEventListener("click", () => {
+      if (this.quotes.length !== 0) {
+        this.load(this.quotes[this.quotes.length - 1].time + 1);
+      }
+    });
+    this.readout = element("span", "readout");
+    toolbar.append(element("span", "view-caption", "From"), this.from, go, this.next, this.readout);
+    this.element.append(toolbar);
+    if (name === "chart") {
+      this.canvas = element("canvas", "chart-canvas");
+      this.element.append(this.canvas);
+      this.canvas.addEventListener("pointermove", (event) => this.track(event));
+      this.canvas.addEventListener("pointerleave", () => this.track(null));
+      this.observer = new ResizeObserver(() => this.draw());
+      this.observer.observe(this.canvas);
+    } else {
+      const wrap = element("div", "table-wrap");
+      const table = element("table", "quotes-table");
+      table.innerHTML = "<thead><tr><th>Time (UTC)</th><th>Bid</th><th>Ask</th><th>Spread</th></tr></thead>";
+      this.rows = element("tbody");
+      table.append(this.rows);
+      wrap.append(table);
+      this.element.append(wrap);
+    }
+    this.element.addEventListener("contextmenu", (event) => {
+      if (event.target.closest("input")) {
+        return;
+      }
+      menus.context(event, () => this.menu());
+    });
+  }
+
+  init(parameters) {
+    this.id = parameters.api.id;
+    this.api = parameters.api;
+    this.params = parameters.params;
+    views.set(this.id, this);
+    applyAccent(this.element, this.params.accent);
+    this.load(0);
+  }
+
+  update(event) {
+    Object.assign(this.params, event.params);
+    applyAccent(this.element, this.params.accent);
+  }
+
+  fromValue() {
+    if (!this.from.value) {
+      return 0;
+    }
+    const millis = Date.parse(this.from.value + "Z");
+    return Number.isNaN(millis) ? 0 : millis * 1000;
+  }
+
+  async load(from) {
+    try {
+      this.quotes = await api("GET", `${symbolPath(this.params)}/quotes?from=${from}&count=${PAGE_SIZE}`);
+      log(this.quotes.length === 0 ? `${this.params.symbol}: no quotes after this time.` :
+        `${this.params.symbol}: ${this.quotes.length} quotes from ${formatTime(this.quotes[0].time)}.`);
+    } catch (error) {
+      this.quotes = [];
+      log(`${this.params.symbol}: ${error.message}`, "error");
+    }
+    this.next.disabled = this.quotes.length < PAGE_SIZE;
+    this.hover = -1;
+    this.readout.textContent = "";
+    this.render();
+  }
+
+  render() {
+    if (this.name === "chart") {
+      this.draw();
+      return;
+    }
+    const fragment = document.createDocumentFragment();
+    for (const record of this.quotes) {
+      const row = element("tr");
+      for (const text of [formatTime(record.time), formatPrice(record.bid),
+          formatPrice(record.ask), Math.round((record.ask - record.bid) * 1e5)]) {
+        row.append(element("td", "", String(text)));
+      }
+      fragment.append(row);
+    }
+    this.rows.replaceChildren(fragment);
+  }
+
+  geometry() {
+    const width = this.canvas.clientWidth;
+    const height = this.canvas.clientHeight;
+    let low = Infinity;
+    let high = -Infinity;
+    for (const record of this.quotes) {
+      low = Math.min(low, record.bid, record.ask);
+      high = Math.max(high, record.bid, record.ask);
+    }
+    const padding = { left: 8, right: 70, top: 12, bottom: 12 };
+    const range = high - low || 1e-5;
+    const count = this.quotes.length;
+    return {
+      width, height, low, range, padding,
+      x: (index) => padding.left + (width - padding.left - padding.right) * (count === 1 ? 0.5 : index / (count - 1)),
+      y: (price) => padding.top + (height - padding.top - padding.bottom) * (high - price) / range,
+      index: (x) => Math.round((x - padding.left) / (width - padding.left - padding.right) * (count - 1)),
+    };
+  }
+
+  track(event) {
+    const before = this.hover;
+    if (event && this.quotes.length !== 0) {
+      const rect = this.canvas.getBoundingClientRect();
+      this.hover = Math.max(0, Math.min(this.quotes.length - 1, this.geometry().index(event.clientX - rect.left)));
+      const record = this.quotes[this.hover];
+      this.readout.textContent = `${formatTime(record.time)}  bid ${formatPrice(record.bid)}  ` +
+        `ask ${formatPrice(record.ask)}`;
+    } else {
+      this.hover = -1;
+      this.readout.textContent = "";
+    }
+    if (before !== this.hover) {
+      this.draw();
+    }
+  }
+
+  draw() {
+    if (!this.canvas || !this.canvas.isConnected) {
+      return;
+    }
+    const ratio = window.devicePixelRatio || 1;
+    const shape = this.geometry();
+    this.canvas.width = Math.round(shape.width * ratio);
+    this.canvas.height = Math.round(shape.height * ratio);
+    const context = this.canvas.getContext("2d");
+    context.setTransform(ratio, 0, 0, ratio, 0, 0);
+    context.clearRect(0, 0, shape.width, shape.height);
+    const style = getComputedStyle(this.element);
+    context.font = "11px system-ui, sans-serif";
+    if (this.quotes.length === 0) {
+      context.fillStyle = style.getPropertyValue("--muted");
+      context.fillText("No quotes", 12, 24);
+      return;
+    }
+    context.fillStyle = style.getPropertyValue("--muted");
+    context.strokeStyle = style.getPropertyValue("--grid");
+    context.lineWidth = 1;
+    for (let step = 0; step <= 4; step++) {
+      const price = shape.low + shape.range * step / 4;
+      const level = Math.round(shape.y(price)) + 0.5;
+      context.beginPath();
+      context.moveTo(shape.padding.left, level);
+      context.lineTo(shape.width - shape.padding.right, level);
+      context.stroke();
+      context.fillText(formatPrice(price), shape.width - shape.padding.right + 6, level + 4);
+    }
+    for (const [field, color] of [["bid", "--bid"], ["ask", "--ask"]]) {
+      context.strokeStyle = style.getPropertyValue(color);
+      context.lineWidth = 1.25;
+      context.beginPath();
+      this.quotes.forEach((record, index) => {
+        if (index === 0) {
+          context.moveTo(shape.x(index), shape.y(record[field]));
+        } else {
+          context.lineTo(shape.x(index), shape.y(record[field]));
+        }
+      });
+      context.stroke();
+    }
+    if (this.hover >= 0) {
+      const record = this.quotes[this.hover];
+      const position = Math.round(shape.x(this.hover)) + 0.5;
+      context.strokeStyle = style.getPropertyValue("--muted");
+      context.setLineDash([3, 3]);
+      context.beginPath();
+      context.moveTo(position, shape.padding.top);
+      context.lineTo(position, shape.height - shape.padding.bottom);
+      context.stroke();
+      context.setLineDash([]);
+      for (const [field, color] of [["bid", "--bid"], ["ask", "--ask"]]) {
+        context.fillStyle = style.getPropertyValue(color);
+        context.beginPath();
+        context.arc(position, shape.y(record[field]), 3, 0, Math.PI * 2);
+        context.fill();
+      }
+    }
+  }
+
+  menu() {
+    const other = this.name === "chart" ? "quotes" : "chart";
+    return [
+      { label: "Reload", action: () => this.load(0) },
+      { label: other === "chart" ? "Open Chart" : "Open Quotes Table", action: () => openSymbol(other, this.params) },
+      "-",
+      ...panelLayoutItems(dock.getPanel(this.id)),
+    ];
+  }
+
+  dispose() {
+    if (this.observer) {
+      this.observer.disconnect();
+    }
+    views.delete(this.id);
+  }
+}
+
+class OutputView {
+  constructor() {
+    this.name = "output";
+    this.element = element("div", "view output");
+    this.list = element("div", "output-list");
+    this.element.append(this.list);
+    this.element.addEventListener("contextmenu", (event) => menus.context(event, () => [
+      { label: "Clear Output", action: () => {
+        state.logs = [];
+        eachView("output", (view) => view.render());
+      } },
+      "-",
+      ...panelLayoutItems(dock.getPanel(this.id)),
+    ]));
+  }
+
+  init(parameters) {
+    this.id = parameters.api.id;
+    views.set(this.id, this);
+    this.render();
+  }
+
+  render() {
+    const fragment = document.createDocumentFragment();
+    for (const line of state.logs) {
+      const row = element("div", `output-line ${line.level}`);
+      row.append(element("span", "output-time", line.time), element("span", "", line.text));
+      fragment.append(row);
+    }
+    this.list.replaceChildren(fragment);
+    this.list.scrollTop = this.list.scrollHeight;
+  }
+
+  dispose() {
+    views.delete(this.id);
+  }
+}
+
+class WelcomeView {
+  constructor() {
+    this.name = "welcome";
+    this.element = element("div", "view welcome");
+    const box = element("div", "welcome-box");
+    box.append(element("h1", "", "metabox"), element("p", "welcome-lead", "Quotes database viewer"));
+    const start = element("div", "welcome-section");
+    start.append(element("h2", "", "Start"));
+    for (const [label, command] of [["New provider…", "file.newProvider"], ["Import symbol…", "file.importSymbol"],
+        ["Show all commands", "view.palette"]]) {
+      const link = element("button", "link-button", label);
+      link.addEventListener("click", () => runCommand(command));
+      start.append(link);
+    }
+    const keys = element("div", "welcome-section");
+    keys.append(element("h2", "", "Keyboard"));
+    const table = element("table", "keys");
+    for (const command of commands.filter((item) => item.shortcut)) {
+      const row = element("tr");
+      row.append(element("td", "", `${command.category}: ${command.label}`), element("td", "", command.shortcut));
+      table.append(row);
+    }
+    keys.append(table);
+    const tips = element("div", "welcome-section");
+    tips.append(element("h2", "", "Layout"),
+      element("p", "", "Drag a tab to any edge of a panel to split it, or onto the tab strip to stack it."),
+      element("p", "", "Right-click a tab for split, maximize, floating window and color commands."),
+      element("p", "", "The layout and theme are saved in this browser."));
+    box.append(start, keys, tips);
+    this.element.append(box);
+    this.element.addEventListener("contextmenu", (event) => menus.context(event, () =>
+      panelLayoutItems(dock.getPanel(this.id))));
+  }
+
+  init(parameters) {
+    this.id = parameters.api.id;
+    views.set(this.id, this);
+  }
+
+  dispose() {
+    views.delete(this.id);
+  }
+}
+
+class TabView {
+  constructor() {
+    this.element = element("div", "mb-tab");
+    this.label = element("span", "mb-tab-label");
+    this.close = iconButton("close", "Close (Ctrl+Alt+W)", () => this.api.close());
+    this.close.classList.add("mb-tab-close");
+    this.close.addEventListener("pointerdown", (event) => event.stopPropagation());
+    this.element.append(this.label, this.close);
+    this.element.addEventListener("contextmenu", (event) => menus.context(event, () => tabMenu(dock.getPanel(this.api.id))));
+    this.element.addEventListener("auxclick", (event) => {
+      if (event.button === 1) {
+        this.api.close();
+      }
+    });
+  }
+
+  init(parameters) {
+    this.api = parameters.api;
+    this.label.textContent = parameters.title || parameters.api.title || "";
+    this.subscription = parameters.api.onDidTitleChange((event) => {
+      this.label.textContent = event.title;
+    });
+    tabs.set(parameters.api.id, this);
+    applyAccent(this.element, parameters.params && parameters.params.accent);
+  }
+
+  update(event) {
+    if (event.params && "accent" in event.params) {
+      applyAccent(this.element, event.params.accent);
+    }
+  }
+
+  dispose() {
+    if (this.subscription) {
+      this.subscription.dispose();
+    }
+    if (tabs.get(this.api.id) === this) {
+      tabs.delete(this.api.id);
+    }
+  }
+}
+
+class HeaderActions {
+  constructor() {
+    this.element = element("div", "header-actions");
+  }
+
+  init(props) {
+    this.group = props.group;
+    this.groupApi = props.api;
+    this.maximize = iconButton("maximize", "Maximize group", () => toggleMaximize(this.group.activePanel));
+    this.element.append(
+      iconButton("split", "Split Right (Ctrl+\\)", () => splitPanel(this.group.activePanel, "right")),
+      this.maximize,
+      iconButton("more", "More actions…", (event) => {
+        const rect = event.currentTarget.getBoundingClientRect();
+        menus.context({ preventDefault() {}, stopPropagation() {}, clientX: rect.left, clientY: rect.bottom },
+          () => tabMenu(this.group.activePanel));
+      }));
+    this.refresh();
+    this.subscription = dock.onDidMaximizedGroupChange ? dock.onDidMaximizedGroupChange(() => this.refresh()) : null;
+  }
+
+  refresh() {
+    const maximized = this.group.api.isMaximized();
+    this.maximize.innerHTML = maximized ? ICONS.restore : ICONS.maximize;
+    this.maximize.title = maximized ? "Restore group" : "Maximize group";
+  }
+
+  dispose() {
+    if (this.subscription) {
+      this.subscription.dispose();
+    }
+  }
+}
+
+class Watermark {
+  constructor() {
+    this.element = element("div", "watermark");
+    this.element.append(element("div", "watermark-title", "metabox"),
+      element("div", "", "Ctrl+B  Navigator"), element("div", "", "F1  Command palette"),
+      element("div", "", "Ctrl+Alt+O  Output"));
+  }
+
+  init() {
+  }
+}
+
+function applyAccent(target, accent) {
+  if (accent) {
+    target.style.setProperty("--accent", accent);
+    target.classList.add("accented");
+  } else {
+    target.style.removeProperty("--accent");
+    target.classList.remove("accented");
+  }
+}
+
+function setAccent(panel, accent) {
+  if (!panel) {
+    return;
+  }
+  panel.api.updateParameters({ accent });
+  const tab = tabs.get(panel.id);
+  if (tab) {
+    applyAccent(tab.element, accent);
+  }
+  const view = views.get(panel.id);
+  if (view) {
+    applyAccent(view.element, accent);
+  }
+  scheduleSave();
+}
+
+function panelLayoutItems(panel) {
+  if (!panel) {
+    return [];
+  }
+  const accent = panelParams(panel).accent || "";
+  const canSplit = isSymbolPanel(panel) || panel.group.panels.length > 1;
+  const maximized = panel.api.isMaximized();
+  const floating = panel.api.location && panel.api.location.type === "floating";
+  return [
+    ...Object.keys(SIDES).map((side) => ({ label: SIDES[side].label, disabled: !canSplit,
+      shortcut: side === "right" ? "Ctrl+\\" : side === "down" ? "Ctrl+Alt+\\" : "",
+      action: () => splitPanel(panel, side) })),
+    "-",
+    { label: maximized ? "Restore Group" : "Maximize Group", shortcut: "Ctrl+Alt+M",
+      action: () => toggleMaximize(panel) },
+    { label: floating ? "Dock Floating Window" : "Move to Floating Window",
+      action: () => floating ? dockPanel(panel) : floatPanel(panel) },
+    "-",
+    { label: "Color", submenu: ACCENTS.map(([label, color]) => ({ label, checked: accent === color,
+      swatch: color || "currentColor", action: () => setAccent(panel, color) })) },
+  ];
+}
+
+function tabMenu(panel) {
+  if (!panel) {
+    return [{ label: "No panel", disabled: true }];
+  }
+  const group = panel.group;
+  const items = [
+    { label: "Close", shortcut: "Ctrl+Alt+W", action: () => panel.api.close() },
+    { label: "Close Others", disabled: group.panels.length < 2, action: () => closeOthers(panel) },
+    { label: "Close All in Group", action: () => closeGroup(group) },
+    "-",
+    ...panelLayoutItems(panel),
+  ];
+  if (isSymbolPanel(panel)) {
+    const params = panelParams(panel);
+    const other = panelName(panel) === "chart" ? "quotes" : "chart";
+    items.push("-", { label: other === "chart" ? "Open Chart" : "Open Quotes Table",
+      action: () => openSymbol(other, params) }, { label: "Reload", action: () => views.get(panel.id).load(0) });
+  }
+  return items;
+}
+
+function closeOthers(panel) {
+  for (const other of [...panel.group.panels]) {
+    if (other !== panel) {
+      other.api.close();
+    }
+  }
+}
+
+function closeGroup(group) {
+  for (const panel of [...group.panels]) {
+    panel.api.close();
+  }
+}
+
+function toggleMaximize(panel) {
+  if (!panel) {
+    return;
+  }
+  if (panel.api.isMaximized()) {
+    panel.api.exitMaximized();
+  } else {
+    panel.api.maximize();
+  }
+  refreshHeaders();
+}
+
+function refreshHeaders() {
+  for (const node of document.querySelectorAll(".header-actions")) {
+    if (node.actions) {
+      node.actions.refresh();
+    }
+  }
+}
+
+function floatPanel(panel) {
+  if (!panel) {
+    return;
+  }
+  const rect = byId("dock").getBoundingClientRect();
+  dock.addFloatingGroup(panel, { position: { left: Math.max(40, rect.width / 2 - 300), top: 60 },
+    width: 600, height: 380 });
+}
+
+function dockPanel(panel) {
+  const target = editorGroup(panel.group);
+  if (target) {
+    panel.api.moveTo({ group: target });
+  } else {
+    panel.api.moveTo({ group: panel.group, position: "right" });
+  }
+}
+
+function splitPanel(panel, side) {
+  if (!panel) {
+    return;
+  }
+  const info = SIDES[side];
+  if (isSymbolPanel(panel)) {
+    const params = { ...panelParams(panel) };
+    addSymbolPanel(panelName(panel), params, { referencePanel: panel, direction: info.direction });
+  } else if (panel.group.panels.length > 1) {
+    panel.api.moveTo({ group: panel.group, position: info.position });
+  } else {
+    log(`“${panel.title}” is the only panel in its group: drag another tab here to split it.`);
+  }
+}
+
+function editorGroup(exclude) {
+  const active = dock.activePanel;
+  const preferred = ["chart", "quotes", "welcome"];
+  if (active && preferred.includes(panelName(active)) && active.group !== exclude &&
+      active.api.location.type === "grid") {
+    return active.group;
+  }
+  for (const group of dock.groups) {
+    if (group !== exclude && group.api.location.type === "grid" &&
+        group.panels.some((panel) => preferred.includes(panelName(panel)))) {
+      return group;
+    }
+  }
+  return null;
+}
+
+function editorPosition() {
+  const group = editorGroup(null);
+  if (group) {
+    return { referenceGroup: group };
+  }
+  if (dock.getPanel("navigator")) {
+    return { referencePanel: "navigator", direction: "right" };
+  }
+  return undefined;
+}
+
+function symbolTitle(name, params) {
+  return name === "chart" ? `${params.symbol} · ${params.provider}` : `${params.symbol} quotes`;
+}
+
+function addSymbolPanel(name, params, position, floating) {
+  const id = `${name}:${params.kind}/${params.provider}/${params.symbol}:` +
+    `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  const options = { id, component: name, tabComponent: "tab", title: symbolTitle(name, params),
+    params: { kind: params.kind, provider: params.provider, symbol: params.symbol, accent: params.accent || "" } };
+  if (floating) {
+    options.floating = { width: 640, height: 400 };
+  } else if (position) {
+    options.position = position;
+  }
+  return dock.addPanel(options);
+}
+
+function openSymbol(name, params, options) {
+  const settings = options || {};
+  state.selected = { kind: params.kind, provider: params.provider, symbol: params.symbol };
+  renderNavigators();
+  if (!settings.fresh) {
+    for (const panel of dock.panels) {
+      if (panelName(panel) === name && sameSymbol(panelParams(panel), params)) {
+        panel.api.setActive();
+        return panel;
+      }
+    }
+  }
+  if (settings.floating) {
+    return addSymbolPanel(name, params, undefined, true);
+  }
+  if (settings.side) {
+    const reference = editorGroup(null);
+    const direction = SIDES[settings.side].direction;
+    return addSymbolPanel(name, params, reference ? { referenceGroup: reference, direction } : { direction });
+  }
+  return addSymbolPanel(name, params, editorPosition());
+}
+
+function showUnique(id) {
+  const existing = dock.getPanel(id);
+  if (existing) {
+    existing.api.setActive();
+    return existing;
+  }
+  if (id === "navigator") {
+    const panel = dock.addPanel({ id, component: "navigator", tabComponent: "tab", title: "Navigator",
+      position: { direction: "left" } });
+    panel.api.group.api.setSize({ width: NAVIGATOR_WIDTH });
+    return panel;
+  }
+  if (id === "output") {
+    const panel = dock.addPanel({ id, component: "output", tabComponent: "tab", title: "Output",
+      position: { direction: "below" } });
+    panel.api.group.api.setSize({ height: OUTPUT_HEIGHT });
+    return panel;
+  }
+  return dock.addPanel({ id, component: "welcome", tabComponent: "tab", title: "Welcome",
+    position: editorPosition() });
+}
+
+function toggleUnique(id) {
+  const existing = dock.getPanel(id);
+  if (existing && existing.api.isGroupActive && existing.api.isActive) {
+    existing.api.close();
+  } else {
+    showUnique(id);
+  }
+}
+
+function defaultLayout() {
+  dock.clear();
+  dock.addPanel({ id: "navigator", component: "navigator", tabComponent: "tab", title: "Navigator" });
+  dock.addPanel({ id: "welcome", component: "welcome", tabComponent: "tab", title: "Welcome",
+    position: { referencePanel: "navigator", direction: "right" } });
+  dock.addPanel({ id: "output", component: "output", tabComponent: "tab", title: "Output",
+    position: { referencePanel: "welcome", direction: "below" } });
+  dock.getPanel("navigator").api.group.api.setSize({ width: NAVIGATOR_WIDTH });
+  dock.getPanel("output").api.group.api.setSize({ height: OUTPUT_HEIGHT });
+}
+
+function restoreLayout() {
+  const saved = storageGet(LAYOUT_KEY);
+  if (saved) {
+    try {
+      dock.fromJSON(JSON.parse(saved));
+      if (dock.panels.length !== 0) {
+        return;
+      }
+    } catch (error) {
+      console.warn("metabox: saved layout ignored", error);
+    }
+  }
+  defaultLayout();
+}
+
+function scheduleSave() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    try {
+      storageSet(LAYOUT_KEY, JSON.stringify(dock.toJSON()));
+    } catch (error) {
+      console.warn("metabox: layout not saved", error);
+    }
+  }, 300);
+}
+
+function resetLayout() {
+  storageSet(LAYOUT_KEY, null);
+  defaultLayout();
+  log("Layout reset.");
+}
+
+function themeLabel(key) {
+  const found = THEMES.find(([, themeKey]) => themeKey === key);
+  return found ? found[0] : key;
+}
+
+function applyTheme(key) {
+  const theme = dockview[key] || dockview.themeDark;
+  state.theme = dockview[key] ? key : "themeDark";
+  document.body.className = `${theme.className} scheme-${theme.colorScheme || "dark"}`;
+  byId("status-theme").textContent = themeLabel(state.theme);
+  storageSet(THEME_KEY, state.theme);
+  if (dock) {
+    dock.updateOptions({ theme });
+    requestAnimationFrame(() => eachView("chart", (view) => view.draw()));
+  }
+}
+
+function themeItems() {
+  return THEMES.map(([label, key]) => ({ label, checked: state.theme === key, action: () => applyTheme(key) }));
+}
+
 function openProviderDialog() {
+  if (state.kind === "realtime") {
+    log("Providers for real-time data are not supported yet.", "error");
+    return;
+  }
   byId("provider-name").value = "";
   byId("provider-error").textContent = "";
   byId("provider-dialog").showModal();
 }
 
-function openImportDialog() {
+function openImportDialog(provider) {
+  if (state.kind === "realtime" || state.providers.length === 0) {
+    log("Create a test data provider first.", "error");
+    return;
+  }
   const select = byId("import-provider");
-  select.replaceChildren(...state.providers.map((provider) => new Option(provider.name)));
-  if (state.selected && state.selected.kind === state.kind) {
+  select.replaceChildren(...state.providers.map((item) => new Option(item.name)));
+  if (typeof provider === "string") {
+    select.value = provider;
+  } else if (state.selected && state.selected.kind === state.kind) {
     select.value = state.selected.provider;
   }
   byId("import-name").value = "";
@@ -216,9 +1075,10 @@ async function submitProvider(event) {
   }
   event.preventDefault();
   try {
-    await api("POST", `/api/${state.kind}/providers`,
+    const result = await api("POST", `/api/${state.kind}/providers`,
       JSON.stringify({ name: byId("provider-name").value }));
     byId("provider-dialog").close();
+    log(`Provider ${result.name || byId("provider-name").value} created.`);
     await loadProviders();
   } catch (error) {
     byId("provider-error").textContent = error.message;
@@ -230,6 +1090,7 @@ async function submitImport(event) {
     return;
   }
   event.preventDefault();
+  const kind = state.kind;
   const provider = byId("import-provider").value;
   const name = byId("import-name").value;
   const file = byId("import-file").files[0];
@@ -237,12 +1098,12 @@ async function submitImport(event) {
   try {
     button.disabled = true;
     byId("import-error").textContent = "Importing…";
-    const result = await api("POST", `/api/${state.kind}/providers/` +
+    const result = await api("POST", `/api/${kind}/providers/` +
       `${encodeURIComponent(provider)}/symbols?name=${encodeURIComponent(name)}`, file, "text/csv");
     byId("import-dialog").close();
-    setStatus(`Imported ${result.count} quotes into ${result.name}.`);
+    log(`Imported ${result.count} quotes into ${provider}/${result.name}.`);
     await loadProviders();
-    selectSymbol(provider, result.name);
+    openSymbol("chart", { kind, provider, symbol: result.name });
   } catch (error) {
     byId("import-error").textContent = error.message;
   } finally {
@@ -250,28 +1111,261 @@ async function submitImport(event) {
   }
 }
 
-function microFromInput() {
-  const value = byId("from").value;
-  if (!value) {
-    return 0;
-  }
-  const millis = Date.parse(value + "Z");
-  return Number.isNaN(millis) ? 0 : millis * 1000;
+const commands = [
+  { id: "file.newProvider", category: "File", label: "New Provider…", shortcut: "Ctrl+Alt+N",
+    run: openProviderDialog },
+  { id: "file.importSymbol", category: "File", label: "Import Symbol…", shortcut: "Ctrl+Alt+I",
+    run: openImportDialog },
+  { id: "file.refresh", category: "File", label: "Refresh Providers", shortcut: "Ctrl+Alt+R",
+    run: loadProviders },
+  { id: "view.palette", category: "View", label: "Command Palette…", shortcut: "F1", run: openPalette },
+  { id: "view.navigator", category: "View", label: "Toggle Navigator", shortcut: "Ctrl+B",
+    run: () => toggleUnique("navigator") },
+  { id: "view.output", category: "View", label: "Toggle Output", shortcut: "Ctrl+Alt+O",
+    run: () => toggleUnique("output") },
+  { id: "view.welcome", category: "View", label: "Welcome", run: () => showUnique("welcome") },
+  { id: "view.resetLayout", category: "View", label: "Reset Layout", run: resetLayout },
+  { id: "view.nextTheme", category: "View", label: "Next Theme", shortcut: "Ctrl+Alt+T", run: () => {
+    const index = THEMES.findIndex(([, key]) => key === state.theme);
+    applyTheme(THEMES[(index + 1) % THEMES.length][1]);
+  } },
+  { id: "window.splitRight", category: "Window", label: "Split Right", shortcut: "Ctrl+\\",
+    run: () => splitPanel(dock.activePanel, "right") },
+  { id: "window.splitDown", category: "Window", label: "Split Down", shortcut: "Ctrl+Alt+\\",
+    run: () => splitPanel(dock.activePanel, "down") },
+  { id: "window.splitLeft", category: "Window", label: "Split Left", run: () => splitPanel(dock.activePanel, "left") },
+  { id: "window.splitUp", category: "Window", label: "Split Up", run: () => splitPanel(dock.activePanel, "up") },
+  { id: "window.maximize", category: "Window", label: "Maximize / Restore Group", shortcut: "Ctrl+Alt+M",
+    run: () => toggleMaximize(dock.activePanel) },
+  { id: "window.float", category: "Window", label: "Move to Floating Window", run: () => floatPanel(dock.activePanel) },
+  { id: "window.close", category: "Window", label: "Close Panel", shortcut: "Ctrl+Alt+W",
+    run: () => dock.activePanel && dock.activePanel.api.close() },
+  { id: "window.closeOthers", category: "Window", label: "Close Other Panels in Group",
+    run: () => dock.activePanel && closeOthers(dock.activePanel) },
+  { id: "window.closeAll", category: "Window", label: "Close All Panels", run: () => dock.closeAllGroups() },
+  ...THEMES.map(([label, key]) => ({ id: `theme.${key}`, category: "Theme", label, run: () => applyTheme(key) })),
+  { id: "help.about", category: "Help", label: "About metabox", run: () =>
+    log("metabox: quotes database viewer. UI layout by dockview 8.8.3 (MIT).") },
+];
+
+function command(id) {
+  return commands.find((item) => item.id === id);
 }
 
-for (const tab of document.querySelectorAll(".tab")) {
-  tab.addEventListener("click", () => switchKind(tab.dataset.kind));
-}
-byId("new-provider").addEventListener("click", openProviderDialog);
-byId("import-symbol").addEventListener("click", openImportDialog);
-byId("provider-form").addEventListener("submit", submitProvider);
-byId("import-form").addEventListener("submit", submitImport);
-byId("go").addEventListener("click", () => loadQuotes(microFromInput()));
-byId("next").addEventListener("click", () => {
-  if (state.quotes.length !== 0) {
-    loadQuotes(state.quotes[state.quotes.length - 1].time + 1);
+function runCommand(id) {
+  const item = command(id);
+  if (item) {
+    item.run();
   }
-});
-window.addEventListener("resize", drawChart);
-loadProviders();
-renderQuotes();
+}
+
+function commandItem(id, label) {
+  const item = command(id);
+  return { label: label || item.label, shortcut: item.shortcut, action: item.run };
+}
+
+function menubarEntries() {
+  return [
+    { label: "File", items: () => [
+      commandItem("file.newProvider"),
+      commandItem("file.importSymbol"),
+      "-",
+      commandItem("file.refresh"),
+    ] },
+    { label: "View", items: () => [
+      commandItem("view.palette"),
+      "-",
+      { label: "Navigator", shortcut: "Ctrl+B", checked: !!dock.getPanel("navigator"),
+        action: () => toggleUnique("navigator") },
+      { label: "Output", shortcut: "Ctrl+Alt+O", checked: !!dock.getPanel("output"),
+        action: () => toggleUnique("output") },
+      commandItem("view.welcome"),
+      "-",
+      { label: "Theme", submenu: themeItems },
+      commandItem("view.nextTheme"),
+      "-",
+      commandItem("view.resetLayout"),
+    ] },
+    { label: "Window", items: () => [
+      ...["window.splitRight", "window.splitDown", "window.splitLeft", "window.splitUp"].map((id) => commandItem(id)),
+      "-",
+      commandItem("window.maximize"),
+      commandItem("window.float"),
+      "-",
+      { label: "Color", submenu: () => ACCENTS.map(([label, color]) => ({ label, swatch: color || "currentColor",
+        checked: dock.activePanel && panelParams(dock.activePanel).accent === color,
+        action: () => setAccent(dock.activePanel, color) })) },
+      "-",
+      commandItem("window.close"),
+      commandItem("window.closeOthers"),
+      commandItem("window.closeAll"),
+    ] },
+    { label: "Help", items: () => [
+      commandItem("view.welcome", "Welcome and Shortcuts"),
+      commandItem("help.about"),
+    ] },
+  ];
+}
+
+function parseShortcut(text) {
+  const parts = text.split("+");
+  const key = parts.pop() || "+";
+  return { ctrl: parts.includes("Ctrl"), alt: parts.includes("Alt"), shift: parts.includes("Shift"), key };
+}
+
+function matchShortcut(event, text) {
+  const shortcut = parseShortcut(text);
+  if (event.ctrlKey !== shortcut.ctrl || event.altKey !== shortcut.alt || event.shiftKey !== shortcut.shift) {
+    return false;
+  }
+  if (shortcut.key.length === 1 && /[A-Z]/.test(shortcut.key)) {
+    return event.code === `Key${shortcut.key}`;
+  }
+  if (shortcut.key === "\\") {
+    return event.code === "Backslash" || event.key === "\\";
+  }
+  return event.key === shortcut.key;
+}
+
+function handleShortcut(event) {
+  if (menus.isOpen() || document.querySelector("dialog[open]")) {
+    return;
+  }
+  if (matchShortcut(event, "Ctrl+Shift+P")) {
+    event.preventDefault();
+    openPalette();
+    return;
+  }
+  for (const item of commands) {
+    if (item.shortcut && matchShortcut(event, item.shortcut)) {
+      event.preventDefault();
+      item.run();
+      return;
+    }
+  }
+}
+
+const palette = { items: [], active: 0 };
+
+function openPalette() {
+  menus.closeAll();
+  const box = byId("palette");
+  box.hidden = false;
+  byId("palette-input").value = "";
+  renderPalette();
+  byId("palette-input").focus();
+}
+
+function closePalette() {
+  byId("palette").hidden = true;
+}
+
+function renderPalette() {
+  const query = byId("palette-input").value.trim().toLowerCase();
+  palette.items = commands.filter((item) => `${item.category}: ${item.label}`.toLowerCase().includes(query));
+  palette.active = Math.min(palette.active, Math.max(0, palette.items.length - 1));
+  const list = byId("palette-list");
+  list.replaceChildren(...palette.items.map((item, index) => {
+    const row = element("li", index === palette.active ? "active" : "");
+    row.append(element("span", "palette-category", `${item.category}: `), element("span", "", item.label),
+      element("span", "palette-key", item.shortcut || ""));
+    row.addEventListener("pointerdown", (event) => {
+      event.preventDefault();
+      closePalette();
+      item.run();
+    });
+    return row;
+  }));
+  if (palette.items.length === 0) {
+    list.append(element("li", "palette-none", "No matching commands"));
+  }
+}
+
+function paletteKeys(event) {
+  if (event.key === "Escape") {
+    closePalette();
+  } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    const count = palette.items.length;
+    if (count !== 0) {
+      palette.active = (palette.active + (event.key === "ArrowDown" ? 1 : count - 1)) % count;
+      renderPalette();
+    }
+  } else if (event.key === "Enter") {
+    const item = palette.items[palette.active];
+    closePalette();
+    if (item) {
+      item.run();
+    }
+  } else {
+    return;
+  }
+  event.preventDefault();
+}
+
+function createDock() {
+  const container = byId("dock");
+  const component = new dockview.DockviewComponent(container, {
+    theme: dockview[state.theme] || dockview.themeDark,
+    defaultTabComponent: "tab",
+    createComponent: (options) => {
+      switch (options.name) {
+        case "navigator":
+          return new NavigatorView();
+        case "chart":
+          return new SymbolView("chart");
+        case "quotes":
+          return new SymbolView("quotes");
+        case "output":
+          return new OutputView();
+        default:
+          return new WelcomeView();
+      }
+    },
+    createTabComponent: () => new TabView(),
+    createRightHeaderActionComponent: () => {
+      const actions = new HeaderActions();
+      actions.element.actions = actions;
+      return actions;
+    },
+    createWatermarkComponent: () => new Watermark(),
+  });
+  dock = component.api;
+  dock.onDidLayoutChange(() => {
+    scheduleSave();
+    refreshHeaders();
+  });
+  dock.onDidActivePanelChange(() => refreshHeaders());
+}
+
+function start() {
+  state.theme = storageGet(THEME_KEY) || "themeDark";
+  applyTheme(state.theme);
+  createMenubar(byId("menubar"), menubarEntries());
+  createDock();
+  restoreLayout();
+  byId("palette-button").addEventListener("click", openPalette);
+  byId("palette-input").addEventListener("input", () => {
+    palette.active = 0;
+    renderPalette();
+  });
+  byId("palette-input").addEventListener("keydown", paletteKeys);
+  byId("palette-input").addEventListener("blur", () => setTimeout(closePalette, 100));
+  byId("status-theme").addEventListener("click", (event) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    menus.context({ preventDefault() {}, stopPropagation() {}, clientX: rect.left, clientY: rect.top - 4 },
+      themeItems);
+  });
+  byId("status-kind").addEventListener("click", () => switchKind(state.kind === "test" ? "realtime" : "test"));
+  byId("provider-form").addEventListener("submit", submitProvider);
+  byId("import-form").addEventListener("submit", submitImport);
+  document.addEventListener("keydown", handleShortcut);
+  document.addEventListener("contextmenu", (event) => {
+    if (!event.target.closest("input, textarea")) {
+      event.preventDefault();
+    }
+  });
+  log("metabox started.");
+  loadProviders();
+}
+
+start();

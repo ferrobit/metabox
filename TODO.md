@@ -69,6 +69,10 @@
       "Real-time" tabs, chart and quote table on the right.
 - [x] Dialogs to create a test data provider and to import a symbol from a
       MetaTrader 5 tick export (CSV/TSV with <DATE>, <TIME>, <BID>, <ASK>).
+- [x] VS Code-like workbench on dockview 8.8.3 (MIT, vendored in
+      `web/vendor`, no npm build): draggable and dockable panels, splitters,
+      floating windows, menu bar, context menus with split commands,
+      command palette (F1), panel colors, themes, saved layout.
 - [ ] Real-time tab: real-time quote sources.
 - [ ] Decide what else the web interface does.
 
