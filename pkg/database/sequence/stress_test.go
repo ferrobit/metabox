@@ -223,7 +223,7 @@ func (self *stressState) packing(config Config) Config {
 	self.stats["journal-"+config.Journal]++
 	config.JournalSize = (1 + self.random.IntN(8*self.fileSize)) * int(unsafe.Sizeof(stressRecord{}))
 	config.CacheFiles = 1 + self.random.IntN(6)
-	config.Prefetch = self.random.IntN(4)
+	config.Prefetch = self.random.IntN(5) - 1
 	config.CompressionDelay = time.Duration(1+self.random.IntN(20)) * time.Millisecond
 	return config
 }

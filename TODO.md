@@ -137,11 +137,13 @@
       mapped files are scanned linearly for torn tails first. A read-only
       open refuses a non-empty journal. Compaction syncs the merged file and
       the directory before removing sources when the journal is on.
-- [x] Sequential reads prefetch the next `PrefetchFiles` (2) files: raw files
-      get `madvise(MADV_WILLNEED)`, packed files are decoded by background
-      goroutines into the cache when `cache_files` is above 2. Readers wait
-      for a file being decoded instead of decoding it twice; writers wait
-      for prefetchers. Cold sequential reads are 1.6-2x faster.
+- [x] Sequential reads prefetch the next `Config.Prefetch` files (runtime
+      option: 0 is off, N files, `PrefetchAuto` = -1 picks by codec: none 2,
+      zstd 3, s2 min(NumCPU, 8)). Raw files get `madvise(MADV_WILLNEED)`,
+      packed files are decoded by background goroutines into the cache.
+      Readers wait for a file being decoded; writers wait for prefetchers.
+      Measured on 20 cores: S2 cold reads 1.6 -> 8.6 GB/s at depth 8.
+- [x] New databases use S2 compression by default (`compression = "default"`).
 - [ ] TODO: Region locks instead of the global lock, if compaction pauses
       become noticeable.
 - [ ] TODO: Huge databases map every file; `vm.max_map_count` (65530 by

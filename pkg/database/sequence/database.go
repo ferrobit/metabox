@@ -37,7 +37,7 @@ type Config struct {
 	CacheFiles       int           `toml:"cache_files"`
 	Journal          string        `toml:"journal"`
 	JournalSize      int           `toml:"journal_size"`
-	Prefetch         int           `toml:"-"` // NOTE: Runtime option, 0 disables prefetch.
+	Prefetch         int           `toml:"-"` // NOTE: Runtime option, 0 is off, -1 is auto.
 }
 
 type Mode int
@@ -175,6 +175,9 @@ func applyCompression(target *Config, source Config) error {
 	} else if target.CacheFiles <= 0 {
 		target.CacheFiles = DefaultCacheFiles
 	}
+	if target.Compression == CompressionDefault {
+		target.Compression = CompressionS2
+	}
 	if target.Compression != CompressionNone && target.Compression != CompressionZstd &&
 		target.Compression != CompressionS2 {
 		return fmt.Errorf("unsupported compression '%v'", target.Compression)
@@ -297,12 +300,15 @@ func (self *database) createConfig(configPath string, config Config) error {
 	if config.BatchTimeout == 0 {
 		config.BatchTimeout = DefaultTimeout
 	}
+	if config.Compression == "" {
+		config.Compression = CompressionDefault
+	}
 	if err := applyCompression(&config, Config{}); err != nil {
 		return fmt.Errorf("failed to apply compression config: %w", err)
 	} else if err = applyJournal(&config, Config{}); err != nil {
 		return fmt.Errorf("failed to apply journal config: %w", err)
 	}
-	config.Prefetch = max(config.Prefetch, 0)
+	config.Prefetch = prefetchFiles(config.Prefetch, config)
 	file, err := os.OpenFile(configPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
 		return fmt.Errorf("failed to create config '%v': %w", configPath, err)
@@ -576,7 +582,7 @@ func (self *database) readConfig(configPath string, config Config) error {
 	} else if err = applyJournal(&self.config, config); err != nil {
 		return fmt.Errorf("failed to apply journal config: %w", err)
 	}
-	self.config.Prefetch = max(config.Prefetch, 0)
+	self.config.Prefetch = prefetchFiles(config.Prefetch, self.config)
 	return nil
 }
 

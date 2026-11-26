@@ -6,6 +6,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sync"
 	"syscall"
@@ -23,7 +24,8 @@ const (
 )
 
 var (
-	benchPrefetch = flag.Int("bench.prefetch", 3, "sequence benchmark prefetch files")
+	benchCache    = flag.Int("bench.cache", 0, "sequence benchmark cache files (0 is default)")
+	benchPrefetch = flag.Int("bench.prefetch", 3, "sequence benchmark prefetch files (-1 is auto)")
 	packedConfig  = Config{Compression: CompressionZstd}
 )
 
@@ -138,6 +140,9 @@ func benchmarkBatch(b *testing.B, batch int, config Config) {
 
 func benchmarkCold(b *testing.B, batch int, config Config) {
 	config.RecordSize = QuoteSize
+	if config.CacheFiles == 0 {
+		config.CacheFiles = *benchCache
+	}
 	path := diskDir(b)
 	{
 		database, freeFunc, err := New(path, modeNew, config)
@@ -200,6 +205,9 @@ func benchmarkMerge(b *testing.B, batch int, config Config) {
 
 func benchmarkRead(b *testing.B, batch int, config Config) {
 	config.RecordSize = QuoteSize
+	if config.CacheFiles == 0 {
+		config.CacheFiles = *benchCache
+	}
 	path := diskDir(b)
 	database, freeFunc, err := New(path, modeNew, config)
 	defer freeFunc()
@@ -339,19 +347,19 @@ func (self *tickWalk) tick(key uint64) quote.Tick {
 }
 
 func BenchmarkBatchJournal_Small(b *testing.B) {
-	benchmarkBatch(b, 1, Config{Journal: JournalSync})
+	benchmarkBatch(b, 1, Config{Compression: CompressionNone, Journal: JournalSync})
 }
 
 func BenchmarkBatch_Large(b *testing.B) {
-	benchmarkBatch(b, 4096, Config{})
+	benchmarkBatch(b, 4096, Config{Compression: CompressionNone})
 }
 
 func BenchmarkBatch_Medium(b *testing.B) {
-	benchmarkBatch(b, 64, Config{})
+	benchmarkBatch(b, 64, Config{Compression: CompressionNone})
 }
 
 func BenchmarkBatch_Small(b *testing.B) {
-	benchmarkBatch(b, 1, Config{})
+	benchmarkBatch(b, 1, Config{Compression: CompressionNone})
 }
 
 func BenchmarkColdPrefetchPacked_Huge(b *testing.B) {
@@ -363,15 +371,15 @@ func BenchmarkColdPrefetchS2_Huge(b *testing.B) {
 }
 
 func BenchmarkColdPrefetch_Huge(b *testing.B) {
-	benchmarkCold(b, 65536, Config{Prefetch: *benchPrefetch})
+	benchmarkCold(b, 65536, Config{Compression: CompressionNone, Prefetch: *benchPrefetch})
 }
 
 func BenchmarkColdPrefetch_Large(b *testing.B) {
-	benchmarkCold(b, 4096, Config{Prefetch: *benchPrefetch})
+	benchmarkCold(b, 4096, Config{Compression: CompressionNone, Prefetch: *benchPrefetch})
 }
 
 func BenchmarkColdPrefetch_Small(b *testing.B) {
-	benchmarkCold(b, 16, Config{Prefetch: *benchPrefetch})
+	benchmarkCold(b, 16, Config{Compression: CompressionNone, Prefetch: *benchPrefetch})
 }
 
 func BenchmarkColdPacked_Huge(b *testing.B) {
@@ -383,15 +391,15 @@ func BenchmarkColdS2_Huge(b *testing.B) {
 }
 
 func BenchmarkCold_Huge(b *testing.B) {
-	benchmarkCold(b, 65536, Config{})
+	benchmarkCold(b, 65536, Config{Compression: CompressionNone})
 }
 
 func BenchmarkCold_Large(b *testing.B) {
-	benchmarkCold(b, 4096, Config{})
+	benchmarkCold(b, 4096, Config{Compression: CompressionNone})
 }
 
 func BenchmarkCold_Small(b *testing.B) {
-	benchmarkCold(b, 16, Config{})
+	benchmarkCold(b, 16, Config{Compression: CompressionNone})
 }
 
 func BenchmarkMergePacked_Large(b *testing.B) {
@@ -403,11 +411,11 @@ func BenchmarkMergePacked_Medium(b *testing.B) {
 }
 
 func BenchmarkMerge_Large(b *testing.B) {
-	benchmarkMerge(b, 4096, Config{})
+	benchmarkMerge(b, 4096, Config{Compression: CompressionNone})
 }
 
 func BenchmarkMerge_Medium(b *testing.B) {
-	benchmarkMerge(b, 64, Config{})
+	benchmarkMerge(b, 64, Config{Compression: CompressionNone})
 }
 
 func BenchmarkReadCached_Huge(b *testing.B) {
@@ -453,31 +461,31 @@ func BenchmarkReadS2_Small(b *testing.B) {
 }
 
 func BenchmarkRead_Huge(b *testing.B) {
-	benchmarkRead(b, 65536, Config{})
+	benchmarkRead(b, 65536, Config{Compression: CompressionNone})
 }
 
 func BenchmarkRead_Large(b *testing.B) {
-	benchmarkRead(b, 4096, Config{})
+	benchmarkRead(b, 4096, Config{Compression: CompressionNone})
 }
 
 func BenchmarkRead_Medium(b *testing.B) {
-	benchmarkRead(b, 64, Config{})
+	benchmarkRead(b, 64, Config{Compression: CompressionNone})
 }
 
 func BenchmarkRead_Small(b *testing.B) {
-	benchmarkRead(b, 1, Config{})
+	benchmarkRead(b, 1, Config{Compression: CompressionNone})
 }
 
 func BenchmarkWriteJournal_Huge(b *testing.B) {
-	benchmarkWrite(b, 65536, Config{Journal: JournalSync})
+	benchmarkWrite(b, 65536, Config{Compression: CompressionNone, Journal: JournalSync})
 }
 
 func BenchmarkWriteJournal_Large(b *testing.B) {
-	benchmarkWrite(b, 4096, Config{Journal: JournalSync})
+	benchmarkWrite(b, 4096, Config{Compression: CompressionNone, Journal: JournalSync})
 }
 
 func BenchmarkWriteJournal_Small(b *testing.B) {
-	benchmarkWrite(b, 1, Config{Journal: JournalSync})
+	benchmarkWrite(b, 1, Config{Compression: CompressionNone, Journal: JournalSync})
 }
 
 func BenchmarkWritePacked_Huge(b *testing.B) {
@@ -505,19 +513,19 @@ func BenchmarkWriteS2_Small(b *testing.B) {
 }
 
 func BenchmarkWrite_Huge(b *testing.B) {
-	benchmarkWrite(b, 65536, Config{})
+	benchmarkWrite(b, 65536, Config{Compression: CompressionNone})
 }
 
 func BenchmarkWrite_Large(b *testing.B) {
-	benchmarkWrite(b, 4096, Config{})
+	benchmarkWrite(b, 4096, Config{Compression: CompressionNone})
 }
 
 func BenchmarkWrite_Medium(b *testing.B) {
-	benchmarkWrite(b, 64, Config{})
+	benchmarkWrite(b, 64, Config{Compression: CompressionNone})
 }
 
 func BenchmarkWrite_Small(b *testing.B) {
-	benchmarkWrite(b, 1, Config{})
+	benchmarkWrite(b, 1, Config{Compression: CompressionNone})
 }
 
 func TestBatch_Allocations(t *testing.T) {
@@ -639,7 +647,7 @@ func TestBatch_Write(t *testing.T) {
 
 func TestCheck_Errors(t *testing.T) {
 	instance, freeFunc, err := New(t.TempDir(), modeNew, Config{RecordSize: QuoteSize,
-		FileSize: 4 * QuoteSize})
+		FileSize: 4 * QuoteSize, Compression: CompressionNone})
 	defer freeFunc()
 	require.NoError(t, err)
 	require.NoError(t, instance.Write(MakeSlice(makeQuotes(1, 2, 3, 4, 5, 6))))
@@ -1151,7 +1159,7 @@ func TestNew_Config(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, Config{Version: CurrentVersion, FileSize: DefaultFileSize,
 			RecordSize: QuoteSize, BatchSize: DefaultFileSize, BatchTimeout: DefaultTimeout,
-			Compression: CompressionNone, CompressionLevel: LevelFastest,
+			Compression: CompressionS2, CompressionLevel: LevelFastest,
 			CompressionDelay: DefaultCompressionDelay, CacheFiles: DefaultCacheFiles,
 			Journal: JournalNone, JournalSize: DefaultJournalSize}, database.Config())
 		require.FileExists(t, filepath.Join(path, ConfigName))
@@ -1283,6 +1291,37 @@ func TestNew_Mode(t *testing.T) {
 		require.NoError(t, cleared.Write(MakeSlice(makeQuotes(1))))
 		require.Equal(t, 1, cleared.Count())
 		freeFunc()
+	}
+}
+
+func TestNew_Prefetch(t *testing.T) {
+	auto := min(runtime.NumCPU(), PrefetchS2, DefaultCacheFiles/2)
+	expected := map[string]int{"": auto, CompressionDefault: auto, CompressionNone: PrefetchNone,
+		CompressionS2: auto, CompressionZstd: PrefetchZstd}
+	for compression, prefetch := range expected {
+		database, freeFunc, err := New(t.TempDir(), modeNew, Config{RecordSize: QuoteSize,
+			Compression: compression, Prefetch: PrefetchAuto})
+		defer freeFunc()
+		require.NoError(t, err)
+		require.Equal(t, prefetch, database.Config().Prefetch)
+		freeFunc()
+	}
+	path := t.TempDir()
+	for prefetch, result := range map[int]int{0: 0, 5: 5, -7: auto} {
+		database, freeFunc, err := New(path, ModeReadWrite|ModeCreate, Config{RecordSize: QuoteSize,
+			Prefetch: prefetch})
+		defer freeFunc()
+		require.NoError(t, err)
+		require.Equal(t, result, database.Config().Prefetch)
+		require.Equal(t, CompressionS2, database.Config().Compression)
+		freeFunc()
+	}
+	{
+		database, freeFunc, err := New(t.TempDir(), modeNew, Config{RecordSize: QuoteSize,
+			CacheFiles: 4, Prefetch: PrefetchAuto})
+		defer freeFunc()
+		require.NoError(t, err)
+		require.Equal(t, min(runtime.NumCPU(), 2), database.Config().Prefetch)
 	}
 }
 
@@ -1676,7 +1715,7 @@ func TestWrite_Insert(t *testing.T) {
 }
 
 func TestWrite_Merge(t *testing.T) {
-	testMerge(t, Config{})
+	testMerge(t, Config{Compression: CompressionNone})
 }
 
 func TestWrite_MergePacked(t *testing.T) {

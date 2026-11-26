@@ -23,6 +23,7 @@ type packer struct {
 }
 
 const (
+	CompressionDefault      = "default"
 	CompressionNone         = "none"
 	CompressionS2           = "s2"
 	CompressionZstd         = "zstd"

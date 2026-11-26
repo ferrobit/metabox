@@ -1,8 +1,33 @@
 package sequence
 
 import (
+	"runtime"
 	"slices"
 )
+
+const (
+	PrefetchAuto = -1
+	PrefetchNone = 2
+	PrefetchS2   = 8
+	PrefetchZstd = 3
+)
+
+func prefetchFiles(prefetch int, config Config) int {
+	if prefetch >= 0 {
+		return prefetch
+	}
+	// NOTE: S2 decoding scales with cores; deeper prefetch than half of the cache evicts
+	// prefetched files before they are read.
+	limit := max(config.CacheFiles/2, 1)
+	switch config.Compression {
+	case CompressionS2:
+		return min(runtime.NumCPU(), PrefetchS2, limit)
+	case CompressionZstd:
+		return min(PrefetchZstd, limit)
+	default:
+		return PrefetchNone
+	}
+}
 
 func (self *database) lockWrite() {
 	self.locker.Lock()

@@ -13,8 +13,8 @@ URL := http://localhost:$(PORT)/
 
 all: metabox metabox.exe
 
-metabox: cmd/metabox/metabox.go
-	$(GO) build -ldflags "$(LDFLAGS)" $<
+metabox:
+	$(GO) build -ldflags "$(LDFLAGS)" -o $@ ./cmd/metabox
 
 metabox.exe:
 	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 \
