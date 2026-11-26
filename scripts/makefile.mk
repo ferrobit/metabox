@@ -45,6 +45,13 @@ mt5expert:
 test:
 	$(GO) test -cover ./...
 
+STRESS_DURATION := 24h
+STRESS_DIR := /dev/shm
+
+stress:
+	$(GO) test -race -v -timeout 0 -run TestStress ./pkg/database/sequence \
+		-args -stress.duration=$(STRESS_DURATION) -stress.dir=$(STRESS_DIR)
+
 clean:
 	find . -type d -empty -delete
 	$(RM) metabox
@@ -58,4 +65,4 @@ tidy:
 vendor:
 	$(GO) mod vendor
 
-.PHONY: metabox run mql5 format mt5expert test clean tidy vendor
+.PHONY: metabox run mql5 format mt5expert test stress clean tidy vendor
