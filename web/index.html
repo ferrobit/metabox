@@ -5,13 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>metabox</title>
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="workbench.css">
 </head>
-<body class="dockview-theme-dark scheme-dark">
+<body class="dockview-theme-arc-plus scheme-dark">
 <header class="titlebar">
   <span class="brand">metabox</span>
   <nav id="menubar" class="menubar" role="menubar"></nav>
   <button id="palette-button" class="palette-button" title="Command palette (Ctrl+Shift+P)">Search commands…</button>
 </header>
+<nav id="activitybar" class="activitybar" aria-label="Activity bar"></nav>
 <div id="dock" class="dock"></div>
 <footer class="statusbar">
   <span id="status-kind" class="status-item"></span>
@@ -90,6 +92,7 @@
 </dialog>
 <script src="vendor/dockview.min.js"></script>
 <script src="menu.js"></script>
+<script src="workbench.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

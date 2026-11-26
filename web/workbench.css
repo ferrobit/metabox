@@ -1,0 +1,532 @@
+/* Workbench chrome in the spirit of VS Code: activity bar, accent splitters, rounded panels. */
+
+body {
+  --mb-accent: var(--link);
+  --mb-accent-text: #ffffff;
+  --mb-chrome: var(--bar);
+  --mb-sidebar: transparent;
+  --mb-content: var(--dv-group-view-background-color);
+  --mb-input: var(--background);
+  --mb-icon: var(--muted);
+  --mb-radius: 6px;
+  grid-template-columns: 48px minmax(0, 1fr);
+}
+
+/* Arc+ (dark, rounded, blue accent), colors taken from the VS Code Arc+ skin. */
+
+.dockview-theme-arc-plus {
+  color-scheme: dark;
+  --arc-chrome: #1f2227;
+  --arc-header: #2c3038;
+  --arc-content: #262a2f;
+  --arc-sidebar: #2b2f37;
+  --arc-raised: #333741;
+  --arc-border: #3b404b;
+  --arc-accent: #0f86d8;
+  --arc-text: #d3dae3;
+  --arc-text-muted: #8b919a;
+  --dv-paneview-active-outline-color: #0976bc;
+  --dv-tabs-and-actions-container-font-size: 13px;
+  --dv-tabs-and-actions-container-height: 34px;
+  --dv-drag-over-background-color: rgba(15, 134, 216, 0.18);
+  --dv-drag-over-border-color: var(--arc-accent);
+  --dv-edge-dock-indicator-color: rgba(15, 134, 216, 0.9);
+  --dv-tabs-container-scrollbar-color: #5a606b;
+  --dv-icon-hover-background-color: rgba(255, 255, 255, 0.08);
+  --dv-floating-box-shadow: 0 10px 32px rgba(0, 0, 0, 0.45), 0 2px 8px rgba(0, 0, 0, 0.3);
+  --dv-floating-border: 1px solid var(--arc-border);
+  --dv-overlay-z-index: 999;
+  --dv-floating-group-dragging-opacity: 0.6;
+  --dv-floating-titlebar-height: 22px;
+  --dv-floating-titlebar-background-color: var(--arc-header);
+  --dv-floating-titlebar-border-bottom: none;
+  --dv-floating-group-border: 1px solid var(--arc-border);
+  --dv-drag-over-border: 2px solid var(--arc-accent);
+  --dv-tab-group-color-grey: #5f6368;
+  --dv-tab-group-color-blue: #1a73e8;
+  --dv-tab-group-color-red: #d93025;
+  --dv-tab-group-color-yellow: #f9ab00;
+  --dv-tab-group-color-green: #188038;
+  --dv-tab-group-color-pink: #d01884;
+  --dv-tab-group-color-purple: #a142f4;
+  --dv-tab-group-color-cyan: #007b83;
+  --dv-tab-group-color-orange: #e8710a;
+  --dv-tab-group-chip-padding: 4px 8px;
+  --dv-tab-group-chip-border-radius: 6px;
+  --dv-tab-group-chip-font-size: 11px;
+  --dv-tab-group-line-height: 2px;
+  --dv-tab-group-line-opacity: 0.6;
+  --dv-spacing-padding: 4px;
+  --dv-tab-font-size: 13px;
+  --dv-border-radius: 8px;
+  --dv-tab-margin-block: 4px;
+  --dv-tab-margin-inline: 2px;
+  --dv-tab-margin: var(--dv-tab-margin-block) var(--dv-tab-margin-inline);
+  --dv-tab-border-radius: 6px;
+  --dv-sash-border-radius: 2px;
+  --dv-dropdown-border-radius: 6px;
+  --dv-tab-close-icon-size: 10px;
+  --dv-group-view-background-color: var(--arc-chrome);
+  --dv-tabs-and-actions-container-background-color: var(--arc-header);
+  --dv-activegroup-visiblepanel-tab-background-color: var(--arc-content);
+  --dv-activegroup-hiddenpanel-tab-background-color: transparent;
+  --dv-inactivegroup-visiblepanel-tab-background-color: var(--arc-content);
+  --dv-inactivegroup-hiddenpanel-tab-background-color: transparent;
+  --dv-tab-divider-color: transparent;
+  --dv-activegroup-visiblepanel-tab-color: #ffffff;
+  --dv-activegroup-hiddenpanel-tab-color: var(--arc-text-muted);
+  --dv-inactivegroup-visiblepanel-tab-color: var(--arc-text);
+  --dv-inactivegroup-hiddenpanel-tab-color: var(--arc-text-muted);
+  --dv-separator-border: transparent;
+  --dv-paneview-header-border-color: var(--arc-border);
+  --dv-sash-color: transparent;
+  --dv-active-sash-color: var(--arc-accent);
+  --dv-active-sash-transition-duration: 0.1s;
+  --dv-active-sash-transition-delay: 0.25s;
+  --dv-scrollbar-background-color: rgba(121, 128, 140, 0.4);
+}
+
+body.dockview-theme-arc-plus {
+  --bid: #5fb3f0;
+  --ask: #f08d71;
+  --grid: rgba(255, 255, 255, 0.07);
+  --muted: var(--arc-text-muted);
+  --hover: rgba(255, 255, 255, 0.06);
+  --selected: rgba(15, 134, 216, 0.32);
+  --menu-shadow: 0 10px 32px rgba(0, 0, 0, 0.5);
+  --error-color: #f28b82;
+  --link: #3fa2ea;
+  --background: var(--arc-content);
+  --bar: var(--arc-raised);
+  --text: var(--arc-text);
+  --border: var(--arc-border);
+  --mb-accent: var(--arc-accent);
+  --mb-chrome: var(--arc-chrome);
+  --mb-sidebar: var(--arc-sidebar);
+  --mb-content: var(--arc-content);
+  --mb-input: #22252a;
+  --mb-icon: #8b919a;
+  background: var(--arc-chrome);
+  padding: 0;
+}
+
+.dock .dockview-theme-arc-plus {
+  box-sizing: border-box;
+  padding: 0 var(--dv-spacing-padding) var(--dv-spacing-padding) 0;
+  background-color: var(--arc-chrome);
+}
+
+.dockview-theme-arc-plus .dv-dockview {
+  padding: 0;
+}
+
+.dockview-theme-arc-plus .dv-sash {
+  border-radius: var(--dv-sash-border-radius);
+}
+
+.dockview-theme-arc-plus .dv-drop-target-anchor {
+  border-radius: var(--dv-border-radius);
+}
+
+.dockview-theme-arc-plus .dv-resize-container {
+  border-radius: var(--dv-border-radius) !important;
+  border: none;
+  box-shadow: var(--dv-floating-box-shadow);
+}
+
+.dockview-theme-arc-plus .dv-resize-container .dv-groupview {
+  border: var(--dv-floating-group-border);
+}
+
+.dockview-theme-arc-plus .dv-resize-container-with-titlebar > .dv-floating-titlebar {
+  border-top-left-radius: var(--dv-border-radius);
+  border-top-right-radius: var(--dv-border-radius);
+}
+
+.dockview-theme-arc-plus .dv-tabs-overflow-container,
+.dockview-theme-arc-plus .dv-tabs-overflow-dropdown-default {
+  border-radius: var(--dv-dropdown-border-radius);
+  height: unset !important;
+}
+
+.dockview-theme-arc-plus .dv-render-overlay {
+  border-bottom-left-radius: var(--dv-border-radius);
+  border-bottom-right-radius: var(--dv-border-radius);
+}
+
+.dockview-theme-arc-plus .dv-groupview {
+  border-radius: var(--dv-border-radius);
+  overflow: hidden;
+  outline: 1px solid transparent;
+  outline-offset: -1px;
+  transition: outline-color 0.15s;
+}
+
+.dockview-theme-arc-plus .dv-groupview.dv-active-group {
+  outline-color: rgba(15, 134, 216, 0.35);
+}
+
+.dockview-theme-arc-plus .dv-groupview .dv-tabs-and-actions-container {
+  padding: 0 4px;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.25);
+}
+
+.dockview-theme-arc-plus .dv-groupview .dv-content-container {
+  background-color: var(--arc-content);
+}
+
+.dockview-theme-arc-plus .dv-tab {
+  border-radius: var(--dv-tab-border-radius);
+  margin: var(--dv-tab-margin);
+  height: calc(var(--dv-tabs-and-actions-container-height) - 2 * var(--dv-tab-margin-block));
+  transition: background-color 0.1s, color 0.1s;
+}
+
+.dockview-theme-arc-plus .dv-tab.dv-inactive-tab:hover {
+  background-color: rgba(255, 255, 255, 0.06);
+  color: var(--arc-text);
+}
+
+.dockview-theme-arc-plus .dv-active-group .dv-tab.dv-active-tab {
+  box-shadow: inset 0 -2px 0 var(--arc-accent);
+}
+
+.dockview-theme-arc-plus .dv-tab .dv-svg {
+  height: var(--dv-tab-close-icon-size);
+  width: var(--dv-tab-close-icon-size);
+}
+
+.dockview-theme-arc-plus .dv-tabs-container-vertical .dv-tab {
+  margin: var(--dv-tab-margin-inline) var(--dv-tab-margin-block);
+}
+
+/* Title bar, activity bar and status bar. */
+
+.titlebar,
+.statusbar {
+  grid-column: 1 / -1;
+}
+
+body.dockview-theme-arc-plus .titlebar {
+  background: var(--arc-chrome);
+  border-bottom: 0;
+}
+
+.menubar-item {
+  border-radius: var(--mb-radius);
+}
+
+.palette-button {
+  border-radius: var(--mb-radius);
+  background: var(--mb-input);
+  transition: border-color 0.15s, color 0.15s;
+}
+
+.palette-button:hover {
+  border-color: var(--mb-accent);
+  color: var(--text);
+}
+
+.activitybar {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--mb-chrome);
+  user-select: none;
+}
+
+.activity-button {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--mb-icon);
+  cursor: pointer;
+  flex: none;
+  transition: color 0.1s, background-color 0.1s;
+}
+
+.activity-button svg {
+  width: 24px;
+  height: 24px;
+}
+
+.activity-button:hover {
+  color: var(--text);
+  background: var(--hover);
+}
+
+.activity-button:focus-visible {
+  outline: 1px solid var(--mb-accent);
+  outline-offset: -1px;
+}
+
+.activity-button.active {
+  color: var(--text);
+}
+
+.activity-button.active::before {
+  content: "";
+  position: absolute;
+  left: -4px;
+  top: 8px;
+  bottom: 8px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--mb-accent);
+}
+
+.activity-spacer {
+  flex: 1;
+}
+
+body.dockview-theme-arc-plus .statusbar {
+  background: var(--dv-paneview-active-outline-color);
+}
+
+.status-item {
+  border-radius: 3px;
+}
+
+/* Views. */
+
+.navigator {
+  background: var(--mb-sidebar);
+}
+
+.segmented {
+  border-radius: var(--mb-radius);
+  background: var(--mb-input);
+}
+
+.segment {
+  border-radius: 4px;
+  margin: 2px;
+  transition: background-color 0.1s;
+}
+
+.segment:hover {
+  background: var(--hover);
+}
+
+.segment.active {
+  background: var(--mb-accent);
+  color: var(--mb-accent-text);
+}
+
+.tree-row {
+  margin: 0 4px;
+  border-radius: 4px;
+}
+
+.tree-row.symbol.selected {
+  box-shadow: inset 0 0 0 1px var(--mb-accent);
+}
+
+.tree-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tree-row.provider .tree-label::before,
+.tree-row.symbol::before {
+  content: "";
+  width: 16px;
+  height: 16px;
+  flex: none;
+  background: currentColor;
+  -webkit-mask: var(--tree-icon) center / 16px 16px no-repeat;
+  mask: var(--tree-icon) center / 16px 16px no-repeat;
+}
+
+.tree-row.provider .tree-label::before {
+  color: #e8b85a;
+  --tree-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cellipse cx='8' cy='3.5' rx='5.5' ry='2' fill='none' stroke='black' stroke-width='1.2'/%3E%3Cpath d='M2.5 3.5v9c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2v-9M2.5 8c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2' fill='none' stroke='black' stroke-width='1.2'/%3E%3C/svg%3E");
+}
+
+.tree-row.symbol {
+  padding-left: 26px;
+  gap: 6px;
+}
+
+.tree-row.symbol::before {
+  color: #6cc489;
+  --tree-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M1.5 12.5l4-4.5 3 2.5 5.5-7' fill='none' stroke='black' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M1.5 14.5h13' stroke='black' stroke-width='1.2'/%3E%3C/svg%3E");
+}
+
+.tree-row.none {
+  padding-left: 48px;
+}
+
+.view-toolbar {
+  border-bottom-color: var(--grid);
+}
+
+.view-toolbar input,
+.text-button {
+  border-radius: var(--mb-radius);
+}
+
+.text-button:hover:not(:disabled) {
+  border-color: var(--mb-accent);
+}
+
+.quotes-table tbody tr:nth-child(even) {
+  background: rgba(127, 127, 127, 0.04);
+}
+
+/* Inputs, buttons, menus, dialogs. */
+
+input:focus,
+select:focus,
+textarea:focus,
+.palette input:focus {
+  outline: none;
+  border-color: var(--mb-accent) !important;
+  box-shadow: 0 0 0 1px var(--mb-accent);
+}
+
+dialog {
+  border-radius: 10px;
+  padding: 22px 24px 20px;
+}
+
+dialog input,
+dialog select,
+.dictionary-toolbar input,
+.disk-groups input[type="text"] {
+  border-radius: var(--mb-radius);
+  background: var(--mb-input);
+}
+
+dialog menu button,
+.disk-bar button {
+  border-radius: var(--mb-radius);
+  transition: border-color 0.1s, background-color 0.1s, filter 0.1s;
+}
+
+dialog menu button:hover,
+.disk-bar button:hover {
+  border-color: var(--mb-accent);
+}
+
+dialog menu button.primary,
+.dictionary-update {
+  background: var(--mb-accent);
+  border-color: var(--mb-accent);
+  border-radius: var(--mb-radius);
+  color: var(--mb-accent-text);
+}
+
+dialog menu button.primary:hover,
+.dictionary-update:hover:not(:disabled) {
+  filter: brightness(1.12);
+}
+
+dialog::backdrop {
+  background: rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(1px);
+}
+
+.menu {
+  border-radius: 8px;
+  padding: 5px;
+}
+
+.menu-item {
+  border-radius: 5px;
+}
+
+.menu-item.active {
+  background: var(--mb-accent);
+  color: var(--mb-accent-text);
+}
+
+.menu-item.active .menu-hint {
+  color: inherit;
+  opacity: 0.85;
+}
+
+.palette {
+  border-radius: 10px;
+  top: 38px;
+}
+
+.palette-list li {
+  border-radius: 5px;
+}
+
+.palette-list li.active {
+  background: var(--mb-accent);
+  color: var(--mb-accent-text);
+}
+
+.palette-list li.active .palette-category,
+.palette-list li.active .palette-key {
+  color: inherit;
+  opacity: 0.85;
+}
+
+.format-card,
+.dictionary-candidate,
+.dictionary-table-wrap,
+.disk-list {
+  border-radius: 8px;
+}
+
+.dictionary-tab.active {
+  border-bottom-color: var(--mb-accent);
+}
+
+.disk-entry {
+  margin: 1px 4px;
+  border-radius: 4px;
+}
+
+/* Scrollbars. */
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(121, 128, 140, 0.45) transparent;
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(121, 128, 140, 0.4);
+  border: 2px solid transparent;
+  border-radius: 6px;
+  background-clip: padding-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(121, 128, 140, 0.7);
+}
+
+@media (max-width: 640px) {
+  body {
+    grid-template-columns: 40px minmax(0, 1fr);
+  }
+
+  .activity-button {
+    width: 34px;
+    height: 34px;
+  }
+}

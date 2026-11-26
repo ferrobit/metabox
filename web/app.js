@@ -8,6 +8,7 @@ const OUTPUT_HEIGHT = 150;
 const LOG_LIMIT = 500;
 
 const THEMES = [
+  ["Arc+", "themeArcPlus"],
   ["Dark", "themeDark"],
   ["Light", "themeLight"],
   ["Visual Studio", "themeVisualStudio"],
@@ -61,7 +62,7 @@ const state = {
   providers: [],
   collapsed: new Set(),
   selected: null,
-  theme: "themeDark",
+  theme: "themeArcPlus",
   logs: [],
 };
 
@@ -1029,8 +1030,8 @@ function themeLabel(key) {
 }
 
 function applyTheme(key) {
-  const theme = dockview[key] || dockview.themeDark;
-  state.theme = dockview[key] ? key : "themeDark";
+  const theme = dockview[key] || dockview.themeArcPlus;
+  state.theme = dockview[key] ? key : "themeArcPlus";
   document.body.className = `${theme.className} scheme-${theme.colorScheme || "dark"}`;
   byId("status-theme").textContent = themeLabel(state.theme);
   storageSet(THEME_KEY, state.theme);
@@ -2071,7 +2072,7 @@ function paletteKeys(event) {
 function createDock() {
   const container = byId("dock");
   const component = new dockview.DockviewComponent(container, {
-    theme: dockview[state.theme] || dockview.themeDark,
+    theme: dockview[state.theme] || dockview.themeArcPlus,
     defaultTabComponent: "tab",
     createComponent: (options) => {
       switch (options.name) {
@@ -2104,7 +2105,7 @@ function createDock() {
 }
 
 function start() {
-  state.theme = storageGet(THEME_KEY) || "themeDark";
+  state.theme = storageGet(THEME_KEY) || "themeArcPlus";
   applyTheme(state.theme);
   createMenubar(byId("menubar"), menubarEntries());
   createDock();
