@@ -269,7 +269,8 @@ const MEGABYTE = 1 << 20;
 const DATABASE_PAGE_SIZES = [128 << 10, 256 << 10, 512 << 10, MEGABYTE, 2 * MEGABYTE, 4 * MEGABYTE, 8 * MEGABYTE, 16 * MEGABYTE,
   32 * MEGABYTE, 64 * MEGABYTE];
 const DATABASE_JOURNAL_SIZES = [16, 32, 64, 128, 256, 512, 1024].map((size) => size * MEGABYTE);
-const BENCHMARK_DATA_SIZES = [64, 256, 1024, 2048].map((size) => size * MEGABYTE);
+const BENCHMARK_DATA_SIZES = [64, 256, 512, 1024, 2048].map((size) => size * MEGABYTE);
+const BENCHMARK_DATA_DEFAULT = 2048 * MEGABYTE;
 const BENCHMARK_POLL = 300;
 const BENCHMARK_COLORS = ["#c77ce0", "#9b7cf0", "#4e9af1", "#3fb6c8", "#3fb68b", "#f0a33a", "#d0587e"];
 const COMPRESSION_LABELS = { none: "None", s2: "S2 (fast)", zstd: "Zstandard (compact)" };
@@ -468,7 +469,7 @@ function buildBenchmarkPanel(record, form, save) {
   const panel = element("section", "settings-section benchmark-panel");
   const stored = storageGet(BENCHMARK_SIZE_KEY);
   const size = settingsSelect(BENCHMARK_DATA_SIZES.map((value) => [String(value), `${formatMegabytes(value)} test data`]),
-    BENCHMARK_DATA_SIZES.includes(Number(stored)) ? stored : String(BENCHMARK_DATA_SIZES[3]),
+    BENCHMARK_DATA_SIZES.includes(Number(stored)) ? stored : String(BENCHMARK_DATA_DEFAULT),
     (value) => storageSet(BENCHMARK_SIZE_KEY, value));
   const run = element("button", "settings-button", "Run Benchmark");
   run.type = "button";
@@ -594,7 +595,7 @@ function renderBenchmark(bench, status, progress, live) {
       const arrow = !previous ? "" : change > 1 ? " ▲" : change < -1 ? " ▼" : " ≈";
       lines.push(`Page ${formatMegabytes(last.fileSize)}, prefetch ${last.prefetch}: ` +
         `${last.throughput.toFixed(0)} MB/s${arrow}${previous ? ` (${change >= 0 ? "+" : ""}${change.toFixed(1)}%)` : ""}` +
-        `${benchmarkPasses(last)}. Measuring the next step…`);
+        `${benchmarkPasses(last)}.`);
     }
   } else {
     progress.value = status.state === "done" ? 1 : progress.value;
