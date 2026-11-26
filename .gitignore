@@ -2,6 +2,7 @@
 /metabox.exe
 /metabox_debug
 /metabox.log
+/scripts/commit.txt
 /cmd/metabox/*.syso
 
 /dist/

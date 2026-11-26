@@ -14,7 +14,9 @@ CLANG_FORMAT := clang-format
 PORT := 8800
 URL := http://localhost:$(PORT)/
 
-all: metabox metabox.exe
+COMMIT_FILE := scripts/commit.txt
+
+all: metabox metabox.exe commit
 
 metabox:
 	$(GO) build -ldflags "$(LDFLAGS)" -o $@ ./cmd/metabox
@@ -23,6 +25,11 @@ metabox.exe:
 	$(WINDRES) -I ports/windows -O coff -o $(WINDOWS_RESOURCES) ports/windows/metabox.rc
 	CGO_ENABLED=1 GOOS=windows GOARCH=amd64 CC=$(WINCC) \
 		$(GO) build -ldflags "$(LDFLAGS) -H windowsgui" -o $@ ./cmd/metabox
+
+commit: metabox metabox.exe
+	@if [ -f $(COMMIT_FILE) ]; then \
+		git add -A && git commit -F $(COMMIT_FILE) && $(RM) $(COMMIT_FILE); \
+	fi
 
 define stop_metabox
 	pkill -x metabox || true
@@ -100,4 +107,4 @@ tidy:
 vendor:
 	$(GO) mod vendor
 
-.PHONY: all metabox metabox.exe run serve mql5 format mt5expert test stress profile clean tidy vendor
+.PHONY: all metabox metabox.exe commit run serve mql5 format mt5expert test stress profile clean tidy vendor
