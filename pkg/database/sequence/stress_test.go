@@ -167,6 +167,23 @@ func (self *stressState) close() {
 	}
 }
 
+func (self *stressState) crash() {
+	if self.engine.journal == nil {
+		self.reopen()
+		return
+	}
+	self.stopReaders()
+	self.flush()
+	self.batch.Free()
+	self.batch = nil
+	crashDatabase(self.engine)
+	self.engine = nil
+	path := fmt.Sprintf("%v/%v", self.path, self.stats["create"]-1)
+	self.open(path, ModeReadWrite, self.packing(Config{}))
+	self.verify()
+	self.stats["crash"]++
+}
+
 func (self *stressState) create() {
 	self.close()
 	if count := self.stats["create"]; count != 0 {
@@ -202,6 +219,9 @@ func (self *stressState) insert() {
 func (self *stressState) packing(config Config) Config {
 	config.Compression = []string{CompressionNone, CompressionZstd, CompressionS2}[self.random.IntN(3)]
 	self.stats[config.Compression]++
+	config.Journal = []string{JournalNone, JournalSync}[self.random.IntN(2)]
+	self.stats["journal-"+config.Journal]++
+	config.JournalSize = (1 + self.random.IntN(8*self.fileSize)) * int(unsafe.Sizeof(stressRecord{}))
 	config.CacheFiles = 1 + self.random.IntN(4)
 	config.CompressionDelay = time.Duration(1+self.random.IntN(20)) * time.Millisecond
 	return config
@@ -209,8 +229,8 @@ func (self *stressState) packing(config Config) Config {
 
 func (self *stressState) open(path string, mode Mode, config Config) {
 	engine := &database{}
-	require.NoError(self.t, engine.internalNew(path, mode, int(unsafe.Sizeof(stressRecord{})),
-		config))
+	config.RecordSize = int(unsafe.Sizeof(stressRecord{}))
+	require.NoError(self.t, engine.internalNew(path, mode, config))
 	self.engine = engine
 	if engine.writable() {
 		engine.config.BatchSize = (1 + self.random.IntN(3*self.fileSize)) * engine.config.RecordSize
@@ -389,8 +409,10 @@ func (self *stressState) step() {
 	case choice < 97:
 		self.verify()
 		self.stats["verify"]++
-	case choice < 99:
+	case choice < 98:
 		self.reopen()
+	case choice < 99:
+		self.crash()
 	default:
 		self.create()
 	}

@@ -74,7 +74,7 @@ func RatesName(symbol, timeframe string) (string, error) {
 
 func openSequence(path string, mode sequence.Mode, recordSize int) (sequence.Database,
 	sequence.FreeFunc, error) {
-	return sequence.New(path, mode, recordSize, sequence.Config{})
+	return sequence.New(path, mode, sequence.Config{RecordSize: recordSize})
 }
 
 func importTicks(path string, stream *imports.Stream) (int, error) {

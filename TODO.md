@@ -124,8 +124,19 @@
       Each file keeps its own algorithm, so switching it is lazy; a writable
       open packs mapped files or unpacks packed ones when compression is
       turned on or off. zstd compresses better, S2 is about 2x faster.
-- [x] The record size is an explicit `New` argument (required on create,
-      0 on open takes the stored size, a different size is an error).
+- [x] The record size is set explicitly in `Config.RecordSize`: it is
+      required on create, 0 on open takes the stored size, a different size
+      is an error. The database knows nothing about the record format.
+- [x] Optional journal (`journal = "sync"`, `none` by default): every write
+      is appended to `sequence.journal` as a block (magic `jrnl`, length,
+      CRC32C, records) and fsynced before the data files change. Records
+      moved between files by middle writes are journaled too. A checkpoint
+      (`Sync()`, `Free()`, `compression_delay` after the last write, or a
+      journal over `journal_size`, 64 MiB) syncs data files and empties the
+      journal. On open the journal is replayed up to the first bad block;
+      mapped files are scanned linearly for torn tails first. A read-only
+      open refuses a non-empty journal. Compaction syncs the merged file and
+      the directory before removing sources when the journal is on.
 - [ ] TODO: Region locks instead of the global lock, if compaction pauses
       become noticeable.
 - [ ] TODO: Huge databases map every file; `vm.max_map_count` (65530 by

@@ -37,6 +37,10 @@ func (self *database) writeRecords(source Slice) error {
 		return err
 	} else if err = self.trimCache(); err != nil {
 		return fmt.Errorf("failed to trim cache: %w", err)
+	} else if self.journal != nil && self.journal.size > int64(self.config.JournalSize) {
+		if err = self.checkpoint(); err != nil {
+			return fmt.Errorf("failed to checkpoint journal: %w", err)
+		}
 	}
 	select {
 	case self.kick <- struct{}{}:
@@ -55,6 +59,9 @@ func (self *database) write(source Slice) error {
 		return fmt.Errorf("failed to check record order: %w", err)
 	} else if len(data) < recordSize {
 		return nil
+	}
+	if err := self.appendJournal(data); err != nil {
+		return fmt.Errorf("failed to journal records: %w", err)
 	}
 	self.changes++
 	if len(self.files) == 0 || self.recordKey(data, 0) > self.last {
@@ -159,8 +166,11 @@ func (self *database) insertRecords(data []byte) error {
 			index++
 		} else if next < len(self.files) && self.files[next].start < key {
 			file := &self.files[next]
-			if self.room(target) != 0 {
-				if taken, err := self.mergeRecords(target, data[index*recordSize:]); err != nil {
+			if room := self.room(target); room != 0 {
+				if err := self.appendMoved(self.records(file)[:min(room, file.count)*recordSize],
+					data); err != nil {
+					return fmt.Errorf("failed to journal data file %v head: %w", next, err)
+				} else if taken, err := self.mergeRecords(target, data[index*recordSize:]); err != nil {
 					return fmt.Errorf("failed to merge records into data file %v: %w", target, err)
 				} else {
 					index += taken
@@ -168,6 +178,9 @@ func (self *database) insertRecords(data []byte) error {
 			} else if position := self.searchRecord(self.records(file), file.count,
 				key); position == file.count {
 				target = next
+			} else if err := self.appendMoved(self.records(file)[position*recordSize:],
+				data); err != nil {
+				return fmt.Errorf("failed to journal data file %v tail: %w", next, err)
 			} else if err := self.splitFile(next, position); err != nil {
 				return fmt.Errorf("failed to split data file %v at %v: %w", next, position, err)
 			} else {

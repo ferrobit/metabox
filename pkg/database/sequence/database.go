@@ -34,6 +34,8 @@ type Config struct {
 	CompressionLevel string        `toml:"compression_level"`
 	CompressionDelay time.Duration `toml:"compression_delay"`
 	CacheFiles       int           `toml:"cache_files"`
+	Journal          string        `toml:"journal"`
+	JournalSize      int           `toml:"journal_size"`
 }
 
 type Mode int
@@ -49,20 +51,22 @@ const (
 )
 
 type database struct {
-	locker    sync.RWMutex
-	compactor sync.Mutex
-	cache     sync.Mutex
-	packer    *packer
-	path      string
-	mode      Mode
-	config    Config
-	files     []dataFile
-	lock      *os.File
-	last      uint64
-	changes   uint64
-	kick      chan struct{}
-	done      chan struct{}
-	group     sync.WaitGroup
+	locker     sync.RWMutex
+	compactor  sync.Mutex
+	cache      sync.Mutex
+	packer     *packer
+	journal    *journal
+	path       string
+	mode       Mode
+	config     Config
+	files      []dataFile
+	lock       *os.File
+	last       uint64
+	changes    uint64
+	kick       chan struct{}
+	done       chan struct{}
+	group      sync.WaitGroup
+	recovering bool
 }
 
 type dataFile struct {
@@ -99,9 +103,9 @@ var _ Database = &database{}
 func NilFreeFunc() {
 }
 
-func New(path string, mode Mode, recordSize int, config Config) (Database, FreeFunc, error) {
+func New(path string, mode Mode, config Config) (Database, FreeFunc, error) {
 	result := &database{}
-	if err := result.internalNew(path, mode, recordSize, config); err != nil {
+	if err := result.internalNew(path, mode, config); err != nil {
 		return nil, NilFreeFunc, fmt.Errorf("sequence.New failed: %w", err)
 	} else if result.writable() {
 		result.startCompactor(CompactDelay)
@@ -186,9 +190,26 @@ func applyCompression(target *Config, source Config) error {
 	return nil
 }
 
-func writeFile(path string, chunks ...[]byte) error {
+func applyJournal(target *Config, source Config) error {
+	if source.Journal != "" {
+		target.Journal = source.Journal
+	} else if target.Journal == "" {
+		target.Journal = JournalNone
+	}
+	if source.JournalSize > 0 {
+		target.JournalSize = source.JournalSize
+	} else if target.JournalSize <= 0 {
+		target.JournalSize = DefaultJournalSize
+	}
+	if target.Journal != JournalNone && target.Journal != JournalSync {
+		return fmt.Errorf("unsupported journal mode '%v'", target.Journal)
+	}
+	return nil
+}
+
+func writeFile(path string, durable bool, chunks ...[]byte) error {
 	temp := path + TempSuffix
-	if err := writeChunks(temp, chunks); err != nil {
+	if err := writeChunks(temp, durable, chunks); err != nil {
 		return fmt.Errorf("failed to write file '%v': %w", temp, err)
 	} else if err = os.Rename(temp, path); err != nil {
 		return fmt.Errorf("failed to rename file '%v': %w", temp, err)
@@ -196,7 +217,7 @@ func writeFile(path string, chunks ...[]byte) error {
 	return nil
 }
 
-func writeChunks(path string, chunks [][]byte) error {
+func writeChunks(path string, durable bool, chunks [][]byte) error {
 	handle, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
 	if err != nil {
 		return fmt.Errorf("failed to create file: %w", err)
@@ -205,6 +226,11 @@ func writeChunks(path string, chunks [][]byte) error {
 	for index, chunk := range chunks {
 		if _, err = handle.Write(chunk); err != nil {
 			return fmt.Errorf("failed to write chunk %v: %w", index, err)
+		}
+	}
+	if durable {
+		if err = syncFile(handle); err != nil {
+			return fmt.Errorf("failed to sync file: %w", err)
 		}
 	}
 	if err = handle.Close(); err != nil {
@@ -231,10 +257,13 @@ func (self *database) Free() {
 	self.stopCompactor()
 	self.locker.Lock()
 	defer self.locker.Unlock()
-	if self.writable() {
+	if self.writable() && self.journal != nil {
 		// NOTE: Free cannot report errors; call Sync before Free to check them.
+		_ = self.checkpoint()
+	} else if self.writable() {
 		_ = self.flushFiles()
 	}
+	self.closeJournal()
 	for index := range self.files {
 		self.releaseFile(&self.files[index])
 	}
@@ -276,6 +305,8 @@ func (self *database) createConfig(configPath string, config Config) error {
 	}
 	if err := applyCompression(&config, Config{}); err != nil {
 		return fmt.Errorf("failed to apply compression config: %w", err)
+	} else if err = applyJournal(&config, Config{}); err != nil {
+		return fmt.Errorf("failed to apply journal config: %w", err)
 	}
 	file, err := os.OpenFile(configPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
@@ -305,9 +336,8 @@ func (self *database) dropFile(file *dataFile) error {
 	return nil
 }
 
-func (self *database) internalNew(path string, mode Mode, recordSize int, config Config) error {
+func (self *database) internalNew(path string, mode Mode, config Config) error {
 	// NOTE: Record size 0 on open takes the stored one; creation requires an explicit size.
-	config.RecordSize = recordSize
 	if mode&^(ModeAccess|ModeCreate|ModeExclusive|ModeTruncate) != 0 {
 		return fmt.Errorf("unsupported mode (%#x)", mode)
 	} else if access := mode & ModeAccess; access == ModeAccess {
@@ -347,10 +377,19 @@ func (self *database) internalNew(path string, mode Mode, recordSize int, config
 	if err == nil && self.writable() && self.config.Version < CurrentVersion {
 		err = self.upgrade(configPath)
 	}
+	var pending []byte
 	if err != nil {
 		return fmt.Errorf("failed to prepare database '%v': %w", path, err)
-	} else if err = self.scan(); err != nil {
+	} else if pending, err = self.pendingJournal(); err != nil {
+		return fmt.Errorf("failed to check journal: %w", err)
+	} else if len(pending) != 0 && !self.writable() {
+		return errors.New("journal is not empty, open the database for writing to recover it")
+	}
+	self.recovering = len(pending) != 0
+	if err = self.scan(); err != nil {
 		return fmt.Errorf("failed to scan directory '%v': %w", path, err)
+	} else if err = self.recoverJournal(pending); err != nil {
+		return fmt.Errorf("failed to recover journal: %w", err)
 	}
 	dispose = false
 	return nil
@@ -474,7 +513,7 @@ func (self *database) unpackFile(file *dataFile) error {
 	}
 	defer self.releaseFile(file)
 	file.packed = false
-	if err := writeFile(self.dataPath(file.name),
+	if err := writeFile(self.dataPath(file.name), false,
 		file.data[:HeaderSize+file.count*self.config.RecordSize]); err != nil {
 		file.packed = true
 		return fmt.Errorf("failed to write raw data file: %w", err)
@@ -538,6 +577,8 @@ func (self *database) readConfig(configPath string, config Config) error {
 	}
 	if err := applyCompression(&self.config, config); err != nil {
 		return fmt.Errorf("failed to apply compression config: %w", err)
+	} else if err = applyJournal(&self.config, config); err != nil {
+		return fmt.Errorf("failed to apply journal config: %w", err)
 	}
 	return nil
 }
@@ -561,7 +602,11 @@ func (self *database) readHeader(file *dataFile, size int) error {
 		return fmt.Errorf("file size (%v) is less than data offset (%v)", size, file.offset)
 	}
 	file.count = (size - file.offset) / recordSize
-	if self.config.Version >= CurrentVersion {
+	if self.recovering && self.config.Version >= CurrentVersion {
+		// NOTE: Pages written after the last checkpoint may be lost; the journal restores them.
+		file.count = self.scanEnd(file.data[file.offset:], file.count)
+		clear(file.data[file.offset+file.count*recordSize : size])
+	} else if self.config.Version >= CurrentVersion {
 		file.count = self.searchEnd(file.data[file.offset:], file.count)
 	}
 	if file.count != 0 {
@@ -661,6 +706,9 @@ func (self *database) truncate() error {
 			return fmt.Errorf("failed to remove data file '%v': %w", path, err)
 		}
 	}
+	if err = os.Remove(self.journalPath()); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("failed to remove journal: %w", err)
+	}
 	return nil
 }
 
@@ -688,7 +736,7 @@ func (self *database) upgrade(configPath string) error {
 			return fmt.Errorf("failed to read data file '%v': %w", path, err)
 		} else if len(data) >= HeaderSize && binary.NativeEndian.Uint64(data) == HeaderMagic {
 			continue
-		} else if err = writeFile(path, header, data); err != nil {
+		} else if err = writeFile(path, false, header, data); err != nil {
 			return fmt.Errorf("failed to upgrade data file '%v': %w", path, err)
 		}
 	}
@@ -697,7 +745,7 @@ func (self *database) upgrade(configPath string) error {
 	config.Version = CurrentVersion
 	if err = toml.NewEncoder(&buffer).Encode(config); err != nil {
 		return fmt.Errorf("failed to encode config: %w", err)
-	} else if err = writeFile(configPath, buffer.Bytes()); err != nil {
+	} else if err = writeFile(configPath, false, buffer.Bytes()); err != nil {
 		return fmt.Errorf("failed to write config '%v': %w", configPath, err)
 	}
 	self.config = config

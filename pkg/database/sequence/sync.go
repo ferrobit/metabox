@@ -10,7 +10,12 @@ import (
 func (self *database) Sync() error {
 	self.locker.Lock()
 	defer self.locker.Unlock()
-	if err := self.sync(); err != nil {
+	if self.journal != nil {
+		if err := self.checkpoint(); err != nil {
+			return fmt.Errorf("sequence.Sync failed: %w", err)
+		}
+		return nil
+	} else if err := self.sync(); err != nil {
 		return fmt.Errorf("sequence.Sync failed: %w", err)
 	}
 	return nil

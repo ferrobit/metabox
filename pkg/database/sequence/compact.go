@@ -56,6 +56,9 @@ func (self *database) compactGroup(cursor uint64) (uint64, bool, error) {
 			return 0, false, fmt.Errorf("failed to remove merged data file: %w", err)
 		}
 		return 0, false, nil
+	} else if err = self.syncMerged(&merged); err != nil {
+		self.releaseFile(&merged)
+		return 0, false, fmt.Errorf("failed to sync merged data file: %w", err)
 	} else if err = self.replaceFiles(first, last, merged); err != nil {
 		return 0, false, fmt.Errorf("failed to replace data files %v-%v: %w", first, last-1, err)
 	}
@@ -85,7 +88,11 @@ func (self *database) runCompactor(delay time.Duration, kick, done <-chan struct
 func (self *database) flushPacked() error {
 	self.locker.Lock()
 	defer self.locker.Unlock()
-	if err := self.flushFiles(); err != nil {
+	if self.journal != nil {
+		if err := self.checkpoint(); err != nil {
+			return fmt.Errorf("failed to checkpoint journal: %w", err)
+		}
+	} else if err := self.flushFiles(); err != nil {
 		return fmt.Errorf("failed to flush packed data files: %w", err)
 	} else if err = self.trimCache(); err != nil {
 		return fmt.Errorf("failed to trim cache: %w", err)
@@ -160,6 +167,11 @@ func (self *database) replaceFiles(first, last int, merged dataFile) error {
 		self.releaseFile(&merged)
 		return fmt.Errorf("failed to rename merged data file '%v': %w", path, err)
 	}
+	if self.journal != nil {
+		if err := syncPath(self.path); err != nil {
+			return fmt.Errorf("failed to sync directory: %w", err)
+		}
+	}
 	removed := slices.Clone(self.files[first+1 : last])
 	self.releaseFile(&self.files[first])
 	self.files = slices.Replace(self.files, first, last, merged)
@@ -168,6 +180,13 @@ func (self *database) replaceFiles(first, last int, merged dataFile) error {
 		result = errors.Join(result, self.dropFile(&removed[index]))
 	}
 	return result
+}
+
+func (self *database) syncMerged(merged *dataFile) error {
+	if self.journal == nil || merged.packed {
+		return nil
+	}
+	return syncData(merged.data[:merged.offset+merged.count*self.config.RecordSize])
 }
 
 func (self *database) startCompactor(delay time.Duration) {

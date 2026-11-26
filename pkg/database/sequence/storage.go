@@ -241,7 +241,7 @@ func (self *database) storeFile(file *dataFile, path string) error {
 	header = binary.NativeEndian.AppendUint64(header, file.last)
 	header = binary.NativeEndian.AppendUint64(header, uint64(len(records)))
 	packer.packed = self.encodeRecords(header, records)
-	if err := writeFile(path, packer.packed); err != nil {
+	if err := writeFile(path, self.journal != nil, packer.packed); err != nil {
 		return fmt.Errorf("failed to write packed data file '%v': %w", path, err)
 	}
 	file.dirty = false
