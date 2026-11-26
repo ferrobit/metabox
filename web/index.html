@@ -50,6 +50,18 @@
     <menu><button value="close" class="primary">Close</button></menu>
   </form>
 </dialog>
+<dialog id="dictionary-dialog" class="huge">
+  <form method="dialog" id="dictionary-form">
+    <h2>Symbol dictionary</h2>
+    <p id="dictionary-path" class="hint"></p>
+    <div id="dictionary-tabs" class="dictionary-tabs" role="tablist"></div>
+    <div id="dictionary-page" class="dictionary-page"></div>
+    <label>Check a path <input id="dictionary-check" type="text" spellcheck="false" autocomplete="off" placeholder="audjpy/DAT_ASCII_AUDJPY_T_200208.csv"></label>
+    <div id="dictionary-result" class="dictionary-result"></div>
+    <p id="dictionary-error" class="error"></p>
+    <menu><button type="button" id="dictionary-reload" title="Read the dictionary file again">Reload File</button><button value="close" class="primary">Close</button></menu>
+  </form>
+</dialog>
 <script src="vendor/dockview.min.js"></script>
 <script src="menu.js"></script>
 <script src="app.js"></script>

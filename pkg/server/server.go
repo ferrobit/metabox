@@ -2,6 +2,7 @@ package server
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,18 +15,27 @@ import (
 
 	"orion.io/tools/metabox/pkg/catalog"
 	"orion.io/tools/metabox/pkg/market/imports"
+	"orion.io/tools/metabox/pkg/market/imports/symbols"
 	"orion.io/tools/metabox/pkg/market/quote"
 	"orion.io/tools/metabox/web"
 )
 
 type apiHandler struct {
-	catalog *catalog.Catalog
-	factory *imports.Factory
+	catalog    *catalog.Catalog
+	factory    *imports.Factory
+	dictionary *symbols.Database
+	client     *http.Client
 }
 
 type matchRecord struct {
 	Info   imports.Info `json:"info"`
 	Symbol string       `json:"symbol"`
+}
+
+type dictionaryRecord struct {
+	Path       string            `json:"path"`
+	Rules      symbols.Rules     `json:"rules"`
+	Categories []symbols.Summary `json:"categories"`
 }
 
 type quoteRecord struct {
@@ -42,12 +52,18 @@ const (
 	ReadHeaderTimeout = 10 * time.Second
 )
 
-func NewHandler(catalog *catalog.Catalog) http.Handler {
-	api := &apiHandler{catalog: catalog, factory: imports.NewFactory()}
+func NewHandler(catalog *catalog.Catalog, dictionary *symbols.Database) http.Handler {
+	api := &apiHandler{catalog: catalog, factory: imports.NewFactory(), dictionary: dictionary,
+		client: &http.Client{Timeout: symbols.UpdateTimeout}}
 	mux := http.NewServeMux()
 	mux.Handle("GET /", http.FileServerFS(web.Files))
 	mux.HandleFunc("GET /api/import/formats", api.listFormats)
 	mux.HandleFunc("POST /api/import/detect", api.detectFormat)
+	mux.HandleFunc("GET /api/dictionary", api.listDictionary)
+	mux.HandleFunc("POST /api/dictionary/reload", api.reloadDictionary)
+	mux.HandleFunc("GET /api/dictionary/classify", api.classifyPath)
+	mux.HandleFunc("GET /api/dictionary/symbols/{category}", api.readDictionary)
+	mux.HandleFunc("POST /api/dictionary/symbols/{category}/update", api.updateDictionary)
 	mux.HandleFunc("GET /api/{kind}/providers", api.listProviders)
 	mux.HandleFunc("POST /api/{kind}/providers", api.createProvider)
 	mux.HandleFunc("POST /api/{kind}/providers/{provider}/symbols", api.importSymbol)
@@ -56,8 +72,8 @@ func NewHandler(catalog *catalog.Catalog) http.Handler {
 	return mux
 }
 
-func Run(address string, catalog *catalog.Catalog) error {
-	server := &http.Server{Addr: address, Handler: NewHandler(catalog),
+func Run(address string, catalog *catalog.Catalog, dictionary *symbols.Database) error {
+	server := &http.Server{Addr: address, Handler: NewHandler(catalog, dictionary),
 		ReadHeaderTimeout: ReadHeaderTimeout}
 	if err := server.ListenAndServe(); err != nil {
 		return fmt.Errorf("server.Run failed to listen on '%v': %w", address, err)
@@ -73,7 +89,7 @@ func writeJSON(writer http.ResponseWriter, status int, value any) {
 
 func writeError(writer http.ResponseWriter, err error) {
 	status := http.StatusInternalServerError
-	if errors.Is(err, catalog.ErrInvalidName) {
+	if errors.Is(err, catalog.ErrInvalidName) || errors.Is(err, symbols.ErrInvalidCategory) {
 		status = http.StatusBadRequest
 	} else if errors.Is(err, os.ErrExist) {
 		status = http.StatusConflict
@@ -127,6 +143,47 @@ func (self *apiHandler) detectFormat(writer http.ResponseWriter, request *http.R
 		result[index] = matchRecord{Info: match.Importer.Info(), Symbol: match.Symbol}
 	}
 	writeJSON(writer, http.StatusOK, result)
+}
+
+func (self *apiHandler) listDictionary(writer http.ResponseWriter, request *http.Request) {
+	writeJSON(writer, http.StatusOK, self.dictionaryRecord())
+}
+
+func (self *apiHandler) reloadDictionary(writer http.ResponseWriter, request *http.Request) {
+	if err := self.dictionary.Reload(); err != nil {
+		writeError(writer, err)
+	} else {
+		writeJSON(writer, http.StatusOK, self.dictionaryRecord())
+	}
+}
+
+func (self *apiHandler) dictionaryRecord() dictionaryRecord {
+	return dictionaryRecord{Path: self.dictionary.Path(), Rules: self.dictionary.Rules(),
+		Categories: self.dictionary.Summary()}
+}
+
+func (self *apiHandler) classifyPath(writer http.ResponseWriter, request *http.Request) {
+	writeJSON(writer, http.StatusOK, self.dictionary.Classify(request.URL.Query().Get("path")))
+}
+
+func (self *apiHandler) readDictionary(writer http.ResponseWriter, request *http.Request) {
+	category := symbols.Category(request.PathValue("category"))
+	if entries, err := self.dictionary.Entries(category); err != nil {
+		writeError(writer, err)
+	} else {
+		writeJSON(writer, http.StatusOK, entries)
+	}
+}
+
+func (self *apiHandler) updateDictionary(writer http.ResponseWriter, request *http.Request) {
+	ctx, cancel := context.WithTimeout(request.Context(), symbols.UpdateTimeout)
+	defer cancel()
+	category := symbols.Category(request.PathValue("category"))
+	if report, err := self.dictionary.Update(ctx, self.client, category); err != nil {
+		writeError(writer, err)
+	} else {
+		writeJSON(writer, http.StatusOK, report)
+	}
 }
 
 func (self *apiHandler) importSymbol(writer http.ResponseWriter, request *http.Request) {

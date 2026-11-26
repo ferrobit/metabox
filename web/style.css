@@ -649,6 +649,10 @@ dialog.wide {
   width: min(620px, calc(100vw - 32px));
 }
 
+dialog.huge {
+  width: min(960px, calc(100vw - 32px));
+}
+
 dialog::backdrop {
   background: rgba(0, 0, 0, 0.4);
 }
@@ -833,4 +837,203 @@ label.format-card:hover {
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
+}
+
+.dictionary-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  border-bottom: 1px solid var(--border);
+  margin: 10px 0 10px;
+}
+
+.dictionary-tab {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  padding: 6px 10px;
+  cursor: pointer;
+  font: inherit;
+}
+
+.dictionary-tab:hover {
+  color: var(--text);
+  background: var(--hover);
+}
+
+.dictionary-tab.active {
+  color: var(--text);
+  border-bottom-color: var(--link);
+}
+
+.dictionary-count {
+  font-size: 11px;
+  line-height: 16px;
+  padding: 0 6px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+}
+
+.dictionary-page {
+  display: flex;
+  flex-direction: column;
+  height: min(50vh, 460px);
+  min-height: 200px;
+  margin-bottom: 10px;
+}
+
+.dictionary-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.dictionary-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  flex: 1;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.dictionary-facts a {
+  color: var(--link);
+  text-decoration: none;
+}
+
+.dictionary-toolbar input {
+  font: inherit;
+  color: inherit;
+  background: var(--background);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 4px 8px;
+  width: 180px;
+}
+
+.dictionary-update {
+  border: 1px solid var(--link);
+  border-radius: 4px;
+  background: var(--link);
+  color: #ffffff;
+  padding: 4px 12px;
+  cursor: pointer;
+  font: inherit;
+}
+
+.dictionary-update:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.dictionary-table-wrap {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--background);
+}
+
+.dictionary-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.dictionary-table th {
+  position: sticky;
+  top: 0;
+  background: var(--bar);
+  text-align: left;
+  font-weight: 600;
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.dictionary-table td {
+  padding: 3px 8px;
+  border-bottom: 1px solid var(--hover);
+  overflow-wrap: anywhere;
+}
+
+.dictionary-table tr:hover td {
+  background: var(--hover);
+}
+
+.dictionary-table .column-symbol {
+  font-family: ui-monospace, monospace;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.dictionary-table .column-origin {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.dictionary-table tr.origin-user .column-origin {
+  color: var(--link);
+}
+
+.dictionary-shown {
+  margin-top: 6px;
+}
+
+.dictionary-rules {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  overflow: auto;
+}
+
+.dictionary-rule h3 {
+  margin: 0 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.dictionary-words {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.dictionary-words code {
+  font-size: 12px;
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--background);
+}
+
+.dictionary-result {
+  display: grid;
+  gap: 4px;
+  max-height: 140px;
+  overflow: auto;
+}
+
+.dictionary-candidate {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--background);
+}
+
+.dictionary-candidate.best {
+  border-color: var(--link);
+  box-shadow: inset 3px 0 0 var(--link);
 }

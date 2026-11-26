@@ -1071,13 +1071,14 @@ function openImportDialog(provider) {
   detection.selected = -1;
   detection.status = "idle";
   detection.symbol = "";
+  detection.guess = "";
   renderDetection();
   byId("import-dialog").showModal();
 }
 
 const IMPORT_HEAD_SIZE = 1024;
 
-const detection = { token: 0, matches: [], selected: -1, status: "idle", symbol: "" };
+const detection = { token: 0, matches: [], selected: -1, status: "idle", symbol: "", guess: "" };
 
 function symbolName(text) {
   return String(text || "").replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[^A-Za-z0-9]+/, "")
@@ -1169,7 +1170,8 @@ function selectDetected(index) {
   const match = detection.matches[index];
   const input = byId("import-name");
   const file = byId("import-file").files[0];
-  const symbol = symbolName(match && match.symbol) || (file ? fileSymbol(file.name) : "");
+  const symbol = symbolName(match && match.symbol) || symbolName(detection.guess) ||
+    (file ? fileSymbol(file.name) : "");
   if (symbol && (input.value === "" || input.value === detection.symbol)) {
     input.value = symbol;
     detection.symbol = symbol;
@@ -1182,6 +1184,7 @@ async function detectImportFormat() {
   const token = ++detection.token;
   detection.matches = [];
   detection.selected = -1;
+  detection.guess = "";
   detection.status = file ? "busy" : "idle";
   byId("import-error").textContent = "";
   renderDetection();
@@ -1190,11 +1193,14 @@ async function detectImportFormat() {
   }
   try {
     const head = await file.slice(0, IMPORT_HEAD_SIZE).arrayBuffer();
-    const matches = await api("POST", `/api/import/detect?file=${encodeURIComponent(file.name)}`, head,
-      "application/octet-stream");
+    const [matches, guess] = await Promise.all([
+      api("POST", `/api/import/detect?file=${encodeURIComponent(file.name)}`, head, "application/octet-stream"),
+      classifyFileName(file.name),
+    ]);
     if (token !== detection.token) {
       return;
     }
+    detection.guess = guess;
     detection.matches = matches;
     detection.status = "done";
     if (matches.length === 1) {
@@ -1274,6 +1280,270 @@ async function submitImport(event) {
   }
 }
 
+const DICTIONARY_TABS = [
+  ["currency", "Currencies"],
+  ["metal", "Metals"],
+  ["crypto", "Crypto"],
+  ["future", "Futures"],
+  ["cfd", "CFDs"],
+  ["stock", "Stocks"],
+  ["rules", "Rules"],
+];
+const DICTIONARY_ROWS = 500;
+const DICTIONARY_COLUMNS = {
+  currency: [["symbol", "Code"], ["name", "Name"], ["origin", "Origin"]],
+  metal: [["symbol", "Code"], ["name", "Name"], ["origin", "Origin"]],
+  crypto: [["symbol", "Asset"], ["name", "Name"], ["aliases", "Aliases"], ["quote", "Quote asset"],
+    ["origin", "Origin"]],
+  future: [["symbol", "Root"], ["name", "Name"], ["exchange", "Exchange"], ["origin", "Origin"]],
+  cfd: [["symbol", "Symbol"], ["name", "Name"], ["aliases", "Aliases"], ["origin", "Origin"]],
+  stock: [["symbol", "Ticker"], ["name", "Name"], ["exchange", "Exchange"], ["origin", "Origin"]],
+};
+const RULE_TITLES = [
+  ["extensions", "File extensions removed before recognition"],
+  ["stopwords", "Words that are never a symbol"],
+  ["suffixes", "Broker suffixes removed from a symbol"],
+  ["months", "Futures month codes, January to December"],
+];
+
+const dictionary = { info: null, tab: "currency", entries: {}, filter: "", checkTimer: 0, checkToken: 0 };
+
+async function openDictionaryDialog() {
+  byId("dictionary-error").textContent = "";
+  byId("dictionary-dialog").showModal();
+  await loadDictionary(false);
+}
+
+async function loadDictionary(reload) {
+  try {
+    dictionary.info = await api(reload ? "POST" : "GET", reload ? "/api/dictionary/reload" : "/api/dictionary");
+    dictionary.entries = {};
+    byId("dictionary-path").textContent = `File: ${dictionary.info.path || "built-in defaults"}`;
+    if (reload) {
+      log("Symbol dictionary reloaded.");
+    }
+    await showDictionaryTab(dictionary.tab);
+    checkDictionaryPath();
+  } catch (error) {
+    byId("dictionary-error").textContent = error.message;
+  }
+}
+
+function dictionarySummary(tab) {
+  return dictionary.info && dictionary.info.categories.find((item) => item.category === tab);
+}
+
+function renderDictionaryTabs() {
+  byId("dictionary-tabs").replaceChildren(...DICTIONARY_TABS.map(([key, title]) => {
+    const summary = dictionarySummary(key);
+    const button = element("button", key === dictionary.tab ? "dictionary-tab active" : "dictionary-tab");
+    button.type = "button";
+    button.setAttribute("role", "tab");
+    button.setAttribute("aria-selected", String(key === dictionary.tab));
+    button.append(element("span", "", title));
+    if (summary) {
+      button.append(element("span", "dictionary-count", String(summary.count)));
+    }
+    button.addEventListener("click", () => showDictionaryTab(key));
+    return button;
+  }));
+}
+
+async function showDictionaryTab(tab) {
+  dictionary.tab = tab;
+  dictionary.filter = "";
+  renderDictionaryTabs();
+  const page = byId("dictionary-page");
+  if (tab === "rules") {
+    page.replaceChildren(dictionaryRules());
+    return;
+  }
+  if (!dictionary.entries[tab]) {
+    page.replaceChildren(element("p", "hint", "Loading…"));
+    try {
+      dictionary.entries[tab] = await api("GET", `/api/dictionary/symbols/${tab}`);
+    } catch (error) {
+      page.replaceChildren(element("p", "error", error.message));
+      return;
+    }
+  }
+  if (dictionary.tab === tab) {
+    page.replaceChildren(dictionaryToolbar(tab), element("div", "dictionary-table-wrap"),
+      element("p", "hint dictionary-shown"));
+    renderDictionaryTable();
+  }
+}
+
+function formatUpdated(text) {
+  if (!text || text.startsWith("0001-")) {
+    return "never";
+  }
+  return new Date(text).toLocaleString();
+}
+
+function dictionaryToolbar(tab) {
+  const summary = dictionarySummary(tab);
+  const bar = element("div", "dictionary-toolbar");
+  const facts = element("div", "dictionary-facts");
+  facts.append(element("span", "", `${summary.count} entries`));
+  if (summary.downloadable) {
+    facts.append(element("span", "", `Updated: ${formatUpdated(summary.updated)}`));
+    summary.sources.forEach((source) => {
+      const link = document.createElement("a");
+      link.href = source;
+      link.target = "_blank";
+      link.rel = "noopener";
+      link.textContent = new URL(source, location.href).hostname;
+      link.title = source;
+      facts.append(link);
+    });
+  } else {
+    facts.append(element("span", "", "Built-in list: edit the dictionary file to change it."));
+  }
+  const filter = document.createElement("input");
+  filter.type = "search";
+  filter.placeholder = "Filter";
+  filter.spellcheck = false;
+  filter.addEventListener("input", () => {
+    dictionary.filter = filter.value.trim().toLowerCase();
+    renderDictionaryTable();
+  });
+  filter.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+    }
+  });
+  bar.append(facts, filter);
+  if (summary.downloadable) {
+    const button = element("button", "dictionary-update", "Update");
+    button.type = "button";
+    button.title = "Download the list again and merge it with the dictionary";
+    button.addEventListener("click", () => updateDictionary(tab, button));
+    bar.append(button);
+  }
+  return bar;
+}
+
+function entryText(entry, key) {
+  const value = entry[key];
+  if (Array.isArray(value)) {
+    return value.join(", ");
+  } else if (key === "quote") {
+    return value ? "yes" : "";
+  }
+  return value || "";
+}
+
+function renderDictionaryTable() {
+  const tab = dictionary.tab;
+  const wrap = document.querySelector("#dictionary-page .dictionary-table-wrap");
+  if (!wrap || !dictionary.entries[tab]) {
+    return;
+  }
+  const columns = DICTIONARY_COLUMNS[tab];
+  const entries = dictionary.entries[tab].filter((entry) => !dictionary.filter ||
+    columns.some(([key]) => entryText(entry, key).toLowerCase().includes(dictionary.filter)));
+  const table = element("table", "dictionary-table");
+  const head = element("tr");
+  columns.forEach(([, title]) => head.append(element("th", "", title)));
+  table.append(element("thead"));
+  table.firstChild.append(head);
+  const body = element("tbody");
+  entries.slice(0, DICTIONARY_ROWS).forEach((entry) => {
+    const row = element("tr", `origin-${entry.origin}`);
+    columns.forEach(([key]) => row.append(element("td", `column-${key}`, entryText(entry, key))));
+    body.append(row);
+  });
+  table.append(body);
+  wrap.replaceChildren(table);
+  const shown = document.querySelector("#dictionary-page .dictionary-shown");
+  shown.textContent = entries.length > DICTIONARY_ROWS ?
+    `Showing ${DICTIONARY_ROWS} of ${entries.length}. Use the filter to narrow the list.` :
+    `${entries.length} shown.`;
+}
+
+function dictionaryRules() {
+  const rules = dictionary.info.rules;
+  const result = element("div", "dictionary-rules");
+  RULE_TITLES.forEach(([key, title]) => {
+    const block = element("section", "dictionary-rule");
+    block.append(element("h3", "", title));
+    const value = rules[key];
+    const list = element("div", "dictionary-words");
+    (Array.isArray(value) ? value : String(value || "").split("")).forEach((word) =>
+      list.append(element("code", "", word)));
+    block.append(list);
+    result.append(block);
+  });
+  result.append(element("p", "hint", "Rules are read from the dictionary file. Edit it and press Reload File."));
+  return result;
+}
+
+async function updateDictionary(tab, button) {
+  button.disabled = true;
+  button.textContent = "Updating…";
+  byId("dictionary-error").textContent = "";
+  try {
+    const report = await api("POST", `/api/dictionary/symbols/${tab}/update`);
+    log(`Symbol dictionary (${tab}): ${report.added} added, ${report.removed} removed, ${report.total} total.`);
+    dictionary.info = await api("GET", "/api/dictionary");
+    dictionary.entries = {};
+    await showDictionaryTab(tab);
+    checkDictionaryPath();
+  } catch (error) {
+    byId("dictionary-error").textContent = error.message;
+    button.disabled = false;
+    button.textContent = "Update";
+  }
+}
+
+function scheduleDictionaryCheck() {
+  clearTimeout(dictionary.checkTimer);
+  dictionary.checkTimer = setTimeout(checkDictionaryPath, 200);
+}
+
+async function checkDictionaryPath() {
+  const path = byId("dictionary-check").value.trim();
+  const target = byId("dictionary-result");
+  const token = ++dictionary.checkToken;
+  if (!path) {
+    target.replaceChildren(element("p", "hint", "Paste a file path to see how it is recognized."));
+    return;
+  }
+  try {
+    const candidates = await api("GET", `/api/dictionary/classify?path=${encodeURIComponent(path)}`);
+    if (token !== dictionary.checkToken) {
+      return;
+    }
+    if (candidates.length === 0) {
+      target.replaceChildren(element("p", "error", "No symbol recognized."));
+      return;
+    }
+    target.replaceChildren(...candidates.map((candidate, index) => {
+      const item = element("div", index === 0 ? "dictionary-candidate best" : "dictionary-candidate");
+      item.append(element("strong", "", candidate.symbol));
+      item.append(element("span", "format-badge format-kind", candidate.category));
+      item.append(element("span", "format-badge", `score ${candidate.score}`));
+      const details = [candidate.name, candidate.exchange, `found in: ${candidate.parts.join(", ")}`];
+      item.append(element("span", "hint", details.filter(Boolean).join(" · ")));
+      return item;
+    }));
+  } catch (error) {
+    if (token === dictionary.checkToken) {
+      target.replaceChildren(element("p", "error", error.message));
+    }
+  }
+}
+
+async function classifyFileName(name) {
+  try {
+    const candidates = await api("GET", `/api/dictionary/classify?path=${encodeURIComponent(name)}`);
+    return candidates.length ? candidates[0].symbol : "";
+  } catch (error) {
+    return "";
+  }
+}
+
 const commands = [
   { id: "file.newProvider", category: "File", label: "New Provider…", shortcut: "Ctrl+Alt+N",
     run: openProviderDialog },
@@ -1306,6 +1576,8 @@ const commands = [
   { id: "window.closeOthers", category: "Window", label: "Close Other Panels in Group",
     run: () => dock.activePanel && closeOthers(dock.activePanel) },
   { id: "window.closeAll", category: "Window", label: "Close All Panels", run: () => dock.closeAllGroups() },
+  { id: "tools.dictionary", category: "Tools", label: "Symbol Dictionary…", shortcut: "Ctrl+Alt+D",
+    run: openDictionaryDialog },
   ...THEMES.map(([label, key]) => ({ id: `theme.${key}`, category: "Theme", label, run: () => applyTheme(key) })),
   { id: "help.formats", category: "Help", label: "Supported Import Formats…", run: openFormatsDialog },
   { id: "help.about", category: "Help", label: "About metabox", run: () =>
@@ -1349,6 +1621,9 @@ function menubarEntries() {
       commandItem("view.nextTheme"),
       "-",
       commandItem("view.resetLayout"),
+    ] },
+    { label: "Tools", items: () => [
+      commandItem("tools.dictionary"),
     ] },
     { label: "Window", items: () => [
       ...["window.splitRight", "window.splitDown", "window.splitLeft", "window.splitUp"].map((id) => commandItem(id)),
@@ -1525,6 +1800,14 @@ function start() {
   byId("provider-form").addEventListener("submit", submitProvider);
   byId("import-form").addEventListener("submit", submitImport);
   byId("import-file").addEventListener("change", detectImportFormat);
+  byId("dictionary-reload").addEventListener("click", () => loadDictionary(true));
+  byId("dictionary-check").addEventListener("input", scheduleDictionaryCheck);
+  byId("dictionary-check").addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      checkDictionaryPath();
+    }
+  });
   document.addEventListener("keydown", handleShortcut);
   document.addEventListener("contextmenu", (event) => {
     if (!event.target.closest("input, textarea")) {

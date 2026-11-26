@@ -5,12 +5,14 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"orion.io/tools/metabox/pkg/catalog"
 	"orion.io/tools/metabox/pkg/market/imports"
+	"orion.io/tools/metabox/pkg/market/imports/symbols"
 	"orion.io/tools/metabox/pkg/market/quote"
 )
 
@@ -29,10 +31,16 @@ func doRequest(t *testing.T, method, url, body string) (int, string) {
 	return response.StatusCode, string(data)
 }
 
+func makeDictionary(t *testing.T) *symbols.Database {
+	dictionary, err := symbols.LoadFrom(t.TempDir())
+	require.NoError(t, err)
+	return dictionary
+}
+
 func TestNewHandler_API(t *testing.T) {
 	library := catalog.NewCatalog(t.TempDir())
 	defer library.Free()
-	server := httptest.NewServer(NewHandler(library))
+	server := httptest.NewServer(NewHandler(library, makeDictionary(t)))
 	defer server.Close()
 	api := server.URL + "/api/test/providers"
 	{
@@ -87,7 +95,7 @@ func TestNewHandler_API(t *testing.T) {
 func TestNewHandler_Import(t *testing.T) {
 	library := catalog.NewCatalog(t.TempDir())
 	defer library.Free()
-	server := httptest.NewServer(NewHandler(library))
+	server := httptest.NewServer(NewHandler(library, makeDictionary(t)))
 	defer server.Close()
 	api := server.URL + "/api/test/providers"
 	{
@@ -136,7 +144,7 @@ func TestNewHandler_Import(t *testing.T) {
 func TestNewHandler_Index(t *testing.T) {
 	library := catalog.NewCatalog(t.TempDir())
 	defer library.Free()
-	server := httptest.NewServer(NewHandler(library))
+	server := httptest.NewServer(NewHandler(library, makeDictionary(t)))
 	defer server.Close()
 	{
 		status, body := doRequest(t, "GET", server.URL+"/", "")
@@ -153,8 +161,70 @@ func TestNewHandler_Index(t *testing.T) {
 	}
 }
 
+func TestNewHandler_Symbols(t *testing.T) {
+	library := catalog.NewCatalog(t.TempDir())
+	defer library.Free()
+	dictionary := makeDictionary(t)
+	sources := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter,
+		request *http.Request) {
+		_, err := writer.Write([]byte(`{"symbols":[{"status":"TRADING","baseAsset":"NEWT",` +
+			`"quoteAsset":"USDT"}]}`))
+		require.NoError(t, err)
+	}))
+	defer sources.Close()
+	require.NoError(t, dictionary.SetSources(symbols.CategoryCrypto, []string{sources.URL}))
+	server := httptest.NewServer(NewHandler(library, dictionary))
+	defer server.Close()
+	api := server.URL + "/api/dictionary"
+	{
+		status, body := doRequest(t, "GET", api, "")
+		require.Equal(t, http.StatusOK, status)
+		var record dictionaryRecord
+		require.NoError(t, json.Unmarshal([]byte(body), &record))
+		require.Equal(t, dictionary.Path(), record.Path)
+		require.Len(t, record.Categories, len(symbols.Categories()))
+		require.Equal(t, "FGHJKMNQUVXZ", record.Rules.Months)
+	}
+	{
+		status, body := doRequest(t, "GET", api+"/symbols/metal", "")
+		require.Equal(t, http.StatusOK, status)
+		require.Contains(t, body, `"symbol":"XAU"`)
+		status, _ = doRequest(t, "GET", api+"/symbols/other", "")
+		require.Equal(t, http.StatusBadRequest, status)
+	}
+	{
+		status, body := doRequest(t, "GET", api+"/classify?path=audjpy/DAT_ASCII_AUDJPY_T_200208.csv",
+			"")
+		require.Equal(t, http.StatusOK, status)
+		var candidates []symbols.Candidate
+		require.NoError(t, json.Unmarshal([]byte(body), &candidates))
+		require.Equal(t, "AUDJPY", candidates[0].Symbol)
+		status, body = doRequest(t, "GET", api+"/classify", "")
+		require.Equal(t, http.StatusOK, status)
+		require.JSONEq(t, "[]", body)
+	}
+	{
+		status, body := doRequest(t, "POST", api+"/symbols/crypto/update", "")
+		require.Equal(t, http.StatusOK, status)
+		require.Contains(t, body, `"added":1`)
+		status, _ = doRequest(t, "POST", api+"/symbols/future/update", "")
+		require.Equal(t, http.StatusBadRequest, status)
+		require.NoError(t, dictionary.SetSources(symbols.CategoryStock, []string{sources.URL}))
+		status, _ = doRequest(t, "POST", api+"/symbols/stock/update", "")
+		require.Equal(t, http.StatusInternalServerError, status)
+	}
+	{
+		status, body := doRequest(t, "POST", api+"/reload", "")
+		require.Equal(t, http.StatusOK, status)
+		require.Contains(t, body, `"categories"`)
+		require.NoError(t, os.WriteFile(dictionary.Path(), []byte("bad = 1\n"), 0o644))
+		status, _ = doRequest(t, "POST", api+"/reload", "")
+		require.Equal(t, http.StatusInternalServerError, status)
+	}
+}
+
 func TestRun_BadAddress(t *testing.T) {
 	library := catalog.NewCatalog(t.TempDir())
 	defer library.Free()
-	require.Error(t, Run("bad address", library))
+	require.Error(t, Run("bad address", library, makeDictionary(t)))
 }
