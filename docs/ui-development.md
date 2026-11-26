@@ -172,6 +172,11 @@ Rules of the code:
   step]`) and `compute(source, inputs)` that returns `{ parts }`. A part is a `line`, `bars` or
   a `band`; `colored: true` paints it by direction. Nothing else has to change: the picker, the
   legend chip, the settings popover and the storage read the registry.
+- **A redraw costs a whole canvas.** `ChartStudy.draw` builds every series again. A redraw that the
+  user did not ask for (a new tick, a deal of a robot) goes through `SymbolView.schedule()`: the
+  events are collected and drawn at most once per `LIVE_REDRAW` (500 ms), without animation
+  (`draw(false, true)`), and not at all while the window is hidden. Never call `draw` from a
+  handler of `desk.on(...)` directly. A live table gets only the new rows (`appendRows`).
 - A new mark on the chart comes from `desk.chartMarks`: `{ type, time, price, level, title, text,
   source, facts }`. Its popover is built in `openMarkPopover`.
 - A popover: `popover.open({ anchor | x, y, icon, level, title, subtitle, build(body) })` with
@@ -268,5 +273,9 @@ node scripts/uiaudit.js                    heights, paddings, radii, font sizes 
 - A handler left on `desk` after the view is closed.
 - A color of the page used inside the status bar (`--up`, `--text-secondary`): unreadable when a
   theme paints the status bar blue. The status bar has its own tokens.
+- A fading CSS animation on rows that change with every tick (the flash of Market Watch): some row
+  was always fading, so WebKit painted the window 60 times a second and one core stayed busy.
+  Something that repeats with the ticks changes in one step (`steps(1, end)`), and an animation
+  is started again by its second name, not by reading `offsetWidth`.
 - A file added to `web/` and not to `web/web.go`: it works on the stand and is missing in the
   program.

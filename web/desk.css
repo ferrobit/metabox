@@ -190,7 +190,15 @@
   visibility: hidden;
 }
 
+/* NOTE: The flash is one step, not a fade: a fade repaints the rows 60 times a second, and with ticks
+   twice a second some row is always fading, so the window never stops painting. */
+
 @keyframes flash-up {
+  from { background: var(--up-soft); }
+  to { background: transparent; }
+}
+
+@keyframes flash-up-again {
   from { background: var(--up-soft); }
   to { background: transparent; }
 }
@@ -200,12 +208,25 @@
   to { background: transparent; }
 }
 
+@keyframes flash-down-again {
+  from { background: var(--down-soft); }
+  to { background: transparent; }
+}
+
 .flash-up {
-  animation: flash-up 0.6s ease-out;
+  animation: flash-up 0.4s steps(1, end);
+}
+
+.flash-up.again {
+  animation-name: flash-up-again;
 }
 
 .flash-down {
-  animation: flash-down 0.6s ease-out;
+  animation: flash-down 0.4s steps(1, end);
+}
+
+.flash-down.again {
+  animation-name: flash-down-again;
 }
 
 /* Tables of positions, orders and deals. */

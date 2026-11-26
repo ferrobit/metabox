@@ -908,7 +908,7 @@ class ChartStudy {
     const indicator = indicatorOf(item.key);
     const source = this.source;
     const smooth = chartOptions.smoothing > 0 ? 0.35 : 0;
-    const base = { xAxisIndex: grid, yAxisIndex: axis, silent: true, animation: chartOptions.animation, z: 3,
+    const base = { xAxisIndex: grid, yAxisIndex: axis, silent: true, animation: this.animated(), z: 3,
       emphasis: { disabled: true } };
     const lineOf = (id, data, color, style) => ({ ...base, id, type: "line", showSymbol: false,
       dimensions: ["x", "value"], encode: { x: "x", y: "value" }, data, smooth,
@@ -1028,7 +1028,7 @@ class ChartStudy {
       }
     }
     return { id: "marks", type: "scatter", xAxisIndex: 0, yAxisIndex: 0, data, z: 10, cursor: "pointer",
-      animation: chartOptions.animation, emphasis: { scale: 1.25 },
+      animation: this.animated(), emphasis: { scale: 1.25 },
       markLine: { silent: true, symbol: "none", animation: false, label: { show: false }, data: links } };
   }
 
@@ -1038,7 +1038,7 @@ class ChartStudy {
     const candles = view.candles;
     const count = source.count;
     const digits = view.digits;
-    const animation = chartOptions.animation;
+    const animation = this.animated();
     const axisLine = { lineStyle: { color: colors.grid } };
     const all = info.grids.map((grid, index) => index);
     const last = info.grids.length - 1;
@@ -1164,11 +1164,18 @@ class ChartStudy {
     return option;
   }
 
-  draw(reset) {
+  // NOTE: A redraw that the user did not ask for (a new tick, a deal of a robot) is not animated:
+  // an animation of 120 ms paints the whole canvas six times more per tick.
+  animated() {
+    return chartOptions.animation && !this.still;
+  }
+
+  draw(reset, still) {
     const view = this.view;
     if (!view.host || !view.host.isConnected || typeof echarts === "undefined") {
       return;
     }
+    this.still = !!still && !reset;
     // NOTE: A chart in a background tab has no size yet: it is drawn when the tab is shown.
     if (view.host.clientHeight === 0) {
       this.waiting = true;

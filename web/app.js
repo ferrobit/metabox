@@ -3,6 +3,7 @@
 const PAGE_SIZE = 1000;
 const CHART_PAGE_SIZE = 10000;
 const MAX_RECORDS = 200000;
+const LIVE_REDRAW = 500;
 const INITIAL_CANDLES = 200;
 const DEFAULT_TIMEFRAME = "m1";
 const TICK_FIELDS = ["time", "bid", "ask"];
@@ -686,6 +687,9 @@ class SymbolView {
     this.done = false;
     this.loading = false;
     this.chart = null;
+    this.pending = [];
+    this.redrawn = 0;
+    this.redrawTimer = 0;
     this.element = element("div", `view symbol-view ${name}`);
     const toolbar = element("div", "view-toolbar");
     this.modes = element("div", "segmented series-modes");
@@ -783,7 +787,7 @@ class SymbolView {
     }
     if (this.study) {
       this.study.restore(this.params.indicators);
-      this.stopMarks = [desk.on("trade", () => this.draw(false)), desk.on("robots", () => this.draw(false))];
+      this.stopMarks = [desk.on("trade", () => this.schedule()), desk.on("robots", () => this.schedule())];
     }
     this.open();
   }
@@ -799,13 +803,49 @@ class SymbolView {
     if (!quote || !this.info || this.candles || this.loading || !this.done) {
       return;
     }
-    let data = joinSeries(this.data, new Float64Array([quote.time, quote.bid, quote.ask]));
-    if (data.length > MAX_RECORDS * TICK_STRIDE) {
-      data = data.subarray(data.length - MAX_RECORDS * TICK_STRIDE);
+    this.pending.push(quote.time, quote.bid, quote.ask);
+    this.schedule();
+  }
+
+  // NOTE: Ticks and events of the desk are collected and shown at most once per LIVE_REDRAW: a redraw
+  // builds every series again, so one per tick of a fast feed would keep a core busy. Nothing is drawn
+  // while the window is hidden.
+  schedule() {
+    if (this.redrawTimer || this.disposed) {
+      return;
     }
-    this.data = data;
-    const zoom = this.chart && !chartOptions.follow ? this.chart.getOption().dataZoom[0] : null;
-    this.render(false);
+    this.redrawTimer = setTimeout(() => {
+      this.redrawTimer = 0;
+      if (document.hidden) {
+        document.addEventListener("visibilitychange", () => this.schedule(), { once: true });
+      } else {
+        this.flush();
+      }
+    }, Math.max(0, LIVE_REDRAW - (performance.now() - this.redrawn)));
+  }
+
+  flush() {
+    this.redrawn = performance.now();
+    const fresh = this.pending.splice(0);
+    const live = fresh.length !== 0 && !!this.info && !this.candles && !this.loading && this.done;
+    if (live) {
+      let data = joinSeries(this.data, new Float64Array(fresh));
+      if (data.length > MAX_RECORDS * TICK_STRIDE) {
+        data = data.subarray(data.length - MAX_RECORDS * TICK_STRIDE);
+      }
+      this.data = data;
+    }
+    if (this.name !== "chart") {
+      if (live) {
+        this.appendRows(fresh.length / TICK_STRIDE);
+      }
+      return;
+    }
+    const zoom = live && this.chart && !chartOptions.follow ? this.chart.getOption().dataZoom[0] : null;
+    if (live) {
+      this.updateControls();
+    }
+    this.study.draw(false, true);
     if (zoom && this.chart) {
       this.chart.dispatchAction({ type: "dataZoom", startValue: zoom.startValue, endValue: zoom.endValue });
     }
@@ -887,6 +927,7 @@ class SymbolView {
   }
 
   reload() {
+    this.pending.length = 0;
     this.data = EMPTY_SERIES;
     this.updateControls();
     if (this.table) {
@@ -1013,14 +1054,16 @@ class SymbolView {
     if (page.length === 0) {
       return;
     }
-    const zoom = this.chart.getOption().dataZoom[0];
+    const zoom = this.chart ? this.chart.getOption().dataZoom[0] : null;
     let data = joinSeries(this.data, page);
     if (data.length > MAX_RECORDS * this.stride) {
       data = data.subarray(data.length - MAX_RECORDS * this.stride);
     }
     this.data = data;
     this.render(false);
-    this.chart.dispatchAction({ type: "dataZoom", startValue: zoom.startValue, endValue: zoom.endValue });
+    if (zoom) {
+      this.chart.dispatchAction({ type: "dataZoom", startValue: zoom.startValue, endValue: zoom.endValue });
+    }
   }
 
   formatKey(time) {
@@ -1043,9 +1086,13 @@ class SymbolView {
       this.draw(reset);
       return;
     }
+    this.rows.replaceChildren(this.rowsOf(0));
+  }
+
+  rowsOf(first) {
     const fragment = document.createDocumentFragment();
     const digits = this.digits;
-    for (let index = 0; index < this.count; index++) {
+    for (let index = first; index < this.count; index++) {
       const record = this.record(index);
       const row = element("tr");
       const cells = this.candles ?
@@ -1058,7 +1105,16 @@ class SymbolView {
       }
       fragment.append(row);
     }
-    this.rows.replaceChildren(fragment);
+    return fragment;
+  }
+
+  // NOTE: A live table gets only the rows of the new ticks; the oldest rows leave when the limit is passed.
+  appendRows(added) {
+    this.updateControls();
+    this.rows.append(this.rowsOf(Math.max(0, this.count - added)));
+    while (this.rows.childElementCount > this.count) {
+      this.rows.firstElementChild.remove();
+    }
   }
 
   palette() {
@@ -1121,6 +1177,8 @@ class SymbolView {
   }
 
   dispose() {
+    this.disposed = true;
+    clearTimeout(this.redrawTimer);
     if (this.stopLive) {
       this.stopLive();
     }

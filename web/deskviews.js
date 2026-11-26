@@ -247,10 +247,11 @@ class MarketSide {
     cells.arrow.className = `quote-arrow codicon ${quote.direction > 0 ? "codicon-triangle-up up" :
       quote.direction < 0 ? "codicon-triangle-down down" : "codicon-dash muted"}`;
     cells.bid.className = `number ${quote.direction > 0 ? "up" : quote.direction < 0 ? "down" : ""}`;
+    // NOTE: The other name of the same animation starts it again without a forced layout of the row.
     if (flash) {
       row.classList.remove("flash-up", "flash-down");
-      void row.offsetWidth;
       row.classList.add(quote.direction > 0 ? "flash-up" : "flash-down");
+      row.classList.toggle("again");
     }
   }
 

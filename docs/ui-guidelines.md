@@ -241,6 +241,10 @@ One chart is one price plot with linked panes below it. The code is `ChartStudy`
 - The scale stretches to the lines of positions that are near the visible prices; far lines stay
   out of sight instead of flattening the candles.
 - Chart colors are read from the theme in `SymbolView.palette()`. Redraw on a theme change.
+- The window must be idle when nothing changes and cheap when ticks arrive. No endless and no
+  fading animation on anything that changes with the ticks; a live chart is redrawn at most twice
+  a second and without animation; a hidden chart is not redrawn. Measure in WebKitGTK (the engine
+  of the desktop window), not only in Chromium: `docs/ui-development.md`, section 7.
 
 ## 8. Demo data and the real server
 
