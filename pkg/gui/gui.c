@@ -2,6 +2,7 @@
 
 #include <dlfcn.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -11,6 +12,8 @@
 #define GDK_2BUTTON_PRESS 5
 #define GTK_WINDOW_TOPLEVEL 0
 #define GDK_WINDOW_STATE_MAXIMIZED 4
+#define GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER 2
+#define GTK_RESPONSE_ACCEPT -3
 
 typedef struct {
     int type;
@@ -75,6 +78,11 @@ static struct {
     void (*g_set_prgname)(const char *);
     void (*g_free)(void *);
     void (*g_object_unref)(void *);
+    unsigned int (*g_idle_add)(int (*)(void *), void *);
+    void *(*gtk_file_chooser_native_new)(const char *, void *, int, const char *, const char *);
+    int (*gtk_native_dialog_run)(void *);
+    int (*gtk_file_chooser_set_current_folder)(void *, const char *);
+    char *(*gtk_file_chooser_get_filename)(void *);
     void *(*gdk_pixbuf_loader_new)(void);
     int (*gdk_pixbuf_loader_write)(void *, const void *, unsigned long, void **);
     int (*gdk_pixbuf_loader_close)(void *, void **);
@@ -112,7 +120,13 @@ static const char *script =
     "post: (message) => window.webkit.messageHandlers.metabox.postMessage(message),"
     "maximized: false, listeners: [],"
     "onState(maximized) { this.maximized = !!maximized;"
-    " for (const listener of this.listeners) { listener(this.maximized); } } };";
+    " for (const listener of this.listeners) { listener(this.maximized); } },"
+    "folderResolve: null,"
+    "chooseFolder(start) { return new Promise((resolve) => {"
+    " if (this.folderResolve) { this.folderResolve(null); }"
+    " this.folderResolve = resolve; this.post('folder:' + (start || '')); }); },"
+    "onFolder(path) { const resolve = this.folderResolve; this.folderResolve = null;"
+    " if (resolve) { resolve(path); } } };";
 
 #define LOAD(handle, name)                                                                         \
     if ((*(void **)&api.name = dlsym(handle, #name)) == NULL) {                                    \
@@ -122,6 +136,7 @@ static const char *script =
 const char *metabox_gui_open(void) {
     setenv("WEBKIT_DISABLE_DMABUF_RENDERER", "1", 0);
     setenv("GDK_BACKEND", "x11", 0);
+    setenv("GTK_USE_PORTAL", "1", 0);
     void *handle = NULL;
     for (size_t index = 0; index < sizeof(libraries) / sizeof(libraries[0]) && !handle; index++) {
         handle = dlopen(libraries[index], RTLD_NOW | RTLD_GLOBAL);
@@ -151,6 +166,11 @@ const char *metabox_gui_open(void) {
     LOAD(handle, g_set_prgname);
     LOAD(handle, g_free);
     LOAD(handle, g_object_unref);
+    LOAD(handle, g_idle_add);
+    LOAD(handle, gtk_file_chooser_native_new);
+    LOAD(handle, gtk_native_dialog_run);
+    LOAD(handle, gtk_file_chooser_set_current_folder);
+    LOAD(handle, gtk_file_chooser_get_filename);
     LOAD(handle, gdk_pixbuf_loader_new);
     LOAD(handle, gdk_pixbuf_loader_write);
     LOAD(handle, gdk_pixbuf_loader_close);
@@ -181,6 +201,63 @@ static void push_state(void) {
     api.webkit_web_view_run_javascript(state.view, source, NULL, NULL, NULL);
 }
 
+static char *json_string(const char *text) {
+    size_t length = strlen(text);
+    char *result = malloc(length * 6 + 3);
+    if (!result) {
+        return NULL;
+    }
+    char *target = result;
+    *target++ = '"';
+    for (const unsigned char *source = (const unsigned char *)text; *source; source++) {
+        if (*source == '"' || *source == '\\') {
+            *target++ = '\\';
+            *target++ = (char)*source;
+        } else if (*source < 0x20 || *source == 0x7f) {
+            static const char digits[] = "0123456789abcdef";
+            memcpy(target, "\\u00", 4);
+            target[4] = digits[*source >> 4];
+            target[5] = digits[*source & 15];
+            target += 6;
+        } else {
+            *target++ = (char)*source;
+        }
+    }
+    *target++ = '"';
+    *target = 0;
+    return result;
+}
+
+static int choose_folder(void *data) {
+    char *start = data;
+    void *chooser = api.gtk_file_chooser_native_new("Choose Folder", state.window,
+                                                    GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER, "_Select",
+                                                    "_Cancel");
+    if (start && *start) {
+        api.gtk_file_chooser_set_current_folder(chooser, start);
+    }
+    free(start);
+    char *path = NULL;
+    if (api.gtk_native_dialog_run(chooser) == GTK_RESPONSE_ACCEPT) {
+        path = api.gtk_file_chooser_get_filename(chooser);
+    }
+    api.g_object_unref(chooser);
+    char *value = path ? json_string(path) : NULL;
+    if (path) {
+        api.g_free(path);
+    }
+    const char *prefix = "window.metaboxGui && metaboxGui.onFolder(";
+    size_t size = strlen(prefix) + (value ? strlen(value) : 4) + 2;
+    char *source = malloc(size);
+    if (source) {
+        snprintf(source, size, "%s%s)", prefix, value ? value : "null");
+        api.webkit_web_view_run_javascript(state.view, source, NULL, NULL, NULL);
+        free(source);
+    }
+    free(value);
+    return 0;
+}
+
 static void toggle_maximize(void) {
     if (state.geometry.maximized) {
         api.gtk_window_unmaximize(state.window);
@@ -207,6 +284,11 @@ static void on_message(void *manager, void *result, void *data) {
         api.gtk_window_close(state.window);
     } else if (strcmp(text, "state") == 0) {
         push_state();
+    } else if (strncmp(text, "folder:", 7) == 0) {
+        char *start = strdup(text + 7);
+        if (start) {
+            api.g_idle_add(choose_folder, start);
+        }
     }
     api.g_free(text);
 }

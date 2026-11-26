@@ -1,5 +1,5 @@
 dialog.server-message {
-  max-width: min(640px, 90vw);
+  width: min(var(--dialog-width-wide), calc(100vw - 2 * var(--space-16)));
 }
 
 dialog.server-message h2 {
@@ -7,28 +7,27 @@ dialog.server-message h2 {
 }
 
 dialog.server-message-error h2 {
-  color: #f14c4c;
+  color: var(--error-color);
 }
 
 dialog.server-message-warning h2 {
-  color: #cca700;
+  color: var(--warning-color);
 }
 
 .server-message-text {
-  line-height: 1.5;
-  margin-bottom: 12px;
+  line-height: var(--line-height);
 }
 
 .server-message-details {
-  background: rgba(0, 0, 0, 0.35);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 6px;
-  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
-  font-size: 12px;
-  margin: 0 0 12px;
+  background: var(--mb-input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-inner);
+  font-family: var(--mono);
+  font-size: var(--font-size-small);
+  margin: 0;
   max-height: 40vh;
   overflow: auto;
-  padding: 10px 12px;
+  padding: var(--space-8) var(--space-12);
   user-select: text;
   white-space: pre-wrap;
   word-break: break-word;

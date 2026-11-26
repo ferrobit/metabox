@@ -176,7 +176,48 @@ const workbench = (() => {
     gui.post("state");
   }
 
+  function closeDialog(dialog) {
+    const buttons = [...dialog.querySelectorAll("form menu button")].filter((button) =>
+      !button.hidden && !button.disabled);
+    const cancel = buttons.find((button) => button.value === "cancel" || button.value === "close") ||
+      (buttons.length === 1 ? buttons[0] : null);
+    if (cancel) {
+      cancel.click();
+    } else if (dialog.dispatchEvent(new Event("cancel", { cancelable: true }))) {
+      dialog.close("cancel");
+    }
+  }
+
+  function addDialogClose(dialog) {
+    let button = dialog.querySelector(":scope > .dialog-close");
+    if (!button) {
+      button = element("button", "icon-button dialog-close");
+      button.type = "button";
+      button.title = "Close (Escape)";
+      button.setAttribute("aria-label", "Close");
+      button.innerHTML = windowSvg("close");
+      button.addEventListener("click", () => closeDialog(dialog));
+    }
+    if (dialog.lastElementChild !== button) {
+      dialog.append(button);
+    }
+  }
+
+  function watchDialogs() {
+    document.querySelectorAll("dialog").forEach(addDialogClose);
+    new MutationObserver((records) => {
+      for (const record of records) {
+        for (const node of record.addedNodes) {
+          if (node instanceof HTMLDialogElement) {
+            addDialogClose(node);
+          }
+        }
+      }
+    }).observe(document.body, { childList: true });
+  }
+
   document.addEventListener("DOMContentLoaded", create);
   document.addEventListener("DOMContentLoaded", createWindowControls);
+  document.addEventListener("DOMContentLoaded", watchDialogs);
   return { refresh };
 })();

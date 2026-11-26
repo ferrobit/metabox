@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"time"
 )
@@ -27,14 +28,16 @@ type BenchmarkOptions struct {
 }
 
 type BenchmarkStep struct {
-	Phase      string  `json:"phase"`
-	FileSize   int     `json:"fileSize"`
-	Prefetch   int     `json:"prefetch"`
-	CacheFiles int     `json:"cacheFiles"`
-	Throughput float64 `json:"throughput"`
-	Records    float64 `json:"records"`
-	Ratio      float64 `json:"ratio"`
-	Best       bool    `json:"best"`
+	Phase      string    `json:"phase"`
+	FileSize   int       `json:"fileSize"`
+	Prefetch   int       `json:"prefetch"`
+	CacheFiles int       `json:"cacheFiles"`
+	Throughput float64   `json:"throughput"`
+	Records    float64   `json:"records"`
+	Ratio      float64   `json:"ratio"`
+	Best       bool      `json:"best"`
+	Passes     []float64 `json:"passes"`
+	Elapsed    float64   `json:"elapsed"`
 }
 
 type benchmarkState struct {
@@ -47,6 +50,7 @@ type benchmarkState struct {
 
 const (
 	DefaultBenchmarkExtra  = 1.0 / 3
+	BenchmarkChunk         = 8192
 	BenchmarkPhaseFill     = "fill"
 	BenchmarkPhaseMeasure  = "measure"
 	BenchmarkPrefix        = ".benchmark-"
@@ -150,6 +154,17 @@ func dropDirectoryCache(path string) error {
 	return nil
 }
 
+func median(values []float64) float64 {
+	sorted := slices.Sorted(slices.Values(values))
+	if count := len(sorted); count == 0 {
+		return 0
+	} else if count%2 == 1 {
+		return sorted[count/2]
+	} else {
+		return (sorted[count/2-1] + sorted[count/2]) / 2
+	}
+}
+
 func removeStale(path string) error {
 	// NOTE: A killed process leaves its test database behind; one benchmark runs per folder.
 	names, err := filepath.Glob(filepath.Join(path, BenchmarkPrefix+"*"))
@@ -159,6 +174,21 @@ func removeStale(path string) error {
 	for _, name := range names {
 		if err = os.RemoveAll(name); err != nil {
 			return fmt.Errorf("failed to remove '%v': %w", name, err)
+		}
+	}
+	return nil
+}
+
+func syncDirectory(path string) error {
+	entries, err := os.ReadDir(path)
+	if err != nil {
+		return fmt.Errorf("failed to read directory '%v': %w", path, err)
+	}
+	for _, entry := range entries {
+		if _, ok := parseFileName(entry.Name()); !ok {
+			continue
+		} else if err = syncPath(filepath.Join(path, entry.Name())); err != nil {
+			return fmt.Errorf("failed to sync '%v': %w", entry.Name(), err)
 		}
 	}
 	return nil
@@ -247,7 +277,7 @@ func (self *benchmarkState) fill(path string, fileSize int) (float64, error) {
 	}
 	recordSize := config.RecordSize
 	count := int(self.options.DataSize / int64(recordSize))
-	chunk := max(min(fileSize, 1<<20)/recordSize, 1)
+	chunk := BenchmarkChunk
 	if size := chunk * recordSize; len(self.buffer) < size {
 		self.buffer = make([]byte, size)
 	}
@@ -269,7 +299,10 @@ func (self *benchmarkState) fill(path string, fileSize int) (float64, error) {
 	}
 	compressing := database.Config().Compression != CompressionNone
 	freeFunc()
-	if !compressing {
+	// NOTE: Packed files are written without fsync; dirty pages would survive a cache drop.
+	if err = syncDirectory(path); err != nil {
+		return 0, fmt.Errorf("failed to sync data files: %w", err)
+	} else if !compressing {
 		return 1, nil
 	} else if size, err := directorySize(path); err != nil {
 		return 0, fmt.Errorf("failed to get database size: %w", err)
@@ -281,6 +314,8 @@ func (self *benchmarkState) fill(path string, fileSize int) (float64, error) {
 }
 
 func (self *benchmarkState) measure(path string, step *BenchmarkStep) error {
+	start, records := time.Now(), make([]float64, 0, self.options.Passes)
+	step.Passes = make([]float64, 0, self.options.Passes)
 	for range self.options.Passes {
 		if err := self.ctx.Err(); err != nil {
 			return fmt.Errorf("failed to start pass: %w", err)
@@ -288,16 +323,19 @@ func (self *benchmarkState) measure(path string, step *BenchmarkStep) error {
 			return fmt.Errorf("failed to drop page cache: %w", err)
 		} else if size, elapsed, err := self.pass(path, step); err != nil {
 			return fmt.Errorf("failed to read database: %w", err)
-		} else if throughput := float64(size) / elapsed.Seconds() / 1e6; throughput >
-			step.Throughput {
-			step.Throughput = throughput
-			step.Records = float64(size/self.options.Config.RecordSize) / elapsed.Seconds()
+		} else {
+			step.Passes = append(step.Passes, float64(size)/elapsed.Seconds()/1e6)
+			records = append(records, float64(size/self.options.Config.RecordSize)/elapsed.Seconds())
 		}
 	}
+	step.Throughput, step.Records = median(step.Passes), median(records)
+	step.Elapsed = time.Since(start).Seconds()
 	return nil
 }
 
 func (self *benchmarkState) pass(path string, step *BenchmarkStep) (int, time.Duration, error) {
+	// NOTE: Opening reads every file header, so the open belongs to the measured time.
+	start := time.Now()
 	database, freeFunc, err := New(path, ModeReadOnly, Config{Prefetch: step.Prefetch,
 		CacheFiles: step.CacheFiles})
 	defer freeFunc()
@@ -307,7 +345,7 @@ func (self *benchmarkState) pass(path string, step *BenchmarkStep) (int, time.Du
 	recordSize := self.options.Config.RecordSize
 	count := len(self.buffer) / recordSize
 	target := Slice{data: self.buffer[:count*recordSize], size: recordSize, count: count}
-	result, start := 0, time.Now()
+	result := 0
 	for key := uint64(0); ; {
 		read, err := database.Read(key, target)
 		if err != nil {
@@ -319,5 +357,6 @@ func (self *benchmarkState) pass(path string, step *BenchmarkStep) (int, time.Du
 		}
 		key = binary.NativeEndian.Uint64(target.data[(read-1)*recordSize:]) + 1
 	}
+	freeFunc()
 	return result, time.Since(start), nil
 }

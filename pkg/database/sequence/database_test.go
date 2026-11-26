@@ -702,6 +702,9 @@ func TestBenchmark_Search(t *testing.T) {
 			if step.Phase == BenchmarkPhaseMeasure {
 				require.Greater(t, step.Throughput, 0.0)
 				require.Greater(t, step.Records, 0.0)
+				require.Len(t, step.Passes, 1)
+				require.Equal(t, step.Passes[0], step.Throughput)
+				require.Greater(t, step.Elapsed, 0.0)
 				require.Equal(t, max(2*step.Prefetch, 2), step.CacheFiles)
 				if step.Best {
 					best = step
@@ -724,6 +727,9 @@ func TestBenchmark_Search(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, 5, count)
 	}
+	require.Equal(t, 0.0, median(nil))
+	require.Equal(t, 2.0, median([]float64{3, 1, 2}))
+	require.Equal(t, 2.5, median([]float64{4, 1, 2, 3}))
 	{
 		record := make([]byte, QuoteSize)
 		defaultGenerate(41, record)

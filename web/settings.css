@@ -1,6 +1,6 @@
 dialog.settings-dialog {
-  width: min(980px, calc(100vw - 32px));
-  height: min(660px, calc(100vh - 32px));
+  width: min(var(--dialog-width-huge), calc(100vw - 2 * var(--space-16)));
+  height: min(660px, calc(100vh - 2 * var(--space-16)));
   padding: 0;
   overflow: hidden;
 }
@@ -8,12 +8,8 @@ dialog.settings-dialog {
 .settings-form {
   display: flex;
   flex-direction: column;
+  gap: 0;
   height: 100%;
-}
-
-.settings-header {
-  padding: 16px 20px 10px;
-  border-bottom: 1px solid var(--grid, var(--border));
 }
 
 .settings-header h2 {
@@ -30,53 +26,79 @@ dialog.settings-dialog {
 .settings-nav {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: 10px 8px;
+  gap: var(--space-2);
+  padding: var(--space-8);
   border-right: 1px solid var(--grid, var(--border));
   overflow: auto;
 }
 
 .settings-nav-item {
+  flex: none;
+  box-sizing: border-box;
+  height: var(--control-height);
   text-align: left;
   border: 0;
-  border-radius: var(--mb-radius, 4px);
+  border-radius: var(--radius-control);
   background: none;
-  color: inherit;
+  color: var(--text-secondary);
   font: inherit;
-  padding: 6px 10px;
+  padding: 0 var(--space-8);
   cursor: pointer;
 }
 
 .settings-nav-item:hover {
-  background: var(--hover);
+  background: var(--row-hover);
+  color: var(--text);
 }
 
 .settings-nav-item.active {
-  background: var(--mb-accent, var(--selected));
-  color: var(--mb-accent-text, inherit);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.settings-nav-item:not(.active):focus-visible {
+  outline: none;
 }
 
 .settings-page {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--space-4);
   min-width: 0;
   min-height: 0;
-  padding: 14px 20px;
+  padding: var(--space-16);
   overflow: auto;
 }
 
 .settings-title {
-  margin: 0;
-  font-size: 15px;
+  margin: 0 0 var(--space-12);
+  font-size: var(--font-size-page-title);
   font-weight: 600;
 }
 
 .settings-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) minmax(var(--settings-control-min-width), 1fr);
   align-items: center;
-  gap: 16px;
+  gap: var(--space-16);
+  margin: 0 calc(-1 * var(--space-12));
+  padding: var(--space-8) var(--space-12);
+  border-radius: var(--radius-inner);
+}
+
+.settings-row:hover {
+  background: var(--row-hover);
+}
+
+.settings-row > button {
+  justify-self: end;
+}
+
+.settings-row > select,
+.settings-row > input,
+.settings-row > .settings-inline {
+  width: 100%;
+  min-width: 0;
 }
 
 .settings-label {
@@ -84,32 +106,18 @@ dialog.settings-dialog {
 }
 
 .settings-description {
-  color: var(--muted);
-  font-size: 12px;
+  color: var(--text-secondary);
 }
 
 .settings-inline {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-8);
 }
 
-.settings-select {
-  min-width: 170px;
-}
-
-.settings-button {
-  font: inherit;
-  color: inherit;
-  background: var(--mb-input, var(--bar));
-  border: 1px solid var(--border);
-  border-radius: var(--mb-radius, 4px);
-  padding: 3px 10px;
-  cursor: pointer;
-}
-
-.settings-button:hover {
-  border-color: var(--mb-accent, var(--link));
+.settings-inline > .settings-select {
+  flex: 1;
+  min-width: 0;
 }
 
 .settings-preview {
@@ -118,7 +126,7 @@ dialog.settings-dialog {
   display: flex;
   flex-direction: column;
   border: 1px solid var(--grid, var(--border));
-  border-radius: var(--mb-radius, 6px);
+  border-radius: var(--radius-inner);
   overflow: hidden;
 }
 
@@ -126,8 +134,8 @@ dialog.settings-dialog {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 6px 10px;
+  gap: var(--space-8);
+  padding: var(--space-4) var(--space-8);
   border-bottom: 1px solid var(--grid, var(--border));
 }
 
@@ -143,7 +151,9 @@ dialog.settings-dialog {
 }
 
 .settings-keys td {
-  padding: 4px 6px;
+  box-sizing: border-box;
+  height: var(--row-height);
+  padding: 0 var(--space-8);
   border-bottom: 1px solid var(--grid, var(--border));
 }
 
@@ -155,18 +165,14 @@ dialog.settings-dialog {
 
 .settings-form > menu {
   margin: 0;
-  padding: 10px 20px 14px;
+  padding: var(--space-16);
   border-top: 1px solid var(--grid, var(--border));
 }
 
 .settings-subtitle {
-  margin: 6px 0 0;
-  font-size: 13px;
+  margin: var(--space-8) 0 0;
+  font-size: var(--font-size);
   font-weight: 600;
-}
-
-.settings-row-wide {
-  grid-template-columns: minmax(160px, 0.6fr) minmax(0, 1.4fr);
 }
 
 .settings-wide {
@@ -179,26 +185,12 @@ dialog.settings-dialog {
   font-family: var(--mono);
 }
 
-.settings-number {
-  width: 170px;
-}
-
-.settings-button.primary {
-  background: var(--mb-accent, var(--link));
-  border-color: var(--mb-accent, var(--link));
-  color: var(--mb-accent-text, #fff);
-}
-
-.settings-button:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
 
 .database-settings,
 .database-form {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--space-4);
 }
 
 .database-settings p,
@@ -209,17 +201,29 @@ dialog.settings-dialog {
 .benchmark-panel {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding-top: 10px;
+  gap: var(--space-8);
+  margin-top: var(--space-12);
+  padding-top: var(--space-16);
   border-top: 1px solid var(--grid, var(--border));
 }
 
-.benchmark-head {
+.benchmark-panel > .settings-subtitle {
+  margin: 0;
+}
+
+.benchmark-actions {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--space-8);
+}
+
+.settings-status {
+  margin: 0;
+}
+
+.settings-status.error {
+  color: var(--error-color);
 }
 
 .benchmark-progress {
@@ -230,14 +234,14 @@ dialog.settings-dialog {
 .benchmark-live {
   min-height: 34px;
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: var(--font-size-small);
 }
 
 .benchmark-chart {
   height: 240px;
   flex-shrink: 0;
   border: 1px solid var(--grid, var(--border));
-  border-radius: var(--mb-radius, 6px);
+  border-radius: var(--radius-inner);
 }
 
 .database-tabs {
@@ -247,7 +251,7 @@ dialog.settings-dialog {
 .database-pane {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--space-12);
 }
 
 .database-pane[hidden] {
@@ -261,17 +265,11 @@ dialog.settings-dialog {
 .database-options {
   max-height: min(60vh, 520px);
   overflow: auto;
-  padding-right: 4px;
+  padding-right: var(--space-4);
 }
 
 dialog.folder-dialog {
-  width: min(620px, calc(100vw - 32px));
-}
-
-.folder-form {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+  width: min(var(--dialog-width-wide), calc(100vw - 2 * var(--space-16)));
 }
 
 .folder-list {
@@ -291,6 +289,6 @@ dialog.folder-dialog {
   }
 
   .settings-row {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }

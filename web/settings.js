@@ -305,23 +305,31 @@ function settingsNumber(value, min, max, step) {
   return input;
 }
 
-function databaseForm(record, value) {
+function databaseForm(record, value, onChange) {
   const root = element("div", "database-form");
   const options = record.options;
-  const pageSize = settingsSelect(sizeOptions(DATABASE_PAGE_SIZES, value.pageSize), String(value.pageSize), update);
+  const changed = () => {
+    update();
+    if (onChange) {
+      onChange();
+    }
+  };
+  const pageSize = settingsSelect(sizeOptions(DATABASE_PAGE_SIZES, value.pageSize), String(value.pageSize), changed);
   const cache = settingsNumber(value.cachePages, 1, 4096);
-  const prefetch = settingsSelect(prefetchOptions(record.cores, value.prefetch), String(value.prefetch), update);
+  const prefetch = settingsSelect(prefetchOptions(record.cores, value.prefetch), String(value.prefetch), changed);
   const compression = settingsSelect(options.compressions.map((key) => [key, COMPRESSION_LABELS[key] || key]),
-    value.compression, update);
+    value.compression, changed);
   const level = settingsSelect(options.levels.map((key) => [key, key[0].toUpperCase() + key.slice(1)]),
-    value.compressionLevel, update);
+    value.compressionLevel, changed);
   const delay = settingsNumber(value.compressionDelayMs / 1000, 0, 3600, 0.5);
   const journal = settingsSelect(options.journals.map((key) => [key, key === "sync" ? "Sync (safe)" : "None (fast)"]),
-    value.journal, update);
+    value.journal, changed);
   const journalSize = settingsSelect(sizeOptions(DATABASE_JOURNAL_SIZES, value.journalSize), String(value.journalSize),
-    update);
+    changed);
   const memory = element("div", "settings-description");
   cache.addEventListener("input", update);
+  cache.addEventListener("change", changed);
+  delay.addEventListener("change", changed);
   root.append(
     settingsRow("Page Size", "Size of one database file. Bigger pages mean fewer files and longer reads.", pageSize),
     settingsRow("Cache", "How many pages stay open in memory for reading.", cache),
@@ -393,63 +401,67 @@ function renderDatabaseSettings(body, record) {
   folder.type = "text";
   folder.spellcheck = false;
   folder.value = record.dataPath;
+  const status = element("p", "settings-description settings-status", "Changes are saved at once.");
+  let queue = Promise.resolve();
+  const save = () => {
+    queue = queue.then(async () => {
+      const saved = databaseSettings.record;
+      const dataPath = folder.value.trim();
+      try {
+        const result = await api("PUT", "/api/settings/database", JSON.stringify({ dataPath,
+          database: form.read() }));
+        databaseSettings.record = result;
+        status.classList.remove("error");
+        status.textContent = "Saved. New databases use these settings.";
+        if (result.dataPath !== saved.dataPath) {
+          folder.value = result.dataPath;
+          if (typeof loadProviders === "function") {
+            loadProviders().catch(() => {});
+          }
+        }
+      } catch (error) {
+        folder.value = saved.dataPath;
+        status.classList.add("error");
+        status.textContent = error.message;
+      }
+    });
+    return queue;
+  };
   const browse = element("button", "settings-button", "Browse…");
   browse.type = "button";
   browse.addEventListener("click", async () => {
-    const path = await chooseFolder(folder.value);
-    if (path) {
+    const gui = window.metaboxGui;
+    const path = gui && gui.chooseFolder ? await gui.chooseFolder(folder.value) : await chooseFolder(folder.value);
+    if (path && path !== folder.value) {
       folder.value = path;
+      save();
     }
   });
+  folder.addEventListener("change", save);
   const folderControl = element("div", "settings-inline settings-wide");
   folderControl.append(folder, browse);
   const folderRow = settingsRow("Database Folder", "Where all databases are stored. The benchmark runs there too.",
     folderControl);
-  folderRow.classList.add("settings-row-wide");
-  const form = databaseForm(record, record.database);
-  const status = element("span", "settings-description");
-  const save = element("button", "settings-button primary", "Save");
-  save.type = "button";
-  const reset = element("button", "settings-button", "Reset to Defaults");
+  const form = databaseForm(record, record.database, save);
+  const reset = element("button", "settings-button", "Reset");
   reset.type = "button";
   reset.addEventListener("click", () => {
-    form.set(record.defaults);
-    status.textContent = "Defaults restored. Press Save to keep them.";
+    form.set(databaseSettings.record.defaults);
+    save();
   });
-  save.addEventListener("click", async () => {
-    save.disabled = true;
-    status.textContent = "Saving…";
-    try {
-      const result = await api("PUT", "/api/settings/database", JSON.stringify({ dataPath: folder.value.trim(),
-        database: form.read() }));
-      databaseSettings.record = result;
-      folder.value = result.dataPath;
-      form.set(result.database);
-      status.textContent = "Saved. New databases use these settings.";
-      if (typeof loadProviders === "function") {
-        loadProviders().catch(() => {});
-      }
-    } catch (error) {
-      status.textContent = error.message;
-    } finally {
-      save.disabled = false;
-    }
-  });
-  const actions = element("div", "settings-inline");
-  actions.append(save, reset, status);
+  const resetRow = settingsRow("Restore Defaults", "Puts page size, cache, prefetch, compression and journal for " +
+    "new databases back to the built-in values. The database folder and existing databases stay as they are.", reset);
   body.replaceChildren(folderRow, element("h4", "settings-subtitle", "New Databases"),
     element("p", "settings-description", "Every new database takes these settings. The import dialog can change them " +
       "for one import. Existing databases keep the page size they were created with."),
-    form.element, actions, buildBenchmarkPanel(record, form, status));
+    form.element, resetRow, status, buildBenchmarkPanel(record, form, save));
 }
 
-function buildBenchmarkPanel(record, form, saveStatus) {
+function buildBenchmarkPanel(record, form, save) {
   const panel = element("div", "benchmark-panel");
-  const head = element("div", "benchmark-head");
-  head.append(element("h4", "settings-subtitle", "Benchmark"));
   const size = settingsSelect(BENCHMARK_DATA_SIZES.map((value) => [String(value), `${formatMegabytes(value)} test data`]),
     String(BENCHMARK_DATA_SIZES[3]), () => {});
-  const run = element("button", "settings-button primary", "Run Benchmark");
+  const run = element("button", "settings-button", "Run Benchmark");
   run.type = "button";
   const cancel = element("button", "settings-button", "Cancel");
   cancel.type = "button";
@@ -457,9 +469,8 @@ function buildBenchmarkPanel(record, form, saveStatus) {
   const apply = element("button", "settings-button", "Apply Result");
   apply.type = "button";
   apply.hidden = true;
-  const controls = element("div", "settings-inline");
-  controls.append(size, run, cancel, apply);
-  head.append(controls);
+  const controls = element("div", "benchmark-actions");
+  controls.append(run, cancel, apply);
   const description = element("p", "settings-description", "Writes realistic synthetic EURUSD ticks (the same ones every run) into the database folder with " +
     "pages of 128 KB, 256 KB, 512 KB, 1, 2, 4 and 8 MB, then reads them back raising prefetch a third of the steps past " +
     "the fastest one. The best page size " +
@@ -469,7 +480,9 @@ function buildBenchmarkPanel(record, form, saveStatus) {
   progress.value = 0;
   const live = element("div", "benchmark-live");
   const host = element("div", "benchmark-chart");
-  panel.append(head, description, progress, live, host);
+  panel.append(element("h4", "settings-subtitle", "Benchmark"), description,
+    settingsRow("Test Data", "How much data the benchmark writes for every page size.", size), controls, progress, live,
+    host);
   const bench = { host, chart: null, timer: 0, status: null, observer: new ResizeObserver(() => bench.chart &&
     bench.chart.resize()) };
   bench.observer.observe(host);
@@ -523,7 +536,7 @@ function buildBenchmarkPanel(record, form, saveStatus) {
   apply.addEventListener("click", () => {
     if (bench.status && bench.status.result) {
       form.set(bench.status.result);
-      saveStatus.textContent = "Benchmark result applied. Press Save to keep it.";
+      save();
     }
   });
   render(null);

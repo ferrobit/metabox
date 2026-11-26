@@ -1,5 +1,56 @@
 /* Workbench chrome in the spirit of VS Code: activity bar, accent splitters, rounded panels. */
 
+/* Design tokens, see docs/ui-guidelines.md. Components use these variables, never raw sizes. */
+
+:root {
+  --space-2: 2px;
+  --space-4: 4px;
+  --space-6: 6px;
+  --space-8: 8px;
+  --space-12: 12px;
+  --space-16: 16px;
+  --space-20: 20px;
+  --space-24: 24px;
+  --space-32: 32px;
+  --space-40: 40px;
+  --control-height: 26px;
+  --control-height-compact: 22px;
+  --control-padding: var(--space-8);
+  --button-padding: var(--space-12);
+  --button-min-width: 72px;
+  --chevron-size: 4px;
+  --scrollbar-size: 10px;
+  --scrollbar-thumb: rgba(121, 128, 140, 0.55);
+  --scrollbar-thumb-hover: rgba(121, 128, 140, 0.8);
+  --scroll-shadow: rgba(0, 0, 0, 0.45);
+  --settings-control-min-width: 240px;
+  --row-height: 22px;
+  --icon-button-size: 22px;
+  --icon-size: 16px;
+  --icon-size-dense: 12px;
+  --icon-size-large: 24px;
+  --tab-height: 35px;
+  --title-bar-height: 32px;
+  --status-bar-height: 22px;
+  --activity-size: 48px;
+  --radius-control: 4px;
+  --radius-inner: 6px;
+  --radius-outer: 8px;
+  --radius-pill: 999px;
+  --font-size: 13px;
+  --font-size-small: 12px;
+  --font-size-caption: 11px;
+  --font-size-page-title: 26px;
+  --line-height: 1.4;
+  --disabled-opacity: 0.45;
+  --dialog-width: 440px;
+  --dialog-width-wide: 620px;
+  --dialog-width-huge: 960px;
+  --warning-color: #cca700;
+  --danger-color: #e81123;
+  --danger-text: #ffffff;
+}
+
 body {
   --mb-accent: var(--link);
   --mb-accent-text: #ffffff;
@@ -8,11 +59,21 @@ body {
   --mb-content: var(--dv-group-view-background-color);
   --mb-input: var(--background);
   --mb-icon: var(--muted);
-  --mb-radius: 6px;
+  --mb-radius: var(--radius-control);
+  --scroll-surface: var(--dialog-background);
+  --dialog-background: var(--bar);
+  --dialog-border: var(--border);
+  --title-divider: var(--border);
+  --text-secondary: var(--muted);
+  --input-border: var(--border);
+  --button-border: var(--border);
+  --row-hover: var(--hover);
+  --mb-popup-border: var(--border);
+  --button-background: var(--hover);
   --mb-menu: var(--bar);
   --mb-menu-selected: var(--selected);
   --mb-menu-separator: var(--border);
-  grid-template-columns: 48px minmax(0, 1fr);
+  grid-template-columns: var(--activity-size) minmax(0, 1fr);
 }
 
 /* Arc+ (dark, rounded, blue accent), colors taken from the VS Code Arc+ skin. */
@@ -32,7 +93,7 @@ body {
   --arc-text-muted: #8b919a;
   --dv-paneview-active-outline-color: #0976bc;
   --dv-tabs-and-actions-container-font-size: 13px;
-  --dv-tabs-and-actions-container-height: 35px;
+  --dv-tabs-and-actions-container-height: var(--tab-height);
   --dv-drag-over-background-color: rgba(15, 134, 216, 0.18);
   --dv-drag-over-border-color: var(--arc-accent);
   --dv-edge-dock-indicator-color: rgba(15, 134, 216, 0.9);
@@ -57,19 +118,19 @@ body {
   --dv-tab-group-color-cyan: #007b83;
   --dv-tab-group-color-orange: #e8710a;
   --dv-tab-group-chip-padding: 4px 8px;
-  --dv-tab-group-chip-border-radius: 6px;
+  --dv-tab-group-chip-border-radius: var(--radius-pill);
   --dv-tab-group-chip-font-size: 11px;
   --dv-tab-group-line-height: 2px;
   --dv-tab-group-line-opacity: 0.6;
-  --dv-spacing-padding: 4px;
+  --dv-spacing-padding: var(--space-4);
   --dv-tab-font-size: 13px;
-  --dv-border-radius: 8px;
+  --dv-border-radius: var(--radius-outer);
   --dv-tab-margin-block: 0px;
   --dv-tab-margin-inline: 0px;
   --dv-tab-margin: 0;
   --dv-tab-border-radius: 0px;
   --dv-sash-border-radius: 2px;
-  --dv-dropdown-border-radius: 6px;
+  --dv-dropdown-border-radius: var(--radius-inner);
   --dv-tab-close-icon-size: 10px;
   --dv-group-view-background-color: var(--arc-chrome);
   --dv-tabs-and-actions-container-background-color: var(--arc-header);
@@ -109,11 +170,20 @@ body.dockview-theme-arc-plus {
   --mb-chrome: var(--arc-chrome);
   --mb-sidebar: var(--arc-content);
   --mb-content: var(--arc-content);
-  --mb-input: #22252a;
+  --mb-input: #232428;
   --mb-icon: #8b919a;
   --mb-menu: var(--arc-chrome);
   --mb-menu-selected: #30343c;
   --mb-menu-separator: #45484e;
+  --mb-popup-border: rgba(255, 255, 255, 0.07);
+  --button-background: #424955;
+  --button-border: #424955;
+  --dialog-background: var(--arc-content);
+  --dialog-border: #4b4f58;
+  --title-divider: #1b1e21;
+  --text-secondary: #c3c8cf;
+  --input-border: #232428;
+  --row-hover: #292c32;
   background: var(--arc-chrome);
   padding: 0;
 }
@@ -215,16 +285,15 @@ body.dockview-theme-arc-plus .titlebar {
 .brand {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-4);
 }
 
 .brand-icon {
-  width: 18px;
-  height: 18px;
+  width: var(--icon-size);
+  height: var(--icon-size);
 }
 
 .palette-button {
-  border-radius: var(--mb-radius);
   background: var(--mb-input);
   transition: border-color 0.15s, color 0.15s;
 }
@@ -238,8 +307,6 @@ body.dockview-theme-arc-plus .titlebar {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 2px;
-  padding: 4px 0;
   min-height: 0;
   overflow: hidden;
   background: var(--mb-chrome);
@@ -250,11 +317,11 @@ body.dockview-theme-arc-plus .titlebar {
   position: relative;
   display: grid;
   place-items: center;
-  width: 40px;
-  height: 40px;
+  width: var(--activity-size);
+  height: var(--activity-size);
   padding: 0;
   border: 0;
-  border-radius: 8px;
+  border-radius: 0;
   background: none;
   color: var(--mb-icon);
   cursor: pointer;
@@ -263,13 +330,12 @@ body.dockview-theme-arc-plus .titlebar {
 }
 
 .activity-button svg {
-  width: 24px;
-  height: 24px;
+  width: var(--icon-size-large);
+  height: var(--icon-size-large);
 }
 
 .activity-button:hover {
   color: var(--text);
-  background: var(--hover);
 }
 
 .activity-button:focus-visible {
@@ -284,11 +350,10 @@ body.dockview-theme-arc-plus .titlebar {
 .activity-button.active::before {
   content: "";
   position: absolute;
-  left: -4px;
-  top: 8px;
-  bottom: 8px;
-  width: 3px;
-  border-radius: 0 3px 3px 0;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 2px;
   background: var(--mb-accent);
 }
 
@@ -301,7 +366,7 @@ body.dockview-theme-arc-plus .statusbar {
 }
 
 .status-item {
-  border-radius: 3px;
+  border-radius: var(--radius-control);
 }
 
 /* Window controls in desktop mode (metabox --gui). */
@@ -329,8 +394,8 @@ body.dockview-theme-arc-plus .statusbar {
 }
 
 .window-control svg {
-  width: 16px;
-  height: 16px;
+  width: var(--icon-size);
+  height: var(--icon-size);
 }
 
 .window-control:hover {
@@ -338,8 +403,8 @@ body.dockview-theme-arc-plus .statusbar {
 }
 
 .window-close:hover {
-  background: #e81123;
-  color: #ffffff;
+  background: var(--danger-color);
+  color: var(--danger-text);
 }
 
 html.gui:not(.maximized) body {
@@ -357,29 +422,9 @@ html[data-window-edge="ne"] *, html[data-window-edge="sw"] * { cursor: nesw-resi
   background: var(--mb-sidebar);
 }
 
-.segmented {
-  border-radius: var(--mb-radius);
-  background: var(--mb-input);
-}
-
-.segment {
-  border-radius: 4px;
-  margin: 2px;
-  transition: background-color 0.1s;
-}
-
-.segment:hover {
-  background: var(--hover);
-}
-
-.segment.active {
-  background: var(--mb-accent);
-  color: var(--mb-accent-text);
-}
-
 .tree-row {
-  margin: 0 4px;
-  border-radius: 4px;
+  margin: 0 var(--space-4);
+  border-radius: var(--radius-control);
 }
 
 .tree-row.symbol.selected {
@@ -389,18 +434,18 @@ html[data-window-edge="ne"] *, html[data-window-edge="sw"] * { cursor: nesw-resi
 .tree-label {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-4);
 }
 
 .tree-row.provider .tree-label::before,
 .tree-row.symbol::before {
   content: "";
-  width: 16px;
-  height: 16px;
+  width: var(--icon-size);
+  height: var(--icon-size);
   flex: none;
   background: currentColor;
-  -webkit-mask: var(--tree-icon) center / 16px 16px no-repeat;
-  mask: var(--tree-icon) center / 16px 16px no-repeat;
+  -webkit-mask: var(--tree-icon) center / contain no-repeat;
+  mask: var(--tree-icon) center / contain no-repeat;
 }
 
 .tree-row.provider .tree-label::before {
@@ -409,8 +454,7 @@ html[data-window-edge="ne"] *, html[data-window-edge="sw"] * { cursor: nesw-resi
 }
 
 .tree-row.symbol {
-  padding-left: 26px;
-  gap: 6px;
+  padding-left: calc(var(--space-8) + var(--space-16) + var(--icon-size) + var(--space-4));
 }
 
 .tree-row.symbol::before {
@@ -419,72 +463,286 @@ html[data-window-edge="ne"] *, html[data-window-edge="sw"] * { cursor: nesw-resi
 }
 
 .tree-row.none {
-  padding-left: 48px;
-}
-
-.view-toolbar {
-  border-bottom-color: var(--grid);
-}
-
-.view-toolbar input,
-.text-button {
-  border-radius: var(--mb-radius);
-}
-
-.text-button:hover:not(:disabled) {
-  border-color: var(--mb-accent);
+  padding-left: calc(var(--space-8) + var(--space-16) + 2 * var(--icon-size) + 2 * var(--space-4));
 }
 
 .quotes-table tbody tr:nth-child(even) {
   background: rgba(127, 127, 127, 0.04);
 }
 
-/* Inputs, buttons, menus, dialogs. */
+/* Controls: one rule per control kind, see docs/ui-guidelines.md (sections 2 and 11).
+   Legacy selectors are listed next to the shared class so that old markup gets the same look. */
 
-input:focus,
-select:focus,
-textarea:focus,
-.palette input:focus {
-  outline: none;
-  border-color: var(--mb-accent) !important;
-  box-shadow: 0 0 0 1px var(--mb-accent);
-}
-
-dialog {
-  border-radius: 10px;
-  padding: 22px 24px 20px;
-}
-
-dialog input,
-dialog select,
-.dictionary-toolbar input,
-.disk-groups input[type="text"] {
-  border-radius: var(--mb-radius);
-  background: var(--mb-input);
-}
-
+.button,
 dialog menu button,
-.disk-bar button {
-  border-radius: var(--mb-radius);
+.disk-bar button,
+.settings-button,
+.dictionary-update {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-4);
+  box-sizing: border-box;
+  height: var(--control-height);
+  padding: 0 var(--button-padding);
+  border: 1px solid var(--button-border);
+  border-radius: var(--radius-control);
+  background: var(--button-background);
+  color: var(--text);
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
   transition: border-color 0.1s, background-color 0.1s, filter 0.1s;
 }
 
-dialog menu button:hover,
-.disk-bar button:hover {
+.button,
+dialog menu button {
+  min-width: var(--button-min-width);
+}
+
+:is(.button, dialog menu button, .disk-bar button, .settings-button, .dictionary-update, .text-button)[hidden] {
+  display: none;
+}
+
+.button.compact,
+.text-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  height: var(--control-height-compact);
+  padding: 0 var(--control-padding);
+  border: 1px solid var(--button-border);
+  border-radius: var(--radius-control);
+  background: var(--button-background);
+  color: var(--text);
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+:is(.button, dialog menu button, .disk-bar button, .settings-button, .text-button):hover:not(:disabled) {
   border-color: var(--mb-accent);
 }
 
+.button.primary,
 dialog menu button.primary,
+.settings-button.primary,
 .dictionary-update {
   background: var(--mb-accent);
   border-color: var(--mb-accent);
-  border-radius: var(--mb-radius);
   color: var(--mb-accent-text);
 }
 
-dialog menu button.primary:hover,
-.dictionary-update:hover:not(:disabled) {
+.button.danger {
+  background: var(--error-color);
+  border-color: var(--error-color);
+  color: var(--mb-accent-text);
+}
+
+:is(.button.primary, .button.danger, dialog menu button.primary, .settings-button.primary,
+  .dictionary-update):hover:not(:disabled) {
+  border-color: transparent;
   filter: brightness(1.12);
+}
+
+:is(.button, dialog menu button, .disk-bar button, .settings-button, .text-button, .dictionary-update,
+  .segment, .input, .select, input, select, textarea):disabled {
+  opacity: var(--disabled-opacity);
+  cursor: default;
+  filter: none;
+}
+
+.input,
+.select,
+dialog input:not([type="radio"], [type="checkbox"], [type="range"], [type="file"]),
+dialog select,
+.palette input {
+  box-sizing: border-box;
+  height: var(--control-height);
+  padding: 0 var(--control-padding);
+  border: 1px solid var(--input-border);
+  border-radius: var(--radius-control);
+  background: var(--mb-input);
+  color: var(--text);
+  font: inherit;
+  color-scheme: inherit;
+}
+
+/* WebKitGTK draws selects and number fields with the GTK theme: switch that off everywhere. */
+
+:is(.input, .select, input, select, textarea):not([type="radio"], [type="checkbox"], [type="range"],
+  [type="file"], [type="color"]) {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+:is(.select, select):not([multiple], [size]) {
+  padding-right: calc(var(--control-padding) + var(--icon-size));
+  background-image:
+    linear-gradient(45deg, transparent 50%, currentColor 50%),
+    linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position:
+    calc(100% - var(--control-padding) - 2 * var(--chevron-size)) 50%,
+    calc(100% - var(--control-padding) - var(--chevron-size)) 50%;
+  background-size: var(--chevron-size) var(--chevron-size);
+  background-repeat: no-repeat;
+}
+
+input[type="number"]::-webkit-inner-spin-button,
+input[type="number"]::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+input[type="number"] {
+  -moz-appearance: textfield;
+}
+
+.input.compact,
+.select.compact,
+.view-toolbar input,
+.view-toolbar select,
+.series-interval,
+.disk-groups input[type="text"] {
+  box-sizing: border-box;
+  height: var(--control-height-compact);
+  padding: 0 var(--space-4);
+  border: 1px solid var(--input-border);
+  border-radius: var(--radius-control);
+  background: var(--mb-input);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--font-size-small);
+  color-scheme: inherit;
+}
+
+.palette input {
+  border-color: var(--mb-accent);
+}
+
+.disk-groups input[type="text"] {
+  font-family: var(--mono);
+}
+
+dialog input[type="file"] {
+  box-sizing: border-box;
+  height: var(--control-height);
+  padding: 0;
+  border: 1px solid var(--input-border);
+  border-radius: var(--radius-control);
+  background: var(--mb-input);
+  color: var(--muted);
+  font: inherit;
+}
+
+dialog input[type="file"]::file-selector-button {
+  height: 100%;
+  margin: 0 var(--space-8) 0 0;
+  padding: 0 var(--button-padding);
+  border: 0;
+  border-right: 1px solid var(--dialog-background);
+  background: var(--button-background);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+:is(input, select, textarea, button, .segment, [tabindex]):focus-visible {
+  outline: 1px solid var(--mb-accent);
+  outline-offset: -1px;
+}
+
+.segmented {
+  display: flex;
+  box-sizing: border-box;
+  height: var(--control-height);
+  padding: var(--space-2);
+  gap: var(--space-2);
+  border: 1px solid var(--input-border);
+  border-radius: var(--radius-control);
+  background: var(--mb-input);
+}
+
+.view-toolbar .segmented {
+  height: var(--control-height-compact);
+  padding: 1px;
+}
+
+.segment {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 var(--space-8);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+  transition: background-color 0.1s, color 0.1s;
+}
+
+.segment:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.segment.active {
+  background: var(--selected);
+  color: var(--text);
+}
+
+.quotes-table th,
+.quotes-table td,
+.dictionary-table th,
+.dictionary-table td {
+  box-sizing: border-box;
+  height: var(--row-height);
+  padding: 0 var(--space-8);
+}
+
+.quotes-table th,
+.dictionary-table th {
+  font-size: var(--font-size-small);
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.dictionary-tab.active {
+  border-bottom-color: var(--text);
+}
+
+/* Dialog title bar: the same look as the window title bar, with a close button. */
+
+dialog > form > h2,
+.settings-header {
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  height: var(--title-bar-height);
+  margin: calc(-1 * var(--space-16)) calc(-1 * var(--space-16)) var(--space-4);
+  padding: 0 calc(var(--icon-button-size) + 2 * var(--space-8)) 0 var(--space-16);
+  border-bottom: 1px solid var(--title-divider);
+  border-radius: calc(var(--radius-outer) - 1px) calc(var(--radius-outer) - 1px) 0 0;
+  background: var(--mb-chrome);
+  font-size: var(--font-size);
+  font-weight: 600;
+}
+
+.settings-header {
+  margin: 0;
+}
+
+.settings-header h2 {
+  font-size: inherit;
+}
+
+.dialog-close {
+  position: absolute;
+  top: calc((var(--title-bar-height) - var(--icon-button-size)) / 2);
+  right: var(--space-8);
 }
 
 dialog::backdrop {
@@ -494,14 +752,7 @@ dialog::backdrop {
 
 .menu {
   background: var(--mb-menu);
-  border: 1px solid rgba(255, 255, 255, 0.07);
-  border-radius: 6px;
-  padding: 4px;
-}
-
-.menu-item {
-  padding: 5px 14px 5px 6px;
-  border-radius: 4px;
+  border: 1px solid var(--mb-popup-border);
 }
 
 .menu-item.active {
@@ -510,16 +761,22 @@ dialog::backdrop {
 }
 
 .menu-separator {
-  margin: 4px 6px;
   background: var(--mb-menu-separator);
-}
-
-.menubar-item {
-  border-radius: 4px;
 }
 
 .menubar-item.open {
   background: var(--mb-menu-selected);
+}
+
+.palette {
+  background: var(--mb-menu);
+  border-color: var(--mb-popup-border);
+}
+
+.palette-list li.active,
+.palette-list li:hover {
+  background: var(--mb-menu-selected);
+  color: var(--text);
 }
 
 .dv-groupview {
@@ -532,52 +789,13 @@ dialog::backdrop {
   }
 }
 
-.palette {
-  border-radius: 10px;
-  top: 38px;
-}
-
-.palette-list li {
-  border-radius: 5px;
-}
-
-.palette-list li.active {
-  background: var(--mb-accent);
-  color: var(--mb-accent-text);
-}
-
-.palette-list li.active .palette-category,
-.palette-list li.active .palette-key {
-  color: inherit;
-  opacity: 0.85;
-}
-
-.format-card,
-.dictionary-candidate,
-.dictionary-table-wrap,
-.disk-list {
-  border-radius: 8px;
-}
-
-.dictionary-tab.active {
-  border-bottom-color: var(--mb-accent);
-}
-
-.disk-entry {
-  margin: 1px 4px;
-  border-radius: 4px;
-}
-
 /* Scrollbars. */
 
-* {
-  scrollbar-width: thin;
-  scrollbar-color: rgba(121, 128, 140, 0.45) transparent;
-}
+/* Custom scrollbars are always visible (no overlay scrollbars that hide while idle). */
 
 ::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
+  width: var(--scrollbar-size);
+  height: var(--scrollbar-size);
 }
 
 ::-webkit-scrollbar-track {
@@ -585,14 +803,32 @@ dialog::backdrop {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(121, 128, 140, 0.4);
+  background: var(--scrollbar-thumb);
   border: 2px solid transparent;
-  border-radius: 6px;
+  border-radius: var(--radius-pill);
   background-clip: padding-box;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background-color: rgba(121, 128, 140, 0.7);
+  background-color: var(--scrollbar-thumb-hover);
+}
+
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* Scroll shadow: a shadow appears at an edge while content is hidden behind it. */
+
+.scroll-shadow,
+.settings-page,
+.database-options,
+.format-scroll {
+  background:
+    linear-gradient(var(--scroll-surface) 30%, transparent) top / 100% var(--space-24) no-repeat local,
+    linear-gradient(transparent, var(--scroll-surface) 70%) bottom / 100% var(--space-24) no-repeat local,
+    linear-gradient(var(--scroll-shadow), transparent) top / 100% var(--space-12) no-repeat scroll,
+    linear-gradient(transparent, var(--scroll-shadow)) bottom / 100% var(--space-12) no-repeat scroll,
+    var(--scroll-surface);
 }
 
 @media (max-width: 640px) {
