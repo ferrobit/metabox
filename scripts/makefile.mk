@@ -65,12 +65,23 @@ stress:
 	$(GO) test -race -v -timeout 0 -run TestStress ./pkg/database/sequence \
 		-args -stress.duration=$(STRESS_DURATION) -stress.dir=$(STRESS_DIR)
 
+PROFILE_BENCH := Packed_Huge
+PROFILE_DIR := profile
+
+profile:
+	install -d $(PROFILE_DIR)
+	$(GO) test -run '^$$' -bench '$(PROFILE_BENCH)' -benchtime 3s -benchmem ./pkg/database/sequence \
+		-o $(PROFILE_DIR)/sequence.test -cpuprofile $(PROFILE_DIR)/cpu.prof \
+		-memprofile $(PROFILE_DIR)/memory.prof
+	$(GO) tool pprof -top -nodecount 25 $(PROFILE_DIR)/sequence.test $(PROFILE_DIR)/cpu.prof
+
 clean:
 	find . -type d -empty -delete
 	$(RM) metabox
 	$(RM) metabox_debug
 	$(RM) metabox.log
 	$(RM) metabox.dll metabox.h
+	$(RM) -r $(PROFILE_DIR)
 
 tidy:
 	$(GO) mod tidy
@@ -78,4 +89,4 @@ tidy:
 vendor:
 	$(GO) mod vendor
 
-.PHONY: metabox run serve mql5 format mt5expert test stress clean tidy vendor
+.PHONY: metabox run serve mql5 format mt5expert test stress profile clean tidy vendor

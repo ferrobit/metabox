@@ -285,6 +285,14 @@ func BenchmarkMerge_Medium(b *testing.B) {
 	benchmarkMerge(b, 64, Config{})
 }
 
+func BenchmarkReadCached_Huge(b *testing.B) {
+	benchmarkRead(b, 65536, Config{Compression: CompressionZstd, CacheFiles: 64})
+}
+
+func BenchmarkReadCached_Small(b *testing.B) {
+	benchmarkRead(b, 1, Config{Compression: CompressionZstd, CacheFiles: 64})
+}
+
 func BenchmarkReadPacked_Huge(b *testing.B) {
 	benchmarkRead(b, 65536, packedConfig)
 }
@@ -1068,6 +1076,26 @@ func TestRead_Quotes(t *testing.T) {
 		count, err := database.Read(1, MakeSlice(make([]uint64, 1)))
 		require.Error(t, err)
 		require.Zero(t, count)
+	}
+}
+
+func TestShuffle_Records(t *testing.T) {
+	for _, size := range []int{8, 13, 24, 64} {
+		for _, count := range []int{1, 7, 8, 9, 1001} {
+			source, shuffled := make([]byte, size*count), make([]byte, size*count)
+			for index := range source {
+				source[index] = byte(index*7 + index/size)
+			}
+			shuffleRecords(shuffled, source, size)
+			for index := range count {
+				for offset := range size {
+					require.Equal(t, source[index*size+offset], shuffled[offset*count+index])
+				}
+			}
+			result := make([]byte, size*count)
+			unshuffleRecords(result, shuffled, size)
+			require.Equal(t, source, result)
+		}
 	}
 }
 

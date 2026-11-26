@@ -32,6 +32,7 @@ const (
 	LevelFastest            = "fastest"
 	PackedHeaderSize        = 5 * KeySize
 	PackedMagic             = uint64(0x7a71657378626f6d) // NOTE: Bytes "mobxseqz" on little-endian.
+	ShuffleBlock            = 8
 )
 
 func encoderLevel(level string) (zstd.EncoderLevel, error) {
@@ -57,22 +58,96 @@ func resizeBuffer(buffer []byte, size int) []byte {
 
 func shuffleRecords(target, source []byte, size int) {
 	count := len(source) / size
+	transposeRecords(target, source, size, count, false)
+	transposeTail(target, source, size, count, false)
+}
+
+func transposeBlock(row0, row1, row2, row3, row4, row5, row6, row7 uint64) (uint64, uint64,
+	uint64, uint64, uint64, uint64, uint64, uint64) {
+	const mask8, mask16, mask32 = 0x00ff00ff00ff00ff, 0x0000ffff0000ffff, 0x00000000ffffffff
+	row0, row1 = row0&mask8|(row1&mask8)<<8, (row0>>8)&mask8|row1&^mask8
+	row2, row3 = row2&mask8|(row3&mask8)<<8, (row2>>8)&mask8|row3&^mask8
+	row4, row5 = row4&mask8|(row5&mask8)<<8, (row4>>8)&mask8|row5&^mask8
+	row6, row7 = row6&mask8|(row7&mask8)<<8, (row6>>8)&mask8|row7&^mask8
+	row0, row2 = row0&mask16|(row2&mask16)<<16, (row0>>16)&mask16|row2&^mask16
+	row1, row3 = row1&mask16|(row3&mask16)<<16, (row1>>16)&mask16|row3&^mask16
+	row4, row6 = row4&mask16|(row6&mask16)<<16, (row4>>16)&mask16|row6&^mask16
+	row5, row7 = row5&mask16|(row7&mask16)<<16, (row5>>16)&mask16|row7&^mask16
+	row0, row4 = row0&mask32|(row4&mask32)<<32, (row0>>32)&mask32|row4&^mask32
+	row1, row5 = row1&mask32|(row5&mask32)<<32, (row1>>32)&mask32|row5&^mask32
+	row2, row6 = row2&mask32|(row6&mask32)<<32, (row2>>32)&mask32|row6&^mask32
+	row3, row7 = row3&mask32|(row7&mask32)<<32, (row3>>32)&mask32|row7&^mask32
+	return row0, row1, row2, row3, row4, row5, row6, row7
+}
+
+func transposeRecords(target, source []byte, size, count int, inverse bool) {
+	if inverse {
+		target, source = source, target
+	}
+	order := binary.LittleEndian
+	// NOTE: Records are rows of the matrix, shuffled columns are its columns.
+	for group := 0; group+ShuffleBlock <= size; group += ShuffleBlock {
+		for base := 0; base+ShuffleBlock <= count; base += ShuffleBlock {
+			rows, columns := source[base*size+group:], target[group*count+base:]
+			var row0, row1, row2, row3, row4, row5, row6, row7 uint64
+			if !inverse {
+				row0, row1, row2, row3 = order.Uint64(rows), order.Uint64(rows[size:]),
+					order.Uint64(rows[2*size:]), order.Uint64(rows[3*size:])
+				row4, row5, row6, row7 = order.Uint64(rows[4*size:]), order.Uint64(rows[5*size:]),
+					order.Uint64(rows[6*size:]), order.Uint64(rows[7*size:])
+			} else {
+				row0, row1, row2, row3 = order.Uint64(columns), order.Uint64(columns[count:]),
+					order.Uint64(columns[2*count:]), order.Uint64(columns[3*count:])
+				row4, row5, row6, row7 = order.Uint64(columns[4*count:]),
+					order.Uint64(columns[5*count:]), order.Uint64(columns[6*count:]),
+					order.Uint64(columns[7*count:])
+			}
+			row0, row1, row2, row3, row4, row5, row6, row7 = transposeBlock(row0, row1, row2, row3,
+				row4, row5, row6, row7)
+			if !inverse {
+				order.PutUint64(columns, row0)
+				order.PutUint64(columns[count:], row1)
+				order.PutUint64(columns[2*count:], row2)
+				order.PutUint64(columns[3*count:], row3)
+				order.PutUint64(columns[4*count:], row4)
+				order.PutUint64(columns[5*count:], row5)
+				order.PutUint64(columns[6*count:], row6)
+				order.PutUint64(columns[7*count:], row7)
+			} else {
+				order.PutUint64(rows, row0)
+				order.PutUint64(rows[size:], row1)
+				order.PutUint64(rows[2*size:], row2)
+				order.PutUint64(rows[3*size:], row3)
+				order.PutUint64(rows[4*size:], row4)
+				order.PutUint64(rows[5*size:], row5)
+				order.PutUint64(rows[6*size:], row6)
+				order.PutUint64(rows[7*size:], row7)
+			}
+		}
+	}
+}
+
+func transposeTail(target, source []byte, size, count int, inverse bool) {
+	rows, columns := count/ShuffleBlock*ShuffleBlock, size/ShuffleBlock*ShuffleBlock
 	for index := range count {
-		record := source[index*size : (index+1)*size]
-		for offset, value := range record {
-			target[offset*count+index] = value
+		first := columns
+		if index >= rows {
+			first = 0
+		}
+		for offset := first; offset < size; offset++ {
+			if inverse {
+				target[index*size+offset] = source[offset*count+index]
+			} else {
+				target[offset*count+index] = source[index*size+offset]
+			}
 		}
 	}
 }
 
 func unshuffleRecords(target, source []byte, size int) {
 	count := len(source) / size
-	for index := range count {
-		record := target[index*size : (index+1)*size]
-		for offset := range record {
-			record[offset] = source[offset*count+index]
-		}
-	}
+	transposeRecords(target, source, size, count, true)
+	transposeTail(target, source, size, count, true)
 }
 
 func (self *database) compressing() bool {
@@ -98,15 +173,9 @@ func (self *database) flushFiles() error {
 }
 
 func (self *database) getBuffer() []byte {
-	packer := self.getPacker()
-	packer.loaded++
-	if length := len(packer.buffers); length != 0 {
-		result := packer.buffers[length-1]
-		packer.buffers = packer.buffers[:length-1]
-		clear(result)
-		return result
-	}
-	return make([]byte, HeaderSize+self.config.FileSize)
+	result := self.takeBuffer()
+	clear(result)
+	return result
 }
 
 func (self *database) getPacker() *packer {
@@ -156,8 +225,11 @@ func (self *database) loadFile(file *dataFile) error {
 			len(packer.plain), path)
 	}
 	// NOTE: The offset is kept because readers use it under RLock without the cache lock.
-	file.data = self.getBuffer()
-	unshuffleRecords(file.data[file.offset:], packer.plain, recordSize)
+	file.data = self.takeBuffer()
+	end := file.offset + len(packer.plain)
+	clear(file.data[:file.offset])
+	clear(file.data[end:])
+	unshuffleRecords(file.data[file.offset:end], packer.plain, recordSize)
 	binary.NativeEndian.PutUint64(file.data, HeaderMagic)
 	binary.NativeEndian.PutUint64(file.data[KeySize:], uint64((file.offset-HeaderSize)/recordSize))
 	return nil
@@ -220,6 +292,17 @@ func (self *database) storeFile(file *dataFile, path string) error {
 	}
 	file.dirty = false
 	return nil
+}
+
+func (self *database) takeBuffer() []byte {
+	packer := self.getPacker()
+	packer.loaded++
+	if length := len(packer.buffers); length != 0 {
+		result := packer.buffers[length-1]
+		packer.buffers = packer.buffers[:length-1]
+		return result
+	}
+	return make([]byte, HeaderSize+self.config.FileSize)
 }
 
 func (self *database) trimCache() error {

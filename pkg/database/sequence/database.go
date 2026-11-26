@@ -189,10 +189,27 @@ func applyCompression(target *Config, source Config) error {
 
 func writeFile(path string, chunks ...[]byte) error {
 	temp := path + TempSuffix
-	if err := os.WriteFile(temp, bytes.Join(chunks, nil), 0o644); err != nil {
+	if err := writeChunks(temp, chunks); err != nil {
 		return fmt.Errorf("failed to write file '%v': %w", temp, err)
 	} else if err = os.Rename(temp, path); err != nil {
 		return fmt.Errorf("failed to rename file '%v': %w", temp, err)
+	}
+	return nil
+}
+
+func writeChunks(path string, chunks [][]byte) error {
+	handle, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	if err != nil {
+		return fmt.Errorf("failed to create file: %w", err)
+	}
+	defer handle.Close()
+	for index, chunk := range chunks {
+		if _, err = handle.Write(chunk); err != nil {
+			return fmt.Errorf("failed to write chunk %v: %w", index, err)
+		}
+	}
+	if err = handle.Close(); err != nil {
+		return fmt.Errorf("failed to close file: %w", err)
 	}
 	return nil
 }

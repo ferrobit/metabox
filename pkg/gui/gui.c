@@ -119,6 +119,7 @@ static const char *script =
 
 const char *metabox_gui_open(void) {
     setenv("WEBKIT_DISABLE_DMABUF_RENDERER", "1", 0);
+    setenv("GDK_BACKEND", "x11", 0);
     void *handle = NULL;
     for (size_t index = 0; index < sizeof(libraries) / sizeof(libraries[0]) && !handle; index++) {
         handle = dlopen(libraries[index], RTLD_NOW | RTLD_GLOBAL);
