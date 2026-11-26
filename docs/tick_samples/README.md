@@ -45,6 +45,8 @@ Compiled: 2026-11-25.
 8. [Writing a universal parser](#8-writing-a-universal-parser)
 9. [Format detection by first line](#9-format-detection-by-first-line)
 10. [Provenance of the sample rows](#10-provenance-of-the-sample-rows)
+11. [Importers and format versions](#11-importers-and-format-versions)
+12. [Additional facts found on 2026-11-26](#12-additional-facts-found-on-2026-11-26)
 
 ---
 
@@ -1135,3 +1137,97 @@ partly real, partly synthetic:
 | 18 MOEX | all (MOEX specification samples) | - |
 
 Synthetic rows are for parser tests only: prices and IDs are illustrative.
+
+---
+
+## 11. Importers and format versions
+
+metabox reads these files with the importers in `pkg/market/imports`.
+The `quote.Format` constants (`pkg/market/quote/import.go`) name the
+formats. Every importer also has a `quote.Version`: a provider can change a
+layout, and a new layout gets a new version (`v2`, ...) next to the old one.
+All importers are `v1` now.
+
+| Sample | Format id | Version | Kinds | Symbol is taken from |
+|---|---|---|---|---|
+| 01 | `dukascopy` | `v1` | quotes | file name (`<SYMBOL>_Ticks`) |
+| 02 | `histdata` | `v1` | quotes | file name (`DAT_ASCII_<SYMBOL>_T_`) |
+| 03 | `truefx` | `v1` | quotes | pair column, slash removed |
+| 04 | `metatrader5` | `v1` | quotes, trades | file name (`<SYMBOL>_ticks`) |
+| 05 | `ninjatrader` | `v1` | trades, quotes | file name (`<instrument>.<Last/Bid/Ask>.txt`) |
+| 06 | `kibot` | `v1` | trades, quotes | file name (`<SYMBOL>_...` or `<SYMBOL>.txt`) |
+| 07 | `binance` | `v1` | trades | file name (`<SYMBOL>-trades-...`) |
+| 08 | `bybit` | `v1` | trades | `symbol` column |
+| 09 | `kraken` | `v1` | trades | file name (`<PAIR>.csv`) |
+| 10 | `tardis-trades` | `v1` | trades | `symbol` column |
+| 11 | `tardis-quotes` | `v1` | quotes | `symbol` column |
+| 12 | `databento` | `v1` | trades | `symbol` column, when present |
+| 13 | `polygon-trades` | `v1` | trades | `ticker` column; only rows of one ticker are imported |
+| 14 | `polygon-quotes` | `v1` | quotes | `ticker` column; only rows of one ticker are imported |
+| 15, 16 | `finam` | `v1` | trades | `<TICKER>` column, when present |
+| 17 | `lean` | `v1` | trades | file name (`<yyyyMMdd>_<ticker>_Trade_Tick`) |
+| 18 | `moex-orderlog` | `v1` | orders, trades | `SECCODE` column; only rows of one security are imported |
+
+How metabox stores the rows:
+
+- A tick is `quote.Tick`: time in microseconds and a bid/ask pair. A trade
+  without bid and ask is stored with bid = ask = trade price.
+- Nanosecond time stamps (Databento, Polygon) are cut to microseconds.
+- Rows with equal time stamps get +1 µs each, so keys stay strictly
+  increasing.
+- MetaTrader 5 broker time and NinjaTrader export time are stored as UTC
+  for now.
+- MOEX and LEAN files need the trading date in the file name
+  (`yyyyMMdd`, for example `OrderLog20251124.txt`).
+
+Format changes that may need a new version later:
+
+| Source | Change | Handling in `v1` |
+|---|---|---|
+| Binance spot | Time stamps in µs from 2025-01-01, ms before | Unit detected by digit count (13 = ms, 16 = µs) |
+| Bybit | Some old inverse files (before about 2021-12) are in descending order | Not supported yet |
+| Kraken | Old archives with 3 columns, no header | Not supported yet |
+| Dukascopy | Web export may show volume in units, JForex in millions | Volume is not stored |
+| Databento | Pretty prices and ISO 8601 time stamps are export options | Both are accepted |
+
+---
+
+## 12. Additional facts found on 2026-11-26
+
+**Kraken.** The support page now states: files "include a header row, and
+each row has seven columns: `timestamp, price, volume, type, order_type,
+misc, trade_id`"; `type` is `b`/`s`, `order_type` is `l`/`m`; rows are
+"ordered by timestamp"; there is "one CSV file per currency pair".
+Incremental updates come "at the end of each quarter as single ZIP files"
+(`Kraken_Trades_2026Q1.zip` ... `2026Q3`); the full archive covers trades
+"through 30 September 2026" as `Kraken_Trades_Full.zip` parts `.part00` to
+`.part13`, each archive with a `MANIFEST.json`. The time stamp unit is
+still not stated; the importer reads seconds with an optional fraction.
+Source: <https://support.kraken.com/hc/articles/360047543791-downloadable-historical-market-data-time-and-sales->
+
+**Binance.** The README of binance-public-data says: "The timestamp for
+SPOT Data from January 1st 2025 onwards will be in microseconds." Futures
+are not mentioned and their examples use 13-digit milliseconds. Users on
+the developer forum confirmed that spot archives from 2025-01-01 use
+microseconds and that the change was not opt-in. The README lists spot
+trade columns as `trade Id, price, qty, quoteQty, time, isBuyerMaker,
+isBestMatch`; USD-M futures `trade Id, price, qty, quoteQty, time,
+isBuyerMaker`; COIN-M futures `trade Id, price, qty, baseQty, time,
+isBuyerMaker`. Whether a CSV has a header row is not stated.
+Sources: <https://github.com/binance/binance-public-data/>,
+<https://dev.binance.vision/t/timestamp-format-inconsistency-in-historical-archives/33550>
+
+**MetaTrader 5.** On the MQL5 forum (October 2026, build 6231) a moderator
+answered: "ALL data MT5 returns are ALWAYS broker server time data"; the
+exported ticks CSV keeps broker server time and is not converted by the
+Windows time zone. The date/time example there is
+`2026.09.29 11:00:00.013`. File encoding is still not documented; the
+importer accepts UTF-8, UTF-8 with BOM and UTF-16 LE with BOM.
+Source: <https://www.mql5.com/en/forum/517856>
+
+**TrueFX.** No primary source states the time zone of the files; UTC (GMT)
+remains an assumption.
+
+**Still not documented anywhere I could find:** the Kraken time stamp unit,
+the MetaTrader 5 export encoding and the TrueFX time zone.
+

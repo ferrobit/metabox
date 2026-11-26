@@ -29,3 +29,11 @@
   type whose methods panic with `metatrader5.X.Method is not implemented`.
   `APIStub` embeds all group stubs. Embed a stub and override only the
   methods you implement.
+
+## Terminal bridge
+
+- Everything shared with MQL5 (ids, wire structs, constants) is declared in Go in
+  `pkg/market/providers/metatrader5/proxy`. After changing it, run `make mql5`; it checks the
+  packing rules and regenerates `proxy/hash.go` and `ports/mql5/include/metabox`.
+- Do not edit generated MQL5 files (`wire.mqh`, `events.mqh`).
+- Rules and the exchange are described in `docs/architecture.md`.

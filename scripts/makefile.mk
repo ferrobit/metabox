@@ -5,6 +5,8 @@ LOCALVERSION := $(shell git describe --dirty 2> /dev/null || echo $(VERSION))
 
 LDFLAGS :=
 
+MT5CC := x86_64-w64-mingw32-gcc
+
 PORT := 8800
 URL := http://localhost:$(PORT)/
 
@@ -27,14 +29,29 @@ run:
 	done; \
 	echo "metabox did not start, see metabox.log:" >&2; cat metabox.log >&2; exit 1
 
+mql5:
+	$(GO) run ./cmd/mql5gen
+
+mt5expert:
+	CGO_ENABLED=1 GOOS=windows GOARCH=amd64 CC=$(MT5CC) \
+		$(GO) build -buildmode=c-shared -ldflags "$(LDFLAGS)" -o metabox.dll ./cmd/mt5expert
+
 test:
 	$(GO) test -cover ./...
+
+STRESS_DURATION := 24h
+STRESS_DIR := /dev/shm
+
+stress:
+	$(GO) test -race -v -timeout 0 -run TestStress ./pkg/database/sequence \
+		-args -stress.duration=$(STRESS_DURATION) -stress.dir=$(STRESS_DIR)
 
 clean:
 	find . -type d -empty -delete
 	$(RM) metabox
 	$(RM) metabox_debug
 	$(RM) metabox.log
+	$(RM) metabox.dll metabox.h
 
 tidy:
 	$(GO) mod tidy
@@ -42,4 +59,4 @@ tidy:
 vendor:
 	$(GO) mod vendor
 
-.PHONY: metabox run test clean tidy vendor
+.PHONY: metabox run mql5 mt5expert test stress clean tidy vendor

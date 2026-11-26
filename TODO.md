@@ -11,8 +11,8 @@
       stamp in microseconds); keys are compared as numbers, not bytes.
 - [ ] Optimize for sequential write and sequential read; incoming records
       are usually already sorted by key.
-- [ ] Inserts into the middle of the database are rare; not supported in the
-      first version (append only).
+- [x] Inserts into the middle of the database are rare; supported since
+      version 2 (see "Step 5").
 
 ### Storage layout
 
@@ -75,6 +75,37 @@
 - [ ] Shared lock mode: many readers at once, or a single writer and no
       readers.
 
+### Step 5: Middle writes and compaction
+
+- [x] Database version 2 (`version` key in `sequence.toml`): every data file
+      starts with a 16-byte header (magic `mboxseq1`, index of the first live
+      record). Version 1 databases open read-only as is and are upgraded on
+      the first writable open.
+- [x] A write whose first key is not greater than the last key is merged into
+      the database: equal keys replace records in place; a file is split in
+      two when new records fall inside it (the tail is copied to a new file);
+      records from the head of the next file are moved into the previous file
+      when they fit, and the next file is trimmed by moving the header offset
+      (no data shift). A trimmed file is renamed to its new first key.
+- [x] Recovery on open: files are ordered by their first live key; records
+      that repeat the previous file are trimmed, empty files and `*.tmp` files
+      are removed.
+- [x] Compaction runs in a background goroutine 5 s after the last write
+      (`CompactDelay`); `Compact()` runs it synchronously. It merges runs of
+      adjacent small files whose records fit into one file (`file_size`) and
+      leaves the rest alone. Each group is built under the read lock into a
+      `*.tmp` file and swapped under the write lock; the group is dropped if a
+      write happened in between.
+- [x] `Check()` verifies the in-memory index against the files (order, header,
+      size, writer).
+- [x] Stress test (`make stress`, tmpfs, `-stress.duration`, `-stress.seed`)
+      compares the database with an in-memory model under concurrent readers,
+      inserts, overwrites, reopens and compaction.
+- [ ] TODO: Region locks instead of the global lock, if compaction pauses
+      become noticeable.
+- [ ] TODO: Huge databases map every file; `vm.max_map_count` (65530 by
+      default) limits a database to about 128 GiB with 2 MiB files.
+
 ## Web interface (`web`, `pkg/server`)
 
 - [x] Serve the web interface from the `metabox` executable on HTTP port 8800.
@@ -126,6 +157,105 @@
 - [x] Compile-time checks `var _ X = XStub{}` (rule in `AGENTS.md`).
 - [ ] Real numeric values for enumerations that the book lists without
       values (they keep the book order now).
+
+## Virtual trading terminal (`pkg/market/providers/metatrader5/virtual`)
+
+`virtual.Virtual` embeds `metatrader5.APIStub` and implements `Trading`,
+`Account` and `GetLastError`/`ResetLastError`/`SetUserError`. Ticks come from
+`Tick(symbol, *MqlTick)`, market depth from `Book(symbol, items)`, trade events
+go to the handler set by `SetHandler` and are delivered by `Dispatch()`.
+
+Stage 1. Account, symbols, quotes, selection:
+- [x] `Config` (balance, leverage, netting/exchange/hedging, stop out, order
+      limit, FIFO) and `Symbol` (digits, tick size/value, contract, volumes,
+      stops/freeze levels, calc mode, trade mode, execution, filling,
+      expiration and order flags, margin rates, commission, swaps).
+- [x] `DefaultSymbol(name)`: FX symbol with market execution.
+- [x] Initial deposit as a `DEAL_TYPE_BALANCE` deal; `Deposit(amount)`.
+- [x] `OrderSelect`/`OrderGet*`, `PositionSelect*`/`PositionGet*` (copies, as
+      in MT5), `HistorySelect`, `HistorySelectByPosition`,
+      `HistoryOrderSelect`, `HistoryDealSelect`, `History*Get*`.
+- [x] `GetLastError` codes: 4003, 4301, 4751-4758.
+
+Stage 2. Market orders (`TRADE_ACTION_DEAL`), netting and hedging:
+- [x] Netting: in, increase (weighted price), out, reversal (`DEAL_ENTRY_INOUT`,
+      the identifier stays, the ticket changes).
+- [x] Hedging: a new position per deal, close by `position` ticket, partial
+      close, `INVALID_CLOSE_VOLUME`, FIFO rule.
+- [x] `TRADE_ACTION_CLOSE_BY` with two `DEAL_ENTRY_OUT_BY` deals.
+- [x] Execution modes: instant/request (price + deviation, requote),
+      market/exchange (server price, optional deviation limit for depth).
+- [x] Filling: FOK, IOC, RETURN, BOC by execution mode and symbol flags.
+- [x] Market depth: fills walk the book by price; FOK rejects, IOC fills
+      partially (`DONE_PARTIAL`); consumed volume is kept until next `Book`.
+- [x] Checks: trade mode (disabled, long/short/close only), order flags,
+      volume min/max/step, `SYMBOL_VOLUME_LIMIT`, stops level, money.
+
+Stage 3. Pending orders, SL/TP, expiration:
+- [x] Limit, stop and stop-limit orders with stops level checks; `MODIFY`,
+      `REMOVE`, freeze level (`FROZEN`), `NO_CHANGES`.
+- [x] Activation on ticks: buy by Ask, sell by Bid; limit fills at its price,
+      stop at market; stop-limit turns into a limit order with the same
+      ticket.
+- [x] SL by market price, TP by its price; `ORDER_REASON_SL/TP` close orders.
+- [x] Expiration: GTC, DAY, SPECIFIED, SPECIFIED_DAY.
+- [x] `ACCOUNT_LIMIT_ORDERS`.
+
+Stage 4. Money:
+- [x] Margin by calc mode (Forex, CFD, CFD index/leverage, stocks, futures,
+      bonds), margin rates by order type, `SYMBOL_MARGIN_INITIAL`, hedged
+      margin (`SYMBOL_MARGIN_HEDGED`, longest leg).
+- [x] Profit by calc mode, conversion to the account currency through FX
+      symbols (direct by Bid, inverse by 1/Ask).
+- [x] `OrderCalcMargin`, `OrderCalcProfit`, `OrderCheck` (balance, equity,
+      profit, margin, free margin, level after the operation).
+- [x] Stop out (percent or money): closes the most losing position first.
+- [x] Swaps at day rollover: points, currencies, interest; triple day.
+- [x] Commission per lot per deal.
+
+Stage 5. Events:
+- [x] `OnTradeTransaction`: ORDER_ADD, DEAL_ADD, ORDER_DELETE, HISTORY_ADD,
+      ORDER_UPDATE, POSITION, REQUEST; `OnTrade` once per batch.
+- [x] `OrderSendAsync` returns `PLACED` and `request_id`.
+- [x] Tick processing without heap allocations (`TestTick_Allocations`).
+
+Next stages:
+- [ ] Trading sessions and `MARKET_CLOSED`; `SYMBOL_ORDER_GTC_MODE`.
+- [ ] Pending limit orders filled against the depth; RETURN remainder stays
+      in the book; order queue position.
+- [ ] Execution delay and slippage model; `ORDER_STATE_REQUEST_*` states for
+      async requests.
+- [ ] Maintenance margin, margin call event, FORTS specifics.
+- [ ] Swap modes with position reopen; commission modes (percent, daily,
+      monthly) and `DEAL_FEE`.
+- [ ] `LIMIT_POSITIONS`, `CLOSE_ORDER_EXIST`.
+- [ ] `Symbols` (`SymbolInfo*`) and `MarketBook` interfaces on `Virtual`.
+- [ ] Strategy tester loop: read ticks from the sequence database, call the
+      handler (`OnTick`, `OnTrade`, `OnTradeTransaction`).
+- [ ] Check against a real terminal: `HistorySelect` selects orders by
+      `ORDER_TIME_SETUP`; close-by deal prices; TP fill price.
+
+## Terminal bridge (`proxy`, `direct`, `remote`, `terminal`)
+
+Design and packing rules: `docs/architecture.md`.
+
+- [x] Wire format: header, records, texts, kinds, protocol hash.
+- [x] `proxy`: batched calls, deferred results, events, Done packet.
+- [x] 45 Trading, 3 Account, 3 Environment functions and 13 events.
+- [x] `cmd/mql5gen`: MQL5 side generated from the Go sources (`make mql5`).
+- [x] `direct`: DLL entry point with `go-setjmp`; checked from C through cgo.
+- [x] `remote`: UDP server without stack switching.
+- [x] `terminal`: Go emulator of the MQL5 side on `virtual.Virtual`, direct and UDP links.
+
+### Next steps
+
+- [ ] Compile the MQL5 includes and experts in MetaEditor, fix what it reports.
+- [ ] Build `metabox.dll` (`make mt5expert`, needs mingw-w64) and run it in a terminal.
+- [ ] Check `go-setjmp` on Windows.
+- [ ] Generate the Go glue (`Defer`/`Get`, terminal executors) with `mql5gen` too.
+- [ ] Split packets larger than one UDP datagram; retry on loss.
+- [ ] Add the other interfaces (Symbols, MarketBook, Timeseries) to the proxy.
+- [ ] Map `OnCalculate` arrays.
 
 ## Configuration (`pkg/config`)
 
