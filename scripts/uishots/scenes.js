@@ -174,6 +174,16 @@ const scenes = [
   { group: 'Workbench', name: 'main-data', title: 'Test data: providers and symbols', run: side('data') },
   { group: 'Workbench', name: 'main-data-empty', title: 'Test data: nothing imported yet',
     mock: { 'GET /api/test/providers$': [] }, run: side('data') },
+  { group: 'Workbench', name: 'main-data-symbol', title: 'Test data: a symbol is opened, its row is hovered',
+    run: steps(side('data'), async (page) => {
+      await page.locator('.tree-row.symbol', { hasText: 'xauusd' }).click();
+      await page.locator('.tree-row.symbol', { hasText: 'gbpusd' }).hover();
+    }) },
+  { group: 'Workbench', name: 'main-data-filter', title: 'Test data: only candle series, filtered by name',
+    run: steps(side('data'), async (page) => {
+      await page.locator('.data-stat.candles').click();
+      await page.locator('.data-filter input').fill('usd');
+    }) },
   { group: 'Workbench', name: 'main-terminals', title: 'Terminals and the provider catalog', run: side('terminals') },
   { group: 'Workbench', name: 'main-terminals-offline', title: 'All terminals disconnected', run: steps(
     side('terminals'), command('terminals.disconnectAll')) },
@@ -421,11 +431,16 @@ const scenes = [
   { group: 'Themes', name: 'theme-modernlight-home', title: 'Theme ModernLight: home page', theme: 'themeModernLight' },
   { group: 'Themes', name: 'theme-modernlight-robot', title: 'Theme ModernLight: robot page', theme: 'themeModernLight',
     run: steps(side('robots'), firstRobot) },
+  { group: 'Themes', name: 'theme-modernlight-data', title: 'Theme ModernLight: test data with an opened symbol',
+    theme: 'themeModernLight', run: steps(side('data'), (page) =>
+      page.locator('.tree-row.symbol', { hasText: 'btcusdt' }).last().click()) },
   { group: 'Themes', name: 'theme-modernlight-disk', title: 'Theme ModernLight: import test data',
     theme: 'themeModernLight', run: disk('Folder', '/home/user/quotes') },
 
   { group: 'Sizes', name: 'size-small-workbench', title: '1000×640: workbench', size: [1000, 640], run: workspace },
   { group: 'Sizes', name: 'size-small-home', title: '1000×640: home page', size: [1000, 640] },
+  { group: 'Sizes', name: 'size-small-data', title: '1000×640: test data with an opened symbol', size: [1000, 640],
+    run: steps(side('data'), (page) => page.locator('.tree-row.symbol', { hasText: 'eurusd' }).first().click()) },
   { group: 'Sizes', name: 'size-small-settings', title: '1000×640: settings', size: [1000, 640],
     run: settings('providers') },
   { group: 'Sizes', name: 'size-small-disk', title: '1000×640: import test data', size: [1000, 640],

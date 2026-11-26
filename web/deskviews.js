@@ -375,6 +375,27 @@ function runMenu(run) {
   ];
 }
 
+function runRow(run) {
+  const [kind, title] = RUN_STATUS[run.status];
+  const done = run.status === "done";
+  const row = listRow({
+    mark: icon(run.status === "failed" ? "error" : run.status === "running" ? "sync" : "beaker",
+      run.status === "failed" ? "down" : ""),
+    title: runTitle(run), value: done ? money(run.result.profit, true) : "",
+    valueClass: done ? signClass(run.result.profit) : "",
+    sub: `${run.provider}/${run.symbol} · ${run.timeframe} · ${runPeriod(run)}`,
+    note: run.status === "running" ? `${Math.round(run.progress * 100)}%` : title,
+    progress: run.status === "running" ? run.progress : undefined,
+    actions: [run.status === "running" ?
+      iconButton("debug-stop", "Stop", () => desk.stopRun(run.id)) :
+      iconButton("debug-restart", "Run Again…", () => openRunDialog(run)),
+    iconButton("trash", "Remove", () => desk.removeRun(run.id))],
+    open: () => openRun(run.id), menu: () => runMenu(run),
+  });
+  row.dataset.status = kind;
+  return row;
+}
+
 class TesterSide {
   constructor() {
     this.title = "Tester";
@@ -392,23 +413,7 @@ class TesterSide {
   render() {
     const runs = element("div", "list");
     for (const run of desk.model.runs) {
-      const [kind, title] = RUN_STATUS[run.status];
-      const done = run.status === "done";
-      runs.append(listRow({
-        mark: icon(run.status === "failed" ? "error" : run.status === "running" ? "sync" : "beaker",
-          run.status === "failed" ? "down" : ""),
-        title: runTitle(run), value: done ? money(run.result.profit, true) : "",
-        valueClass: done ? signClass(run.result.profit) : "",
-        sub: `${run.provider}/${run.symbol} · ${run.timeframe} · ${runPeriod(run)}`,
-        note: run.status === "running" ? `${Math.round(run.progress * 100)}%` : title,
-        progress: run.status === "running" ? run.progress : undefined,
-        actions: [run.status === "running" ?
-          iconButton("debug-stop", "Stop", () => desk.stopRun(run.id)) :
-          iconButton("debug-restart", "Run Again…", () => openRunDialog(run)),
-        iconButton("trash", "Remove", () => desk.removeRun(run.id))],
-        open: () => openRun(run.id), menu: () => runMenu(run),
-      }));
-      runs.lastChild.dataset.status = kind;
+      runs.append(runRow(run));
     }
     if (desk.model.runs.length === 0) {
       runs.append(emptyState("No test runs yet. A run plays a robot over stored test data and builds a report.",

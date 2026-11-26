@@ -73,9 +73,15 @@ const ICONS = { split: "split-horizontal", maximize: "chrome-maximize", restore:
   more: "ellipsis", close: "close", add: "add", import: "desktop-download", refresh: "refresh",
   chevron: "chevron-right" };
 
+const DATA_KINDS = { ticks: ["pulse", "Ticks"], candles: ["graph", "Candles"] };
+const INFO_REQUESTS = 4;
+const infoQueue = { waiting: [], active: 0, epoch: 0 };
+const compactCount = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
+
 const state = {
   kind: "test",
   providers: [],
+  infos: new Map(),
   collapsed: new Set(),
   selected: null,
   theme: DEFAULT_THEME,
@@ -266,6 +272,7 @@ async function loadProviders() {
     state.providers = [];
     log(error.message, "error");
   }
+  resetSymbolInfos();
   renderNavigators();
 }
 
@@ -273,17 +280,85 @@ function renderNavigators() {
   eachView("navigator", (view) => view.render());
 }
 
+function symbolKey(params) {
+  return `${params.kind}/${params.provider}/${params.symbol}`;
+}
+
+function symbolData(symbol) {
+  return /\.[a-z]+\d+$/.test(symbol) ? "candles" : "ticks";
+}
+
+function symbolBase(symbol) {
+  return symbolData(symbol) === "candles" ? symbol.slice(0, symbol.lastIndexOf(".")) : symbol;
+}
+
+function symbolTimeframe(symbol) {
+  return symbolData(symbol) === "candles" ? symbol.slice(symbol.lastIndexOf(".") + 1).toUpperCase() : "";
+}
+
+function resetSymbolInfos() {
+  infoQueue.epoch++;
+  infoQueue.waiting.length = 0;
+  state.infos.clear();
+}
+
+function requestSymbolInfo(params) {
+  const key = symbolKey(params);
+  if (!state.infos.has(key)) {
+    state.infos.set(key, null);
+    infoQueue.waiting.push({ kind: params.kind, provider: params.provider, symbol: params.symbol });
+    pumpSymbolInfos();
+  }
+}
+
+function pumpSymbolInfos() {
+  while (infoQueue.active < INFO_REQUESTS && infoQueue.waiting.length !== 0) {
+    const params = infoQueue.waiting.shift();
+    const epoch = infoQueue.epoch;
+    infoQueue.active++;
+    api("GET", symbolPath(params)).catch(() => ({ failed: true })).then((info) => {
+      infoQueue.active--;
+      if (epoch === infoQueue.epoch) {
+        state.infos.set(symbolKey(params), info);
+        eachView("navigator", (view) => view.paintInfo(params));
+      }
+      pumpSymbolInfos();
+    });
+  }
+}
+
 class NavigatorView {
   constructor() {
     this.element = element("div", "side-body navigator");
+    this.kind = "all";
+    this.rows = new Map();
+    this.scroll = element("div", "side-scroll data-scroll");
+    this.summary = element("div", "data-summary");
+    const toolbar = element("div", "data-toolbar");
+    toolbar.append(actionButton("New Test Run", "beaker", () => runCommand("tester.newRun"), "primary"),
+      actionButton("Import Data", "desktop-download", () => runCommand("file.importDisk")));
+    this.filter = element("input", "input compact");
+    this.filter.type = "search";
+    this.filter.placeholder = "Filter symbols and providers";
+    this.filter.spellcheck = false;
+    this.filter.addEventListener("input", () => this.render());
+    const filterRow = element("div", "side-filter data-filter");
+    filterRow.append(this.filter);
     this.tree = element("ul", "tree");
-    this.empty = element("div", "empty-state");
-    const importButton = element("button", "button primary", "Import Test Data…");
-    importButton.type = "button";
-    importButton.addEventListener("click", () => runCommand("file.importDisk"));
-    this.empty.append(element("p", "", "No test data yet. Import quotes from a file, an archive or a folder: " +
-      "they are stored per provider and feed the charts and the tester."), importButton);
-    this.element.append(this.tree, this.empty);
+    this.none = element("div", "empty-state");
+    this.none.append(element("p", "", "No symbol matches the filter."),
+      actionButton("Clear Filter", "clear-all", () => this.clearFilter()));
+    this.detail = element("div", "data-section");
+    this.runs = element("div", "data-section");
+    this.scroll.append(this.summary, toolbar, filterRow, this.tree, this.none, this.detail, this.runs);
+    this.empty = element("div", "empty-state data-empty");
+    const text = element("div", "data-empty-text");
+    text.append(element("strong", "", "No test data yet"), element("p", "", "Import quotes from a file, " +
+      "an archive or a folder. They are stored per provider and feed the charts and the tester."));
+    this.empty.append(iconTile("database"), text,
+      actionButton("Import Test Data…", "desktop-download", () => runCommand("file.importDisk"), "primary"),
+      actionButton("New Provider…", "new-folder", () => runCommand("file.newProvider")));
+    this.element.append(this.scroll, this.empty);
     this.actions = [
       iconButton("import", "Import Test Data… (Ctrl+Alt+F)", () => runCommand("file.importDisk")),
       iconButton("new-folder", "New Provider… (Ctrl+Alt+N)", () => runCommand("file.newProvider")),
@@ -293,57 +368,256 @@ class NavigatorView {
         renderNavigators();
       }),
     ];
+    this.observer = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        const row = entry.isIntersecting && this.rows.get(entry.target.dataset.key);
+        if (row) {
+          this.observer.unobserve(entry.target);
+          requestSymbolInfo(row.params);
+        }
+      }
+    }, { root: this.scroll });
     this.element.addEventListener("contextmenu", (event) => menus.context(event, () => navigatorMenu()));
+    this.stop = [desk.on("runs", () => this.renderRuns()), desk.on("providers", () => this.render())];
+    this.render();
+  }
+
+  clearFilter() {
+    this.kind = "all";
+    this.filter.value = "";
     this.render();
   }
 
   render() {
-    this.empty.hidden = state.providers.length !== 0;
-    this.tree.replaceChildren();
+    const blank = state.providers.length === 0;
+    this.empty.hidden = !blank;
+    this.scroll.hidden = blank;
+    this.observer.disconnect();
+    this.rows.clear();
+    if (blank) {
+      return;
+    }
+    const text = this.filter.value.trim().toLowerCase();
+    const filtered = text !== "" || this.kind !== "all";
+    const items = [];
     for (const provider of state.providers) {
-      const key = `${state.kind}/${provider.name}`;
-      const collapsed = state.collapsed.has(key);
-      const item = element("li", collapsed ? "collapsed" : "");
-      const row = element("div", "tree-row provider");
-      const chevron = element("span", "chevron");
-      chevron.append(icon("chevron-right"));
-      const known = desk.provider(provider.name);
-      const actions = element("span", "tree-actions");
-      actions.append(iconButton("import", "Import Test Data…", () => openDiskDialog(provider.name)));
-      row.title = known ? `${known.name} · ${known.markets.join(", ")}` : provider.name;
-      row.append(chevron, icon("database", "tree-icon"), element("span", "tree-label", provider.name), actions,
-        element("span", "tree-count", String(provider.symbols.length)));
-      row.addEventListener("click", () => toggleProvider(key));
-      row.addEventListener("contextmenu", (event) => menus.context(event, () => providerMenu(provider.name, key)));
-      const list = element("ul");
-      for (const symbol of provider.symbols) {
-        const params = { kind: state.kind, provider: provider.name, symbol };
-        const candles = /\.[a-z]+\d+$/.test(symbol);
-        const entry = element("li", "tree-row symbol");
-        entry.append(icon(candles ? "graph" : "graph-line", "tree-icon"), element("span", "tree-label", symbol),
-          element("span", "tree-note", candles ? "candles" : "ticks"));
-        entry.tabIndex = 0;
-        if (sameSymbol(state.selected, params)) {
-          entry.classList.add("selected");
-        }
-        entry.addEventListener("click", () => openSymbol("chart", params));
-        entry.addEventListener("keydown", (event) => {
-          if (event.key === "Enter") {
-            openSymbol("chart", params);
-          }
-        });
-        entry.addEventListener("contextmenu", (event) => menus.context(event, () => symbolMenu(params)));
-        list.append(entry);
+      const named = text !== "" && provider.name.toLowerCase().includes(text);
+      const symbols = provider.symbols.filter((symbol) => (this.kind === "all" || symbolData(symbol) === this.kind) &&
+        (text === "" || named || symbol.toLowerCase().includes(text)));
+      if (!filtered || symbols.length !== 0 || (named && this.kind === "all")) {
+        items.push(this.providerItem(provider, symbols, filtered));
       }
-      if (provider.symbols.length === 0) {
-        list.append(element("li", "tree-row none", "no symbols yet"));
+    }
+    this.tree.replaceChildren(...items);
+    this.none.hidden = items.length !== 0;
+    this.renderSummary();
+    this.renderDetail();
+    this.renderRuns();
+  }
+
+  providerItem(provider, symbols, filtered) {
+    const key = `${state.kind}/${provider.name}`;
+    const collapsed = !filtered && state.collapsed.has(key);
+    const item = element("li", collapsed ? "collapsed" : "");
+    const row = element("div", "tree-row provider");
+    const chevron = element("span", "chevron");
+    chevron.append(icon("chevron-right"));
+    const known = desk.provider(provider.name);
+    const actions = element("span", "tree-actions");
+    if (provider.symbols.length !== 0) {
+      actions.append(iconButton("beaker", "New Test Run on This Provider…", () =>
+        openRunDialog({ provider: provider.name })));
+    }
+    actions.append(iconButton("import", "Import Test Data…", () => openDiskDialog(provider.name)));
+    row.title = known ? `${known.name} · ${known.markets.join(", ")}` : provider.name;
+    row.append(chevron, icon((known && PROVIDER_ICONS[known.kind]) || "database", "tree-icon"),
+      element("span", "tree-label", provider.name),
+      element("span", "tree-about", known ? known.markets.join(", ") : ""), actions,
+      element("span", "side-count", filtered ? `${symbols.length} / ${provider.symbols.length}` :
+        String(provider.symbols.length)));
+    row.addEventListener("click", () => toggleProvider(key));
+    row.addEventListener("contextmenu", (event) => menus.context(event, () => providerMenu(provider.name, key)));
+    const list = element("ul");
+    for (const symbol of symbols) {
+      list.append(this.symbolRow({ kind: state.kind, provider: provider.name, symbol }, collapsed));
+    }
+    if (provider.symbols.length === 0) {
+      list.append(element("li", "tree-row none", "no symbols yet"));
+    }
+    item.append(row, list);
+    return item;
+  }
+
+  symbolRow(params, collapsed) {
+    const data = symbolData(params.symbol);
+    const key = symbolKey(params);
+    const entry = element("li", `tree-row symbol ${data}`);
+    const count = element("span", "tree-count number");
+    const actions = element("span", "tree-actions");
+    actions.append(
+      iconButton("beaker", "Test a Robot on This Symbol…", () =>
+        openRunDialog({ provider: params.provider, symbol: params.symbol })),
+      iconButton("table", "Open Quotes Table", () => openSymbol("quotes", params)),
+      iconButton("split", "Open Chart to the Side", () => openSymbol("chart", params, { fresh: true, side: "right" })));
+    entry.append(icon(DATA_KINDS[data][0], "tree-icon"), element("span", "tree-label", symbolBase(params.symbol)),
+      pill(data === "candles" ? symbolTimeframe(params.symbol) : "ticks"), actions, count);
+    entry.tabIndex = 0;
+    entry.dataset.key = key;
+    if (sameSymbol(state.selected, params)) {
+      entry.classList.add("selected");
+    }
+    entry.addEventListener("click", () => openSymbol("chart", params));
+    entry.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && event.target === entry) {
+        openSymbol("chart", params);
       }
-      item.append(row, list);
-      this.tree.append(item);
+    });
+    entry.addEventListener("contextmenu", (event) => menus.context(event, () => symbolMenu(params)));
+    this.rows.set(key, { params, entry, count });
+    this.paintRow(key);
+    if (!collapsed && !state.infos.has(key)) {
+      this.observer.observe(entry);
+    }
+    return entry;
+  }
+
+  paintRow(key) {
+    const row = this.rows.get(key);
+    const info = state.infos.get(key);
+    if (!row) {
+      return;
+    }
+    const unit = symbolData(row.params.symbol);
+    const known = info && !info.failed;
+    row.count.textContent = known ? compactCount.format(Number(info.count) || 0) : info ? DASH : "";
+    row.entry.title = known ? `${row.params.symbol} · ${(Number(info.count) || 0).toLocaleString("en-US")} ${unit}` :
+      row.params.symbol;
+  }
+
+  paintInfo(params) {
+    this.paintRow(symbolKey(params));
+    this.renderSummary();
+    if (sameSymbol(state.selected, params)) {
+      this.renderDetail();
     }
   }
 
+  renderSummary() {
+    const totals = { ticks: 0, candles: 0, records: 0, read: 0 };
+    for (const provider of state.providers) {
+      for (const symbol of provider.symbols) {
+        const info = state.infos.get(`${state.kind}/${provider.name}/${symbol}`);
+        totals[symbolData(symbol)]++;
+        if (info && !info.failed) {
+          totals.records += Number(info.count) || 0;
+          totals.read++;
+        }
+      }
+    }
+    const series = totals.ticks + totals.candles;
+    const stat = (label, value, title, kind) => {
+      const box = element(kind ? "button" : "div", "data-stat");
+      const caption = element("span", "data-stat-label");
+      if (kind) {
+        box.type = "button";
+        box.classList.add(kind);
+        box.classList.toggle("active", this.kind === kind);
+        box.setAttribute("aria-pressed", String(this.kind === kind));
+        box.addEventListener("click", () => {
+          this.kind = this.kind === kind ? "all" : kind;
+          this.render();
+        });
+        caption.append(element("span", "data-dot"));
+      }
+      caption.append(label);
+      box.title = title;
+      box.append(caption, element("span", "data-stat-value", value));
+      return box;
+    };
+    const share = element("div", "data-share");
+    for (const kind of ["ticks", "candles"]) {
+      const part = element("span", kind);
+      part.style.flexGrow = String(totals[kind]);
+      share.append(part);
+    }
+    share.title = `${totals.ticks} tick series, ${totals.candles} candle series`;
+    const blank = state.providers.filter((provider) => provider.symbols.length === 0).length;
+    this.summary.replaceChildren(
+      stat("Providers", String(state.providers.length), blank ? `${blank} without symbols` :
+        "All providers have symbols"),
+      stat("Ticks", String(totals.ticks), this.kind === "ticks" ? "Show all series" : "Show only tick series", "ticks"),
+      stat("Candles", String(totals.candles), this.kind === "candles" ? "Show all series" :
+        "Show only candle series", "candles"),
+      stat("Records", totals.read === 0 ? "…" : compactCount.format(totals.records) +
+        (totals.read < series ? "+" : ""), `${totals.records.toLocaleString("en-US")} records in ${totals.read} of ` +
+        `${series} series. A series is counted when its row is shown.`),
+      share);
+  }
+
+  renderDetail() {
+    const selected = state.selected;
+    const body = element("div", "data-detail");
+    const head = sideSection("Symbol", "", "data.symbol", body);
+    this.detail.replaceChildren(head, body);
+    if (!selected || selected.kind !== state.kind || !state.providers.some((provider) =>
+      provider.name === selected.provider && provider.symbols.includes(selected.symbol))) {
+      body.append(element("p", "data-hint", "Open a symbol to see its records and timeframes here."));
+      return;
+    }
+    requestSymbolInfo(selected);
+    const info = state.infos.get(symbolKey(selected));
+    const known = info && !info.failed;
+    const data = symbolData(selected.symbol);
+    const provider = desk.provider(selected.provider);
+    const title = element("div", "data-detail-text");
+    title.append(element("span", "data-detail-title", symbolBase(selected.symbol)),
+      element("span", "data-detail-about", provider ? `${selected.provider} · ${provider.markets.join(", ")}` :
+        selected.provider));
+    const top = element("div", "data-detail-head");
+    top.append(iconTile(DATA_KINDS[data][0], data === "candles" ? "up" : ""), title);
+    const frames = element("dd", "");
+    for (const name of known ? info.intervals || [] : []) {
+      frames.append(pill(String(name).toUpperCase()));
+    }
+    const facts = element("dl", "data-facts");
+    facts.append(element("dt", "", "Stored as"), element("dd", "", data === "candles" ?
+      `${symbolTimeframe(selected.symbol)} candles` : "ticks (bid and ask)"),
+    element("dt", "", "Records"), element("dd", "number", known ? (Number(info.count) || 0).toLocaleString("en-US") :
+      info ? "not available" : "…"),
+    element("dt", "", "Timeframes"), frames);
+    const actions = element("div", "data-detail-actions");
+    actions.append(
+      actionButton("Test Run", "beaker", () => openRunDialog({ provider: selected.provider, symbol: selected.symbol }),
+        "compact primary"),
+      actionButton("Chart", "graph-line", () => openSymbol("chart", selected), "compact"),
+      actionButton("Quotes", "table", () => openSymbol("quotes", selected), "compact"));
+    body.append(top, facts, actions);
+  }
+
+  renderRuns() {
+    const body = element("div", "list");
+    const head = sideSection("Last test runs", desk.model.runs.length, "data.runs", body);
+    const demo = pill("demo");
+    demo.title = "Test runs are demo data for now.";
+    head.children[1].after(demo);
+    for (const run of desk.model.runs.slice(0, 3)) {
+      body.append(runRow(run));
+    }
+    if (desk.model.runs.length === 0) {
+      body.append(element("p", "data-hint", "No test runs yet. Start one with New Test Run."));
+    } else {
+      const more = element("button", "link-button data-more", "All Test Runs");
+      more.type = "button";
+      more.append(icon("arrow-right"));
+      more.addEventListener("click", () => showSide("tester"));
+      body.append(more);
+    }
+    this.runs.replaceChildren(head, body);
+  }
+
   dispose() {
+    this.observer.disconnect();
+    this.stop.forEach((stop) => stop());
   }
 }
 

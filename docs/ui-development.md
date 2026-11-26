@@ -139,6 +139,13 @@ Rules of the code:
 - **Bottom tab**: a mode of `TradeView`; add its id to `BOTTOM_IDS`.
 - A view subscribes with `desk.on(name, handler)`, keeps the returned function and calls it in
   `dispose()`. A view that is not disposed leaks a subscription and repaints a dead element.
+- **Facts of stored data are asked lazily.** The Test Data view (`NavigatorView` in `web/app.js`)
+  shows the number of records of a symbol: it calls `requestSymbolInfo(params)` when the row comes
+  into view (an `IntersectionObserver`), at most four requests at a time; the answers live in
+  `state.infos` until the providers are loaded again. Never ask every symbol of a provider at
+  once: a provider may hold thousands of them.
+- A number of the summary of a view may be a filter (the Ticks and Candles cells of Test Data):
+  then it is a `button` with `aria-pressed` and a tooltip that tells what the click does.
 
 ## 6. The desk model
 
