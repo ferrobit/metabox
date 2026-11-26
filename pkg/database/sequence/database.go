@@ -37,6 +37,7 @@ type Config struct {
 	CacheFiles       int           `toml:"cache_files"`
 	Journal          string        `toml:"journal"`
 	JournalSize      int           `toml:"journal_size"`
+	Prefetch         int           `toml:"-"` // NOTE: Runtime option, 0 disables prefetch.
 }
 
 type Mode int
@@ -313,6 +314,7 @@ func (self *database) createConfig(configPath string, config Config) error {
 	} else if err = applyJournal(&config, Config{}); err != nil {
 		return fmt.Errorf("failed to apply journal config: %w", err)
 	}
+	config.Prefetch = max(config.Prefetch, 0)
 	file, err := os.OpenFile(configPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
 		return fmt.Errorf("failed to create config '%v': %w", configPath, err)
@@ -586,6 +588,7 @@ func (self *database) readConfig(configPath string, config Config) error {
 	} else if err = applyJournal(&self.config, config); err != nil {
 		return fmt.Errorf("failed to apply journal config: %w", err)
 	}
+	self.config.Prefetch = max(config.Prefetch, 0)
 	return nil
 }
 

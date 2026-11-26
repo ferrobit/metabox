@@ -5,10 +5,6 @@ import (
 	"syscall"
 )
 
-const (
-	PrefetchFiles = 2
-)
-
 func (self *database) lockWrite() {
 	self.locker.Lock()
 	// NOTE: Prefetchers use files without the database lock, so writers wait for them.
@@ -16,17 +12,28 @@ func (self *database) lockWrite() {
 }
 
 func (self *database) prefetchNext(index int) {
-	next := index + 1
-	if next >= len(self.files) || self.prefetched.Load() == self.files[next].name {
+	next, count := index+1, self.config.Prefetch
+	if count <= 0 || next >= len(self.files) {
 		return
 	}
-	self.prefetched.Store(self.files[next].name)
-	for position := next; position < min(next+PrefetchFiles, len(self.files)); position++ {
+	end := min(next+count, len(self.files))
+	// NOTE: Files up to the last prefetched one inside the window were prefetched already.
+	if last := self.prefetched.Load(); last >= self.files[next].name &&
+		last <= self.files[end-1].name {
+		for next < end && self.files[next].name <= last {
+			next++
+		}
+	}
+	if next == end {
+		return
+	}
+	self.prefetched.Store(self.files[end-1].name)
+	for position := next; position < end; position++ {
 		if file := &self.files[position]; !file.packed {
 			// NOTE: The hint is advisory; a failed madvise only loses the read-ahead.
 			_ = syscall.Madvise(file.data[:file.offset+file.count*self.config.RecordSize],
 				syscall.MADV_WILLNEED)
-		} else if self.config.CacheFiles > PrefetchFiles {
+		} else if self.config.CacheFiles > count {
 			self.prefetchPacked(file)
 		}
 	}

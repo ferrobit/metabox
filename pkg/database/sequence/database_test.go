@@ -2,6 +2,7 @@ package sequence
 
 import (
 	"encoding/binary"
+	"flag"
 	"maps"
 	"os"
 	"path/filepath"
@@ -21,7 +22,10 @@ const (
 	modeNew   = ModeReadWrite | ModeCreate | ModeExclusive
 )
 
-var packedConfig = Config{Compression: CompressionZstd}
+var (
+	benchPrefetch = flag.Int("bench.prefetch", 3, "sequence benchmark prefetch files")
+	packedConfig  = Config{Compression: CompressionZstd}
+)
 
 type foreignBatch struct{}
 
@@ -350,6 +354,26 @@ func BenchmarkBatch_Small(b *testing.B) {
 	benchmarkBatch(b, 1, Config{})
 }
 
+func BenchmarkColdPrefetchPacked_Huge(b *testing.B) {
+	benchmarkCold(b, 65536, Config{Compression: CompressionZstd, Prefetch: *benchPrefetch})
+}
+
+func BenchmarkColdPrefetchS2_Huge(b *testing.B) {
+	benchmarkCold(b, 65536, Config{Compression: CompressionS2, Prefetch: *benchPrefetch})
+}
+
+func BenchmarkColdPrefetch_Huge(b *testing.B) {
+	benchmarkCold(b, 65536, Config{Prefetch: *benchPrefetch})
+}
+
+func BenchmarkColdPrefetch_Large(b *testing.B) {
+	benchmarkCold(b, 4096, Config{Prefetch: *benchPrefetch})
+}
+
+func BenchmarkColdPrefetch_Small(b *testing.B) {
+	benchmarkCold(b, 16, Config{Prefetch: *benchPrefetch})
+}
+
 func BenchmarkColdPacked_Huge(b *testing.B) {
 	benchmarkCold(b, 65536, Config{Compression: CompressionZstd})
 }
@@ -392,6 +416,16 @@ func BenchmarkReadCached_Huge(b *testing.B) {
 
 func BenchmarkReadCached_Small(b *testing.B) {
 	benchmarkRead(b, 1, Config{Compression: CompressionZstd, CacheFiles: 64})
+}
+
+func BenchmarkReadPrefetchPacked_Huge(b *testing.B) {
+	config := packedConfig
+	config.Prefetch = *benchPrefetch
+	benchmarkRead(b, 65536, config)
+}
+
+func BenchmarkReadPrefetchS2_Huge(b *testing.B) {
+	benchmarkRead(b, 65536, Config{Compression: CompressionS2, Prefetch: *benchPrefetch})
 }
 
 func BenchmarkReadPacked_Huge(b *testing.B) {
@@ -1402,7 +1436,7 @@ func TestRead_Prefetch(t *testing.T) {
 	}
 	for _, compression := range []string{CompressionNone, CompressionZstd, CompressionS2} {
 		database, freeFunc, err := New(t.TempDir(), modeNew, Config{RecordSize: QuoteSize,
-			FileSize: 64 * QuoteSize, Compression: compression, CacheFiles: 4})
+			FileSize: 64 * QuoteSize, Compression: compression, CacheFiles: 8, Prefetch: 3})
 		defer freeFunc()
 		require.NoError(t, err)
 		require.NoError(t, database.Write(MakeSlice(makeQuotes(keys...))))
