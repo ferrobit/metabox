@@ -1,0 +1,1137 @@
+# Tick and Trade Data CSV Formats: Field-Level Reference
+
+A reference for writing parsers for the most widely used tick-level
+(trade-by-trade and quote-by-quote) CSV / text formats from 14 sources:
+FX data vendors, retail trading platforms, crypto exchanges, institutional
+market-data vendors and the Moscow Exchange.
+
+Every format has:
+
+- a short profile of the provider (who they are, what markets, how data is obtained);
+- file-level properties (delimiter, header, quoting, compression, naming);
+- a field table (position, name, type, unit, allowed values);
+- parser notes and known pitfalls;
+- a link to a sample file in this folder;
+- links to the primary documentation.
+
+Compiled: 2026-11-25.
+
+---
+
+## Contents
+
+1. [Conventions used in this document](#1-conventions-used-in-this-document)
+2. [Summary table](#2-summary-table)
+3. [FX quote formats](#3-fx-quote-formats)
+   - [3.1 Dukascopy](#31-dukascopy)
+   - [3.2 HistData.com](#32-histdatacom)
+   - [3.3 TrueFX](#33-truefx)
+4. [Trading platform exports](#4-trading-platform-exports)
+   - [4.1 MetaTrader 5](#41-metatrader-5)
+   - [4.2 NinjaTrader 8](#42-ninjatrader-8)
+   - [4.3 QuantConnect LEAN](#43-quantconnect-lean)
+5. [US equities and futures vendors](#5-us-equities-and-futures-vendors)
+   - [5.1 Kibot](#51-kibot)
+   - [5.2 Polygon.io / Massive flat files](#52-polygonio--massive-flat-files)
+   - [5.3 Databento](#53-databento)
+6. [Crypto exchanges and vendors](#6-crypto-exchanges-and-vendors)
+   - [6.1 Binance public data](#61-binance-public-data)
+   - [6.2 Bybit public trading history](#62-bybit-public-trading-history)
+   - [6.3 Kraken Time and Sales](#63-kraken-time-and-sales)
+   - [6.4 Tardis.dev](#64-tardisdev)
+7. [Moscow Exchange (MOEX)](#7-moscow-exchange-moex)
+   - [7.1 Finam export](#71-finam-export)
+   - [7.2 MOEX Full Orders Log (type A)](#72-moex-full-orders-log-type-a)
+8. [Writing a universal parser](#8-writing-a-universal-parser)
+9. [Format detection by first line](#9-format-detection-by-first-line)
+10. [Provenance of the sample rows](#10-provenance-of-the-sample-rows)
+
+---
+
+## 1. Conventions used in this document
+
+### 1.1 Data types
+
+| Type in tables | Meaning | Suggested Go type |
+|---|---|---|
+| `int` | Signed integer, decimal digits only | `int64` |
+| `uint` | Unsigned integer | `uint64` |
+| `decimal` | Decimal number with `.` as separator, variable number of digits | fixed-point `int64` with a per-instrument scale, or `float64` |
+| `fixed(N)` | Integer that encodes a decimal: real value = raw / 10^N | `int64` |
+| `string` | Free text, no quoting unless stated | `string` |
+| `char` | Exactly one character from an enumerated set | `byte` |
+| `bool` | Literal `True`/`False`, `true`/`false` or `0`/`1` as stated | `bool` |
+| `enum` | One of a closed set of string values | named string or `uint8` constant |
+| `bitmask` | Integer whose bits carry independent flags | `uint32` |
+| `ts:<unit>` | Unix epoch timestamp in the given unit (`s`, `ms`, `us`, `ns`) | `int64` nanoseconds after normalization |
+| `date:<layout>` / `time:<layout>` | Text date/time with the given layout | parse into `time.Time` |
+
+### 1.2 Layout tokens
+
+| Token | Meaning |
+|---|---|
+| `yyyy` | 4-digit year |
+| `MM` | 2-digit month |
+| `dd` | 2-digit day |
+| `HH` | 2-digit hour, 00-23 |
+| `mm` | 2-digit minute |
+| `ss` | 2-digit second |
+| `SSS` | 3-digit milliseconds |
+| `fffffff` | 7-digit fraction of a second (100 ns units) |
+
+### 1.3 Terms
+
+| Term | Meaning |
+|---|---|
+| Quote tick | Change of best bid and/or best ask (top of book, Level 1) |
+| Trade tick | One executed trade (time and sales, "last sale") |
+| Aggressor / taker side | Side of the order that crossed the spread and caused the trade |
+| Maker | Resting order that was hit by the aggressor |
+| NBBO | National Best Bid and Offer: best prices across all US exchanges |
+| SIP | Securities Information Processor: the consolidated US market feed |
+| TRF | Trade Reporting Facility: venue for reporting US off-exchange trades |
+| Order log | Every order add / cancel / trade event, i.e. full book reconstruction data |
+
+---
+
+## 2. Summary table
+
+| # | Sample file | Source | Market | Kind | Delim | Header | Time format | Time zone |
+|---|---|---|---|---|---|---|---|---|
+| 01 | [01_dukascopy_EURUSD_Ticks.csv](./01_dukascopy_EURUSD_Ticks.csv) | Dukascopy | FX, CFD | quotes | `,` | yes | `dd.MM.yyyy HH:mm:ss.SSS` | GMT |
+| 02 | [02_histdata_DAT_ASCII_EURUSD_T_201202.csv](./02_histdata_DAT_ASCII_EURUSD_T_201202.csv) | HistData.com | FX | quotes | `,` | no | `yyyyMMdd HHmmssSSS` | EST, no DST |
+| 03 | [03_truefx_EURUSD-2024-10.csv](./03_truefx_EURUSD-2024-10.csv) | TrueFX | FX | quotes | `,` | no | `yyyyMMdd HH:mm:ss.SSS` | UTC (see notes) |
+| 04 | [04_metatrader5_EURUSD_ticks.csv](./04_metatrader5_EURUSD_ticks.csv) | MetaTrader 5 | any broker symbol | quotes + trades | TAB | yes | `yyyy.MM.dd` + `HH:mm:ss.SSS` | broker server |
+| 05 | [05_ninjatrader_ES 12-25.Last.txt](./05_ninjatrader_ES%2012-25.Last.txt) | NinjaTrader 8 | futures, FX, stocks | trades + bid/ask | `;` | no | `yyyyMMdd HHmmss fffffff` | chosen at import/export |
+| 06 | [06_kibot_IBM_tickbidask.txt](./06_kibot_IBM_tickbidask.txt) | Kibot | US stocks, ETFs, futures, FX | trades + NBBO | `,` | no | `MM/dd/yyyy`, `HH:mm:ss[.SSS]` | US Eastern |
+| 07 | [07_binance_BTCUSDT-trades-2025-01-01.csv](./07_binance_BTCUSDT-trades-2025-01-01.csv) | Binance | crypto spot, futures | trades | `,` | spot: no | `ts:us` (spot from 2025), `ts:ms` | UTC |
+| 08 | [08_bybit_BTCUSD2021-01-01.csv](./08_bybit_BTCUSD2021-01-01.csv) | Bybit | crypto derivatives | trades | `,` | yes | `ts:s` with fraction | UTC |
+| 09 | [09_kraken_XBTUSD.csv](./09_kraken_XBTUSD.csv) | Kraken | crypto spot | trades | `,` | yes | Unix epoch (unit not documented) | UTC |
+| 10 | [10_tardis_trades.csv](./10_tardis_trades.csv) | Tardis.dev | crypto, 40+ venues | trades | `,` | yes | `ts:us` | UTC |
+| 11 | [11_tardis_quotes.csv](./11_tardis_quotes.csv) | Tardis.dev | crypto | quotes | `,` | yes | `ts:us` | UTC |
+| 12 | [12_databento_GLBX_trades.csv](./12_databento_GLBX_trades.csv) | Databento | US equities, CME futures, options | trades | `,` | yes | `ts:ns` | UTC |
+| 13 | [13_polygon_massive_us_stocks_trades.csv](./13_polygon_massive_us_stocks_trades.csv) | Polygon.io / Massive | US stocks, options, crypto, FX, futures | trades | `,` | yes | `ts:ns` | UTC |
+| 14 | [14_polygon_massive_us_stocks_quotes.csv](./14_polygon_massive_us_stocks_quotes.csv) | Polygon.io / Massive | US stocks | NBBO quotes | `,` | yes | `ts:ns` | UTC |
+| 15 | [15_finam_SBER_ticks_default.txt](./15_finam_SBER_ticks_default.txt) | Finam | MOEX stocks, futures, FX | trades | `,` (selectable) | yes (optional) | `yyyyMMdd`, `HHmmss` | Moscow |
+| 16 | [16_finam_SBER_ticks_id_oper.txt](./16_finam_SBER_ticks_id_oper.txt) | Finam | MOEX | trades + id + side | `,` (selectable) | yes (optional) | `yyyyMMdd`, `HHmmss` | Moscow |
+| 17 | [17_quantconnect_lean_20140501_spy_Trade_Tick.csv](./17_quantconnect_lean_20140501_spy_Trade_Tick.csv) | QuantConnect LEAN | US equities and others | trades | `,` | no | ms since midnight | America/New_York |
+| 18 | [18_moex_orderlog_typeA.txt](./18_moex_orderlog_typeA.txt) | Moscow Exchange | MOEX stocks, bonds, FX | full order log | `,` | see notes | `HHMMSSZZZ[XXX]` | Moscow |
+
+---
+
+## 3. FX quote formats
+
+FX is an over-the-counter market: there is no central exchange and no
+consolidated "last trade". FX tick files are therefore almost always
+quote streams (bid/ask) from one liquidity source, not trades.
+
+### 3.1 Dukascopy
+
+**Provider.** Dukascopy Bank SA, a Swiss bank and ECN (Electronic
+Communication Network) forex broker. Site: <https://www.dukascopy.com>.
+It publishes free historical tick data for FX pairs, metals, CFDs on
+indices, stocks, commodities and some crypto.
+
+**How data is obtained.**
+
+- Web page "Historical Data Feed":
+  <https://www.dukascopy.com/swiss/english/marketwatch/historical/>
+- JForex platform: Historical Data Manager / historical tester.
+- Raw hourly binary files (`.bi5`, LZMA-compressed) that community tools
+  convert to CSV, for example `dukascopy-node`
+  (<https://github.com/Leo4815162342/dukascopy-node>) and `go-duka`
+  (<https://github.com/Adyzng/go-duka>).
+
+**File properties.**
+
+| Property | Value |
+|---|---|
+| Delimiter | `,` |
+| Header | yes: `Time,Ask,Bid,AskVolume,BidVolume` (JForex); web export may use `Gmt time` or `Local time` as first column name |
+| Quoting | none |
+| Order | ascending time |
+| One row | one change of best bid and/or best ask |
+
+**Fields.**
+
+| # | Name | Type | Unit | Values / notes |
+|---|---|---|---|---|
+| 1 | `Time` | `date:dd.MM.yyyy HH:mm:ss.SSS` | ms precision | GMT. Web download also offers local time; check the column name |
+| 2 | `Ask` | `decimal` | quote currency | Best ask. 5 decimals for most pairs, 3 for JPY pairs |
+| 3 | `Bid` | `decimal` | quote currency | Best bid |
+| 4 | `AskVolume` | `decimal` | millions of base currency (JForex) | Liquidity available at best ask. Not traded volume |
+| 5 | `BidVolume` | `decimal` | millions of base currency (JForex) | Liquidity available at best bid |
+
+**Parser notes.**
+
+- Column order is **Ask before Bid**, unlike most other vendors.
+- Volume is in millions in JForex export, but the web export has shown
+  units (for example `1500000.00`) instead of millions. The JForex team
+  announced a units selector (units / thousands / millions). Detect scale
+  by magnitude or make it a parser option.
+- Third-party converters use other layouts. `go-duka` writes
+  `time,ask,bid,ask_volume,bid_volume` with `yyyy-MM-dd HH:mm:ss.SSS`.
+  Another common variant is `yyyy.MM.dd HH:mm:ss.SSS`.
+- Bid and ask are always both present in each row.
+
+**Sample:** [01_dukascopy_EURUSD_Ticks.csv](./01_dukascopy_EURUSD_Ticks.csv)
+
+**Sources.**
+
+- JForex forum, format examples and volume meaning:
+  <https://www.dukascopy.com/swiss/english/forex/jforex/forum/viewtopic.php?p=64530>,
+  <https://www.dukascopy.com/swiss/english/forex/jforex/forum/viewtopic.php?p=93893>
+- go-duka converter: <https://github.com/Adyzng/go-duka>
+
+---
+
+### 3.2 HistData.com
+
+**Provider.** HistData.com, a free website with FX history (66+ pairs,
+metals, some indices). Site: <https://www.histdata.com>. Data comes from
+an FX liquidity source; downloads are monthly ZIP files per pair.
+Tick data ("T") is available in "Generic ASCII" format; minute bars in
+ASCII, MetaStock, MetaTrader, NinjaTrader and Excel formats.
+
+**File properties.**
+
+| Property | Value |
+|---|---|
+| File name | `DAT_ASCII_<PAIR>_T_<yyyyMM>.csv`, inside `HISTDATA_COM_ASCII_<PAIR>_T<yyyyMM>.zip` |
+| Delimiter | `,` for ticks (`;` for M1 bars) |
+| Header | no |
+| Quoting | none |
+| Time zone | EST **without** daylight saving, i.e. fixed UTC-05:00 all year |
+
+**Fields (tick file).**
+
+| # | Name | Type | Unit | Values / notes |
+|---|---|---|---|---|
+| 1 | DateTime | `date:yyyyMMdd HHmmssSSS` | ms | One space between date and time. Time has 9 digits: `HHmmss` + milliseconds |
+| 2 | Bid | `decimal` | quote currency | 6 decimals (e.g. `1.306600`) |
+| 3 | Ask | `decimal` | quote currency | 6 decimals |
+| 4 | Volume | `int` | - | Always `0` in practice |
+
+**Fields (M1 bar file, for reference).** `yyyyMMdd HHmmss;open;high;low;close;volume`,
+bid side, seconds always `00`.
+
+**Parser notes.**
+
+- The time zone is a fixed offset, not `America/New_York`. Using a DST-aware
+  zone shifts half of the year by one hour.
+- Bid comes before Ask (the opposite of Dukascopy).
+- The ZIP also contains a status `.txt` report with gaps; skip non-CSV entries.
+
+**Sample:** [02_histdata_DAT_ASCII_EURUSD_T_201202.csv](./02_histdata_DAT_ASCII_EURUSD_T_201202.csv)
+
+**Sources.**
+
+- Detailed specification: <https://www.histdata.com/f-a-q/data-files-detailed-specification/>
+- Sample rows quoted on MultiCharts forum: <https://www.multicharts.com/discussion/viewtopic.php?p=124086>
+
+---
+
+### 3.3 TrueFX
+
+**Provider.** TrueFX, a free data service run by Integral (FX trading
+technology company). Site: <https://www.truefx.com>. It offers historical
+tick-by-tick top-of-book quotes for about 15 major pairs since 2009.
+Free registration is required. Files are monthly ZIPs per pair.
+
+**File properties.**
+
+| Property | Value |
+|---|---|
+| File name | `<PAIR>-<yyyy>-<MM>.csv`, e.g. `EURUSD-2024-10.csv` |
+| Delimiter | `,` |
+| Header | no |
+| Quoting | none |
+
+**Fields.**
+
+| # | Name | Type | Unit | Values / notes |
+|---|---|---|---|---|
+| 1 | Pair | `string` | - | With slash: `EUR/USD`, `USD/JPY`, ... |
+| 2 | Timestamp | `date:yyyyMMdd HH:mm:ss.SSS` | ms | Note colons in time, unlike HistData |
+| 3 | Bid | `decimal` | quote currency | Usually 5 decimals (3 for JPY pairs) |
+| 4 | Ask | `decimal` | quote currency | |
+
+**Parser notes.**
+
+- Time zone is generally treated as UTC (GMT) by users and tools; TrueFX
+  pages do not state it in a form I could verify. Make it configurable.
+- No volume column.
+- Files are large (millions of rows per month): stream them, do not load
+  whole files into memory.
+
+**Sample:** [03_truefx_EURUSD-2024-10.csv](./03_truefx_EURUSD-2024-10.csv)
+
+**Sources.**
+
+- QuestDB tutorial with real `head` output: <https://questdb.com/blog/exploring-high-resolution-fx-data/>
+- Import guide: <https://forexsb.com/wiki/fsb/manual/truefx_data>
+
+---
+
+## 4. Trading platform exports
+
+### 4.1 MetaTrader 5
+
+**Provider.** MetaQuotes Ltd. MetaTrader 5 (MT5) is a retail trading
+terminal used by many FX/CFD brokers and some exchange brokers (including
+MOEX brokers). Site: <https://www.metatrader5.com>. Tick history comes
+from the broker's server, so content depends on the broker.
+
+**How data is obtained.** In the terminal: View → Symbols → Ticks →
+choose dates → Request → Export Ticks. The same layout is used to import
+ticks into custom symbols.
+
+**File properties.**
+
+| Property | Value |
+|---|---|
+| Delimiter | TAB (`\t`) |
+| Header | yes: `<DATE>	<TIME>	<BID>	<ASK>	<LAST>	<VOLUME>	<FLAGS>` |
+| Quoting | none |
+| Empty cell | value did not change in this tick |
+| Encoding | not documented. Handle UTF-8, UTF-8 with BOM and UTF-16 LE with BOM |
+
+**Fields.**
+
+| # | Name | Type | Unit | Values / notes |
+|---|---|---|---|---|
+| 1 | `<DATE>` | `date:yyyy.MM.dd` | - | Dots as separators |
+| 2 | `<TIME>` | `time:HH:mm:ss.SSS` | ms | **Broker server time**, not UTC |
+| 3 | `<BID>` | `decimal` or empty | price | Empty if bid did not change |
+| 4 | `<ASK>` | `decimal` or empty | price | Empty if ask did not change |
+| 5 | `<LAST>` | `decimal` or empty | price | Last trade price; only on exchange symbols |
+| 6 | `<VOLUME>` | `decimal` or empty | lots/contracts | Volume of the last trade |
+| 7 | `<FLAGS>` | `bitmask` | - | See table below |
+
+**`FLAGS` bits.**
+
+| Value | Constant | Meaning |
+|---|---|---|
+| 2 | `TICK_FLAG_BID` | Bid changed |
+| 4 | `TICK_FLAG_ASK` | Ask changed |
+| 8 | `TICK_FLAG_LAST` | Last price changed |
+| 16 | `TICK_FLAG_VOLUME` | Volume changed |
+| 32 | `TICK_FLAG_BUY` | Tick is a result of a buy trade |
+| 64 | `TICK_FLAG_SELL` | Tick is a result of a sell trade |
+| 128, 256, 1024, ... | undocumented | Internal flags: ignore |
+
+Typical values: `6` = bid + ask; `24` = last + volume; `56` = buy trade
+(32 + 16 + 8); `88` = sell trade (64 + 16 + 8); `96` = both buy and sell
+flags at once (occurs on some exchange feeds).
+
+**Parser notes.**
+
+- Keep a running state of bid/ask/last: an empty cell means "unchanged",
+  not "zero". Older exports wrote `0.00000` / `0` instead of empty cells.
+- Test flags with bitwise AND (`flags & 32 != 0`), never by equality.
+- Broker server time is often UTC+2 / UTC+3 with DST. Converting to UTC
+  needs the broker's offset history; make it a parser option.
+- FX brokers send bid/ask only; `LAST` and `VOLUME` are empty.
+
+**Sample:** [04_metatrader5_EURUSD_ticks.csv](./04_metatrader5_EURUSD_ticks.csv)
+
+**Sources.**
+
+- MQL5 article with export example: <https://www.mql5.com/en/articles/3540>
+- `MqlTick` structure: <https://www.mql5.com/en/docs/constants/structures/mqltick>
+- Flag values (MQL5 book): <https://mql5.com/en/book/applications/timeseries/timeseries_ticks_mqltick>
+- Python API flags: <https://www.mql5.com/en/docs/python_metatrader5/mt5copyticksfrom_py>
+
+---
+
+### 4.2 NinjaTrader 8
+
+**Provider.** NinjaTrader Group LLC, US futures broker and trading
+platform. Site: <https://ninjatrader.com>. Mainly CME futures, also FX
+and stocks via connected data feeds. Tick data is exported and imported
+via Tools → Historical Data.
+
+**File properties.**
+
+| Property | Value |
+|---|---|
+| File name | `<instrument>.<DataType>.txt`, where DataType is `Last`, `Bid` or `Ask`. Examples: `ES 12-25.Last.txt`, `EURUSD.Ask.txt`, `MSFT.Last.txt` |
+| Delimiter | `;` |
+| Header | no |
+| Time zone | selected in the import dialog (and by the platform when exporting) |
+
+NinjaTrader has four tick layouts. Detect by field count and by the
+number of space-separated parts in field 1.
+
+| Layout | Line format | Fields |
+|---|---|---|
+| Tick, 1 s | `yyyyMMdd HHmmss;price;volume` | 3 |
+| Tick, sub-second | `yyyyMMdd HHmmss fffffff;price;volume` | 3 |
+| Tick Replay, 1 s | `yyyyMMdd HHmmss;last;bid;ask;volume` | 5 |
+| Tick Replay, sub-second | `yyyyMMdd HHmmss fffffff;last;bid;ask;volume` | 5 |
+
+**Fields (Tick Replay, sub-second; the default export).**
+
+| # | Name | Type | Unit | Values / notes |
+|---|---|---|---|---|
+| 1 | Timestamp | `date:yyyyMMdd HHmmss fffffff` | 100 ns | Two spaces split date, time and 7-digit fraction |
+| 2 | Price | `decimal` | price | Meaning depends on file DataType: last trade (`.Last`), bid (`.Bid`) or ask (`.Ask`) |
+| 3 | Bid | `decimal` | price | Best bid at the moment of the tick |
+| 4 | Ask | `decimal` | price | Best ask at the moment of the tick |
+| 5 | Volume | `int` | contracts/shares | Trade size (`.Last`) or size at the quote (`.Bid`/`.Ask`) |
+
+**Parser notes.**
+
+- The instrument and data type come from the **file name**, not the content.
+  Futures names contain a space (`ES 12-25`); handle it in paths.
+- Fraction `0120000` = 12.0000 ms. Parse as 7-digit integer × 100 ns.
+- Many rows can share one timestamp; keep file order.
+
+**Sample:** [05_ninjatrader_ES 12-25.Last.txt](./05_ninjatrader_ES%2012-25.Last.txt)
+
+**Sources.**
+
+- NinjaTrader support answers quoting the help guide format:
+  <https://forum.ninjatrader.com/forum/ninjatrader-8/platform-technical-support-aa/1270368-columns-exported-in-tick>,
+  <https://forum.ninjatrader.com/forum/ninjatrader-8/platform-technical-support-aa/94196-historical-data-export-formats>
+- Help guide, importing: <https://ninjatrader.com/support/helpGuides/nt8/importing.htm>
+
+---
+
+### 4.3 QuantConnect LEAN
+
+**Provider.** QuantConnect Corporation, cloud algorithmic trading
+platform; LEAN is its open-source backtesting engine. Site:
+<https://www.quantconnect.com>, engine: <https://github.com/QuantConnect/Lean>.
+LEAN reads data from a fixed folder tree of ZIP files, each holding one CSV.
+
+**Folder layout (US equity tick).**
+
+```
+equity/usa/tick/<ticker>/<yyyyMMdd>_trade.zip -> <yyyyMMdd>_<ticker>_Trade_Tick.csv
+equity/usa/tick/<ticker>/<yyyyMMdd>_quote.zip -> <yyyyMMdd>_<ticker>_Quote_Tick.csv
+```
+
+Forex/CFD: `forex/<market>/tick/<ticker>/<date>_quote.zip`.
+Futures: `future/<market>/tick/<ticker>/<date>_<tickType>.zip`, one CSV per contract.
+
+**File properties.**
+
+| Property | Value |
+|---|---|
+| Delimiter | `,` |
+| Header | no |
+| Date | in the file name only |
+| Time zone | data time zone of the market: `America/New_York` for US equity; UTC for CME/COMEX futures |
+
+**Fields: US equity trade tick.**
+
+| # | Name | Type | Unit | Values / notes |
+|---|---|---|---|---|
+| 1 | Time | `int` | ms since midnight | `14400688` = 04:00:00.688 |
+| 2 | Price | `fixed(4)` | USD | Real price = raw / 10000. `491800` = 49.18 |
+| 3 | Quantity | `int` | shares | |
+| 4 | Exchange | `char` | - | Exchange code, e.g. `P` = NYSE Arca, `Q` = Nasdaq |
+| 5 | Sale Condition | hex `string` | - | Hex value of `TradeConditionFlags` bitmask |
+| 6 | Suspicious | `int` | - | `1` = suspicious tick, `0` = normal |
+
+**Fields: US equity quote tick.** `Time, BidPrice(fixed 4), BidSize,
+AskPrice(fixed 4), AskSize, Exchange, Condition(hex), Suspicious`.
+Each quote row has one side only; the other side has price and size `0`.
+
+**Parser notes.**
+
+- Scaling by 10000 applies to US equity (and equity options). Forex,
+  CFD and futures store actual prices. Choose scale by asset class.
+- The condition column is hexadecimal text: parse with base 16.
+
+**Sample:** [17_quantconnect_lean_20140501_spy_Trade_Tick.csv](./17_quantconnect_lean_20140501_spy_Trade_Tick.csv)
+
+**Sources.**
+
+- US equity format: <https://www.quantconnect.com/docs/v2/lean-engine/data-format/us-equity>
+- Core data types: <https://www.quantconnect.com/docs/v2/lean-engine/data-format/core-data-types>
+- Futures: <https://www.quantconnect.com/docs/v2/lean-engine/data-format/futures>
+- Forex/CFD: <https://www.quantconnect.com/docs/v2/lean-engine/data-format/forex-and-cfd>
+
+---
+
+## 5. US equities and futures vendors
+
+### 5.1 Kibot
+
+**Provider.** Kibot, US vendor of historical intraday data for US
+stocks, ETFs, futures and forex. Site: <http://www.kibot.com>. Data is
+sold per symbol or as packages; free samples are offered.
+
+**File properties.**
+
+| Property | Value |
+|---|---|
+| Delimiter | `,` |
+| Header | no |
+| Time zone | US Eastern (ET) |
+| Order | consecutive trades, no aggregation |
+
+**Fields: "Tick with bid/ask" (sample format).**
+
+| # | Name | Type | Unit | Values / notes |
+|---|---|---|---|---|
+| 1 | Date | `date:MM/dd/yyyy` | - | US order: month first |
+| 2 | Time | `time:HH:mm:ss` or `HH:mm:ss.SSS` | s or ms | Millisecond files use `.SSS` |
+| 3 | Price | `decimal` | USD | Trade price |
+| 4 | Bid | `decimal` | USD | NBBO bid at the moment of the trade |
+| 5 | Ask | `decimal` | USD | NBBO ask at the moment of the trade |
+| 6 | Size | `int` | shares/contracts | Trade size |
+
+Plain tick files (without bid/ask) use `Date,Time,Price,Size`.
+
+**Parser notes.**
+
+- 4 fields = plain tick, 6 fields = tick with bid/ask.
+- `MM/dd` vs `dd/MM` cannot be told apart for days ≤ 12; do not
+  auto-detect, fix the layout per source.
+
+**Sample:** [06_kibot_IBM_tickbidask.txt](./06_kibot_IBM_tickbidask.txt)
+
+**Source.** Data format section: <http://www.kibot.com/support.aspx>
+
+---
+
+### 5.2 Polygon.io / Massive flat files
+
+**Provider.** Polygon.io, US market-data API company, renamed
+**Massive** (site <https://massive.com>; old site <https://polygon.io>).
+Covers all US stock exchanges and the SIP, US options (OPRA), indices,
+forex, crypto and CME futures. "Flat files" are daily gzipped CSV files
+delivered via an S3-compatible endpoint, one file per day per data type
+(all tickers in one file).
+
+**File properties.**
+
+| Property | Value |
+|---|---|
+| Compression | gzip (`.csv.gz`) |
+| Delimiter | `,` |
+| Header | yes |
+| Quoting | RFC 4180: fields with commas (multi-value `conditions`) are in `"..."` |
+| Time stamps | Unix epoch **nanoseconds**, UTC |
+| Availability | end-of-day, next day around 11:00 ET |
+
+**Fields: stocks trades** (`S3 /stocks/trades`).
+
+| # | Name | Type | Unit | Values / notes |
+|---|---|---|---|---|
+| 1 | `ticker` | `string` | - | Exchange symbol, e.g. `AAPL`, `BRK.A` |
+| 2 | `conditions` | list of `int` | - | Trade condition codes. Empty, single `37`, or quoted list `"12,37"` |
+| 3 | `correction` | `int` | - | Trade correction indicator; `0` = normal |
+| 4 | `exchange` | `int` | - | Exchange ID; map with the Massive exchanges endpoint (`/v3/reference/exchanges`) |
+| 5 | `id` | `string` | - | Trade ID; unique per (ticker, exchange, TRF), not globally |
+| 6 | `participant_timestamp` | `ts:ns` | ns | Time the trade was generated at the exchange |
+| 7 | `price` | `decimal` | USD per share | |
+| 8 | `sequence_number` | `int` | - | Increasing per ticker, resets each day, may have gaps |
+| 9 | `sip_timestamp` | `ts:ns` | ns | Time the SIP received the trade |
+| 10 | `size` | `decimal` | shares | Can be fractional on newer data |
+| 11 | `tape` | `int` | - | `1` = Tape A (NYSE-listed), `2` = Tape B (NYSE Arca / American), `3` = Tape C (Nasdaq) |
+| 12 | `trf_id` | `int` | - | TRF identifier; `0` when not a TRF trade |
+| 13 | `trf_timestamp` | `ts:ns` | ns | Time TRF received the trade; `0` when absent |
+
+**Fields: stocks quotes** (`S3 /stocks/quotes`), header order in files:
+`ticker, ask_exchange, ask_price, ask_size, bid_exchange, bid_price,
+bid_size, conditions, indicators, participant_timestamp, sequence_number,
+sip_timestamp, tape, trf_timestamp`.
+`ask_price = 0` with `ask_size = 0` means no ask (see sample).
+
+**Parser notes.**
+
+- Map columns **by header name**, not by position: the documented order
+  and the order in sample tables differ (`ticker` first vs last).
+- `conditions` must be parsed with a real CSV reader that supports quotes.
+- Other asset classes (options, crypto, futures) use different column sets;
+  for example CME futures trades have `ticker, timestamp, sequence_number,
+  report_sequence, price, size, correction, exchange, session_end_date`.
+
+**Samples:**
+[13_polygon_massive_us_stocks_trades.csv](./13_polygon_massive_us_stocks_trades.csv),
+[14_polygon_massive_us_stocks_quotes.csv](./14_polygon_massive_us_stocks_quotes.csv)
+
+**Sources.**
+
+- Stocks trades: <https://massive.com/docs/flat-files/stocks/trades.md>
+- Stocks quotes: <https://massive.com/docs/flat-files/stocks/quotes.md>
+- CME futures trades: <https://massive.com/docs/flat-files/futures/trades/cme.md>
+- Example row and field meaning: <https://massive.com/blog/insights-from-trade-level-data>
+- Trade conditions: <https://massive.com/knowledge-base/article/stock-trade-conditions>
+
+---
+
+### 5.3 Databento
+
+**Provider.** Databento, Inc., US market-data vendor that captures
+exchange feeds directly. Site: <https://databento.com>. Datasets include
+CME Globex (`GLBX.MDP3`), US equity exchanges (Nasdaq, NYSE, Cboe, IEX
+and others), OPRA options, ICE and Eurex. Native format is DBN (binary);
+CSV and JSON are export encodings with identical fields.
+
+**File properties.**
+
+| Property | Value |
+|---|---|
+| Delimiter | `,` |
+| Header | yes |
+| Compression | optional zstd (`.csv.zst`) |
+| Prices | fixed-point integers, 1 unit = 1e-9, unless "decimal prices" (`pretty_px`) was selected |
+| Timestamps | Unix epoch nanoseconds, unless pretty timestamps were selected (ISO 8601) |
+| Null price | `UNDEF_PRICE` = 9223372036854775807 (raw), empty in decimal CSV |
+
+**Fields: `trades` schema.**
+
+| # | Name | Type | Unit | Values / notes |
+|---|---|---|---|---|
+| 1 | `ts_recv` | `ts:ns` (uint64) | ns | Databento capture server receive time; monotonic per symbol |
+| 2 | `ts_event` | `ts:ns` (uint64) | ns | Matching-engine receive time (FIX tag 60) |
+| 3 | `rtype` | `uint8` | - | Record type; always `0` (MBP-0) in trades |
+| 4 | `publisher_id` | `uint16` | - | Dataset + venue ID, e.g. `1` = GLBX.MDP3 on CME |
+| 5 | `instrument_id` | `uint32` | - | Numeric instrument ID assigned by the venue |
+| 6 | `action` | `char` | - | Always `T` (trade) in this schema |
+| 7 | `side` | `char` | - | Aggressor: `A` = sell aggressor, `B` = buy aggressor, `N` = not specified |
+| 8 | `depth` | `uint8` | - | Book level; `0` for trades |
+| 9 | `price` | `fixed(9)` int64 | price | `6712250000000` = 6712.25 |
+| 10 | `size` | `uint32` | contracts/shares | |
+| 11 | `flags` | `bitmask` uint8 | - | See table below |
+| 12 | `ts_in_delta` | `int32` | ns | `ts_recv` minus exchange send time |
+| 13 | `sequence` | `uint32` | - | Venue message sequence number |
+| 14 | `symbol` | `string` | - | Optional; present when symbols were mapped on export |
+
+**`flags` bits.**
+
+| Value | Name | Meaning |
+|---|---|---|
+| 128 | `F_LAST` | Last record of an event for this instrument |
+| 64 | `F_TOB` | Top-of-book message |
+| 32 | `F_SNAPSHOT` | From replay / snapshot server |
+| 16 | `F_MBP` | Aggregated price level message |
+| 8 | `F_BAD_TS_RECV` | `ts_recv` may be inaccurate |
+| 4 | `F_MAYBE_BAD_BOOK` | Unrecoverable channel gap detected |
+| 2 | `F_PUBLISHER_SPECIFIC` | Meaning depends on `publisher_id` |
+| 1 | reserved | Ignore |
+
+**Other `action` values** (other schemas such as MBO): `A` add,
+`M` modify, `C` cancel, `R` clear book, `T` trade, `F` fill, `N` none.
+
+**Parser notes.**
+
+- Store `price` as `int64` with scale 9; never convert through `float64`
+  before you know the tick size.
+- `ts_event` and `ts_recv` are uint64; values fit in int64 until year 2262.
+- Map columns by header name; other schemas (`mbp-1`, `tbbo`, `mbo`) add
+  `bid_px_00`, `ask_px_00`, `order_id` etc.
+
+**Sample:** [12_databento_GLBX_trades.csv](./12_databento_GLBX_trades.csv)
+
+**Sources.**
+
+- Trades schema: <https://databento.com/docs/schemas/trades>
+- Common fields, enums and flags: <https://databento.com/docs/standards-and-conventions/common-fields-enums-types>
+
+---
+
+## 6. Crypto exchanges and vendors
+
+Crypto trades always have a known aggressor side, because exchanges
+report it. The field name and polarity differ by exchange; see
+section 8.3.
+
+### 6.1 Binance public data
+
+**Provider.** Binance, the largest crypto exchange by volume. Public
+historical data site: <https://data.binance.vision>, documentation:
+<https://github.com/binance/binance-public-data>. Free, no registration.
+Markets: spot, USD-M futures, COIN-M futures, options.
+
+**URL pattern (spot trades).**
+
+```
+https://data.binance.vision/data/spot/daily/trades/<SYMBOL>/<SYMBOL>-trades-<yyyy-MM-dd>.zip
+https://data.binance.vision/data/spot/monthly/trades/<SYMBOL>/<SYMBOL>-trades-<yyyy-MM>.zip
+```
+
+Every ZIP has a sibling `.CHECKSUM` file with SHA-256 for verification.
+
+**File properties.**
+
+| Property | Value |
+|---|---|
+| Delimiter | `,` |
+| Header | spot: no. Futures: may have a header row; always detect it |
+| Booleans | `True` / `False` (spot), `true` / `false` (futures) |
+| Time | spot: ms before 2025-01-01, **µs from 2025-01-01**; futures: ms |
+
+**Fields: spot `trades`.**
+
+| # | Name | Type | Unit | Values / notes |
+|---|---|---|---|---|
+| 1 | `id` | `uint` | - | Trade ID, increasing per symbol |
+| 2 | `price` | `decimal` | quote asset | 8 decimals in text |
+| 3 | `qty` | `decimal` | base asset | |
+| 4 | `quote_qty` | `decimal` | quote asset | `price × qty` |
+| 5 | `time` | `ts:ms` / `ts:us` | see above | |
+| 6 | `is_buyer_maker` | `bool` | - | `True` = buyer was maker, so **seller was the aggressor** |
+| 7 | `is_best_match` | `bool` | - | Almost always `True` |
+
+**Other Binance trade files.**
+
+| File | Columns |
+|---|---|
+| Spot `aggTrades` | `agg_trade_id, price, quantity, first_trade_id, last_trade_id, transact_time, is_buyer_maker, is_best_match` |
+| USD-M futures `trades` | `id, price, qty, quote_qty, time, is_buyer_maker` |
+| COIN-M futures `trades` | `id, price, qty, base_qty, time, is_buyer_maker` |
+| Futures `aggTrades` | `agg_trade_id, price, quantity, first_trade_id, last_trade_id, transact_time, is_buyer_maker` |
+
+**Parser notes.**
+
+- Detect the time unit by digit count: 13 digits = ms, 16 digits = µs.
+- Detect a header: first field is non-numeric.
+- `is_buyer_maker` polarity is a classic bug source: aggressor side =
+  `sell` when `True`.
+
+**Sample:** [07_binance_BTCUSDT-trades-2025-01-01.csv](./07_binance_BTCUSDT-trades-2025-01-01.csv)
+
+**Sources.**
+
+- <https://github.com/binance/binance-public-data>
+- Binance.US field descriptions: <https://www.binance.us/institutions/market-history>
+
+---
+
+### 6.2 Bybit public trading history
+
+**Provider.** Bybit, a large crypto derivatives and spot exchange. Site:
+<https://www.bybit.com>. Public archive: <https://public.bybit.com>,
+directory `trading/` for derivatives trades. Free, no registration.
+
+**URL pattern (derivatives).**
+
+```
+https://public.bybit.com/trading/<SYMBOL>/<SYMBOL><yyyy-MM-dd>.csv.gz
+```
+
+**File properties.**
+
+| Property | Value |
+|---|---|
+| Compression | gzip |
+| Delimiter | `,` |
+| Header | yes |
+| Order | ascending time in current files; some old inverse files (before about 2021-12) are in **descending** order |
+
+**Fields.**
+
+| # | Name | Type | Unit | Values / notes |
+|---|---|---|---|---|
+| 1 | `timestamp` | `ts:s` decimal | s with µs fraction | `1609545599.766732`. Some old files used whole seconds |
+| 2 | `symbol` | `string` | - | `BTCUSD`, `BTCUSDT`, ... |
+| 3 | `side` | `enum` | - | `Buy` / `Sell`: taker (aggressor) side |
+| 4 | `size` | `decimal` | contracts | Inverse: USD contracts; linear: base coin |
+| 5 | `price` | `decimal` | quote | |
+| 6 | `tickDirection` | `enum` | - | `PlusTick`, `ZeroPlusTick`, `MinusTick`, `ZeroMinusTick` |
+| 7 | `trdMatchID` | `string` | - | UUID of the match |
+| 8 | `grossValue` | `decimal` | - | Trade value in the smallest settlement units (in the sample: 1e-8 BTC, so `foreignNotional = grossValue / 1e8`) |
+| 9 | `homeNotional` | `decimal` | base/contract units | |
+| 10 | `foreignNotional` | `decimal` | quote/coin units | |
+
+`tickDirection`: `PlusTick` = price above previous trade;
+`ZeroPlusTick` = same as previous, previous change was up;
+`MinusTick` = below previous; `ZeroMinusTick` = same, previous change down.
+
+**Parser notes.**
+
+- Sort or reverse when the first timestamp is larger than the last.
+- The layout is inherited from BitMEX public dumps; a parser for one
+  works for the other.
+- Spot archives on the same server use a different layout (not covered here).
+
+**Sample:** [08_bybit_BTCUSD2021-01-01.csv](./08_bybit_BTCUSD2021-01-01.csv)
+
+**Sources.**
+
+- Real header and rows: <https://note.com/bot_mac/n/ne9d07026fd48>
+- `tickDirection` enum: <https://bybit-exchange.github.io/docs/v5/enum>
+- Order/timestamp change note: <https://cljdoc.org/d/io.github.bortexz/bybit/0.0.2/api/bortexz.bybit.public-data>
+
+---
+
+### 6.3 Kraken Time and Sales
+
+**Provider.** Kraken (Payward, Inc.), US crypto exchange founded in 2011.
+Site: <https://www.kraken.com>. Kraken publishes the full trade history
+of every spot pair as downloadable ZIP archives, updated quarterly.
+
+**Download.** Full archive split into ~2 GB parts
+(`Kraken_Trades_Full*.zip.part00` ... with `Trades_Full_PARTS_SHA256SUMS.txt`),
+plus quarterly incremental ZIPs (`Kraken_Trades_<yyyy>Q<n>.zip`). Each
+archive includes `MANIFEST.json`.
+
+**File properties.**
+
+| Property | Value |
+|---|---|
+| One file | one currency pair |
+| Delimiter | `,` |
+| Header | yes |
+| Order | ascending timestamp |
+
+**Fields.**
+
+| # | Name | Type | Unit | Values / notes |
+|---|---|---|---|---|
+| 1 | `timestamp` | Unix epoch | not documented | Treat as seconds, possibly with fraction; detect by magnitude |
+| 2 | `price` | `decimal` | quote currency | |
+| 3 | `volume` | `decimal` | base currency | |
+| 4 | `type` | `char` | - | `b` = buy, `s` = sell (aggressor side) |
+| 5 | `order_type` | `char` | - | `l` = limit, `m` = market |
+| 6 | `misc` | `string` | - | Usually empty; values not documented |
+| 7 | `trade_id` | `uint` | - | |
+
+**Parser notes.**
+
+- Older archives (before this layout) had only 3 columns:
+  `timestamp,price,volume` without header. Support both by field count.
+- Pair name comes from the file name (Kraken codes like `XBTUSD`, `XXBTZUSD`).
+
+**Sample:** [09_kraken_XBTUSD.csv](./09_kraken_XBTUSD.csv)
+
+**Source.** <https://support.kraken.com/hc/en-us/articles/360047543791-Downloadable-historical-market-data-time-and-sales->
+
+---
+
+### 6.4 Tardis.dev
+
+**Provider.** Tardis.dev, a commercial crypto market-data vendor that
+records raw WebSocket feeds of 40+ exchanges (Binance, Bybit, Deribit,
+OKX, BitMEX, Coinbase, Kraken and others) since 2019. Site:
+<https://tardis.dev>. It sells "downloadable CSV files" in one
+**normalized** layout for all exchanges. The first day of each month is
+free without an API key.
+
+**URL pattern.**
+
+```
+https://datasets.tardis.dev/v1/<exchange>/<data_type>/<yyyy>/<MM>/<dd>/<SYMBOL>.csv.gz
+```
+
+**File properties.**
+
+| Property | Value |
+|---|---|
+| Compression | gzip |
+| Delimiter | `,` |
+| Header | yes |
+| Time | Unix epoch microseconds, UTC |
+
+**Fields: `trades`.**
+
+| # | Name | Type | Unit | Values / notes |
+|---|---|---|---|---|
+| 1 | `exchange` | `string` | - | Tardis exchange ID: `binance`, `bitmex`, `deribit`, ... |
+| 2 | `symbol` | `string` | - | Exchange symbol, upper case |
+| 3 | `timestamp` | `ts:us` | µs | Exchange time; falls back to `local_timestamp` if exchange gives none |
+| 4 | `local_timestamp` | `ts:us` | µs | Time Tardis received the message |
+| 5 | `id` | `string` | - | Exchange trade ID; may be empty |
+| 6 | `side` | `enum` | - | Taker side: `buy`, `sell`, `unknown` |
+| 7 | `price` | `decimal` | quote | |
+| 8 | `amount` | `decimal` | exchange units | Contracts or base coin, as the exchange reports |
+
+**Fields: `quotes`** (top of book).
+`exchange, symbol, timestamp, local_timestamp, ask_amount, ask_price,
+bid_price, bid_amount`. Ask/bid fields are **empty** when that side of
+the book is empty.
+
+Other Tardis data types: `incremental_book_L2`, `book_snapshot_25`,
+`book_snapshot_5`, `derivative_ticker`, `liquidations`, `options_chain`,
+`book_ticker`.
+
+**Parser notes.**
+
+- `local_timestamp` is monotonic within a file; `timestamp` may not be.
+- `amount` units differ per exchange (for example BitMEX XBTUSD is in USD
+  contracts).
+
+**Samples:** [10_tardis_trades.csv](./10_tardis_trades.csv),
+[11_tardis_quotes.csv](./11_tardis_quotes.csv)
+
+**Sources.**
+
+- Data types: <https://docs.tardis.dev/downloadable-csv-files/data-types>
+- Overview and downloads: <https://docs.tardis.dev/downloadable-csv-files/overview>
+
+---
+
+## 7. Moscow Exchange (MOEX)
+
+### 7.1 Finam export
+
+**Provider.** Finam (АО «Финам»), a Russian broker and financial portal.
+Site: <https://www.finam.ru>. Its "Экспорт котировок" page
+(<https://www.finam.ru/profile/moex-akcii/sberbank/export/>, one page per
+instrument) gives free historical data for MOEX stocks, futures (FORTS),
+currencies, indices and some foreign instruments. Trades ("тики") can be
+downloaded for **one day per request**. It is the de facto standard text
+format of the Russian retail quant community (TSLab, StockSharp,
+QUIK scripts, Wealth-Lab).
+
+**Export options (user-selectable on the page).** Date layout
+(`yyyyMMdd`, `yyMMdd`, `ddMMyy`, `dd/MM/yy`, `MM/dd/yy`), time layout
+(`HHmmss`, `HHmm`, `HH:mm:ss`, `HH:mm`), field separator (comma, dot,
+semicolon, tab, space), decimal separator, header on/off, file extension
+`.txt` or `.csv`.
+
+**Tick layouts offered.**
+
+| Layout |
+|---|
+| `TICKER, PER, DATE, TIME, LAST, VOL` (default) |
+| `TICKER, DATE, TIME, LAST, VOL` |
+| `TICKER, DATE, TIME, LAST` |
+| `DATE, TIME, LAST, VOL` |
+| `DATE, TIME, LAST` |
+| `DATE, TIME, LAST, VOL, ID` |
+| `DATE, TIME, LAST, VOL, ID, OPER` |
+
+**Fields.**
+
+| Name | Type | Unit | Values / notes |
+|---|---|---|---|
+| `<TICKER>` | `string` | - | Instrument code: `SBER`, `GAZP`, `SPFB.RTS-9.15` (futures) |
+| `<PER>` | `int` | - | Period: `0` = ticks (bars use minutes: `1`, `5`, `60`, or `D`, `W`, `M`) |
+| `<DATE>` | `date:yyyyMMdd` (default) | - | |
+| `<TIME>` | `time:HHmmss` (default) | s | Moscow time. No sub-second precision |
+| `<LAST>` | `decimal` | RUB (or quote currency) | Trade price, often padded to 7 decimals |
+| `<VOL>` | `int` | lots | Trade size in lots, not shares |
+| `<ID>` | `uint` | - | Exchange trade number |
+| `<OPER>` | `char` | - | `B` = buy aggressor, `S` = sell aggressor |
+
+**Parser notes.**
+
+- Header names are in angle brackets: `<TICKER>`. Use the header to map
+  columns; it is the only reliable way, since layouts are user-chosen.
+- The header can be off; then the layout must be supplied by the user.
+- Several trades share one second; keep file order (or `ID` order).
+- With decimal separator `,` and field separator `;`, prices look like
+  `300,11`. Support both.
+
+**Samples:** [15_finam_SBER_ticks_default.txt](./15_finam_SBER_ticks_default.txt),
+[16_finam_SBER_ticks_id_oper.txt](./16_finam_SBER_ticks_id_oper.txt)
+
+**Sources.**
+
+- List of tick layouts (Finam staff answer): <https://smart-lab.ru/blog/993785.php>
+- Field meaning: <https://excelvba.ru/programmes/Rates>
+- Export settings example: <https://forum.finam.ru/posts/t7298-Downloader>
+
+---
+
+### 7.2 MOEX Full Orders Log (type A)
+
+**Provider.** Moscow Exchange (Московская биржа), the main Russian
+exchange. Site: <https://www.moex.com>. It sells historical "registers":
+type A = all orders and all trades (full order log), type B = all trades
+and best orders, type C = all trades. Equities, bonds, FX and money
+markets use this layout; the derivatives market uses a different one.
+Free samples are on the product page.
+
+**File properties.**
+
+| Property | Value |
+|---|---|
+| Format | TXT with CSV structure |
+| Delimiter | `,` |
+| Header | the samples show column names; check your delivery |
+| Session | main (day) trading session |
+| Size | about 1-3 GB per day uncompressed (all instruments) |
+
+**Fields.**
+
+| # | Name | Type | Unit | Values / notes |
+|---|---|---|---|---|
+| 1 | `NO` | `int` | - | Record number |
+| 2 | `SECCODE` | `string` | - | Security code: `SBER`, `GAZP`, ... |
+| 3 | `BUYSELL` | `char` | - | `B` = buy order, `S` = sell order |
+| 4 | `TIME` | `int` | - | `HHMMSSZZZ` (ms) in the English spec; Russian spec samples have 12 digits `HHMMSSZZZXXX` (µs). Leading zero is dropped before 10:00 (`70007846089` = 07:00:07.846089) |
+| 5 | `ORDERNO` | `int` | - | Order number |
+| 6 | `ACTION` | `int` | - | `0` = cancel, `1` = add, `2` = trade |
+| 7 | `PRICE` | `decimal` | RUB | Order price; `0` for market orders |
+| 8 | `VOLUME` | `int` | lots | Add: visible size; trade: trade size; cancel: remaining size |
+| 9 | `TRADENO` | `int` | - | Only when `ACTION=2` |
+| 10 | `TRADEPRICE` | `decimal` | RUB | Only when `ACTION=2` |
+
+**Parser notes.**
+
+- `TIME` is an integer without leading zeros: left-pad to 9 or 12 digits
+  depending on the file before splitting.
+- `TRADENO` and `TRADEPRICE` are empty for `ACTION` 0 and 1.
+- A trade usually appears once for each matched order (aggressive and
+  resting), with the same `TRADENO`; deduplicate by `TRADENO` to get a
+  trade tape.
+
+**Sample:** [18_moex_orderlog_typeA.txt](./18_moex_orderlog_typeA.txt)
+
+**Sources.**
+
+- English spec: <https://www.moex.com/a1680>
+- Russian spec (PDF): <https://www.moex.com/files/4r55y4ybjehjs5jxmn8d1zwtmr>
+- Product page with samples: <https://www.moex.com/a2869>
+- Derivatives market layout: <https://www.moex.com/a1681>
+
+---
+
+## 8. Writing a universal parser
+
+### 8.1 Unified record
+
+All 18 layouts map into two record kinds: quote and trade (plus the MOEX
+order event). A minimal Go model:
+
+```go
+type Side uint8
+type Kind uint8
+
+const (
+	SideUnknown Side = iota
+	SideBuy
+	SideSell
+)
+
+const (
+	KindQuote Kind = iota
+	KindTrade
+	KindOrder
+)
+
+type Tick struct {
+	Time       int64
+	LocalTime  int64
+	Source     string
+	Symbol     string
+	Kind       Kind
+	Price      int64
+	BidPrice   int64
+	AskPrice   int64
+	Size       int64
+	BidSize    int64
+	AskSize    int64
+	PriceScale int8
+	SizeScale  int8
+	Side       Side
+	TradeID    string
+	Flags      uint32
+}
+```
+
+`Time` and `LocalTime` are Unix nanoseconds UTC; prices and sizes are
+fixed-point with per-file scale.
+
+### 8.2 Timestamp normalization
+
+| Source | Raw | To UTC nanoseconds |
+|---|---|---|
+| Dukascopy | `16.05.2012 00:00:01.211` GMT | parse, UTC |
+| HistData | `20120201 000003660` | parse, then add 5 h (fixed EST) |
+| TrueFX | `20241001 00:00:00.104` | parse, UTC (configurable) |
+| MetaTrader 5 | `2017.07.03` + `00:03:47.212` | parse, subtract broker offset |
+| NinjaTrader | `20251124 143000 0120000` | parse + fraction × 100, apply chosen zone |
+| Kibot | `11/24/2025` + `09:30:00` | parse in `America/New_York` |
+| Binance | `1735689600010866` | ×1000 if 16 digits, ×1e6 if 13 digits |
+| Bybit | `1609545599.766732` | split on `.`, seconds × 1e9 + fraction padded to 9 digits |
+| Kraken | epoch number | detect unit by magnitude |
+| Tardis | `1585699202957000` | × 1000 |
+| Databento | `1763994600000398112` | as is |
+| Polygon / Massive | `1712306654208705342` | as is |
+| Finam | `20251124` + `100000` | parse in `Europe/Moscow` |
+| LEAN | `14400688` + date from file name | midnight of date in data zone + ms |
+| MOEX order log | `100000429850` + date from file name | left-pad, parse, `Europe/Moscow` |
+
+Do not parse decimal seconds through `float64`: `1609545599.766732`
+loses microseconds in a double. Split the string.
+
+### 8.3 Aggressor side mapping
+
+| Source | Field | Buy aggressor | Sell aggressor |
+|---|---|---|---|
+| MetaTrader 5 | `FLAGS` | bit 32 set | bit 64 set |
+| Binance | `is_buyer_maker` | `False` | `True` |
+| Bybit | `side` | `Buy` | `Sell` |
+| Kraken | `type` | `b` | `s` |
+| Tardis | `side` | `buy` | `sell` |
+| Databento | `side` | `B` | `A` |
+| Finam | `<OPER>` | `B` | `S` |
+| Others | - | infer: price ≥ ask → buy, price ≤ bid → sell | |
+
+### 8.4 Price storage
+
+- Parse decimal text directly into `int64` mantissa + scale, without floats.
+- Databento: scale 9 already. LEAN equity: scale 4 already.
+- FX: scale 5 (JPY pairs 3) is enough; HistData uses 6.
+- Crypto: up to 8 decimals for price and quantity on Binance.
+
+### 8.5 Robustness checklist
+
+- Accept `\n` and `\r\n` line endings; strip a UTF-8 BOM; detect UTF-16 LE BOM (MetaTrader).
+- Use a quote-aware CSV reader (Polygon `conditions`).
+- Treat empty fields as "absent", not zero (MetaTrader, Tardis quotes, MOEX).
+- Map by header name when a header exists (Polygon, Databento, Finam).
+- Stream files: monthly tick files are 10^6-10^8 rows; read gzip/zip as streams.
+- Many rows can share one timestamp: keep a per-file sequence number for stable ordering.
+- Some files are in descending order (old Bybit): check first vs last timestamp.
+
+---
+
+## 9. Format detection by first line
+
+| First line looks like | Format |
+|---|---|
+| `Time,Ask,Bid,AskVolume,BidVolume` or `Gmt time,Ask,Bid,...` | Dukascopy |
+| `yyyyMMdd HHmmssSSS,d,d,0` (9-digit time, 4 fields) | HistData |
+| `XXX/YYY,yyyyMMdd HH:mm:ss.SSS,d,d` | TrueFX |
+| `<DATE>\t<TIME>\t<BID>` | MetaTrader 5 |
+| `yyyyMMdd HHmmss[ fffffff];...` with `;` | NinjaTrader |
+| `MM/dd/yyyy,HH:mm:ss,...` (4 or 6 fields) | Kibot |
+| 7 numeric-ish fields ending `True,True` | Binance spot trades |
+| `timestamp,symbol,side,size,price,tickDirection,...` | Bybit (or BitMEX) |
+| `timestamp,price,volume,type,order_type,misc,trade_id` | Kraken |
+| `exchange,symbol,timestamp,local_timestamp,id,side,price,amount` | Tardis trades |
+| `exchange,symbol,timestamp,local_timestamp,ask_amount,...` | Tardis quotes |
+| `ts_recv,ts_event,rtype,publisher_id,...` | Databento |
+| `ticker,conditions,correction,exchange,id,...` | Polygon / Massive trades |
+| `ticker,ask_exchange,ask_price,...` | Polygon / Massive quotes |
+| `<TICKER>,<PER>,<DATE>,...` or `<DATE>,<TIME>,<LAST>,...` | Finam |
+| 6 fields, first < 86400000, second integer, fourth one letter | QuantConnect LEAN equity trades |
+| `NO,SECCODE,BUYSELL,TIME,ORDERNO,ACTION,...` | MOEX order log type A |
+
+---
+
+## 10. Provenance of the sample rows
+
+The layouts are taken from the documentation linked above. The rows are
+partly real, partly synthetic:
+
+| File | Real rows from documentation/forums | Synthetic rows |
+|---|---|---|
+| 01 Dukascopy | rows 1-4 (JForex forum) | rows 5-8 |
+| 02 HistData | all (MultiCharts forum quote of a real file) | - |
+| 03 TrueFX | - | all (layout from QuestDB `head` output) |
+| 04 MetaTrader 5 | timestamps and prices of rows 1-2 (MQL5 article) | the rest |
+| 05 NinjaTrader | - | all |
+| 06 Kibot | - | all |
+| 07 Binance | first row's time and price style from docs | all other values |
+| 08 Bybit | last 2 rows (note.com) | first 4 |
+| 09 Kraken | - | all |
+| 10, 11 Tardis | first 2 rows of each (docs; trade IDs extended) | the rest |
+| 12 Databento | - | all |
+| 13 Polygon trades | row 1 (Massive blog) | the rest |
+| 14 Polygon quotes | row 1 (Massive docs) | the rest |
+| 15, 16 Finam | - | all |
+| 17 LEAN | row 1 (QuantConnect docs) | the rest |
+| 18 MOEX | all (MOEX specification samples) | - |
+
+Synthetic rows are for parser tests only: prices and IDs are illustrative.
