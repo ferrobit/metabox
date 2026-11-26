@@ -54,13 +54,16 @@ static struct {
     internal_func internal;
 } api;
 
+static char diagnostics[2048];
+static char runtime[PATH_SIZE * 3];
+
 static struct {
     HWND window;
     com_object *controller;
     metabox_geometry *geometry;
     wchar_t *url;
     HRESULT result;
-    char error[256];
+    char error[PATH_SIZE * 3 + 256];
 } state;
 
 static HRESULT STDMETHODCALLTYPE handler_query_interface(handler *self, REFIID id, void **result) {
@@ -82,8 +85,8 @@ static ULONG STDMETHODCALLTYPE handler_release(handler *self) {
 static void fail(const char *message, HRESULT result) {
     if (state.result == S_OK) {
         state.result = FAILED(result) ? result : E_FAIL;
-        snprintf(state.error, sizeof(state.error), "%s (HRESULT 0x%08lx)", message,
-                 (unsigned long)state.result);
+        snprintf(state.error, sizeof(state.error), "%s (HRESULT 0x%08lx, runtime '%s')", message,
+                 (unsigned long)state.result, runtime[0] ? runtime : "WebView2Loader.dll");
     }
     if (state.window) {
         DestroyWindow(state.window);
@@ -155,50 +158,132 @@ static const handler_vtbl environment_vtbl = {handler_query_interface, handler_a
                                               handler_release, on_environment};
 static handler environment_handler = {&environment_vtbl};
 
-static int read_registry(HKEY root, const wchar_t *key, const wchar_t *name, wchar_t *value) {
+static void note(const char *text) {
+    size_t length = strlen(diagnostics);
+    snprintf(diagnostics + length, sizeof(diagnostics) - length, "%s%s", length ? "; " : "", text);
+}
+
+static void note_path(const char *prefix, const wchar_t *path, DWORD error) {
+    char utf8[PATH_SIZE * 3], text[PATH_SIZE * 3 + 64];
+    if (!WideCharToMultiByte(CP_UTF8, 0, path, -1, utf8, sizeof(utf8), NULL, NULL)) {
+        utf8[0] = 0;
+    }
+    snprintf(text, sizeof(text), "%s '%s' (error %lu)", prefix, utf8, (unsigned long)error);
+    note(text);
+}
+
+static int read_registry(HKEY root, const wchar_t *key, DWORD view, const wchar_t *name,
+                         wchar_t *value) {
     DWORD size = PATH_SIZE * sizeof(wchar_t);
-    if (RegGetValueW(root, key, name, RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY, NULL, value, &size) !=
-        ERROR_SUCCESS) {
+    if (RegGetValueW(root, key, name, RRF_RT_REG_SZ | view, NULL, value, &size) != ERROR_SUCCESS) {
         return 0;
     }
     return value[0] != 0;
 }
 
-static HMODULE load_runtime(void) {
-    static const struct {
-        HKEY root;
-        const wchar_t *key;
-    } keys[] = {
-        {HKEY_LOCAL_MACHINE,
-         L"SOFTWARE\\WOW6432Node\\Microsoft\\EdgeUpdate\\Clients\\" WEBVIEW2_CLIENT},
-        {HKEY_CURRENT_USER, L"Software\\Microsoft\\EdgeUpdate\\Clients\\" WEBVIEW2_CLIENT},
-        {HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\EdgeUpdate\\Clients\\" WEBVIEW2_CLIENT},
-    };
-    wchar_t location[PATH_SIZE], version[PATH_SIZE], path[PATH_SIZE];
-    for (size_t index = 0; index < sizeof(keys) / sizeof(keys[0]); index++) {
-        if (!read_registry(keys[index].root, keys[index].key, L"pv", version) ||
-            wcscmp(version, L"0.0.0.0") == 0) {
-            continue;
-        }
-        if (!read_registry(keys[index].root, keys[index].key, L"location", location)) {
-            DWORD length = ExpandEnvironmentStringsW(
-                L"%ProgramFiles(x86)%\\Microsoft\\EdgeWebView\\Application", location, PATH_SIZE);
-            if (length == 0 || length > PATH_SIZE) {
-                continue;
-            }
-        }
-        _snwprintf(path, PATH_SIZE, L"%ls\\%ls\\EBWebView\\x64\\EmbeddedBrowserWebView.dll",
-                   location, version);
-        path[PATH_SIZE - 1] = 0;
-        HMODULE module = LoadLibraryW(path);
-        if (module) {
-            return module;
+static HMODULE load_version(const wchar_t *location, const wchar_t *version) {
+    wchar_t path[PATH_SIZE];
+    _snwprintf(path, PATH_SIZE, L"%ls\\%ls\\EBWebView\\x64\\EmbeddedBrowserWebView.dll", location,
+               version);
+    path[PATH_SIZE - 1] = 0;
+    if (GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES) {
+        note_path("missing", path, GetLastError());
+        return NULL;
+    }
+    // NOTE: The altered search path lets the DLL find its neighbours in the runtime folder.
+    HMODULE module = LoadLibraryExW(path, NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
+    if (!module) {
+        note_path("failed to load", path, GetLastError());
+    } else if (!WideCharToMultiByte(CP_UTF8, 0, path, -1, runtime, sizeof(runtime), NULL, NULL)) {
+        runtime[0] = 0;
+    }
+    return module;
+}
+
+static int newer_version(const wchar_t *candidate, const wchar_t *current) {
+    unsigned candidate_parts[4] = {0}, current_parts[4] = {0};
+    if (swscanf(candidate, L"%u.%u.%u.%u", &candidate_parts[0], &candidate_parts[1],
+                &candidate_parts[2], &candidate_parts[3]) != 4) {
+        return 0;
+    }
+    swscanf(current, L"%u.%u.%u.%u", &current_parts[0], &current_parts[1], &current_parts[2],
+            &current_parts[3]);
+    for (int index = 0; index < 4; index++) {
+        if (candidate_parts[index] != current_parts[index]) {
+            return candidate_parts[index] > current_parts[index];
         }
     }
-    return NULL;
+    return 0;
+}
+
+static HMODULE scan_folder(const wchar_t *pattern) {
+    wchar_t location[PATH_SIZE], search[PATH_SIZE], version[PATH_SIZE] = L"";
+    DWORD length = ExpandEnvironmentStringsW(pattern, location, PATH_SIZE);
+    if (length == 0 || length > PATH_SIZE || wcschr(location, L'%')) {
+        return NULL;
+    }
+    _snwprintf(search, PATH_SIZE, L"%ls\\*", location);
+    search[PATH_SIZE - 1] = 0;
+    WIN32_FIND_DATAW entry;
+    HANDLE find = FindFirstFileW(search, &entry);
+    if (find == INVALID_HANDLE_VALUE) {
+        note_path("no folder", location, GetLastError());
+        return NULL;
+    }
+    do {
+        if ((entry.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) &&
+            newer_version(entry.cFileName, version)) {
+            wcsncpy(version, entry.cFileName, PATH_SIZE - 1);
+        }
+    } while (FindNextFileW(find, &entry));
+    FindClose(find);
+    if (!version[0]) {
+        note_path("no versions in", location, ERROR_FILE_NOT_FOUND);
+        return NULL;
+    }
+    return load_version(location, version);
+}
+
+static HMODULE load_runtime(void) {
+    static const wchar_t *key = L"SOFTWARE\\Microsoft\\EdgeUpdate\\Clients\\" WEBVIEW2_CLIENT;
+    static const struct {
+        HKEY root;
+        DWORD view;
+    } keys[] = {
+        {HKEY_LOCAL_MACHINE, RRF_SUBKEY_WOW6432KEY},
+        {HKEY_CURRENT_USER, RRF_SUBKEY_WOW6432KEY},
+        {HKEY_LOCAL_MACHINE, RRF_SUBKEY_WOW6464KEY},
+        {HKEY_CURRENT_USER, RRF_SUBKEY_WOW6464KEY},
+    };
+    static const wchar_t *folders[] = {
+        L"%ProgramFiles(x86)%\\Microsoft\\EdgeWebView\\Application",
+        L"%ProgramFiles%\\Microsoft\\EdgeWebView\\Application",
+        L"%LOCALAPPDATA%\\Microsoft\\EdgeWebView\\Application",
+        L"%ProgramFiles(x86)%\\Microsoft\\Edge Beta\\Application",
+        L"%ProgramFiles(x86)%\\Microsoft\\Edge Dev\\Application",
+        L"%LOCALAPPDATA%\\Microsoft\\Edge SxS\\Application",
+    };
+    wchar_t location[PATH_SIZE], version[PATH_SIZE];
+    HMODULE module = NULL;
+    for (size_t index = 0; index < sizeof(keys) / sizeof(keys[0]) && !module; index++) {
+        if (!read_registry(keys[index].root, key, keys[index].view, L"pv", version) ||
+            wcscmp(version, L"0.0.0.0") == 0) {
+            continue;
+        } else if (read_registry(keys[index].root, key, keys[index].view, L"location", location)) {
+            module = load_version(location, version);
+        }
+    }
+    if (!module) {
+        note("no usable WebView2 registry entry");
+    }
+    for (size_t index = 0; index < sizeof(folders) / sizeof(folders[0]) && !module; index++) {
+        module = scan_folder(folders[index]);
+    }
+    return module;
 }
 
 const char *metabox_gui_open(void) {
+    diagnostics[0] = 0;
     HMODULE module = LoadLibraryW(L"WebView2Loader.dll");
     if (module) {
         api.loader =
@@ -208,7 +293,9 @@ const char *metabox_gui_open(void) {
         }
     }
     if (!(module = load_runtime())) {
-        return "WebView2 runtime is not installed";
+        static char message[sizeof(diagnostics) + 64];
+        snprintf(message, sizeof(message), "WebView2 runtime is not found: %s", diagnostics);
+        return message;
     }
     api.internal = (internal_func)(void *)GetProcAddress(
         module, "CreateWebViewEnvironmentWithOptionsInternal");

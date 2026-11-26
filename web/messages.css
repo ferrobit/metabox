@@ -1,0 +1,35 @@
+dialog.server-message {
+  max-width: min(640px, 90vw);
+}
+
+dialog.server-message h2 {
+  margin-top: 0;
+}
+
+dialog.server-message-error h2 {
+  color: #f14c4c;
+}
+
+dialog.server-message-warning h2 {
+  color: #cca700;
+}
+
+.server-message-text {
+  line-height: 1.5;
+  margin-bottom: 12px;
+}
+
+.server-message-details {
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 6px;
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 12px;
+  margin: 0 0 12px;
+  max-height: 40vh;
+  overflow: auto;
+  padding: 10px 12px;
+  user-select: text;
+  white-space: pre-wrap;
+  word-break: break-word;
+}

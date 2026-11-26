@@ -16,10 +16,13 @@ const (
 	PingCheckPeriod  = 250 * time.Millisecond
 )
 
-var watchdog pingWatchdog
+var hub struct {
+	watchdog pingWatchdog
+	messages messageQueue
+}
 
 func WaitIdle(startTimeout, idleTimeout time.Duration) {
-	watchdog.wait(startTimeout, idleTimeout)
+	hub.watchdog.wait(startTimeout, idleTimeout)
 }
 
 func (self *pingWatchdog) ping(writer http.ResponseWriter, request *http.Request) {

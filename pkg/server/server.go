@@ -96,7 +96,9 @@ func NewHandler(catalog *catalog.Catalog, dictionary *symbols.Database) http.Han
 		client: &http.Client{Timeout: symbols.UpdateTimeout}}
 	mux := http.NewServeMux()
 	mux.Handle("GET /", http.FileServerFS(web.Files))
-	mux.HandleFunc("POST /api/ping", watchdog.ping)
+	mux.HandleFunc("POST /api/ping", hub.watchdog.ping)
+	mux.HandleFunc("GET /api/messages", hub.messages.list)
+	mux.HandleFunc("POST /api/messages/{id}/confirm", hub.messages.confirm)
 	mux.HandleFunc("GET /api/import/formats", api.listFormats)
 	mux.HandleFunc("POST /api/import/detect", api.detectFormat)
 	mux.HandleFunc("GET /api/files", api.listFolder)
