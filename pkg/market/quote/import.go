@@ -1,0 +1,46 @@
+package quote
+
+type Format string
+type Kind string
+type Version string
+
+const (
+	KindQuotes Kind = "quotes"
+	KindTrades Kind = "trades"
+	KindOrders Kind = "orders"
+)
+
+const (
+	FormatDukascopy     Format = "dukascopy"
+	FormatHistData      Format = "histdata"
+	FormatTrueFX        Format = "truefx"
+	FormatTardisQuotes  Format = "tardis-quotes"
+	FormatPolygonQuotes Format = "polygon-quotes"
+)
+
+const (
+	FormatMetaTrader5 Format = "metatrader5"
+	FormatNinjaTrader Format = "ninjatrader"
+	FormatKibot       Format = "kibot"
+)
+
+const (
+	FormatBinance       Format = "binance"
+	FormatBybit         Format = "bybit"
+	FormatKraken        Format = "kraken"
+	FormatTardisTrades  Format = "tardis-trades"
+	FormatDatabento     Format = "databento"
+	FormatPolygonTrades Format = "polygon-trades"
+	FormatFinam         Format = "finam"
+	FormatLean          Format = "lean"
+)
+
+const (
+	FormatMoexOrderLog Format = "moex-orderlog"
+)
+
+const (
+	VersionV1      Version = "v1"
+	VersionV2      Version = "v2"
+	VersionDefault Version = VersionV1
+)

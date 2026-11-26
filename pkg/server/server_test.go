@@ -10,6 +10,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"orion.io/tools/metabox/pkg/catalog"
+	"orion.io/tools/metabox/pkg/market/imports"
+	"orion.io/tools/metabox/pkg/market/quote"
 )
 
 const ticks = "<DATE>\t<TIME>\t<BID>\t<ASK>\n" +
@@ -54,7 +56,7 @@ func TestNewHandler_API(t *testing.T) {
 	{
 		status, body := doRequest(t, "POST", api+"/mt5/symbols?name=EURUSD", ticks)
 		require.Equal(t, http.StatusCreated, status)
-		require.JSONEq(t, `{"name":"eurusd","count":2}`, body)
+		require.JSONEq(t, `{"name":"eurusd","count":2,"format":"metatrader5"}`, body)
 		status, _ = doRequest(t, "POST", api+"/missing/symbols?name=eurusd", ticks)
 		require.Equal(t, http.StatusNotFound, status)
 		status, body = doRequest(t, "GET", api, "")
@@ -79,6 +81,55 @@ func TestNewHandler_API(t *testing.T) {
 		}
 		status, _ = doRequest(t, "GET", api+"/mt5/symbols/missing/quotes", "")
 		require.Equal(t, http.StatusNotFound, status)
+	}
+}
+
+func TestNewHandler_Import(t *testing.T) {
+	library := catalog.NewCatalog(t.TempDir())
+	defer library.Free()
+	server := httptest.NewServer(NewHandler(library))
+	defer server.Close()
+	api := server.URL + "/api/test/providers"
+	{
+		status, body := doRequest(t, "GET", server.URL+"/api/import/formats", "")
+		require.Equal(t, http.StatusOK, status)
+		var formats []imports.Info
+		require.NoError(t, json.Unmarshal([]byte(body), &formats))
+		require.Len(t, formats, 17)
+		require.Equal(t, quote.VersionV1, formats[0].Version)
+	}
+	{
+		status, body := doRequest(t, "POST", server.URL+"/api/import/detect?file=ticks.csv",
+			ticks)
+		require.Equal(t, http.StatusOK, status)
+		var matches []matchRecord
+		require.NoError(t, json.Unmarshal([]byte(body), &matches))
+		require.Len(t, matches, 1)
+		require.Equal(t, quote.FormatMetaTrader5, matches[0].Info.Format)
+		status, body = doRequest(t, "POST", server.URL+"/api/import/detect", "hello\n")
+		require.Equal(t, http.StatusOK, status)
+		require.JSONEq(t, "[]", body)
+	}
+	{
+		status, _ := doRequest(t, "POST", api, `{"name":"mt5"}`)
+		require.Equal(t, http.StatusCreated, status)
+		status, body := doRequest(t, "POST", api+"/mt5/symbols?name=gbpusd&format=metatrader5"+
+			"&version=v1", ticks)
+		require.Equal(t, http.StatusCreated, status)
+		require.JSONEq(t, `{"name":"gbpusd","count":2,"format":"metatrader5"}`, body)
+		status, _ = doRequest(t, "POST", api+"/mt5/symbols?name=usdjpy&format=other", ticks)
+		require.Equal(t, http.StatusBadRequest, status)
+		status, _ = doRequest(t, "POST", api+"/mt5/symbols?name=usdjpy", "hello\n")
+		require.Equal(t, http.StatusBadRequest, status)
+		status, _ = doRequest(t, "POST", api+"/mt5/symbols?name=usdjpy&format=kraken", ticks)
+		require.Equal(t, http.StatusInternalServerError, status)
+	}
+	{
+		data := "timestamp,price,volume,type,order_type,misc,trade_id\n" +
+			"1735689600.0412,93410.0,0.0025,b,m,,79532001\n"
+		status, body := doRequest(t, "POST", api+"/mt5/symbols?file=XBTUSD.csv", data)
+		require.Equal(t, http.StatusCreated, status)
+		require.JSONEq(t, `{"name":"xbtusd","count":1,"format":"kraken"}`, body)
 	}
 }
 

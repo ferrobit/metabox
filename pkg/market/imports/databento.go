@@ -1,0 +1,111 @@
+package imports
+
+import (
+	"errors"
+	"fmt"
+	"math"
+	"strings"
+	"time"
+
+	"orion.io/tools/metabox/pkg/market/quote"
+)
+
+type databentoImporter struct{}
+
+type databentoDecoder struct {
+	decoder
+	columns []int
+	count   int
+}
+
+const DatabentoPriceScale = 1e9
+
+var (
+	_ Importer = databentoImporter{}
+	_ Decoder  = &databentoDecoder{}
+)
+
+func (self databentoImporter) Info() Info {
+	return Info{Format: quote.FormatDatabento, Version: quote.VersionV1,
+		Title: "Databento trades schema (CSV)", Provider: "Databento, Inc.",
+		Website: "https://databento.com", Markets: "CME Globex, US equities, OPRA, ICE, Eurex",
+		Kinds: []quote.Kind{quote.KindTrades}, Delimiter: ",", Header: true,
+		TimeFormat: "Unix epoch nanoseconds or ISO 8601", TimeZone: "UTC",
+		Description: "Direct exchange feed captures. CSV export of the trades schema; " +
+			"prices are fixed-point integers (1e-9) unless decimal prices were chosen.",
+		Sample: "12_databento_GLBX_trades.csv",
+		Documents: []string{
+			"https://databento.com/docs/schemas/trades",
+			"https://databento.com/docs/standards-and-conventions/common-fields-enums-types",
+		}}
+}
+
+func (self databentoImporter) NewDecoder(source Source) Decoder {
+	return &databentoDecoder{decoder: makeDecoder(ZoneUTC)}
+}
+
+func (self *databentoDecoder) Decode(line string, target *quote.Tick) (bool, error) {
+	fields := self.split(line, ',')
+	if self.first() {
+		return false, self.header(fields)
+	} else if len(fields) != self.count {
+		return false, fmt.Errorf("invalid number of fields (%v)", len(fields))
+	}
+	micro, err := self.stamp(fields[self.columns[0]])
+	if err != nil {
+		return false, err
+	} else if action := fields[self.columns[1]]; action != "T" {
+		return false, nil
+	}
+	price, ok, err := self.price(fields[self.columns[2]])
+	if err != nil {
+		return false, fmt.Errorf("failed to parse price: %w", err)
+	} else if !ok {
+		return false, nil
+	}
+	if column := self.columns[3]; column >= 0 {
+		self.setSymbol(fields[column])
+	}
+	setPrice(target, price)
+	target.Time = makeTime(micro)
+	return true, nil
+}
+
+func (self *databentoDecoder) header(fields []string) error {
+	if !matchHeader(fields, "tsrecv", "tsevent", "rtype", "publisherid") {
+		return errors.New("header does not exist")
+	}
+	columns, err := findColumns(fields, "tsevent", "action", "price")
+	if err != nil {
+		return fmt.Errorf("failed to parse header: %w", err)
+	}
+	self.columns, self.count = append(columns, findColumn(fields, "symbol")), len(fields)
+	return nil
+}
+
+func (self *databentoDecoder) stamp(text string) (int64, error) {
+	if value, ok := parseNumber(text); ok {
+		return value / 1000, nil
+	} else if value, err := time.Parse(time.RFC3339Nano, text); err != nil {
+		return 0, fmt.Errorf("cannot parse %q as timestamp: %w", text, err)
+	} else {
+		return value.UnixMicro(), nil
+	}
+}
+
+func (self *databentoDecoder) price(text string) (quote.Double, bool, error) {
+	if text == "" {
+		return 0, false, nil
+	} else if strings.Contains(text, ".") {
+		price, err := parsePrice(text)
+		return price, err == nil, err
+	} else if value, ok := parseNumber(strings.TrimPrefix(text, "-")); !ok {
+		return 0, false, fmt.Errorf("cannot parse %q as fixed-point price", text)
+	} else if value == math.MaxInt64 {
+		return 0, false, nil
+	} else if strings.HasPrefix(text, "-") {
+		return -quote.Double(value) / DatabentoPriceScale, true, nil
+	} else {
+		return quote.Double(value) / DatabentoPriceScale, true, nil
+	}
+}

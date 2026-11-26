@@ -1066,7 +1066,162 @@ function openImportDialog(provider) {
   byId("import-name").value = "";
   byId("import-file").value = "";
   byId("import-error").textContent = "";
+  detection.token++;
+  detection.matches = [];
+  detection.selected = -1;
+  detection.status = "idle";
+  detection.symbol = "";
+  renderDetection();
   byId("import-dialog").showModal();
+}
+
+const IMPORT_HEAD_SIZE = 1024;
+
+const detection = { token: 0, matches: [], selected: -1, status: "idle", symbol: "" };
+
+function symbolName(text) {
+  return String(text || "").replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[^A-Za-z0-9]+/, "")
+    .replace(/-+$/, "").slice(0, 64);
+}
+
+function fileSymbol(name) {
+  return symbolName(name.replace(/\.[^.]*$/, "").replace(/^\d{2}_[a-z0-9]+_/, "").split(/[_\s]/)[0]);
+}
+
+function formatCard(info, options) {
+  const card = element(options && options.selectable ? "label" : "div", "format-card");
+  if (options && options.selectable) {
+    const radio = document.createElement("input");
+    radio.type = "radio";
+    radio.name = "import-format";
+    radio.checked = options.checked;
+    radio.addEventListener("change", options.onSelect);
+    card.append(radio);
+    card.classList.toggle("selected", options.checked);
+  }
+  const body = element("div", "format-body");
+  const head = element("div", "format-head");
+  head.append(element("span", "format-provider", info.provider), element("span", "format-badge", info.version));
+  for (const kind of info.kinds || []) {
+    head.append(element("span", "format-badge format-kind", kind));
+  }
+  body.append(head, element("div", "format-title", info.title));
+  const site = document.createElement("a");
+  site.href = info.website;
+  site.target = "_blank";
+  site.rel = "noopener";
+  site.textContent = info.website.replace(/^https?:\/\//, "");
+  site.addEventListener("click", (event) => event.stopPropagation());
+  const facts = element("dl", "format-facts");
+  for (const [label, value] of [["Markets", info.markets], ["Time", info.timeFormat],
+    ["Time zone", info.timeZone], ["Delimiter", info.delimiter], ["Header", info.header ? "yes" : "no"],
+    ["Format", `${info.format} ${info.version}`]]) {
+    facts.append(element("dt", "", label), element("dd", "", value));
+  }
+  body.append(site, element("p", "format-description", info.description), facts);
+  if (options && options.symbol) {
+    body.append(element("div", "format-symbol", `Symbol in file: ${options.symbol}`));
+  }
+  if (options && options.documents && info.documents && info.documents.length) {
+    const links = element("div", "format-links");
+    info.documents.forEach((url, index) => {
+      const link = document.createElement("a");
+      link.href = url;
+      link.target = "_blank";
+      link.rel = "noopener";
+      link.textContent = `Documentation ${index + 1}`;
+      links.append(link);
+    });
+    body.append(links);
+  }
+  card.append(body);
+  return card;
+}
+
+function renderDetection() {
+  const target = byId("import-formats");
+  target.replaceChildren();
+  if (detection.status === "idle") {
+    target.append(element("p", "hint", "Choose a file: its format is detected automatically."));
+  } else if (detection.status === "busy") {
+    target.append(element("p", "hint", "Detecting format…"));
+  } else if (detection.status === "error") {
+    target.append(element("p", "error", detection.error));
+  } else if (detection.matches.length === 0) {
+    target.append(element("p", "error", "Unknown file format. See Help → Supported Import Formats."));
+  } else {
+    if (detection.matches.length > 1) {
+      target.append(element("p", "hint", "Several formats fit this file. Choose one:"));
+    }
+    detection.matches.forEach((match, index) => {
+      target.append(formatCard(match.info, {
+        selectable: detection.matches.length > 1,
+        checked: index === detection.selected,
+        symbol: match.symbol,
+        onSelect: () => selectDetected(index),
+      }));
+    });
+  }
+}
+
+function selectDetected(index) {
+  detection.selected = index;
+  const match = detection.matches[index];
+  const input = byId("import-name");
+  const file = byId("import-file").files[0];
+  const symbol = symbolName(match && match.symbol) || (file ? fileSymbol(file.name) : "");
+  if (symbol && (input.value === "" || input.value === detection.symbol)) {
+    input.value = symbol;
+    detection.symbol = symbol;
+  }
+  renderDetection();
+}
+
+async function detectImportFormat() {
+  const file = byId("import-file").files[0];
+  const token = ++detection.token;
+  detection.matches = [];
+  detection.selected = -1;
+  detection.status = file ? "busy" : "idle";
+  byId("import-error").textContent = "";
+  renderDetection();
+  if (!file) {
+    return;
+  }
+  try {
+    const head = await file.slice(0, IMPORT_HEAD_SIZE).arrayBuffer();
+    const matches = await api("POST", `/api/import/detect?file=${encodeURIComponent(file.name)}`, head,
+      "application/octet-stream");
+    if (token !== detection.token) {
+      return;
+    }
+    detection.matches = matches;
+    detection.status = "done";
+    if (matches.length === 1) {
+      selectDetected(0);
+      log(`Detected format: ${matches[0].info.title} (${matches[0].info.version}).`);
+    } else {
+      renderDetection();
+    }
+  } catch (error) {
+    if (token === detection.token) {
+      detection.status = "error";
+      detection.error = error.message;
+      renderDetection();
+    }
+  }
+}
+
+async function openFormatsDialog() {
+  const list = byId("formats-list");
+  list.replaceChildren(element("p", "hint", "Loading…"));
+  byId("formats-dialog").showModal();
+  try {
+    const formats = await api("GET", "/api/import/formats");
+    list.replaceChildren(...formats.map((info) => formatCard(info, { documents: true })));
+  } catch (error) {
+    list.replaceChildren(element("p", "error", error.message));
+  }
 }
 
 async function submitProvider(event) {
@@ -1094,14 +1249,22 @@ async function submitImport(event) {
   const provider = byId("import-provider").value;
   const name = byId("import-name").value;
   const file = byId("import-file").files[0];
+  const match = detection.matches[detection.selected];
+  if (!match) {
+    byId("import-error").textContent = detection.matches.length > 1 ? "Choose the file format." :
+      "The file format is not recognized.";
+    return;
+  }
   const button = event.submitter;
   try {
     button.disabled = true;
     byId("import-error").textContent = "Importing…";
-    const result = await api("POST", `/api/${kind}/providers/` +
-      `${encodeURIComponent(provider)}/symbols?name=${encodeURIComponent(name)}`, file, "text/csv");
+    const query = new URLSearchParams({ name, file: file.name, format: match.info.format,
+      version: match.info.version });
+    const result = await api("POST", `/api/${kind}/providers/${encodeURIComponent(provider)}/symbols?${query}`,
+      file, "text/csv");
     byId("import-dialog").close();
-    log(`Imported ${result.count} quotes into ${provider}/${result.name}.`);
+    log(`Imported ${result.count} quotes into ${provider}/${result.name} (${match.info.title}).`);
     await loadProviders();
     openSymbol("chart", { kind, provider, symbol: result.name });
   } catch (error) {
@@ -1144,6 +1307,7 @@ const commands = [
     run: () => dock.activePanel && closeOthers(dock.activePanel) },
   { id: "window.closeAll", category: "Window", label: "Close All Panels", run: () => dock.closeAllGroups() },
   ...THEMES.map(([label, key]) => ({ id: `theme.${key}`, category: "Theme", label, run: () => applyTheme(key) })),
+  { id: "help.formats", category: "Help", label: "Supported Import Formats…", run: openFormatsDialog },
   { id: "help.about", category: "Help", label: "About metabox", run: () =>
     log("metabox: quotes database viewer. UI layout by dockview 8.8.3 (MIT).") },
 ];
@@ -1202,6 +1366,8 @@ function menubarEntries() {
     ] },
     { label: "Help", items: () => [
       commandItem("view.welcome", "Welcome and Shortcuts"),
+      commandItem("help.formats"),
+      "-",
       commandItem("help.about"),
     ] },
   ];
@@ -1358,6 +1524,7 @@ function start() {
   byId("status-kind").addEventListener("click", () => switchKind(state.kind === "test" ? "realtime" : "test"));
   byId("provider-form").addEventListener("submit", submitProvider);
   byId("import-form").addEventListener("submit", submitImport);
+  byId("import-file").addEventListener("change", detectImportFormat);
   document.addEventListener("keydown", handleShortcut);
   document.addEventListener("contextmenu", (event) => {
     if (!event.target.closest("input, textarea")) {

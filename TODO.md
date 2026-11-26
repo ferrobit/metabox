@@ -81,14 +81,51 @@
 - [x] Embed files from `web/` into the binary; show a test page for now.
 - [x] MetaTrader-like layout: navigator on the left with "Test data" and
       "Real-time" tabs, chart and quote table on the right.
-- [x] Dialogs to create a test data provider and to import a symbol from a
-      MetaTrader 5 tick export (CSV/TSV with <DATE>, <TIME>, <BID>, <ASK>).
+- [x] Dialogs to create a test data provider and to import a symbol; the
+      file format is detected automatically (see Import).
 - [x] VS Code-like workbench on dockview 8.8.3 (MIT, vendored in
       `web/vendor`, no npm build): draggable and dockable panels, splitters,
       floating windows, menu bar, context menus with split commands,
       command palette (F1), panel colors, themes, saved layout.
 - [ ] Real-time tab: real-time quote sources.
 - [ ] Decide what else the web interface does.
+
+## Import (`pkg/market/imports`)
+
+- [x] `Factory.Detect(name, head)` passes the first 1 KiB of a file to every
+      importer; an importer fits when it decodes those lines without errors.
+      Several matches are shown to the user to choose from.
+- [x] Each importer describes itself with `Info`: provider, website, markets,
+      data kinds, delimiter, time format, time zone, documents and a format
+      version (`v1` by default, see `quote.Version`).
+- [x] Formats listed in `pkg/market/quote/import.go`: Dukascopy, HistData,
+      TrueFX, MetaTrader 5, NinjaTrader 8, QuantConnect LEAN, Kibot,
+      Polygon.io / Massive trades and quotes, Databento, Binance, Bybit,
+      Kraken, Tardis.dev trades and quotes, Finam, MOEX order log.
+- [x] Decoding does not allocate per line (`AllocsPerRun` test).
+- [x] Web: the format is detected when a file is chosen; Help, Supported
+      Import Formats shows all formats.
+- [ ] Time zone option for MetaTrader 5 (broker time) and NinjaTrader
+      (treated as UTC now).
+- [ ] Old Bybit files in descending order; old 3-column Kraken files; LEAN
+      quote ticks; Binance aggTrades; Finam files without a header.
+- [ ] Read gzip and ZIP archives directly.
+
+## MetaTrader 5 provider (`pkg/market/providers/metatrader5`)
+
+- [x] `interfaces.go`: MQL5 types, constants, enumerations, structures,
+      `Vector` and `Matrix` methods from `ports/mql5/include/mql5book.mqh`.
+- [x] `API`: all terminal functions in 30 group interfaces, one file per
+      group (`strings.go`, `arrays.go`, `timeseries.go`, `trading.go`, ...).
+- [x] `Handler`: event handlers called by the terminal (`OnInit`, `OnTick`,
+      `OnCalculate`, ...).
+- [x] Types live in the file of the interface that uses them most;
+      `vector.go` and `matrix.go` hold the generic `Vector` and `Matrix`.
+- [x] `XStub` for every interface: each method panics with
+      `metatrader5.X.Method is not implemented`; `APIStub` embeds all groups.
+- [x] Compile-time checks `var _ X = XStub{}` (rule in `AGENTS.md`).
+- [ ] Real numeric values for enumerations that the book lists without
+      values (they keep the book order now).
 
 ## Configuration (`pkg/config`)
 

@@ -21,3 +21,11 @@
 ## Code style
 
 - Name the method receiver `self` in every type, for uniformity.
+- For every type that implements an interface, add a compile-time check
+  right before the first function of its file, for example
+  `var _ Decoder = &binanceDecoder{}` (several checks go into one
+  `var ( ... )` block). Generic types are checked for each type argument.
+- Every interface of `pkg/market/providers/metatrader5` has an `XStub`
+  type whose methods panic with `metatrader5.X.Method is not implemented`.
+  `APIStub` embeds all group stubs. Embed a stub and override only the
+  methods you implement.

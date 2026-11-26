@@ -64,6 +64,8 @@ const (
 	QuoteSize       = int(unsafe.Sizeof(quote.Tick{}))
 )
 
+var _ Database = &database{}
+
 func NilFreeFunc() {
 }
 

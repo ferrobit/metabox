@@ -31,15 +31,23 @@
     <menu><button value="cancel" formnovalidate>Cancel</button><button value="ok" class="primary">Create</button></menu>
   </form>
 </dialog>
-<dialog id="import-dialog">
+<dialog id="import-dialog" class="wide">
   <form method="dialog" id="import-form">
     <h2>Import symbol</h2>
+    <label>Ticks file <input id="import-file" type="file" accept=".csv,.txt,.tsv" required></label>
+    <div id="import-formats" class="format-list"></div>
     <label>Provider <select id="import-provider" required></select></label>
     <label>Symbol <input id="import-name" required pattern="[A-Za-z0-9][A-Za-z0-9._\-]{0,63}" placeholder="EURUSD"></label>
-    <label>Ticks file <input id="import-file" type="file" accept=".csv,.txt,.tsv" required></label>
-    <p class="hint">MetaTrader 5 tick export: &lt;DATE&gt; &lt;TIME&gt; &lt;BID&gt; &lt;ASK&gt; columns, tab or comma separated.</p>
     <p id="import-error" class="error"></p>
     <menu><button value="cancel" formnovalidate>Cancel</button><button value="ok" class="primary">Import</button></menu>
+  </form>
+</dialog>
+<dialog id="formats-dialog" class="wide">
+  <form method="dialog">
+    <h2>Supported import formats</h2>
+    <p class="hint">The format of an imported file is detected automatically from its first kilobyte.</p>
+    <div id="formats-list" class="format-list format-scroll"></div>
+    <menu><button value="close" class="primary">Close</button></menu>
   </form>
 </dialog>
 <script src="vendor/dockview.min.js"></script>

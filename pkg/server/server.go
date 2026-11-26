@@ -1,21 +1,31 @@
 package server
 
 import (
+	"bufio"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"orion.io/tools/metabox/pkg/catalog"
+	"orion.io/tools/metabox/pkg/market/imports"
 	"orion.io/tools/metabox/pkg/market/quote"
 	"orion.io/tools/metabox/web"
 )
 
 type apiHandler struct {
 	catalog *catalog.Catalog
+	factory *imports.Factory
+}
+
+type matchRecord struct {
+	Info   imports.Info `json:"info"`
+	Symbol string       `json:"symbol"`
 }
 
 type quoteRecord struct {
@@ -33,9 +43,11 @@ const (
 )
 
 func NewHandler(catalog *catalog.Catalog) http.Handler {
-	api := &apiHandler{catalog: catalog}
+	api := &apiHandler{catalog: catalog, factory: imports.NewFactory()}
 	mux := http.NewServeMux()
 	mux.Handle("GET /", http.FileServerFS(web.Files))
+	mux.HandleFunc("GET /api/import/formats", api.listFormats)
+	mux.HandleFunc("POST /api/import/detect", api.detectFormat)
 	mux.HandleFunc("GET /api/{kind}/providers", api.listProviders)
 	mux.HandleFunc("POST /api/{kind}/providers", api.createProvider)
 	mux.HandleFunc("POST /api/{kind}/providers/{provider}/symbols", api.importSymbol)
@@ -94,13 +106,76 @@ func (self *apiHandler) createProvider(writer http.ResponseWriter, request *http
 	}
 }
 
+func (self *apiHandler) listFormats(writer http.ResponseWriter, request *http.Request) {
+	importers := self.factory.Importers()
+	result := make([]imports.Info, len(importers))
+	for index, importer := range importers {
+		result[index] = importer.Info()
+	}
+	writeJSON(writer, http.StatusOK, result)
+}
+
+func (self *apiHandler) detectFormat(writer http.ResponseWriter, request *http.Request) {
+	head, err := io.ReadAll(io.LimitReader(request.Body, imports.HeadSize))
+	if err != nil {
+		writeJSON(writer, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	matches := self.factory.Detect(request.URL.Query().Get("file"), head)
+	result := make([]matchRecord, len(matches))
+	for index, match := range matches {
+		result[index] = matchRecord{Info: match.Importer.Info(), Symbol: match.Symbol}
+	}
+	writeJSON(writer, http.StatusOK, result)
+}
+
 func (self *apiHandler) importSymbol(writer http.ResponseWriter, request *http.Request) {
-	reader := http.MaxBytesReader(writer, request.Body, MaxImportSize)
+	query := request.URL.Query()
+	reader := bufio.NewReaderSize(http.MaxBytesReader(writer, request.Body, MaxImportSize),
+		imports.HeadSize)
+	name, file := query.Get("name"), query.Get("file")
+	importer, symbol, err := self.findImporter(quote.Format(query.Get("format")),
+		quote.Version(query.Get("version")), file, reader)
+	if err != nil {
+		writeError(writer, err)
+		return
+	} else if name == "" {
+		name = symbol
+	}
 	if name, count, err := self.catalog.ImportSymbol(request.PathValue("kind"),
-		request.PathValue("provider"), request.URL.Query().Get("name"), reader); err != nil {
+		request.PathValue("provider"), name, file, importer, reader); err != nil {
 		writeError(writer, err)
 	} else {
-		writeJSON(writer, http.StatusCreated, map[string]any{"name": name, "count": count})
+		writeJSON(writer, http.StatusCreated, map[string]any{"name": name, "count": count,
+			"format": importer.Info().Format})
+	}
+}
+
+func (self *apiHandler) findImporter(format quote.Format, version quote.Version, file string,
+	reader *bufio.Reader) (imports.Importer, string, error) {
+	if format != "" {
+		if importer, err := self.factory.Find(format, version); err != nil {
+			return nil, "", fmt.Errorf("%w: %w", catalog.ErrInvalidName, err)
+		} else {
+			return importer, "", nil
+		}
+	}
+	head, err := reader.Peek(imports.HeadSize)
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, bufio.ErrBufferFull) {
+		return nil, "", fmt.Errorf("failed to read file head: %w", err)
+	}
+	switch matches := self.factory.Detect(file, head); len(matches) {
+	case 0:
+		return nil, "", fmt.Errorf("%w: unknown file format", catalog.ErrInvalidName)
+	case 1:
+		return matches[0].Importer, matches[0].Symbol, nil
+	default:
+		names := make([]string, len(matches))
+		for index, match := range matches {
+			names[index] = string(match.Importer.Info().Format)
+		}
+		return nil, "", fmt.Errorf("%w: ambiguous file format (%v)", catalog.ErrInvalidName,
+			strings.Join(names, ", "))
 	}
 }
 

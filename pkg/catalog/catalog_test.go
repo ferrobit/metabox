@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"orion.io/tools/metabox/pkg/market/imports"
 	"orion.io/tools/metabox/pkg/market/quote"
 )
 
@@ -19,8 +20,14 @@ const ticks = "<DATE>\t<TIME>\t<BID>\t<ASK>\t<LAST>\t<VOLUME>\t<FLAGS>\n" +
 	"\n" +
 	"2024.01.02\t00:00:01\t1.10360\t1.10366\t\t\t6\n"
 
+func metaTrader5(t *testing.T) imports.Importer {
+	importer, err := imports.NewFactory().Find(quote.FormatMetaTrader5, quote.VersionV1)
+	require.NoError(t, err)
+	return importer
+}
+
 func micro(text string) uint64 {
-	stamp, _ := time.Parse(TimeLayout, text)
+	stamp, _ := time.Parse("2006.01.02 15:04:05", text)
 	return uint64(stamp.UnixMicro())
 }
 
@@ -47,12 +54,14 @@ func TestCreateProvider_Names(t *testing.T) {
 }
 
 func TestImportSymbol_Ticks(t *testing.T) {
+	importer := metaTrader5(t)
 	root := t.TempDir()
 	catalog := NewCatalog(root)
 	defer catalog.Free()
 	_, err := catalog.CreateProvider(KindTest, "mt5")
 	require.NoError(t, err)
-	name, count, err := catalog.ImportSymbol(KindTest, "mt5", "EURUSD", strings.NewReader(ticks))
+	name, count, err := catalog.ImportSymbol(KindTest, "mt5", "EURUSD", "ticks.csv", importer,
+		strings.NewReader(ticks))
 	require.NoError(t, err)
 	require.Equal(t, "eurusd", name)
 	require.Equal(t, 4, count)
@@ -73,15 +82,18 @@ func TestImportSymbol_Ticks(t *testing.T) {
 	count, err = catalog.ReadQuotes(KindTest, "mt5", "eurusd", keys[3], target)
 	require.NoError(t, err)
 	require.Equal(t, 1, count)
-	_, _, err = catalog.ImportSymbol(KindTest, "mt5", "eurusd", strings.NewReader(ticks))
+	_, _, err = catalog.ImportSymbol(KindTest, "mt5", "eurusd", "ticks.csv", importer,
+		strings.NewReader(ticks))
 	require.ErrorIs(t, err, os.ErrExist)
 }
 
 func TestImportSymbol_Errors(t *testing.T) {
+	importer := metaTrader5(t)
 	root := t.TempDir()
 	catalog := NewCatalog(root)
 	defer catalog.Free()
-	_, _, err := catalog.ImportSymbol(KindTest, "missing", "eurusd", strings.NewReader(ticks))
+	_, _, err := catalog.ImportSymbol(KindTest, "missing", "eurusd", "ticks.csv", importer,
+		strings.NewReader(ticks))
 	require.ErrorIs(t, err, os.ErrNotExist)
 	_, err = catalog.CreateProvider(KindTest, "mt5")
 	require.NoError(t, err)
@@ -89,11 +101,13 @@ func TestImportSymbol_Errors(t *testing.T) {
 		"<DATE>,<TIME>,<BID>,<ASK>\nbad,00:00:00,1,2\n",
 		"<DATE>,<TIME>,<BID>,<ASK>\n2024.01.02,00:00:00,x,2\n",
 		"<DATE>,<TIME>,<BID>,<ASK>\n2024.01.02,00:00:00,1,x\n"} {
-		_, _, err = catalog.ImportSymbol(KindTest, "mt5", "eurusd", strings.NewReader(data))
+		_, _, err = catalog.ImportSymbol(KindTest, "mt5", "eurusd", "ticks.csv", importer,
+			strings.NewReader(data))
 		require.Error(t, err)
 		require.NoDirExists(t, filepath.Join(root, KindTest, "mt5", "eurusd"))
 	}
-	_, _, err = catalog.ImportSymbol(KindTest, "mt5", "bad/name", strings.NewReader(ticks))
+	_, _, err = catalog.ImportSymbol(KindTest, "mt5", "bad/name", "ticks.csv", importer,
+		strings.NewReader(ticks))
 	require.True(t, errors.Is(err, ErrInvalidName))
 	_, err = catalog.ReadQuotes(KindTest, "mt5", "missing", 0, make([]quote.Tick, 1))
 	require.Error(t, err)
@@ -102,6 +116,7 @@ func TestImportSymbol_Errors(t *testing.T) {
 }
 
 func TestImportSymbol_Batches(t *testing.T) {
+	importer := metaTrader5(t)
 	catalog := NewCatalog(t.TempDir())
 	defer catalog.Free()
 	_, err := catalog.CreateProvider(KindTest, "mt5")
@@ -113,7 +128,7 @@ func TestImportSymbol_Batches(t *testing.T) {
 		stamp := start.Add(time.Duration(index) * time.Millisecond)
 		builder.WriteString(stamp.Format("2006.01.02,15:04:05.000") + ",1.1,1.2\r\n")
 	}
-	_, count, err := catalog.ImportSymbol(KindTest, "mt5", "gbpusd",
+	_, count, err := catalog.ImportSymbol(KindTest, "mt5", "gbpusd", "ticks.csv", importer,
 		strings.NewReader(builder.String()))
 	require.NoError(t, err)
 	require.Equal(t, ImportBatch+10, count)
