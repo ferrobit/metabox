@@ -1,7 +1,20 @@
 package main
 
-import "fmt"
+import (
+	"fmt"
+	"os"
+
+	"orion.io/tools/metabox/pkg/server"
+)
 
 func main() {
-	fmt.Printf("hello")
+	os.Exit(run())
+}
+
+func run() int {
+	if err := server.Run(server.DefaultAddress); err != nil {
+		fmt.Fprintf(os.Stderr, "metabox: %v\n", err)
+		return 1
+	}
+	return 0
 }

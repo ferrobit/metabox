@@ -60,3 +60,9 @@
       allocations.
 - [ ] TODO: Later consider returning mapped regions directly (zero copy),
       including a list of regions when the range spans several files.
+
+## Web interface (`web`, `pkg/server`)
+
+- [x] Serve the web interface from the `metabox` executable on HTTP port 8800.
+- [x] Embed files from `web/` into the binary; show a test page for now.
+- [ ] Decide what the web interface does.

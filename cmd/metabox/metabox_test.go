@@ -1,22 +1,16 @@
 package main
 
 import (
-	"io"
-	"os"
+	"net"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"orion.io/tools/metabox/pkg/server"
 )
 
-func TestMetabox_Hello(t *testing.T) {
-	reader, writer, err := os.Pipe()
-	require.NoError(t, err)
-	stdout := os.Stdout
-	os.Stdout = writer
-	main()
-	os.Stdout = stdout
-	require.NoError(t, writer.Close())
-	data, err := io.ReadAll(reader)
-	require.NoError(t, err)
-	require.Equal(t, "hello", string(data))
+func TestMetabox_PortBusy(t *testing.T) {
+	if listener, err := net.Listen("tcp", server.DefaultAddress); err == nil {
+		defer listener.Close()
+	}
+	require.Equal(t, 1, run())
 }
