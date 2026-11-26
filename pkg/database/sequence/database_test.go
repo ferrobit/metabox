@@ -704,6 +704,15 @@ func TestBenchmark_Search(t *testing.T) {
 	}
 	require.Equal(t, []int{512 << 10, 1 << 20, 2 << 20, 4 << 20, 8 << 20}, BenchmarkFileSizes())
 	{
+		count := 0
+		_, err := Benchmark(context.Background(), t.TempDir(), BenchmarkOptions{
+			Config:   Config{RecordSize: QuoteSize},
+			DataSize: 1 << 20, FileSizes: []int{256 << 10}, MaxPrefetch: 3, Passes: 1, Extra: 100},
+			func(step BenchmarkStep) { count++ })
+		require.NoError(t, err)
+		require.Equal(t, 5, count)
+	}
+	{
 		record := make([]byte, QuoteSize)
 		defaultGenerate(41, record)
 		require.Equal(t, uint64(42), binary.NativeEndian.Uint64(record))

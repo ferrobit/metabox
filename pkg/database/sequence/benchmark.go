@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -21,6 +22,7 @@ type BenchmarkOptions struct {
 	FileSizes   []int
 	MaxPrefetch int
 	Passes      int
+	Extra       float64
 	Generate    GenerateFunc
 }
 
@@ -44,7 +46,7 @@ type benchmarkState struct {
 }
 
 const (
-	BenchmarkDrop          = 0.03
+	DefaultBenchmarkExtra  = 1.0 / 3
 	BenchmarkPhaseFill     = "fill"
 	BenchmarkPhaseMeasure  = "measure"
 	DefaultBenchmarkData   = 256 << 20
@@ -174,6 +176,9 @@ func makeBenchmarkState(ctx context.Context, options BenchmarkOptions,
 	if options.Passes <= 0 {
 		options.Passes = DefaultBenchmarkPasses
 	}
+	if options.Extra <= 0 {
+		options.Extra = DefaultBenchmarkExtra
+	}
 	if options.Generate == nil {
 		options.Generate = defaultGenerate
 	}
@@ -189,7 +194,7 @@ func (self *benchmarkState) measureFileSize(path string, fileSize int) error {
 		return fmt.Errorf("failed to fill database '%v': %w", path, err)
 	}
 	self.progressFunc(BenchmarkStep{Phase: BenchmarkPhaseFill, FileSize: fileSize, Ratio: ratio})
-	best := 0.0
+	best, bestPrefetch := 0.0, 0
 	for prefetch := 0; prefetch <= self.options.MaxPrefetch; prefetch++ {
 		step := BenchmarkStep{Phase: BenchmarkPhaseMeasure, FileSize: fileSize,
 			Prefetch: prefetch, CacheFiles: max(2*prefetch, 2), Ratio: ratio}
@@ -199,9 +204,13 @@ func (self *benchmarkState) measureFileSize(path string, fileSize int) error {
 			step.Best, self.best = true, step
 		}
 		self.progressFunc(step)
-		// NOTE: Prefetch 1 rarely helps packed files, so the search stops on drops from 2.
-		if best = max(best, step.Throughput); prefetch >= 2 &&
-			step.Throughput < best*(1-BenchmarkDrop) {
+		if step.Throughput > best {
+			best, bestPrefetch = step.Throughput, prefetch
+		}
+		// NOTE: After the best step the search runs Extra of the steps taken to reach it, and
+		// prefetch 1 rarely helps packed files, so the search never stops before 2.
+		extra := max(int(math.Ceil(float64(bestPrefetch+1)*self.options.Extra)), 1)
+		if prefetch >= 2 && prefetch-bestPrefetch >= extra {
 			break
 		}
 	}
