@@ -7,17 +7,18 @@ import (
 )
 
 type Reader struct {
-	words   []uint64
-	data    []byte
-	records []uint32
-	strings *Strings
-	kind    Kind
+	words     []uint64
+	data      []byte
+	records   []uint32
+	allocator Allocator
+	kind      Kind
 }
 
-func NewReader(capacity, records int, strings *Strings) *Reader {
+func NewReader(capacity, records int, allocator Allocator) *Reader {
 	words := make([]uint64, (max(capacity, HeaderSize)+Alignment-1)/Alignment)
 	data := unsafe.Slice((*byte)(unsafe.Pointer(&words[0])), len(words)*Alignment)
-	return &Reader{words: words, data: data, records: make([]uint32, 0, records), strings: strings}
+	return &Reader{words: words, data: data, records: make([]uint32, 0, records),
+		allocator: allocator}
 }
 
 func (self *Reader) Load(packet []byte) error {
@@ -93,7 +94,11 @@ func (self *Reader) Bytes(index int, text Text) ([]byte, error) {
 func (self *Reader) String(index int, text Text) (string, error) {
 	if data, err := self.Bytes(index, text); err != nil {
 		return "", err
+	} else if len(data) == 0 {
+		return "", nil
+	} else if result, err := self.allocator.String(unsafe.Pointer(&data[0]), len(data)); err != nil {
+		return "", fmt.Errorf("failed to copy text of record %v: %w", index, err)
 	} else {
-		return self.strings.Get(data), nil
+		return result, nil
 	}
 }

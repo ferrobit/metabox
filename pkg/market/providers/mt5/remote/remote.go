@@ -30,7 +30,8 @@ const MaxDatagram = 65504
 var _ proxy.Transport = &Server{}
 
 func DefaultConfig() Config {
-	return Config{Proxy: proxy.Config{Capacity: MaxDatagram, Records: 1024, Strings: 1024},
+	return Config{Proxy: proxy.Config{Capacity: MaxDatagram, Records: 1024, Strings: 1024,
+		Block: 64 << 10, Blocks: 4},
 		Listen: "0.0.0.0:7400", Terminal: "127.0.0.1:7401", Timeout: 5 * time.Second}
 }
 

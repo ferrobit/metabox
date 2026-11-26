@@ -1,6 +1,7 @@
 package terminal
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -194,8 +195,13 @@ func TestProxy_Errors(t *testing.T) {
 		require.Error(t, err)
 	}
 	{
+		_, err := proxy.New(proxy.Config{Capacity: proxy.MinCapacity, Records: 4}, terminal)
+		require.Error(t, err)
+	}
+	{
 		huge := make([]byte, 2*proxy.MinCapacity)
-		small, err := proxy.New(proxy.Config{Capacity: proxy.MinCapacity, Records: 4}, terminal)
+		small, err := proxy.New(proxy.Config{Capacity: proxy.MinCapacity, Records: 4, Block: 64,
+			Blocks: 1}, terminal)
 		require.NoError(t, err)
 		_, err = small.DeferPositionSelect(string(huge)).Get()
 		require.Error(t, err)
@@ -286,6 +292,35 @@ func TestProxy_Allocations(t *testing.T) {
 	require.Equal(t, float64(0), allocations)
 }
 
+func TestProxy_Memory(t *testing.T) {
+	target := makeVirtual(t)
+	entry, err := direct.New(proxy.DefaultConfig())
+	require.NoError(t, err)
+	defer entry.Free()
+	api := entry.Proxy()
+	expert := &expert{api: api}
+	api.SetHandler(expert)
+	link, err := NewDirectLink(entry)
+	require.NoError(t, err)
+	terminal, err := New(target, link, proxy.DefaultConfig())
+	require.NoError(t, err)
+	runScenario(t, target, terminal, expert)
+	stats := api.Memory()
+	require.Positive(t, stats.Peak)
+	require.Zero(t, stats.Grown)
+	require.Zero(t, stats.Oversized)
+	{
+		_, api, _ := makeLocal(t)
+		require.NotEmpty(t, api.AccountInfoString(types.AccountCurrency))
+		used := api.Memory().Used
+		require.Positive(t, used)
+		require.Zero(t, api.Memory().Peak)
+		api.Free()
+		require.Zero(t, api.Memory().Used)
+		require.Equal(t, used, api.Memory().Peak)
+	}
+}
+
 func TestRemote_Scenario(t *testing.T) {
 	target := makeVirtual(t)
 	link, err := DialRemote("127.0.0.1:0", "127.0.0.1:1", 5*time.Second)
@@ -333,7 +368,7 @@ func (self *expert) OnTick() {
 	request := marketRequest(0.1)
 	var result MqlTradeResult
 	self.api.OrderSend(&request, &result)
-	self.retcode, self.comment = result.Retcode, result.Comment
+	self.retcode, self.comment = result.Retcode, strings.Clone(result.Comment)
 }
 
 func (self *expert) OnTrade() {
@@ -343,7 +378,7 @@ func (self *expert) OnTrade() {
 func (self *expert) OnTradeTransaction(trans *MqlTradeTransaction, request *MqlTradeRequest,
 	result *MqlTradeResult) {
 	self.types = append(self.types, trans.Type)
-	self.symbols = append(self.symbols, trans.Symbol)
+	self.symbols = append(self.symbols, strings.Clone(trans.Symbol))
 }
 
 func (self *expert) OnTester() Double {

@@ -7,6 +7,7 @@ import (
 
 	"orion.io/tools/metabox/pkg/market/providers/mt5"
 	"orion.io/tools/metabox/pkg/market/providers/mt5/types"
+	"orion.io/tools/metabox/pkg/memory"
 )
 
 type Transport interface {
@@ -17,6 +18,8 @@ type Config struct {
 	Capacity int
 	Records  int
 	Strings  int
+	Block    int
+	Blocks   int
 }
 
 type Deferred struct {
@@ -33,7 +36,7 @@ type Proxy struct {
 	calls       *Writer
 	results     *Reader
 	events      *Reader
-	strings     *Strings
+	pool        *memory.Pool
 	batch       uint64
 	received    uint64
 	exchanges   uint64
@@ -49,7 +52,7 @@ const MinCapacity = HeaderSize + RecordSize + 1024
 var _ mt5.API = &Proxy{}
 
 func DefaultConfig() Config {
-	return Config{Capacity: 1 << 20, Records: 4096, Strings: 1024}
+	return Config{Capacity: 1 << 20, Records: 4096, Strings: 1024, Block: 64 << 10, Blocks: 16}
 }
 
 func New(config Config, transport Transport) (*Proxy, error) {
@@ -60,10 +63,13 @@ func New(config Config, transport Transport) (*Proxy, error) {
 	} else if transport == nil {
 		return nil, errors.New("unexpected <nil> transport")
 	}
-	strings := NewStrings(config.Strings)
+	pool, err := memory.NewPool(config.Block, config.Blocks)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create memory pool: %w", err)
+	}
 	return &Proxy{transport: transport, calls: NewWriter(config.Capacity, config.Records),
-		results: NewReader(config.Capacity, config.Records, strings),
-		events:  NewReader(config.Capacity, config.Records, strings), strings: strings, batch: 1}, nil
+		results: NewReader(config.Capacity, config.Records, pool),
+		events:  NewReader(config.Capacity, config.Records, pool), pool: pool, batch: 1}, nil
 }
 
 func (self *Proxy) SetHandler(handler mt5.Handler) {
@@ -76,6 +82,14 @@ func (self *Proxy) Err() error {
 
 func (self *Proxy) Exchanges() uint64 {
 	return self.exchanges
+}
+
+func (self *Proxy) Memory() memory.Stats {
+	return self.pool.Stats()
+}
+
+func (self *Proxy) Free() {
+	self.pool.Free()
 }
 
 func (self *Proxy) Pending() uint32 {
@@ -92,7 +106,9 @@ func (self *Proxy) Flush() error {
 func (self *Proxy) Handle(packet []byte) ([]byte, error) {
 	if self.handler == nil {
 		return nil, errors.New("unexpected <nil> handler")
-	} else if err := self.events.Load(packet); err != nil {
+	}
+	self.pool.Free() // NOTE: Strings from the previous event become invalid here.
+	if err := self.events.Load(packet); err != nil {
 		return nil, fmt.Errorf("failed to load event packet: %w", err)
 	} else if kind := self.events.Kind(); kind != KindEvent {
 		return nil, fmt.Errorf("unexpected packet kind '%v'", kind)

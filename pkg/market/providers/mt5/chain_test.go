@@ -3,6 +3,7 @@ package mt5_test
 import (
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 type recorder struct {
 	mt5.HandlerStub
 	api      mt5.API
+	lock     sync.Mutex
 	journal  strings.Builder
 	ticks    int
 	position types.Ulong
@@ -97,7 +99,7 @@ func makeChainVirtual(t *testing.T) *virtual.Virtual {
 func runChain(t *testing.T, target *virtual.Virtual, driver mt5.Handler,
 	recorder *recorder) string {
 	target.SetHandler(driver)
-	fmt.Fprintf(&recorder.journal, "return OnInit %v\n", driver.OnInit())
+	recorder.note("return OnInit %v", driver.OnInit())
 	driver.OnStart()
 	state, bid := uint64(1), types.Double(1.1)
 	for index := range ChainTicks {
@@ -113,11 +115,13 @@ func runChain(t *testing.T, target *virtual.Virtual, driver mt5.Handler,
 	driver.OnChartEvent(0, 0, 0, "")
 	driver.OnBookEvent(ChainSymbol)
 	driver.OnBookEvent(strings.Repeat("S", 1000))
-	fmt.Fprintf(&recorder.journal, "return OnTesterInit %v\n", driver.OnTesterInit())
+	recorder.note("return OnTesterInit %v", driver.OnTesterInit())
 	driver.OnTesterPass()
-	fmt.Fprintf(&recorder.journal, "return OnTester %v\n", driver.OnTester())
+	recorder.note("return OnTester %v", driver.OnTester())
 	driver.OnTesterDeinit()
 	driver.OnDeinit(4)
+	recorder.lock.Lock()
+	defer recorder.lock.Unlock()
 	return recorder.journal.String()
 }
 
@@ -213,13 +217,18 @@ func (self *loopbackLink) Exchange(packet []byte) ([]byte, error) {
 }
 
 func (self *recorder) note(format string, args ...any) {
+	self.lock.Lock()
+	defer self.lock.Unlock()
 	fmt.Fprintf(&self.journal, format, args...)
 	self.journal.WriteByte('\n')
 }
 
 func (self *recorder) record(format string, args ...any) {
+	status := self.api.GetLastError()
+	self.lock.Lock()
+	defer self.lock.Unlock()
 	fmt.Fprintf(&self.journal, format, args...)
-	fmt.Fprintf(&self.journal, " status=%v\n", self.api.GetLastError())
+	fmt.Fprintf(&self.journal, " status=%v\n", status)
 	self.api.ResetLastError()
 }
 
