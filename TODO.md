@@ -81,6 +81,10 @@
       starts with a 16-byte header (magic `mboxseq1`, index of the first live
       record). Version 1 databases open read-only as is and are upgraded on
       the first writable open.
+- [x] Data files are preallocated to `file_size` at once (sparse, zero
+      filled by the OS); the record count is not stored: on open it is found
+      by binary search, a record with key 0 is empty. Key 0 is therefore
+      not allowed in `Write`; a shrunk file gets its tail zeroed.
 - [x] A write whose first key is not greater than the last key is merged into
       the database: equal keys replace records in place; a file is split in
       two when new records fall inside it (the tail is copied to a new file);
@@ -141,6 +145,34 @@
 - [ ] Old Bybit files in descending order; old 3-column Kraken files; LEAN
       quote ticks; Binance aggTrades; Finam files without a header.
 - [ ] Read gzip and ZIP archives directly.
+
+### Symbol dictionary (`pkg/market/imports/symbols`)
+
+- [x] Recognition table like `mime.types`: currencies, metals, crypto assets,
+      futures roots, CFDs and stocks in `~/.config/metabox/symbols.toml`. The
+      built-in copy `defaults.toml` is embedded and written there on the first
+      start. Origins: `builtin` (restored from the program on load),
+      `download` (replaced by updates), `user` (kept as written).
+- [x] `Classify(path)` splits the path into words, drops extensions,
+      stopwords and broker suffixes, and recognizes currency and metal pairs,
+      crypto pairs, futures (`ESZ4`, `Si-12.24`), CFDs with aliases and
+      stocks. Score: file name 60, folders 40, 30, 20, 10 (4 levels), +20
+      when found in several parts; stocks count half and only in the file
+      name and the two nearest folders.
+- [x] Updates: ISO 4217 list from SIX (currencies and metals), Binance
+      `exchangeInfo` (crypto), NASDAQ Trader symbol directory (US stocks).
+- [x] API: `GET /api/dictionary`, `GET /api/dictionary/symbols/{category}`,
+      `POST /api/dictionary/symbols/{category}/update`,
+      `GET /api/dictionary/classify?path=`, `POST /api/dictionary/reload`.
+- [x] Web: Tools, Symbol Dictionary (Ctrl+Alt+D) with a tab per category,
+      filter, Update button and a path check field. The import dialog fills
+      the symbol from the dictionary when the decoder finds none.
+- [ ] Check the Binance download from a real network (the
+      `data-api.binance.vision` mirror was not reachable from the build
+      environment).
+- [ ] Use `Classify` in the archive and directory import (`/api/import/scan`).
+- [ ] MOEX futures list from ISS; price level check to reject false
+      candidates.
 
 ## MetaTrader 5 provider (`pkg/market/providers/metatrader5`)
 

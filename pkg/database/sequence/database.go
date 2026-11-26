@@ -47,7 +47,6 @@ type database struct {
 	mode      Mode
 	config    Config
 	files     []dataFile
-	writer    *os.File
 	lock      *os.File
 	last      uint64
 	changes   uint64
@@ -61,6 +60,7 @@ type dataFile struct {
 	start    uint64
 	offset   int
 	count    int
+	dirty    bool
 	data     []byte
 	freeFunc FreeFunc
 }
@@ -174,7 +174,6 @@ func (self *database) Free() {
 		self.files[index].freeFunc()
 	}
 	self.files = nil
-	self.closeWriter()
 	self.unlockDatabase()
 }
 
@@ -189,13 +188,6 @@ func (self *database) checkAccess(denied Mode) error {
 		return errors.New("database is opened read-only")
 	} else {
 		return errors.New("database is opened write-only")
-	}
-}
-
-func (self *database) closeWriter() {
-	if self.writer != nil {
-		_ = self.writer.Close()
-		self.writer = nil
 	}
 }
 
@@ -369,19 +361,11 @@ func (self *database) openFile(file *dataFile) error {
 		return fmt.Errorf("failed to map data file '%v': %w", path, err)
 	} else if err = self.readHeader(file, int(info.Size())); err != nil {
 		return fmt.Errorf("failed to read header of data file '%v': %w", path, err)
-	}
-	return nil
-}
-
-func (self *database) openWriter() error {
-	self.closeWriter()
-	if length := len(self.files); length == 0 || !self.writable() {
-		return nil
-	} else if handle, err := os.OpenFile(self.dataPath(self.files[length-1].name), os.O_RDWR,
-		0); err != nil {
-		return fmt.Errorf("failed to open last data file: %w", err)
-	} else {
-		self.writer = handle
+	} else if size := int64(HeaderSize + self.config.FileSize); writable && info.Size() < size &&
+		self.config.Version >= CurrentVersion {
+		if err = handle.Truncate(size); err != nil {
+			return fmt.Errorf("failed to extend data file '%v': %w", path, err)
+		}
 	}
 	return nil
 }
@@ -420,6 +404,9 @@ func (self *database) readHeader(file *dataFile, size int) error {
 		return fmt.Errorf("file size (%v) is less than data offset (%v)", size, file.offset)
 	}
 	file.count = (size - file.offset) / recordSize
+	if self.config.Version >= CurrentVersion {
+		file.count = self.searchEnd(file.data[file.offset:], file.count)
+	}
 	if file.count != 0 {
 		file.start = self.recordKey(self.records(file), 0)
 	}
@@ -489,7 +476,7 @@ func (self *database) scan() error {
 	} else if length := len(self.files); length != 0 {
 		self.last = self.lastKey(&self.files[length-1])
 	}
-	return self.openWriter()
+	return nil
 }
 
 func (self *database) truncate() error {
@@ -555,6 +542,7 @@ func (self *database) writable() bool {
 
 func (self *database) writeHeader(file *dataFile) {
 	first := (file.offset - HeaderSize) / self.config.RecordSize
+	file.dirty = true
 	binary.NativeEndian.PutUint64(file.data, HeaderMagic)
 	binary.NativeEndian.PutUint64(file.data[KeySize:HeaderSize], uint64(first))
 }

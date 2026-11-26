@@ -59,3 +59,16 @@ func (self *database) searchRecord(data []byte, count int, key uint64) int {
 	}
 	return offset
 }
+
+func (self *database) searchEnd(data []byte, count int) int {
+	offset, length := 0, count
+	for offset < length {
+		middle := int(uint(offset+length) >> 1)
+		if self.recordKey(data, middle) != 0 {
+			offset = middle + 1
+		} else {
+			length = middle
+		}
+	}
+	return offset
+}

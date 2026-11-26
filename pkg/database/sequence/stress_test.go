@@ -97,7 +97,7 @@ func TestStress_Random(t *testing.T) {
 	}
 	state.verify()
 	t.Logf("stats %v, records %v, files %v", state.stats, len(state.keys),
-		len(state.engine.files))
+		state.files())
 }
 
 func TestStressMT_Random(t *testing.T) {
@@ -129,7 +129,7 @@ func TestStressMT_Random(t *testing.T) {
 	}
 	state.verify()
 	t.Logf("stats %v, records %v, files %v", state.stats, len(state.keys),
-		len(state.engine.files))
+		state.files())
 }
 
 func (self *stressState) append() {
@@ -173,6 +173,12 @@ func (self *stressState) create() {
 	self.stats["create"]++
 }
 
+func (self *stressState) files() int {
+	self.engine.locker.RLock()
+	defer self.engine.locker.RUnlock()
+	return len(self.engine.files)
+}
+
 func (self *stressState) insert() {
 	count, limit := 1+self.random.IntN(2*self.fileSize+1), uint64(16)
 	if length := len(self.keys); length != 0 {
@@ -180,7 +186,7 @@ func (self *stressState) insert() {
 	}
 	keys := make([]uint64, count)
 	for index := range keys {
-		keys[index] = self.random.Uint64N(limit)
+		keys[index] = 1 + self.random.Uint64N(limit)
 	}
 	slices.Sort(keys)
 	self.write(slices.Compact(keys))
@@ -402,7 +408,7 @@ func (self *stressState) write(keys []uint64) {
 }
 
 func (self *stressWorker) append() error {
-	last := self.id
+	last := self.workers + self.id
 	if length := len(self.keys); length != 0 {
 		last = self.keys[length-1]
 	}
@@ -421,7 +427,7 @@ func (self *stressWorker) insert() error {
 	}
 	keys := make([]uint64, 1+self.random.IntN(2*self.fileSize+1))
 	for index := range keys {
-		key := self.random.Uint64N(limit)
+		key := self.workers + self.random.Uint64N(limit)
 		keys[index] = key - key%self.workers + self.id
 	}
 	slices.Sort(keys)

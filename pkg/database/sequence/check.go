@@ -2,7 +2,6 @@ package sequence
 
 import (
 	"encoding/binary"
-	"errors"
 	"fmt"
 	"os"
 )
@@ -30,11 +29,6 @@ func (self *database) check() error {
 	}
 	if length := len(self.files); length != 0 && self.last != previous {
 		return fmt.Errorf("last key '%v' does not match '%v'", self.last, previous)
-	} else if length != 0 && self.writable() && self.writer == nil {
-		return errors.New("unexpected <nil> writer")
-	} else if length != 0 && self.writable() && self.writer.Name() != self.dataPath(
-		self.files[length-1].name) {
-		return fmt.Errorf("writer '%v' is not the last data file", self.writer.Name())
 	}
 	return nil
 }
@@ -70,11 +64,16 @@ func (self *database) checkFile(file *dataFile) error {
 			return fmt.Errorf("data file overflow (%v records)", file.count)
 		}
 	}
+	size, end := HeaderSize+self.config.FileSize, file.offset+file.count*recordSize
+	if self.config.Version < CurrentVersion {
+		size = end
+	} else if end+KeySize <= size && binary.NativeEndian.Uint64(file.data[end:]) != 0 {
+		return fmt.Errorf("record %v after the last one is not empty", file.count)
+	}
 	if info, err := os.Stat(self.dataPath(file.name)); err != nil {
 		return fmt.Errorf("failed to stat data file: %w", err)
-	} else if size := int(info.Size()); size != file.offset+file.count*recordSize {
-		return fmt.Errorf("file size (%v) does not match records (%v)", size,
-			file.offset+file.count*recordSize)
+	} else if actual := int(info.Size()); actual != size && (self.writable() || actual < end) {
+		return fmt.Errorf("file size (%v) does not match expected size (%v)", actual, size)
 	}
 	return nil
 }

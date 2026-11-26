@@ -110,7 +110,7 @@ func (self *database) mergeFiles(first, last int) (dataFile, error) {
 	for index := first; index < last; index++ {
 		result.count += self.files[index].count
 	}
-	if err = handle.Truncate(int64(HeaderSize + result.count*self.config.RecordSize)); err != nil {
+	if err = handle.Truncate(int64(HeaderSize + self.config.FileSize)); err != nil {
 		return dataFile{}, fmt.Errorf("failed to resize merged data file '%v': %w", path, err)
 	} else if result.data, result.freeFunc, err = mapFile(handle, HeaderSize+self.config.FileSize,
 		true); err != nil {
@@ -132,14 +132,10 @@ func (self *database) replaceFiles(first, last int, merged dataFile) error {
 	}
 	removed := slices.Clone(self.files[first+1 : last])
 	self.files[first].freeFunc()
-	tail := last == len(self.files)
 	self.files = slices.Replace(self.files, first, last, merged)
 	var result error
 	for index := range removed {
 		result = errors.Join(result, self.dropFile(&removed[index]))
-	}
-	if tail {
-		result = errors.Join(result, self.openWriter())
 	}
 	return result
 }

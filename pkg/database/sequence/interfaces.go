@@ -7,5 +7,6 @@ type Database interface {
 	Count() int
 	Free()
 	Read(key uint64, target Slice) (int, error)
+	Sync() error
 	Write(source Slice) error
 }
