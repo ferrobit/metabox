@@ -461,7 +461,8 @@ function buildBenchmarkPanel(record, form, saveStatus) {
   controls.append(size, run, cancel, apply);
   head.append(controls);
   const description = element("p", "settings-description", "Writes test ticks into the database folder with " +
-    "pages of 256 KB, 512 KB, 1, 2, 4 and 8 MB, then reads them back raising prefetch until the speed drops. The best page size " +
+    "pages of 256 KB, 512 KB, 1, 2, 4 and 8 MB, then reads them back raising prefetch a third of the steps past " +
+    "the fastest one. The best page size " +
     "and prefetch win, the cache becomes twice the prefetch. Compression settings above are used.");
   const progress = element("progress", "benchmark-progress");
   progress.max = 1;
