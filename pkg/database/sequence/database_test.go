@@ -702,6 +702,7 @@ func TestBenchmark_Search(t *testing.T) {
 		require.NoError(t, err)
 		require.Empty(t, entries)
 	}
+	require.Equal(t, []int{512 << 10, 1 << 20, 2 << 20, 4 << 20, 8 << 20}, BenchmarkFileSizes())
 	{
 		record := make([]byte, QuoteSize)
 		defaultGenerate(41, record)

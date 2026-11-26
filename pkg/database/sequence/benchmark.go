@@ -60,6 +60,11 @@ func Benchmark(ctx context.Context, path string, options BenchmarkOptions,
 	return result, nil
 }
 
+func BenchmarkFileSizes() []int {
+	return []int{DefaultFileSize / 4, DefaultFileSize / 2, DefaultFileSize, 2 * DefaultFileSize,
+		4 * DefaultFileSize}
+}
+
 func DefaultConfig() Config {
 	return Config{Version: CurrentVersion, FileSize: DefaultFileSize, BatchTimeout: DefaultTimeout,
 		Compression: CompressionS2, CompressionLevel: LevelFastest,
@@ -161,7 +166,7 @@ func makeBenchmarkState(ctx context.Context, options BenchmarkOptions,
 		options.DataSize = DefaultBenchmarkData
 	}
 	if len(options.FileSizes) == 0 {
-		options.FileSizes = []int{DefaultFileSize, 2 * DefaultFileSize, 4 * DefaultFileSize}
+		options.FileSizes = BenchmarkFileSizes()
 	}
 	if options.MaxPrefetch <= 0 {
 		options.MaxPrefetch = 2 * runtime.NumCPU()

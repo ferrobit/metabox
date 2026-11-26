@@ -545,7 +545,7 @@ func TestStartBenchmark_Run(t *testing.T) {
 				require.Positive(t, step.Throughput)
 			}
 		}
-		require.Equal(t, 3, fills)
+		require.Equal(t, len(BenchmarkPageSizes()), fills)
 		require.Positive(t, best)
 		entries, err := os.ReadDir(root)
 		require.NoError(t, err)

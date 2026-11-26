@@ -52,7 +52,7 @@ type tickGenerator struct {
 }
 
 const (
-	DefaultBenchmarkData = sequence.DefaultBenchmarkData
+	DefaultBenchmarkData = 1 << 30
 	MinBenchmarkData     = 1 << 20
 	MaxBenchmarkData     = 4 << 30
 	GeneratorSeed        = 20240101
@@ -65,8 +65,7 @@ const (
 var ErrBenchmarkBusy = errors.New("benchmark is already running")
 
 func BenchmarkPageSizes() []int {
-	return []int{sequence.DefaultFileSize, 2 * sequence.DefaultFileSize,
-		4 * sequence.DefaultFileSize}
+	return append([]int{sequence.DefaultFileSize / 8}, sequence.BenchmarkFileSizes()...)
 }
 
 func (self *Catalog) StartBenchmark(request BenchmarkRequest) (BenchmarkStatus, error) {

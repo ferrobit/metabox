@@ -262,12 +262,12 @@ function disposeSettingsPreview() {
 }
 
 const MEGABYTE = 1 << 20;
-const DATABASE_PAGE_SIZES = [512 << 10, MEGABYTE, 2 * MEGABYTE, 4 * MEGABYTE, 8 * MEGABYTE, 16 * MEGABYTE,
+const DATABASE_PAGE_SIZES = [256 << 10, 512 << 10, MEGABYTE, 2 * MEGABYTE, 4 * MEGABYTE, 8 * MEGABYTE, 16 * MEGABYTE,
   32 * MEGABYTE, 64 * MEGABYTE];
 const DATABASE_JOURNAL_SIZES = [16, 32, 64, 128, 256, 512, 1024].map((size) => size * MEGABYTE);
-const BENCHMARK_DATA_SIZES = [64, 256, 1024].map((size) => size * MEGABYTE);
+const BENCHMARK_DATA_SIZES = [64, 256, 1024, 2048].map((size) => size * MEGABYTE);
 const BENCHMARK_POLL = 300;
-const BENCHMARK_COLORS = ["#4e9af1", "#f0a33a", "#3fb68b", "#d0587e"];
+const BENCHMARK_COLORS = ["#9b7cf0", "#4e9af1", "#3fb6c8", "#3fb68b", "#f0a33a", "#d0587e"];
 const COMPRESSION_LABELS = { none: "None", s2: "S2 (fast)", zstd: "Zstandard (compact)" };
 
 const databaseSettings = { record: null, benchmark: null };
@@ -278,7 +278,10 @@ async function loadDatabaseSettings() {
 }
 
 function formatMegabytes(value) {
-  return value % MEGABYTE === 0 ? `${value / MEGABYTE} MB` : formatBytes(value);
+  if (value % MEGABYTE === 0) {
+    return `${value / MEGABYTE} MB`;
+  }
+  return value % 1024 === 0 ? `${value / 1024} KB` : formatBytes(value);
 }
 
 function sizeOptions(sizes, current) {
@@ -445,7 +448,7 @@ function buildBenchmarkPanel(record, form, saveStatus) {
   const head = element("div", "benchmark-head");
   head.append(element("h4", "settings-subtitle", "Benchmark"));
   const size = settingsSelect(BENCHMARK_DATA_SIZES.map((value) => [String(value), `${formatMegabytes(value)} test data`]),
-    String(BENCHMARK_DATA_SIZES[1]), () => {});
+    String(BENCHMARK_DATA_SIZES[2]), () => {});
   const run = element("button", "settings-button primary", "Run Benchmark");
   run.type = "button";
   const cancel = element("button", "settings-button", "Cancel");
@@ -458,7 +461,7 @@ function buildBenchmarkPanel(record, form, saveStatus) {
   controls.append(size, run, cancel, apply);
   head.append(controls);
   const description = element("p", "settings-description", "Writes test ticks into the database folder with " +
-    "pages of 2, 4 and 8 MB, then reads them back raising prefetch until the speed drops. The best page size " +
+    "pages of 256 KB, 512 KB, 1, 2, 4 and 8 MB, then reads them back raising prefetch until the speed drops. The best page size " +
     "and prefetch win, the cache becomes twice the prefetch. Compression settings above are used.");
   const progress = element("progress", "benchmark-progress");
   progress.max = 1;
