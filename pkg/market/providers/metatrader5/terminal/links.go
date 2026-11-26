@@ -1,0 +1,93 @@
+package terminal
+
+import (
+	"errors"
+	"fmt"
+	"net"
+	"net/netip"
+	"time"
+
+	"orion.io/tools/metabox/pkg/market/providers/metatrader5/direct"
+	"orion.io/tools/metabox/pkg/market/providers/metatrader5/proxy"
+)
+
+type DirectLink struct {
+	direct *direct.Direct
+	input  []byte
+	output []byte
+	err    error
+	done   chan struct{}
+}
+
+type RemoteLink struct {
+	conn    *net.UDPConn
+	server  netip.AddrPort
+	buffer  []byte
+	timeout time.Duration
+}
+
+const MaxDatagram = 65504
+
+var (
+	_ proxy.Transport = &DirectLink{}
+	_ proxy.Transport = &RemoteLink{}
+)
+
+func NewDirectLink(target *direct.Direct) (*DirectLink, error) {
+	if target == nil {
+		return nil, errors.New("unexpected <nil> direct entry point")
+	}
+	return &DirectLink{direct: target, done: make(chan struct{})}, nil
+}
+
+func DialRemote(local, server string, timeout time.Duration) (*RemoteLink, error) {
+	result := &RemoteLink{buffer: make([]byte, MaxDatagram), timeout: timeout}
+	if address, err := netip.ParseAddrPort(local); err != nil {
+		return nil, fmt.Errorf("failed to parse local address '%v': %w", local, err)
+	} else if result.server, err = netip.ParseAddrPort(server); err != nil {
+		return nil, fmt.Errorf("failed to parse server address '%v': %w", server, err)
+	} else if result.conn, err = net.ListenUDP("udp", net.UDPAddrFromAddrPort(address)); err != nil {
+		return nil, fmt.Errorf("failed to listen on '%v': %w", local, err)
+	}
+	result.server = netip.AddrPortFrom(result.server.Addr().Unmap(), result.server.Port())
+	return result, nil
+}
+
+func (self *DirectLink) Exchange(packet []byte) ([]byte, error) {
+	self.input = packet
+	go self.enter()
+	<-self.done
+	return self.output, self.err
+}
+
+func (self *DirectLink) enter() {
+	self.output, self.err = self.direct.Entry(self.input)
+	self.done <- struct{}{}
+}
+
+func (self *RemoteLink) Address() netip.AddrPort {
+	return self.conn.LocalAddr().(*net.UDPAddr).AddrPort()
+}
+
+func (self *RemoteLink) SetServer(server netip.AddrPort) {
+	self.server = netip.AddrPortFrom(server.Addr().Unmap(), server.Port())
+}
+
+func (self *RemoteLink) Close() error {
+	return self.conn.Close()
+}
+
+func (self *RemoteLink) Exchange(packet []byte) ([]byte, error) {
+	if _, err := self.conn.WriteToUDPAddrPort(packet, self.server); err != nil {
+		return nil, fmt.Errorf("failed to send packet to '%v': %w", self.server, err)
+	} else if err = self.conn.SetReadDeadline(time.Now().Add(self.timeout)); err != nil {
+		return nil, fmt.Errorf("failed to set read deadline: %w", err)
+	}
+	for {
+		if size, source, err := self.conn.ReadFromUDPAddrPort(self.buffer); err != nil {
+			return nil, fmt.Errorf("failed to receive packet from '%v': %w", self.server, err)
+		} else if netip.AddrPortFrom(source.Addr().Unmap(), source.Port()) == self.server {
+			return self.buffer[:size], nil
+		}
+	}
+}
