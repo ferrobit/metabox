@@ -1,6 +1,7 @@
 package sequence
 
 import (
+	"context"
 	"encoding/binary"
 	"flag"
 	"maps"
@@ -645,6 +646,69 @@ func TestBatch_Write(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestBenchmark_Cancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := Benchmark(ctx, t.TempDir(), BenchmarkOptions{Config: Config{RecordSize: QuoteSize},
+		DataSize: 1 << 20, FileSizes: []int{256 << 10}}, nil)
+	require.ErrorIs(t, err, context.Canceled)
+	_, err = Benchmark(context.Background(), t.TempDir(), BenchmarkOptions{}, nil)
+	require.Error(t, err)
+	_, err = Benchmark(context.Background(), t.TempDir(),
+		BenchmarkOptions{Config: Config{RecordSize: QuoteSize, Compression: "lz4"}}, nil)
+	require.Error(t, err)
+	_, err = Benchmark(context.Background(), filepath.Join(t.TempDir(), "missing"),
+		BenchmarkOptions{Config: Config{RecordSize: QuoteSize}}, nil)
+	require.Error(t, err)
+}
+
+func TestBenchmark_Search(t *testing.T) {
+	for _, compression := range []string{CompressionNone, CompressionS2} {
+		path := t.TempDir()
+		var steps []BenchmarkStep
+		result, err := Benchmark(context.Background(), path, BenchmarkOptions{
+			Config:   Config{RecordSize: QuoteSize, Compression: compression},
+			DataSize: 4 << 20, FileSizes: []int{256 << 10, 512 << 10}, MaxPrefetch: 4, Passes: 1},
+			func(step BenchmarkStep) { steps = append(steps, step) })
+		require.NoError(t, err)
+		require.Contains(t, []int{256 << 10, 512 << 10}, result.FileSize)
+		require.Equal(t, compression, result.Compression)
+		require.Equal(t, QuoteSize, result.RecordSize)
+		require.LessOrEqual(t, result.Prefetch, 4)
+		if result.Prefetch > 0 {
+			require.Equal(t, 2*result.Prefetch, result.CacheFiles)
+		}
+		require.Equal(t, BenchmarkPhaseFill, steps[0].Phase)
+		require.Equal(t, 256<<10, steps[0].FileSize)
+		if compression == CompressionNone {
+			require.Equal(t, 1.0, steps[0].Ratio)
+		} else {
+			require.Greater(t, steps[0].Ratio, 1.0)
+		}
+		best := BenchmarkStep{}
+		for _, step := range steps[1:] {
+			if step.Phase == BenchmarkPhaseMeasure {
+				require.Greater(t, step.Throughput, 0.0)
+				require.Greater(t, step.Records, 0.0)
+				require.Equal(t, max(2*step.Prefetch, 2), step.CacheFiles)
+				if step.Best {
+					best = step
+				}
+			}
+		}
+		require.Equal(t, best.FileSize, result.FileSize)
+		require.Equal(t, best.Prefetch, result.Prefetch)
+		entries, err := os.ReadDir(path)
+		require.NoError(t, err)
+		require.Empty(t, entries)
+	}
+	{
+		record := make([]byte, QuoteSize)
+		defaultGenerate(41, record)
+		require.Equal(t, uint64(42), binary.NativeEndian.Uint64(record))
+	}
+}
+
 func TestCheck_Errors(t *testing.T) {
 	instance, freeFunc, err := New(t.TempDir(), modeNew, Config{RecordSize: QuoteSize,
 		FileSize: 4 * QuoteSize, Compression: CompressionNone})
@@ -960,6 +1024,20 @@ func TestCompression_S2(t *testing.T) {
 		require.Error(t, reader.Check())
 		freeFunc()
 	}
+}
+
+func TestConfig_Validate(t *testing.T) {
+	require.NoError(t, DefaultConfig().Validate())
+	require.NoError(t, Config{}.Validate())
+	require.Equal(t, CompressionS2, DefaultConfig().Compression)
+	require.Equal(t, PrefetchAuto, DefaultConfig().Prefetch)
+	require.Error(t, Config{FileSize: -1}.Validate())
+	require.Error(t, Config{Prefetch: -2}.Validate())
+	require.Error(t, Config{RecordSize: 24, FileSize: 8}.Validate())
+	require.Error(t, Config{Compression: "lz4"}.Validate())
+	require.Error(t, Config{CompressionLevel: "slow"}.Validate())
+	require.Error(t, Config{Journal: "async"}.Validate())
+	require.NoError(t, Config{Compression: CompressionDefault, Journal: JournalSync}.Validate())
 }
 
 func TestDatabase_Concurrent(t *testing.T) {

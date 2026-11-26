@@ -81,7 +81,7 @@ func runWindow(library *catalog.Catalog, dictionary *symbols.Database) error {
 		fmt.Fprintf(os.Stderr, "metabox: %v\n", err)
 	}
 	url := "http://" + server.DefaultAddress + "/"
-	if geometry, err = gui.Run(WindowTitle, url, geometry); err != nil {
+	if geometry, err = showWindow(url, geometry); err != nil {
 		return fmt.Errorf("failed to run window: %w", err)
 	} else if err = gui.SaveGeometry(path, geometry); err != nil {
 		return fmt.Errorf("failed to save window settings: %w", err)
