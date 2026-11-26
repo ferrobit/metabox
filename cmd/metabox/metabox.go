@@ -31,6 +31,15 @@ func run(arguments []string) int {
 	if err := flags.Parse(arguments); err != nil {
 		return 2
 	}
+	if !*serve {
+		if changed, err := gui.InstallDesktop(); err != nil {
+			fmt.Fprintf(os.Stderr, "metabox: %v\n", err)
+		} else if changed {
+			if err = gui.Restart(); err != nil {
+				fmt.Fprintf(os.Stderr, "metabox: %v\n", err)
+			}
+		}
+	}
 	settings, err := config.Load()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "metabox: %v\n", err)
