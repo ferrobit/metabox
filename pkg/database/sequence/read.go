@@ -6,13 +6,31 @@ import (
 )
 
 func (self *database) Read(key uint64, target Slice) (int, error) {
-	self.locker.RLock()
-	defer self.locker.RUnlock()
-	count, err := self.read(key, target)
+	return self.ReadBatch(nil, key, target)
+}
+
+func (self *database) ReadBatch(batch Batch, key uint64, target Slice) (int, error) {
+	count, err := self.internalReadBatch(batch, key, target)
 	if err != nil {
-		return count, fmt.Errorf("sequence.Read failed: %w", err)
+		return count, fmt.Errorf("sequence.ReadBatch failed: %w", err)
 	}
 	return count, nil
+}
+
+func (self *database) internalReadBatch(batch Batch, key uint64, target Slice) (int, error) {
+	if buffer, err := self.ownBatch(batch); err != nil {
+		return 0, fmt.Errorf("failed to check batch: %w", err)
+	} else if buffer != nil {
+		buffer.locker.Lock()
+		err = buffer.flush()
+		buffer.locker.Unlock()
+		if err != nil {
+			return 0, fmt.Errorf("failed to flush batch: %w", err)
+		}
+	}
+	self.locker.RLock()
+	defer self.locker.RUnlock()
+	return self.read(key, target)
 }
 
 func (self *database) read(key uint64, target Slice) (int, error) {

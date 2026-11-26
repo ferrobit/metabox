@@ -23,6 +23,7 @@ type stressRecord struct {
 }
 
 type stressWorker struct {
+	batch      Batch
 	id         uint64
 	workers    uint64
 	random     *rand.Rand
@@ -36,6 +37,7 @@ type stressWorker struct {
 }
 
 type stressState struct {
+	batch      Batch
 	t          *testing.T
 	random     *rand.Rand
 	path       string
@@ -154,6 +156,11 @@ func (self *stressState) checkFailure() {
 
 func (self *stressState) close() {
 	self.stopReaders()
+	if self.batch != nil {
+		require.NoError(self.t, self.batch.Flush())
+		self.batch.Free()
+		self.batch = nil
+	}
 	if self.engine != nil {
 		self.engine.Free()
 		self.engine = nil
@@ -197,6 +204,12 @@ func (self *stressState) open(path string, mode Mode, config Config) {
 	require.NoError(self.t, engine.internalNew(path, mode, config))
 	self.engine = engine
 	if engine.writable() {
+		engine.config.BatchSize = (1 + self.random.IntN(3*self.fileSize)) * engine.config.RecordSize
+		engine.config.BatchCount = self.random.IntN(2 * self.fileSize)
+		engine.config.BatchTimeout = time.Duration(1+self.random.IntN(20)) * time.Millisecond
+		batch, _, err := engine.NewBatch()
+		require.NoError(self.t, err)
+		self.batch = batch
 		engine.startCompactor(time.Duration(1+self.random.IntN(20)) * time.Millisecond)
 	}
 	require.NoError(self.t, engine.Check())
@@ -216,7 +229,14 @@ func (self *stressState) overwrite() {
 	self.write(slices.Compact(keys))
 }
 
+func (self *stressState) flush() {
+	if self.batch != nil {
+		require.NoError(self.t, self.batch.Flush())
+	}
+}
+
 func (self *stressState) read() {
+	self.flush()
 	if len(self.keys) == 0 {
 		return
 	}
@@ -351,6 +371,7 @@ func (self *stressState) step() {
 		self.read()
 		self.stats["read"]++
 	case choice < 89:
+		self.flush()
 		require.NoError(self.t, self.engine.Compact())
 		self.stats["compact"]++
 	case choice < 93:
@@ -378,6 +399,7 @@ func (self *stressState) stopReaders() {
 }
 
 func (self *stressState) verify() {
+	self.flush()
 	require.NoError(self.t, self.engine.Check())
 	require.Equal(self.t, len(self.keys), self.engine.Count())
 	target := make([]stressRecord, len(self.keys)+1)
@@ -400,7 +422,13 @@ func (self *stressState) write(keys []uint64) {
 		self.model[key] = source[index]
 	}
 	slices.Sort(self.keys)
-	require.NoError(self.t, self.engine.Write(MakeSlice(source)))
+	if self.batch != nil && self.random.IntN(2) == 0 {
+		require.NoError(self.t, self.engine.WriteBatch(self.batch, MakeSlice(source)))
+		self.stats["batch"]++
+	} else {
+		self.flush()
+		require.NoError(self.t, self.engine.Write(MakeSlice(source)))
+	}
 	self.upper.Store(self.keys[len(self.keys)-1])
 	if self.random.IntN(8) == 0 {
 		require.NoError(self.t, self.engine.Check())
@@ -447,7 +475,9 @@ func (self *stressWorker) overwrite() error {
 }
 
 func (self *stressWorker) read() error {
-	if len(self.keys) == 0 {
+	if err := self.batch.Flush(); err != nil {
+		return fmt.Errorf("failed to flush batch: %w", err)
+	} else if len(self.keys) == 0 {
 		return nil
 	}
 	key := self.keys[self.random.IntN(len(self.keys))] - uint64(self.random.IntN(2))
@@ -484,9 +514,18 @@ func (self *stressWorker) read() error {
 }
 
 func (self *stressWorker) run(stop <-chan struct{}) error {
+	batch, freeFunc, err := self.engine.NewBatch()
+	defer freeFunc()
+	if err != nil {
+		return fmt.Errorf("failed to create batch: %w", err)
+	}
+	self.batch = batch
 	for {
 		select {
 		case <-stop:
+			if err := batch.Flush(); err != nil {
+				return fmt.Errorf("failed to flush batch: %w", err)
+			}
 			return nil
 		default:
 		}
@@ -517,7 +556,14 @@ func (self *stressWorker) write(keys []uint64) error {
 	for index, key := range keys {
 		source[index] = makeStressRecord(key, self.generation+self.id)
 	}
-	if err := self.engine.Write(MakeSlice(source)); err != nil {
+	if self.random.IntN(2) == 0 {
+		if err := self.engine.WriteBatch(self.batch, MakeSlice(source)); err != nil {
+			return fmt.Errorf("failed to write %v records to batch: %w", len(keys), err)
+		}
+		self.stats["batch"]++
+	} else if err := self.batch.Flush(); err != nil {
+		return fmt.Errorf("failed to flush batch: %w", err)
+	} else if err = self.engine.Write(MakeSlice(source)); err != nil {
 		return fmt.Errorf("failed to write %v records: %w", len(keys), err)
 	}
 	for index, key := range keys {

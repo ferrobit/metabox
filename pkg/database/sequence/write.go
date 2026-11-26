@@ -9,10 +9,32 @@ import (
 )
 
 func (self *database) Write(source Slice) error {
+	return self.WriteBatch(nil, source)
+}
+
+func (self *database) WriteBatch(batch Batch, source Slice) error {
+	if err := self.internalWriteBatch(batch, source); err != nil {
+		return fmt.Errorf("sequence.WriteBatch failed: %w", err)
+	}
+	return nil
+}
+
+func (self *database) internalWriteBatch(batch Batch, source Slice) error {
+	if buffer, err := self.ownBatch(batch); err != nil {
+		return fmt.Errorf("failed to check batch: %w", err)
+	} else if buffer != nil {
+		buffer.locker.Lock()
+		defer buffer.locker.Unlock()
+		return buffer.write(source)
+	}
+	return self.writeRecords(source)
+}
+
+func (self *database) writeRecords(source Slice) error {
 	self.locker.Lock()
 	defer self.locker.Unlock()
 	if err := self.write(source); err != nil {
-		return fmt.Errorf("sequence.Write failed: %w", err)
+		return err
 	}
 	select {
 	case self.kick <- struct{}{}:

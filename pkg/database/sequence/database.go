@@ -23,9 +23,12 @@ import (
 type FreeFunc func() // NOTE: Always call returned FreeFunc with defer.
 
 type Config struct {
-	Version    int `toml:"version"`
-	FileSize   int `toml:"file_size"`
-	RecordSize int `toml:"record_size"`
+	Version      int           `toml:"version"`
+	FileSize     int           `toml:"file_size"`
+	RecordSize   int           `toml:"record_size"`
+	BatchSize    int           `toml:"batch_size"`
+	BatchCount   int           `toml:"batch_count"`
+	BatchTimeout time.Duration `toml:"batch_timeout"`
 }
 
 type Mode int
@@ -69,6 +72,7 @@ const (
 	CompactDelay    = 5 * time.Second
 	ConfigName      = "sequence.toml"
 	CurrentVersion  = 2
+	DefaultTimeout  = time.Second
 	DefaultFileSize = 2 << 20
 	HeaderMagic     = uint64(0x3171657378626f6d) // NOTE: Bytes "mboxseq1" on little-endian.
 	HeaderSize      = 2 * KeySize
@@ -203,6 +207,14 @@ func (self *database) createConfig(configPath string, config Config) error {
 		return fmt.Errorf("record size is less than key size (%v)", config.RecordSize)
 	} else if config.FileSize < config.RecordSize {
 		return fmt.Errorf("file size is less than record size (%v)", config.FileSize)
+	}
+	config.BatchSize, config.BatchCount, config.BatchTimeout = max(config.BatchSize, 0),
+		max(config.BatchCount, 0), max(config.BatchTimeout, 0)
+	if config.BatchSize == 0 {
+		config.BatchSize = config.FileSize
+	}
+	if config.BatchTimeout == 0 {
+		config.BatchTimeout = DefaultTimeout
 	}
 	file, err := os.OpenFile(configPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
@@ -382,6 +394,19 @@ func (self *database) readConfig(configPath string, config Config) error {
 		return fmt.Errorf("config does not match '%v'", configPath)
 	}
 	self.config.Version = max(self.config.Version, 1)
+	if config.BatchSize > 0 {
+		self.config.BatchSize = config.BatchSize
+	} else if self.config.BatchSize <= 0 {
+		self.config.BatchSize = self.config.FileSize
+	}
+	if config.BatchCount > 0 {
+		self.config.BatchCount = config.BatchCount
+	}
+	if config.BatchTimeout > 0 {
+		self.config.BatchTimeout = config.BatchTimeout
+	} else if self.config.BatchTimeout <= 0 {
+		self.config.BatchTimeout = DefaultTimeout
+	}
 	return nil
 }
 

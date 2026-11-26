@@ -17,6 +17,21 @@ import (
 
 const modeNew = ModeReadWrite | ModeCreate | ModeExclusive
 
+type foreignBatch struct{}
+
+var _ Batch = foreignBatch{}
+
+func (self foreignBatch) Flush() error {
+	return nil
+}
+
+func (self foreignBatch) Free() {
+}
+
+func internalOf(instance Database) *database {
+	return instance.(*database)
+}
+
 func makeQuotes(keys ...uint64) []quote.Tick {
 	result := make([]quote.Tick, len(keys))
 	for index, key := range keys {
@@ -64,6 +79,31 @@ func quoteKeys(quotes []quote.Tick) []uint64 {
 		result[index] = quotes[index].Time.Microsecond()
 	}
 	return result
+}
+
+func benchmarkBatch(b *testing.B, batch int) {
+	database, freeFunc, err := New(diskDir(b), modeNew, Config{})
+	defer freeFunc()
+	require.NoError(b, err)
+	buffer, bufferFunc, err := database.NewBatch()
+	defer bufferFunc()
+	require.NoError(b, err)
+	source := make([]quote.Tick, batch)
+	key := uint64(0)
+	b.SetBytes(int64(batch * QuoteSize))
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		for index := range source {
+			key++
+			source[index].Time = quote.NewTime(key, 0)
+		}
+		if err := database.WriteBatch(buffer, MakeSlice(source)); err != nil {
+			b.Fatal(err)
+		}
+	}
+	require.NoError(b, buffer.Flush())
+	b.ReportMetric(float64(b.N*batch)/b.Elapsed().Seconds(), "records/s")
 }
 
 func benchmarkMerge(b *testing.B, batch int) {
@@ -156,6 +196,18 @@ func fillDatabase(tb testing.TB, database Database, count int, step uint64) {
 	}
 }
 
+func BenchmarkBatch_Large(b *testing.B) {
+	benchmarkBatch(b, 4096)
+}
+
+func BenchmarkBatch_Medium(b *testing.B) {
+	benchmarkBatch(b, 64)
+}
+
+func BenchmarkBatch_Small(b *testing.B) {
+	benchmarkBatch(b, 1)
+}
+
 func BenchmarkMerge_Large(b *testing.B) {
 	benchmarkMerge(b, 4096)
 }
@@ -194,6 +246,121 @@ func BenchmarkWrite_Medium(b *testing.B) {
 
 func BenchmarkWrite_Small(b *testing.B) {
 	benchmarkWrite(b, 1)
+}
+
+func TestBatch_Allocations(t *testing.T) {
+	database, freeFunc, err := New(t.TempDir(), modeNew, Config{BatchTimeout: time.Hour})
+	defer freeFunc()
+	require.NoError(t, err)
+	batch, batchFunc, err := database.NewBatch()
+	defer batchFunc()
+	require.NoError(t, err)
+	source := makeQuotes(1)
+	key := uint64(0)
+	allocations := testing.AllocsPerRun(1000, func() {
+		key++
+		source[0].Time = quote.NewTime(key, 0)
+		if err := database.WriteBatch(batch, MakeSlice(source)); err != nil {
+			panic(err)
+		}
+	})
+	require.Zero(t, allocations)
+	require.NoError(t, batch.Flush())
+	require.Equal(t, 1001, database.Count())
+}
+
+func TestBatch_Foreign(t *testing.T) {
+	first, firstFunc, err := New(t.TempDir(), modeNew, Config{})
+	defer firstFunc()
+	require.NoError(t, err)
+	second, secondFunc, err := New(t.TempDir(), modeNew, Config{})
+	defer secondFunc()
+	require.NoError(t, err)
+	batch, batchFunc, err := second.NewBatch()
+	defer batchFunc()
+	require.NoError(t, err)
+	require.Error(t, first.WriteBatch(batch, MakeSlice(makeQuotes(1))))
+	_, err = first.ReadBatch(batch, 0, MakeSlice(make([]quote.Tick, 1)))
+	require.Error(t, err)
+	require.Error(t, first.WriteBatch(foreignBatch{}, MakeSlice(makeQuotes(1))))
+	require.NoError(t, first.WriteBatch((*recordBatch)(nil), MakeSlice(makeQuotes(1))))
+	require.Equal(t, 1, first.Count())
+}
+
+func TestBatch_Write(t *testing.T) {
+	path := t.TempDir()
+	database, freeFunc, err := New(path, modeNew, Config{FileSize: 8 * QuoteSize,
+		BatchSize: 4 * QuoteSize, BatchTimeout: time.Hour})
+	defer freeFunc()
+	require.NoError(t, err)
+	batch, batchFunc, err := database.NewBatch()
+	defer batchFunc()
+	require.NoError(t, err)
+	for _, key := range []uint64{1, 2, 3} {
+		require.NoError(t, database.WriteBatch(batch, MakeSlice(makeQuotes(key))))
+	}
+	require.Zero(t, database.Count())
+	count, err := database.ReadBatch(batch, 0, MakeSlice(make([]quote.Tick, 10)))
+	require.NoError(t, err)
+	require.Equal(t, 3, count)
+	require.NoError(t, database.WriteBatch(batch, MakeSlice(makeQuotes(4, 5, 6))))
+	require.Equal(t, 3, database.Count())
+	require.NoError(t, database.WriteBatch(batch, MakeSlice(makeQuotes(7, 8))))
+	require.Equal(t, 8, database.Count())
+	require.NoError(t, database.WriteBatch(batch, MakeSlice(makeQuotes(9))))
+	require.NoError(t, database.WriteBatch(batch, MakeSlice(makeQuotes(5))))
+	require.Equal(t, 9, database.Count())
+	require.NoError(t, database.WriteBatch(batch, MakeSlice(makeQuotes(10))))
+	require.NoError(t, database.WriteBatch(batch, MakeSlice(makeQuotes(11, 12, 13, 14))))
+	require.Equal(t, 14, database.Count())
+	require.Error(t, database.WriteBatch(batch, MakeSlice(makeQuotes(16, 15))))
+	require.Error(t, database.WriteBatch(batch, MakeSlice(makeQuotes(0))))
+	require.Error(t, database.WriteBatch(batch, MakeSlice(make([]uint64, 1))))
+	require.NoError(t, database.WriteBatch(batch, MakeSlice[quote.Tick](nil)))
+	require.NoError(t, database.WriteBatch(batch, MakeSlice(makeQuotes(20))))
+	batch.Free()
+	batch.Free()
+	require.Equal(t, 15, database.Count())
+	require.Error(t, database.WriteBatch(batch, MakeSlice(makeQuotes(21))))
+	require.Error(t, batch.Flush())
+	_, err = database.ReadBatch(batch, 0, MakeSlice(make([]quote.Tick, 1)))
+	require.Error(t, err)
+	require.Equal(t, []uint64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 20},
+		quoteKeys(readAll(t, database)))
+	{
+		counted, countedFunc, err := database.NewBatch()
+		defer countedFunc()
+		require.NoError(t, err)
+		internalOf(database).config.BatchCount = 2
+		require.NoError(t, database.WriteBatch(counted, MakeSlice(makeQuotes(30))))
+		require.Equal(t, 16, database.Count())
+		require.NoError(t, database.WriteBatch(counted, MakeSlice(makeQuotes(31))))
+		require.Equal(t, 16, database.Count())
+		require.NoError(t, database.WriteBatch(counted, MakeSlice(makeQuotes(32))))
+		require.Equal(t, 18, database.Count())
+		_, err = database.ReadBatch(counted, 0, MakeSlice(make([]uint64, 1)))
+		require.Error(t, err)
+	}
+	freeFunc()
+	reopened, freeFunc, err := New(path, ModeReadWrite, Config{BatchTimeout: 20 * time.Millisecond})
+	defer freeFunc()
+	require.NoError(t, err)
+	require.Equal(t, 20*time.Millisecond, internalOf(reopened).config.BatchTimeout)
+	require.Equal(t, 4*QuoteSize, reopened.Config().BatchSize)
+	timed, timedFunc, err := reopened.NewBatch()
+	defer timedFunc()
+	require.NoError(t, err)
+	require.NoError(t, reopened.WriteBatch(timed, MakeSlice(makeQuotes(40))))
+	require.Eventually(t, func() bool { return reopened.Count() == 19 }, 5*time.Second,
+		5*time.Millisecond)
+	freeFunc()
+	reader, freeFunc, err := New(path, ModeReadOnly, Config{})
+	defer freeFunc()
+	require.NoError(t, err)
+	require.Equal(t, time.Hour, reader.Config().BatchTimeout)
+	_, readerFunc, err := reader.NewBatch()
+	defer readerFunc()
+	require.Error(t, err)
 }
 
 func TestCheck_Errors(t *testing.T) {
@@ -368,7 +535,7 @@ func TestNew_Config(t *testing.T) {
 		defer freeFunc()
 		require.NoError(t, err)
 		require.Equal(t, Config{Version: CurrentVersion, FileSize: DefaultFileSize,
-			RecordSize: QuoteSize}, database.Config())
+			RecordSize: QuoteSize, BatchSize: DefaultFileSize, BatchTimeout: DefaultTimeout}, database.Config())
 		require.FileExists(t, filepath.Join(path, ConfigName))
 		_, freeFunc, err = New(path, modeNew, Config{})
 		defer freeFunc()
