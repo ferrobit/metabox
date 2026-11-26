@@ -5,8 +5,27 @@ LOCALVERSION := $(shell git describe --dirty 2> /dev/null || echo $(VERSION))
 
 LDFLAGS :=
 
+PORT := 8800
+URL := http://localhost:$(PORT)/
+
 metabox: cmd/metabox/metabox.go
 	$(GO) build -ldflags "$(LDFLAGS)" $<
+
+run:
+	pkill -x metabox || true
+	@for attempt in $$(seq 50); do pgrep -x metabox > /dev/null || break; sleep 0.1; done
+	$(MAKE) --no-print-directory metabox
+	nohup ./metabox > metabox.log 2>&1 &
+	@for attempt in $$(seq 50); do \
+		sleep 0.1; \
+		pgrep -x metabox > /dev/null || break; \
+		if curl -s $(URL) | grep -q '<title>metabox</title>'; then \
+			echo "metabox is running at $(URL)"; \
+			xdg-open $(URL) > /dev/null 2>&1 & \
+			exit 0; \
+		fi; \
+	done; \
+	echo "metabox did not start, see metabox.log:" >&2; cat metabox.log >&2; exit 1
 
 test:
 	$(GO) test -cover ./...
@@ -15,6 +34,7 @@ clean:
 	find . -type d -empty -delete
 	$(RM) metabox
 	$(RM) metabox_debug
+	$(RM) metabox.log
 
 tidy:
 	$(GO) mod tidy
@@ -22,4 +42,4 @@ tidy:
 vendor:
 	$(GO) mod vendor
 
-.PHONY: metabox test clean tidy vendor
+.PHONY: metabox run test clean tidy vendor

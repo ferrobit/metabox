@@ -2,6 +2,7 @@ package main
 
 import (
 	"net"
+	"os"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -9,8 +10,16 @@ import (
 )
 
 func TestMetabox_PortBusy(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	if listener, err := net.Listen("tcp", server.DefaultAddress); err == nil {
 		defer listener.Close()
 	}
+	require.Equal(t, 1, run())
+}
+
+func TestMetabox_BadConfig(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("HOME", "")
+	require.NoError(t, os.Unsetenv("HOME"))
 	require.Equal(t, 1, run())
 }

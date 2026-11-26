@@ -4,21 +4,64 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>metabox</title>
-<style>
-body { font-family: system-ui, sans-serif; margin: 0; padding: 32px 16px; background: #f6f7f9; color: #1c1e21; }
-main { max-width: 640px; margin: 0 auto; }
-h1 { margin: 0 0 8px; font-size: 28px; }
-p { margin: 0; color: #555; }
-@media (prefers-color-scheme: dark) {
-  body { background: #16181c; color: #e8eaed; }
-  p { color: #a0a4ab; }
-}
-</style>
+<link rel="stylesheet" href="style.css">
 </head>
 <body>
-<main>
-<h1>metabox</h1>
-<p>Web server is running.</p>
-</main>
+<header class="topbar">
+  <span class="brand">metabox</span>
+  <span id="status" class="status"></span>
+</header>
+<div class="layout">
+  <aside class="navigator">
+    <div class="tabs" role="tablist">
+      <button class="tab active" data-kind="test" role="tab">Test data</button>
+      <button class="tab" data-kind="realtime" role="tab">Real-time</button>
+    </div>
+    <div class="toolbar">
+      <button id="new-provider">New provider</button>
+      <button id="import-symbol">Import symbol</button>
+    </div>
+    <ul id="tree" class="tree"></ul>
+    <p id="tree-empty" class="empty"></p>
+  </aside>
+  <main class="workspace">
+    <div class="workspace-head">
+      <h1 id="symbol-title">Select a symbol</h1>
+      <div class="controls">
+        <label>From <input id="from" type="datetime-local" step="0.001"></label>
+        <button id="go">Go</button>
+        <button id="next">Next page</button>
+      </div>
+    </div>
+    <canvas id="chart" class="chart"></canvas>
+    <div class="table-wrap">
+      <table class="quotes">
+        <thead><tr><th>Time (UTC)</th><th>Bid</th><th>Ask</th><th>Spread</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+  </main>
+</div>
+<dialog id="provider-dialog">
+  <form method="dialog" id="provider-form">
+    <h2>New provider</h2>
+    <label>Name <input id="provider-name" required pattern="[A-Za-z0-9][A-Za-z0-9._\-]{0,63}" placeholder="dukascopy"></label>
+    <p class="hint">Letters, digits, dot, dash and underscore. Stored in lowercase.</p>
+    <p id="provider-error" class="error"></p>
+    <menu><button value="cancel" formnovalidate>Cancel</button><button value="ok" class="primary">Create</button></menu>
+  </form>
+</dialog>
+<dialog id="import-dialog">
+  <form method="dialog" id="import-form">
+    <h2>Import symbol</h2>
+    <label>Provider <select id="import-provider" required></select></label>
+    <label>Symbol <input id="import-name" required pattern="[A-Za-z0-9][A-Za-z0-9._\-]{0,63}" placeholder="EURUSD"></label>
+    <label>Ticks file <input id="import-file" type="file" accept=".csv,.txt,.tsv" required></label>
+    <p class="hint">MetaTrader 5 tick export: &lt;DATE&gt; &lt;TIME&gt; &lt;BID&gt; &lt;ASK&gt; columns, tab or comma separated.</p>
+    <p id="import-error" class="error"></p>
+    <menu><button value="cancel" formnovalidate>Cancel</button><button value="ok" class="primary">Import</button></menu>
+  </form>
+</dialog>
+<script src="app.js"></script>
 </body>
 </html>

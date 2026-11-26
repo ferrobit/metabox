@@ -65,4 +65,19 @@
 
 - [x] Serve the web interface from the `metabox` executable on HTTP port 8800.
 - [x] Embed files from `web/` into the binary; show a test page for now.
-- [ ] Decide what the web interface does.
+- [x] MetaTrader-like layout: navigator on the left with "Test data" and
+      "Real-time" tabs, chart and quote table on the right.
+- [x] Dialogs to create a test data provider and to import a symbol from a
+      MetaTrader 5 tick export (CSV/TSV with <DATE>, <TIME>, <BID>, <ASK>).
+- [ ] Real-time tab: real-time quote sources.
+- [ ] Decide what else the web interface does.
+
+## Configuration (`pkg/config`)
+
+- [x] Keep config in `~/.config/metabox/config.toml`.
+- [x] `data_path` points to quote data; default is `data` next to the config.
+- [x] Data layout: `<data>/<kind>/<provider>/<symbol>/` with lowercase names,
+      where kind is `test` or `realtime` and each symbol is a sequence
+      database.
+- [ ] Fix `quote.Time`: `TimeBits = 24` cannot hold real Unix microseconds;
+      the catalog reads the raw 64-bit key instead of `Time.Microsecond()`.

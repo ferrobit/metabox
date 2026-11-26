@@ -1,5 +1,6 @@
 /metabox
 /metabox_debug
+/metabox.log
 
 /dist/
 /target/

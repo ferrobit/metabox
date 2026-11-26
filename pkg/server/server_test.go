@@ -1,40 +1,109 @@
 package server
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"orion.io/tools/metabox/pkg/catalog"
 )
 
+const ticks = "<DATE>\t<TIME>\t<BID>\t<ASK>\n" +
+	"2024.01.02\t00:00:00.100\t1.10372\t1.10379\n" +
+	"2024.01.02\t00:00:00.200\t1.10373\t1.10380\n"
+
+func doRequest(t *testing.T, method, url, body string) (int, string) {
+	request, err := http.NewRequest(method, url, strings.NewReader(body))
+	require.NoError(t, err)
+	response, err := http.DefaultClient.Do(request)
+	require.NoError(t, err)
+	defer response.Body.Close()
+	data, err := io.ReadAll(response.Body)
+	require.NoError(t, err)
+	return response.StatusCode, string(data)
+}
+
+func TestNewHandler_API(t *testing.T) {
+	library := catalog.NewCatalog(t.TempDir())
+	defer library.Free()
+	server := httptest.NewServer(NewHandler(library))
+	defer server.Close()
+	api := server.URL + "/api/test/providers"
+	{
+		status, body := doRequest(t, "GET", api, "")
+		require.Equal(t, http.StatusOK, status)
+		require.JSONEq(t, "[]", body)
+	}
+	{
+		status, body := doRequest(t, "POST", api, `{"name":"MT5"}`)
+		require.Equal(t, http.StatusCreated, status)
+		require.JSONEq(t, `{"name":"mt5"}`, body)
+		status, _ = doRequest(t, "POST", api, `{"name":"mt5"}`)
+		require.Equal(t, http.StatusConflict, status)
+		status, _ = doRequest(t, "POST", api, `{"name":"a/b"}`)
+		require.Equal(t, http.StatusBadRequest, status)
+		status, _ = doRequest(t, "POST", api, `{`)
+		require.Equal(t, http.StatusBadRequest, status)
+		status, _ = doRequest(t, "GET", server.URL+"/api/other/providers", "")
+		require.Equal(t, http.StatusBadRequest, status)
+	}
+	{
+		status, body := doRequest(t, "POST", api+"/mt5/symbols?name=EURUSD", ticks)
+		require.Equal(t, http.StatusCreated, status)
+		require.JSONEq(t, `{"name":"eurusd","count":2}`, body)
+		status, _ = doRequest(t, "POST", api+"/missing/symbols?name=eurusd", ticks)
+		require.Equal(t, http.StatusNotFound, status)
+		status, body = doRequest(t, "GET", api, "")
+		require.Equal(t, http.StatusOK, status)
+		require.JSONEq(t, `[{"name":"mt5","symbols":["eurusd"]}]`, body)
+	}
+	{
+		status, body := doRequest(t, "GET", api+"/mt5/symbols/eurusd/quotes?count=1", "")
+		require.Equal(t, http.StatusOK, status)
+		var records []quoteRecord
+		require.NoError(t, json.Unmarshal([]byte(body), &records))
+		require.Equal(t, []quoteRecord{{Time: 1704153600100000, Bid: 1.10372, Ask: 1.10379}},
+			records)
+		status, body = doRequest(t, "GET", api+"/mt5/symbols/eurusd/quotes?from=1704153600100001",
+			"")
+		require.Equal(t, http.StatusOK, status)
+		require.NoError(t, json.Unmarshal([]byte(body), &records))
+		require.Len(t, records, 1)
+		for _, query := range []string{"?from=x", "?count=0", "?count=x"} {
+			status, _ = doRequest(t, "GET", api+"/mt5/symbols/eurusd/quotes"+query, "")
+			require.Equal(t, http.StatusBadRequest, status)
+		}
+		status, _ = doRequest(t, "GET", api+"/mt5/symbols/missing/quotes", "")
+		require.Equal(t, http.StatusNotFound, status)
+	}
+}
+
 func TestNewHandler_Index(t *testing.T) {
-	server := httptest.NewServer(NewHandler())
+	library := catalog.NewCatalog(t.TempDir())
+	defer library.Free()
+	server := httptest.NewServer(NewHandler(library))
 	defer server.Close()
 	{
-		response, err := http.Get(server.URL + "/")
-		require.NoError(t, err)
-		defer response.Body.Close()
-		require.Equal(t, http.StatusOK, response.StatusCode)
-		body, err := io.ReadAll(response.Body)
-		require.NoError(t, err)
-		require.Contains(t, string(body), "Web server is running.")
+		status, body := doRequest(t, "GET", server.URL+"/", "")
+		require.Equal(t, http.StatusOK, status)
+		require.Contains(t, body, "<title>metabox</title>")
 	}
 	{
-		response, err := http.Get(server.URL + "/missing")
-		require.NoError(t, err)
-		defer response.Body.Close()
-		require.Equal(t, http.StatusNotFound, response.StatusCode)
+		status, _ := doRequest(t, "GET", server.URL+"/missing", "")
+		require.Equal(t, http.StatusNotFound, status)
 	}
 	{
-		response, err := http.Post(server.URL+"/", "text/plain", nil)
-		require.NoError(t, err)
-		defer response.Body.Close()
-		require.Equal(t, http.StatusMethodNotAllowed, response.StatusCode)
+		status, _ := doRequest(t, "POST", server.URL+"/", "")
+		require.Equal(t, http.StatusMethodNotAllowed, status)
 	}
 }
 
 func TestRun_BadAddress(t *testing.T) {
-	require.Error(t, Run("bad address"))
+	library := catalog.NewCatalog(t.TempDir())
+	defer library.Free()
+	require.Error(t, Run("bad address", library))
 }
