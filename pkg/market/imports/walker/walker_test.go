@@ -11,12 +11,25 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/klauspost/compress/zstd"
 	"github.com/stretchr/testify/require"
 )
 
 const bzip2Data = "\x42\x5a\x68\x39\x31\x41\x59\x26\x53\x59\x16\x05\x15\x4b\x00\x00\x04\x49" +
 	"\x00\x00\x10\x30\x00\x02\x25\x20\x00\x31\x0c\x00\x94\x68\x7a\x92\x60\x89\xc2\x78\xbb\x92" +
 	"\x29\xc2\x84\x80\xb0\x28\xaa\x58"
+
+const sevenZipData = "\x37\x7a\xbc\xaf\x27\x1c\x00\x04\x45\xf9\xb9\x14\xa4\x00\x00\x00\x00\x00" +
+	"\x00\x00\x16\x00\x00\x00\x00\x00\x00\x00\xbd\x03\x42\x47\xe0\x00\x1a\x00\x17\x5d\x00\x39" +
+	"\x99\x4b\x32\xe9\x3e\xb0\xc9\xbc\x73\x03\xdb\x0f\x80\x74\x0b\xbb\x20\xb7\x87\x0b\x00" +
+	"\x00\x00\xe0\x00\xbc\x00\x7d\x5d\x00\x00\x81\x33\x07\xae\x0f\xcf\xfc\xf0\x6c\x0f\xd4" +
+	"\x6a\x5e\x7d\xe5\xd7\xdd\x08\x3d\x79\x38\xa4\xbf\x29\xd8\x95\x70\x0e\x8d\x14\x84\xb9" +
+	"\x67\x81\xe1\xde\x26\xf8\xff\x4f\x66\xdd\x8b\x78\xce\x8e\x01\x40\xe8\xe3\x91\x22\xb3" +
+	"\xa9\x79\xf8\x5d\xa2\x70\xe8\x50\xe1\x0f\xa6\x45\xcc\xec\x2b\x0b\x79\x1e\x66\x6e\x75" +
+	"\x2c\x69\x49\xb0\xa5\x5b\x96\x20\x15\x07\xa6\x93\xd8\x0c\x5b\x05\x22\x58\xdd\x74\x0b" +
+	"\xe4\x2b\x3f\x50\x89\xeb\xbb\xa3\x36\xd8\x0a\x3a\xc9\x6d\x9b\x5d\x0d\x23\x4f\xf7\x1f" +
+	"\xb4\xd6\x7d\x90\x66\x00\x00\x00\x00\x17\x06\x1f\x01\x09\x80\x85\x00\x07\x0b\x01\x00" +
+	"\x01\x21\x21\x01\x18\x0c\x80\xbd\x00\x00"
 
 func makeZip(t *testing.T, files map[string]string, order []string) []byte {
 	var buffer bytes.Buffer
@@ -52,6 +65,16 @@ func gzipData(t *testing.T, data string) []byte {
 	var buffer bytes.Buffer
 	compressed := gzip.NewWriter(&buffer)
 	_, err := compressed.Write([]byte(data))
+	require.NoError(t, err)
+	require.NoError(t, compressed.Close())
+	return buffer.Bytes()
+}
+
+func zstdData(t *testing.T, data []byte) []byte {
+	var buffer bytes.Buffer
+	compressed, err := zstd.NewWriter(&buffer)
+	require.NoError(t, err)
+	_, err = compressed.Write(data)
 	require.NoError(t, err)
 	require.NoError(t, compressed.Close())
 	return buffer.Bytes()
@@ -110,7 +133,7 @@ func TestWalk_Directory(t *testing.T) {
 			return nil
 		}))
 		require.Equal(t, "audjpy/plain.csv", order[0])
-		require.Equal(t, "data.tar/folder/audjpy.zip/a.csv", order[1])
+		require.Equal(t, "data.tar/folder/audjpy.zip/b.csv", order[1])
 	}
 	{
 		stop := errors.New("stop")
@@ -145,7 +168,7 @@ func TestWalk_Errors(t *testing.T) {
 			[][]byte{[]byte("PK\x03\x04broken")}), 0o644))
 		require.ErrorContains(t, Walk(path, func(file *File) error {
 			return nil
-		}), "failed to open ZIP 'nested.tar/bad.zip'")
+		}), "archive 'nested.tar/bad.zip'")
 	}
 	{
 		path := filepath.Join(root, "deep.gz")
@@ -175,10 +198,79 @@ func TestWalk_Errors(t *testing.T) {
 	}
 }
 
+func TestWalk_Formats(t *testing.T) {
+	root := t.TempDir()
+	archive := makeTarGzip(t, []string{"folder/a.csv", "folder/b.csv.zst"},
+		[][]byte{[]byte("tar a"), zstdData(t, []byte("zst b"))})
+	inflated, err := gzip.NewReader(bytes.NewReader(archive))
+	require.NoError(t, err)
+	plain, err := io.ReadAll(inflated)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(root, "data.tar.zst"), zstdData(t, plain),
+		0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "ticks.csv.zst"),
+		zstdData(t, []byte("zst ticks")), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "notes.tzst"), zstdData(t, plain), 0o644))
+	files := collect(t, root)
+	require.Equal(t, map[string]string{
+		"data.tar/folder/a.csv":  "tar a",
+		"data.tar/folder/b.csv":  "zst b",
+		"notes.tar/folder/a.csv": "tar a",
+		"notes.tar/folder/b.csv": "zst b",
+		"ticks.csv":              "zst ticks",
+	}, files)
+}
+
+func TestWalk_SevenZip(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "pairs.7z"), []byte(sevenZipData), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "data.tar.gz"),
+		makeTarGzip(t, []string{"folder/pairs.7z"}, [][]byte{[]byte(sevenZipData)}), 0o644))
+	{
+		order := []string{}
+		require.NoError(t, Walk(filepath.Join(root, "pairs.7z"), func(file *File) error {
+			order = append(order, file.Path)
+			return nil
+		}))
+		require.Equal(t, []string{"pairs.7z/b.csv", "pairs.7z/dir/c.csv", "pairs.7z/a.csv"}, order)
+	}
+	{
+		files := collect(t, root)
+		require.Equal(t, map[string]string{
+			"data.tar/folder/pairs.7z/a.csv":     "seven a",
+			"data.tar/folder/pairs.7z/b.csv":     "seven b",
+			"data.tar/folder/pairs.7z/dir/c.csv": "seven c",
+			"pairs.7z/a.csv":                     "seven a",
+			"pairs.7z/b.csv":                     "seven b",
+			"pairs.7z/dir/c.csv":                 "seven c",
+		}, files)
+	}
+	{
+		stop := errors.New("stop")
+		err := Walk(filepath.Join(root, "pairs.7z"), func(file *File) error {
+			return stop
+		})
+		require.ErrorIs(t, err, stop)
+	}
+	{
+		path := filepath.Join(root, "bad.7z")
+		require.NoError(t, os.WriteFile(path, []byte(sevenZipData[:40]), 0o644))
+		require.ErrorContains(t, Walk(path, func(file *File) error {
+			return nil
+		}), "archive 'bad.7z'")
+	}
+}
+
 func TestIsArchive_Names(t *testing.T) {
 	require.True(t, IsArchive("A.ZIP"))
 	require.True(t, IsArchive("data.tar.gz"))
 	require.True(t, IsArchive("x.tbz2"))
+	require.True(t, IsArchive("ticks.7Z"))
+	require.True(t, IsArchive("ticks.csv.zst"))
+	require.Equal(t, KindRar, Detect([]byte("Rar!\x1a\x07\x01\x00")))
+	require.Equal(t, KindLha, Detect([]byte("xx-lh5-")))
+	require.Equal(t, "a.tar", innerName("a.txz"))
+	require.Equal(t, KindSevenZip, Detect([]byte(sevenZipData)))
 	require.False(t, IsArchive("ticks.csv"))
 	require.Equal(t, KindFile, Detect(nil))
 	require.Equal(t, "a.tar", innerName("a.tgz"))

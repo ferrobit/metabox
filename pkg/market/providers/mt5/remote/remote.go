@@ -82,6 +82,21 @@ func (self *Server) Serve() error {
 	}
 }
 
+func (self *Server) Receive() ([]byte, error) {
+	if size, err := self.receive(time.Time{}); err != nil {
+		return nil, fmt.Errorf("failed to receive event: %w", err)
+	} else {
+		return self.buffer[:size], nil
+	}
+}
+
+func (self *Server) Reply(packet []byte) error {
+	if _, err := self.conn.WriteToUDPAddrPort(packet, self.terminal); err != nil {
+		return fmt.Errorf("failed to send done packet to '%v': %w", self.terminal, err)
+	}
+	return nil
+}
+
 func (self *Server) Exchange(packet []byte) ([]byte, error) {
 	if _, err := self.conn.WriteToUDPAddrPort(packet, self.terminal); err != nil {
 		return nil, fmt.Errorf("failed to send calls to '%v': %w", self.terminal, err)
