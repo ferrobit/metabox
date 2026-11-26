@@ -1,8 +1,14 @@
 package quote
 
+type Data string
 type Format string
 type Kind string
 type Version string
+
+const (
+	DataTicks   Data = "ticks"
+	DataCandles Data = "candles"
+)
 
 const (
 	KindQuotes Kind = "quotes"
@@ -37,6 +43,17 @@ const (
 
 const (
 	FormatMoexOrderLog Format = "moex-orderlog"
+)
+
+const (
+	FormatMetaTrader5Bars Format = "metatrader5-bars"
+	FormatMetaTrader4Bars Format = "metatrader4-bars"
+	FormatHistDataBars    Format = "histdata-bars"
+	FormatFinamBars       Format = "finam-bars"
+	FormatDukascopyBars   Format = "dukascopy-bars"
+	FormatBinanceKlines   Format = "binance-klines"
+	FormatKibotBars       Format = "kibot-bars"
+	FormatOHLC            Format = "ohlc-csv"
 )
 
 const (

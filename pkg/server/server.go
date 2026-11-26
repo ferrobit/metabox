@@ -28,8 +28,9 @@ type apiHandler struct {
 }
 
 type matchRecord struct {
-	Info   imports.Info `json:"info"`
-	Symbol string       `json:"symbol"`
+	Info      imports.Info `json:"info"`
+	Symbol    string       `json:"symbol"`
+	Timeframe string       `json:"timeframe"`
 }
 
 type dictionaryRecord struct {
@@ -42,6 +43,14 @@ type quoteRecord struct {
 	Time uint64  `json:"time"`
 	Bid  float64 `json:"bid"`
 	Ask  float64 `json:"ask"`
+}
+
+type candleRecord struct {
+	Time  uint64  `json:"time"`
+	Open  float64 `json:"open"`
+	High  float64 `json:"high"`
+	Low   float64 `json:"low"`
+	Close float64 `json:"close"`
 }
 
 const (
@@ -73,8 +82,11 @@ func NewHandler(catalog *catalog.Catalog, dictionary *symbols.Database) http.Han
 	mux.HandleFunc("GET /api/{kind}/providers", api.listProviders)
 	mux.HandleFunc("POST /api/{kind}/providers", api.createProvider)
 	mux.HandleFunc("POST /api/{kind}/providers/{provider}/symbols", api.importSymbol)
+	mux.HandleFunc("GET /api/{kind}/providers/{provider}/symbols/{symbol}", api.readSymbol)
 	mux.HandleFunc("GET /api/{kind}/providers/{provider}/symbols/{symbol}/quotes",
 		api.readQuotes)
+	mux.HandleFunc("GET /api/{kind}/providers/{provider}/symbols/{symbol}/candles",
+		api.readCandles)
 	return mux
 }
 
@@ -133,6 +145,7 @@ func (self *apiHandler) listFormats(writer http.ResponseWriter, request *http.Re
 	result := make([]imports.Info, len(importers))
 	for index, importer := range importers {
 		result[index] = importer.Info()
+		result[index].Data = imports.DataOf(importer)
 	}
 	writeJSON(writer, http.StatusOK, result)
 }
@@ -146,7 +159,9 @@ func (self *apiHandler) detectFormat(writer http.ResponseWriter, request *http.R
 	matches := self.factory.Detect(request.URL.Query().Get("file"), head)
 	result := make([]matchRecord, len(matches))
 	for index, match := range matches {
-		result[index] = matchRecord{Info: match.Importer.Info(), Symbol: match.Symbol}
+		result[index] = matchRecord{Info: match.Importer.Info(), Symbol: match.Symbol,
+			Timeframe: match.Timeframe}
+		result[index].Info.Data = imports.DataOf(match.Importer)
 	}
 	writeJSON(writer, http.StatusOK, result)
 }
@@ -262,7 +277,7 @@ func (self *apiHandler) importSymbol(writer http.ResponseWriter, request *http.R
 		writeError(writer, err)
 	} else {
 		writeJSON(writer, http.StatusCreated, map[string]any{"name": name, "count": count,
-			"format": importer.Info().Format})
+			"format": importer.Info().Format, "data": imports.DataOf(importer)})
 	}
 }
 
@@ -294,27 +309,23 @@ func (self *apiHandler) findImporter(format quote.Format, version quote.Version,
 	}
 }
 
-func (self *apiHandler) readQuotes(writer http.ResponseWriter, request *http.Request) {
-	query := request.URL.Query()
-	from, count := uint64(0), DefaultCount
-	if value := query.Get("from"); value != "" {
-		if parsed, err := strconv.ParseUint(value, 10, 64); err != nil {
-			writeError(writer, fmt.Errorf("%w: from %q", catalog.ErrInvalidName, value))
-			return
-		} else {
-			from = parsed
-		}
+func (self *apiHandler) readSymbol(writer http.ResponseWriter, request *http.Request) {
+	if info, err := self.catalog.SymbolInfo(request.PathValue("kind"),
+		request.PathValue("provider"), request.PathValue("symbol")); err != nil {
+		writeError(writer, err)
+	} else {
+		writeJSON(writer, http.StatusOK, info)
 	}
-	if value := query.Get("count"); value != "" {
-		if parsed, err := strconv.Atoi(value); err != nil || parsed <= 0 {
-			writeError(writer, fmt.Errorf("%w: count %q", catalog.ErrInvalidName, value))
-			return
-		} else {
-			count = min(parsed, MaxCount)
-		}
+}
+
+func (self *apiHandler) readQuotes(writer http.ResponseWriter, request *http.Request) {
+	from, count, err := readPage(request)
+	if err != nil {
+		writeError(writer, err)
+		return
 	}
 	target := make([]quote.Tick, count)
-	count, err := self.catalog.ReadQuotes(request.PathValue("kind"),
+	count, err = self.catalog.ReadQuotes(request.PathValue("kind"),
 		request.PathValue("provider"), request.PathValue("symbol"), from, target)
 	if err != nil {
 		writeError(writer, err)
@@ -327,4 +338,46 @@ func (self *apiHandler) readQuotes(writer http.ResponseWriter, request *http.Req
 			Bid: float64(record.Price.Bid), Ask: float64(record.Price.Ask)}
 	}
 	writeJSON(writer, http.StatusOK, result)
+}
+
+func (self *apiHandler) readCandles(writer http.ResponseWriter, request *http.Request) {
+	from, count, err := readPage(request)
+	if err != nil {
+		writeError(writer, err)
+		return
+	}
+	target := make([]quote.MqlRate, count)
+	count, err = self.catalog.ReadRates(request.PathValue("kind"),
+		request.PathValue("provider"), request.PathValue("symbol"), from, target)
+	if err != nil {
+		writeError(writer, err)
+		return
+	}
+	result := make([]candleRecord, count)
+	for index := range result {
+		record := &target[index]
+		result[index] = candleRecord{Time: imports.RateKey(record), Open: float64(record.Open),
+			High: float64(record.High), Low: float64(record.Low), Close: float64(record.Close)}
+	}
+	writeJSON(writer, http.StatusOK, result)
+}
+
+func readPage(request *http.Request) (uint64, int, error) {
+	query := request.URL.Query()
+	from, count := uint64(0), DefaultCount
+	if value := query.Get("from"); value != "" {
+		if parsed, err := strconv.ParseUint(value, 10, 64); err != nil {
+			return 0, 0, fmt.Errorf("%w: from %q", catalog.ErrInvalidName, value)
+		} else {
+			from = parsed
+		}
+	}
+	if value := query.Get("count"); value != "" {
+		if parsed, err := strconv.Atoi(value); err != nil || parsed <= 0 {
+			return 0, 0, fmt.Errorf("%w: count %q", catalog.ErrInvalidName, value)
+		} else {
+			count = min(parsed, MaxCount)
+		}
+	}
+	return from, count, nil
 }

@@ -37,7 +37,7 @@
 <dialog id="import-dialog" class="wide">
   <form method="dialog" id="import-form">
     <h2>Import symbol</h2>
-    <label>Ticks file <input id="import-file" type="file" accept=".csv,.txt,.tsv" required></label>
+    <label>Quotes file (ticks or candles) <input id="import-file" type="file" accept=".csv,.txt,.tsv" required></label>
     <div id="import-formats" class="format-list"></div>
     <label>Provider <select id="import-provider" required></select></label>
     <label>Symbol <input id="import-name" required pattern="[A-Za-z0-9][A-Za-z0-9._\-]{0,63}" placeholder="EURUSD"></label>
@@ -92,6 +92,7 @@
   </form>
 </dialog>
 <script src="vendor/dockview.min.js"></script>
+<script src="vendor/echarts.min.js"></script>
 <script src="menu.js"></script>
 <script src="workbench.js"></script>
 <script src="app.js"></script>

@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"orion.io/tools/metabox/pkg/database/sequence"
+	"orion.io/tools/metabox/pkg/market/imports"
 	"orion.io/tools/metabox/pkg/market/quote"
 )
 
@@ -26,6 +27,14 @@ type Catalog struct {
 type Provider struct {
 	Name    string   `json:"name"`
 	Symbols []string `json:"symbols"`
+}
+
+type SymbolInfo struct {
+	Name      string     `json:"name"`
+	Data      quote.Data `json:"data"`
+	Timeframe string     `json:"timeframe"`
+	Count     int        `json:"count"`
+	First     uint64     `json:"first"`
 }
 
 type openDatabase struct {
@@ -133,6 +142,51 @@ func (self *Catalog) ReadQuotes(kind, provider, symbol string, from uint64,
 	return count, nil
 }
 
+func (self *Catalog) ReadRates(kind, provider, symbol string, from uint64,
+	target []quote.MqlRate) (int, error) {
+	database, err := self.open(kind, provider, symbol)
+	if err != nil {
+		return 0, fmt.Errorf("catalog.ReadRates failed: %w", err)
+	}
+	count, err := database.Read(from, sequence.MakeSlice(target))
+	if err != nil {
+		return count, fmt.Errorf("catalog.ReadRates failed to read '%v': %w", symbol, err)
+	}
+	return count, nil
+}
+
+func (self *Catalog) SymbolInfo(kind, provider, symbol string) (SymbolInfo, error) {
+	database, err := self.open(kind, provider, symbol)
+	if err != nil {
+		return SymbolInfo{}, fmt.Errorf("catalog.SymbolInfo failed: %w", err)
+	}
+	_, name, _ := self.symbolPath(kind, provider, symbol)
+	result := SymbolInfo{Name: name, Data: quote.DataTicks, Count: database.Count()}
+	switch size := database.Config().RecordSize; size {
+	case TickSize:
+		var ticks [1]quote.Tick
+		if count, err := database.Read(0, sequence.MakeSlice(ticks[:])); err != nil {
+			return SymbolInfo{}, fmt.Errorf("catalog.SymbolInfo failed to read '%v': %w", name,
+				err)
+		} else if count != 0 {
+			result.First = QuoteKey(&ticks[0])
+		}
+	case RateSize:
+		rates := make([]quote.MqlRate, imports.ProbeRates)
+		if count, err := database.Read(0, sequence.MakeSlice(rates)); err != nil {
+			return SymbolInfo{}, fmt.Errorf("catalog.SymbolInfo failed to read '%v': %w", name,
+				err)
+		} else if result.Data = quote.DataCandles; count != 0 {
+			result.First = imports.RateKey(&rates[0])
+			result.Timeframe = imports.Timeframe(rates[:count])
+		}
+	default:
+		return SymbolInfo{}, fmt.Errorf("catalog.SymbolInfo failed: unexpected record size (%v)",
+			size)
+	}
+	return result, nil
+}
+
 func (self *Catalog) open(kind, provider, symbol string) (sequence.Database, error) {
 	path, _, err := self.symbolPath(kind, provider, symbol)
 	if err != nil {
@@ -143,7 +197,7 @@ func (self *Catalog) open(kind, provider, symbol string) (sequence.Database, err
 	if opened, ok := self.databases[path]; ok {
 		return opened.database, nil
 	}
-	database, freeFunc, err := sequence.New(path, sequence.ModeReadOnly, sequence.Config{})
+	database, freeFunc, err := openSequence(path, sequence.ModeReadOnly, 0)
 	if err != nil {
 		freeFunc()
 		return nil, fmt.Errorf("failed to open symbol '%v': %w", path, err)

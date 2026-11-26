@@ -14,8 +14,8 @@ type dukascopyDecoder struct {
 }
 
 var (
-	_ Importer = dukascopyImporter{}
-	_ Decoder  = &dukascopyDecoder{}
+	_ TickImporter = dukascopyImporter{}
+	_ Decoder      = &dukascopyDecoder{}
 )
 
 func (self dukascopyImporter) Info() Info {

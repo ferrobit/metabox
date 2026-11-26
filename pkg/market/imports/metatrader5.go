@@ -18,8 +18,8 @@ type metaTrader5Decoder struct {
 }
 
 var (
-	_ Importer = metaTrader5Importer{}
-	_ Decoder  = &metaTrader5Decoder{}
+	_ TickImporter = metaTrader5Importer{}
+	_ Decoder      = &metaTrader5Decoder{}
 )
 
 func (self metaTrader5Importer) Info() Info {

@@ -4,6 +4,8 @@
 }
 
 body.scheme-dark {
+  --up: #26a69a;
+  --down: #ef5350;
   --bid: #4fc1ff;
   --ask: #f48771;
   --grid: rgba(255, 255, 255, 0.08);
@@ -16,6 +18,8 @@ body.scheme-dark {
 }
 
 body.scheme-light {
+  --up: #089981;
+  --down: #f23645;
   --bid: #0b6bcb;
   --ask: #c4321c;
   --grid: rgba(0, 0, 0, 0.08);
@@ -427,6 +431,23 @@ body.scheme-light .statusbar {
   width: 100%;
   display: block;
   cursor: crosshair;
+}
+
+.series-badge {
+  font-size: 11px;
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0 6px;
+  white-space: nowrap;
+}
+
+.series-badge:empty {
+  display: none;
+}
+
+.format-candles {
+  color: var(--up);
 }
 
 .table-wrap {

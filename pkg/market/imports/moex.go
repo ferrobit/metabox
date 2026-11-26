@@ -20,8 +20,8 @@ type moexOrderLogDecoder struct {
 const MoexActionTrade = "2"
 
 var (
-	_ Importer = moexOrderLogImporter{}
-	_ Decoder  = &moexOrderLogDecoder{}
+	_ TickImporter = moexOrderLogImporter{}
+	_ Decoder      = &moexOrderLogDecoder{}
 )
 
 func (self moexOrderLogImporter) Info() Info {

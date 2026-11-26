@@ -46,6 +46,7 @@ type JobStatus struct {
 	Skipped  int       `json:"skipped"`
 	Bytes    int64     `json:"bytes"`
 	Ticks    int64     `json:"ticks"`
+	Candles  int64     `json:"candles"`
 	Current  string    `json:"current"`
 	Symbols  []string  `json:"symbols"`
 	Errors   []string  `json:"errors"`
@@ -82,6 +83,7 @@ type importRun struct {
 	tasks      map[string]importTask
 	writers    map[string]importWriter
 	batch      []quote.Tick
+	rates      []quote.MqlRate
 }
 
 type countingReader struct {
@@ -140,7 +142,8 @@ func (self *Catalog) internalStartImport(request ImportRequest, factory *imports
 	self.jobs[job.status.ID] = job
 	run := &importRun{catalog: self, job: job, kind: request.Kind, provider: provider,
 		auto: request.Auto, factory: factory, dictionary: dictionary, tasks: tasks,
-		writers: make(map[string]importWriter), batch: make([]quote.Tick, ImportBatch)}
+		writers: make(map[string]importWriter), batch: make([]quote.Tick, ImportBatch),
+		rates: make([]quote.MqlRate, ImportBatch)}
 	self.running.Add(1)
 	go func() {
 		defer self.running.Done()
@@ -179,7 +182,7 @@ func (self *Catalog) cancelJobs() {
 	self.running.Wait()
 }
 
-func (self *Catalog) openWriter(kind, provider, symbol string) (sequence.Database,
+func (self *Catalog) openWriter(kind, provider, symbol string, recordSize int) (sequence.Database,
 	sequence.FreeFunc, error) {
 	path, _, err := self.symbolPath(kind, provider, symbol)
 	if err != nil {
@@ -191,8 +194,8 @@ func (self *Catalog) openWriter(kind, provider, symbol string) (sequence.Databas
 		delete(self.databases, path)
 	}
 	self.mutex.Unlock()
-	database, freeFunc, err := sequence.New(path, sequence.ModeReadWrite|sequence.ModeCreate,
-		sequence.Config{})
+	database, freeFunc, err := openSequence(path, sequence.ModeReadWrite|sequence.ModeCreate,
+		recordSize)
 	if err != nil {
 		return nil, freeFunc, fmt.Errorf("failed to open symbol '%v': %w", path, err)
 	}
@@ -256,12 +259,15 @@ func (self *Job) addBytes(count int) {
 	self.status.Bytes += int64(count)
 }
 
-func (self *Job) finish(name, symbol string, ticks int, err error) {
+func (self *Job) finish(name, symbol string, data quote.Data, count int, err error) {
 	self.mutex.Lock()
 	defer self.mutex.Unlock()
-	self.status.Done++
-	self.status.Ticks += int64(ticks)
-	if ticks != 0 && !slices.Contains(self.status.Symbols, symbol) {
+	if self.status.Done++; data == quote.DataCandles {
+		self.status.Candles += int64(count)
+	} else {
+		self.status.Ticks += int64(count)
+	}
+	if count != 0 && !slices.Contains(self.status.Symbols, symbol) {
 		self.status.Symbols = append(self.status.Symbols, symbol)
 	}
 	if err != nil {
@@ -305,11 +311,11 @@ func (self *importRun) run(ctx context.Context, root string) {
 		} else {
 			self.job.begin(file.Path, false)
 		}
-		count, err := self.importFile(ctx, task, file)
+		symbol, count, err := self.importFile(ctx, task, file)
 		if errors.Is(err, context.Canceled) {
 			return err
 		}
-		self.job.finish(file.Path, task.symbol, count, err)
+		self.job.finish(file.Path, symbol, imports.DataOf(task.importer), count, err)
 		return nil
 	})
 	self.job.end(err)
@@ -336,38 +342,71 @@ func (self *importRun) detect(file *walker.File) (importTask, bool) {
 }
 
 func (self *importRun) importFile(ctx context.Context, task importTask,
-	file *walker.File) (int, error) {
+	file *walker.File) (string, int, error) {
 	stream, err := imports.Open(task.importer, imports.Source{Name: path.Base(file.Path),
 		Symbol: task.symbol}, &countingReader{reader: file.Reader, job: self.job})
 	if err != nil {
-		return 0, fmt.Errorf("failed to open stream: %w", err)
+		return task.symbol, 0, fmt.Errorf("failed to open stream: %w", err)
+	} else if stream.Data() == quote.DataCandles {
+		return self.importRates(ctx, task.symbol, stream)
 	}
 	result := 0
 	for {
 		if err := ctx.Err(); err != nil {
-			return result, err
+			return task.symbol, result, err
 		}
 		count, err := stream.Read(self.batch)
 		if errors.Is(err, io.EOF) && result == 0 {
-			return 0, errors.New("file has no quotes")
+			return task.symbol, 0, errors.New("file has no quotes")
 		} else if errors.Is(err, io.EOF) {
-			return result, nil
+			return task.symbol, result, nil
 		} else if err != nil {
-			return result, fmt.Errorf("failed to read ticks after %v: %w", result, err)
-		} else if database, err := self.writer(task.symbol); err != nil {
-			return result, err
+			return task.symbol, result, fmt.Errorf("failed to read ticks after %v: %w", result,
+				err)
+		} else if database, err := self.writer(task.symbol, TickSize); err != nil {
+			return task.symbol, result, err
 		} else if err = database.Write(sequence.MakeSlice(self.batch[:count])); err != nil {
-			return result, fmt.Errorf("failed to write ticks after %v: %w", result, err)
+			return task.symbol, result, fmt.Errorf("failed to write ticks after %v: %w", result,
+				err)
 		}
 		result += count
 	}
 }
 
-func (self *importRun) writer(symbol string) (sequence.Database, error) {
+func (self *importRun) importRates(ctx context.Context, symbol string,
+	stream *imports.Stream) (string, int, error) {
+	name, result := symbol, 0
+	for {
+		if err := ctx.Err(); err != nil {
+			return name, result, err
+		}
+		count, err := stream.ReadRates(self.rates)
+		if errors.Is(err, io.EOF) && result == 0 {
+			return name, 0, errors.New("file has no candles")
+		} else if errors.Is(err, io.EOF) {
+			return name, result, nil
+		} else if err != nil {
+			return name, result, fmt.Errorf("failed to read candles after %v: %w", result, err)
+		} else if result == 0 {
+			if name, err = RatesName(symbol, imports.Timeframe(self.rates[:count])); err != nil {
+				return symbol, 0, err
+			}
+		}
+		if database, err := self.writer(name, RateSize); err != nil {
+			return name, result, err
+		} else if err = database.Write(sequence.MakeSlice(self.rates[:count])); err != nil {
+			return name, result, fmt.Errorf("failed to write candles after %v: %w", result, err)
+		}
+		result += count
+	}
+}
+
+func (self *importRun) writer(symbol string, recordSize int) (sequence.Database, error) {
 	if writer, ok := self.writers[symbol]; ok {
 		return writer.database, nil
 	}
-	database, freeFunc, err := self.catalog.openWriter(self.kind, self.provider, symbol)
+	database, freeFunc, err := self.catalog.openWriter(self.kind, self.provider, symbol,
+		recordSize)
 	if err != nil {
 		freeFunc()
 		return nil, err

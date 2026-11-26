@@ -1,6 +1,8 @@
 "use strict";
 
 const PAGE_SIZE = 1000;
+const MAX_RECORDS = 200000;
+const INITIAL_CANDLES = 200;
 const LAYOUT_KEY = "metabox.layout.v1";
 const THEME_KEY = "metabox.theme";
 const NAVIGATOR_WIDTH = 260;
@@ -136,6 +138,28 @@ function formatTime(micro) {
 
 function formatPrice(value) {
   return value.toFixed(5);
+}
+
+function formatSeconds(seconds, timeframe) {
+  const text = new Date(seconds * 1000).toISOString().replace("T", " ");
+  if (/^(d|w|mn)/.test(timeframe || "")) {
+    return text.slice(0, 10);
+  }
+  return timeframe && timeframe.startsWith("s") ? text.slice(0, 19) : text.slice(0, 16);
+}
+
+function priceDigits(records, candles) {
+  let result = 2;
+  for (const record of records.slice(0, 200)) {
+    for (const value of candles ? [record.open, record.high, record.low, record.close] : [record.bid, record.ask]) {
+      const text = String(value);
+      const dot = text.indexOf(".");
+      if (dot >= 0 && !text.includes("e")) {
+        result = Math.max(result, Math.min(8, text.length - dot - 1));
+      }
+    }
+  }
+  return result;
 }
 
 function log(text, level) {
@@ -357,14 +381,18 @@ function copyText(text) {
 class SymbolView {
   constructor(name) {
     this.name = name;
-    this.quotes = [];
-    this.hover = -1;
+    this.info = null;
+    this.records = [];
+    this.digits = 5;
+    this.done = false;
+    this.loading = false;
+    this.chart = null;
     this.element = element("div", `view symbol-view ${name}`);
     const toolbar = element("div", "view-toolbar");
     this.from = element("input");
     this.from.type = "datetime-local";
     this.from.step = "0.001";
-    this.from.title = "First quote time (UTC)";
+    this.from.title = "First record time (UTC)";
     this.from.addEventListener("keydown", (event) => {
       if (event.key === "Enter") {
         this.load(this.fromValue());
@@ -373,28 +401,22 @@ class SymbolView {
     const go = element("button", "text-button", "Go");
     go.addEventListener("click", () => this.load(this.fromValue()));
     this.next = element("button", "text-button", "Next page");
-    this.next.addEventListener("click", () => {
-      if (this.quotes.length !== 0) {
-        this.load(this.quotes[this.quotes.length - 1].time + 1);
-      }
-    });
+    this.next.addEventListener("click", () => this.load(this.nextKey()));
+    this.badge = element("span", "series-badge");
     this.readout = element("span", "readout");
-    toolbar.append(element("span", "view-caption", "From"), this.from, go, this.next, this.readout);
+    toolbar.append(element("span", "view-caption", "From"), this.from, go, this.next, this.badge,
+      this.readout);
     this.element.append(toolbar);
     if (name === "chart") {
-      this.canvas = element("canvas", "chart-canvas");
-      this.element.append(this.canvas);
-      this.canvas.addEventListener("pointermove", (event) => this.track(event));
-      this.canvas.addEventListener("pointerleave", () => this.track(null));
-      this.observer = new ResizeObserver(() => this.draw());
-      this.observer.observe(this.canvas);
+      this.host = element("div", "chart-canvas");
+      this.element.append(this.host);
+      this.observer = new ResizeObserver(() => this.chart && this.chart.resize());
+      this.observer.observe(this.host);
     } else {
       const wrap = element("div", "table-wrap");
-      const table = element("table", "quotes-table");
-      table.innerHTML = "<thead><tr><th>Time (UTC)</th><th>Bid</th><th>Ask</th><th>Spread</th></tr></thead>";
+      this.table = element("table", "quotes-table");
       this.rows = element("tbody");
-      table.append(this.rows);
-      wrap.append(table);
+      wrap.append(this.table);
       this.element.append(wrap);
     }
     this.element.addEventListener("contextmenu", (event) => {
@@ -411,7 +433,7 @@ class SymbolView {
     this.params = parameters.params;
     views.set(this.id, this);
     applyAccent(this.element, this.params.accent);
-    this.load(0);
+    this.open();
   }
 
   update(event) {
@@ -419,39 +441,122 @@ class SymbolView {
     applyAccent(this.element, this.params.accent);
   }
 
+  get candles() {
+    return Boolean(this.info && this.info.data === "candles");
+  }
+
+  async open() {
+    try {
+      this.info = await api("GET", symbolPath(this.params));
+    } catch (error) {
+      this.info = null;
+      log(`${this.params.symbol}: ${error.message}`, "error");
+      this.render();
+      return;
+    }
+    this.badge.textContent = this.candles ? `candles ${this.info.timeframe.toUpperCase()}` : "ticks";
+    this.badge.title = `${this.info.count.toLocaleString()} records`;
+    if (this.table) {
+      this.table.innerHTML = this.candles ?
+        "<thead><tr><th>Time (UTC)</th><th>Open</th><th>High</th><th>Low</th><th>Close</th></tr></thead>" :
+        "<thead><tr><th>Time (UTC)</th><th>Bid</th><th>Ask</th><th>Spread</th></tr></thead>";
+      this.table.append(this.rows);
+    }
+    this.load(0);
+  }
+
   fromValue() {
     if (!this.from.value) {
       return 0;
     }
     const millis = Date.parse(this.from.value + "Z");
-    return Number.isNaN(millis) ? 0 : millis * 1000;
+    if (Number.isNaN(millis)) {
+      return 0;
+    }
+    return this.candles ? Math.floor(millis / 1000) : millis * 1000;
+  }
+
+  nextKey() {
+    return this.records.length === 0 ? 0 : this.records[this.records.length - 1].time + 1;
+  }
+
+  pagePath(from) {
+    const kind = this.candles ? "candles" : "quotes";
+    return `${symbolPath(this.params)}/${kind}?from=${from}&count=${PAGE_SIZE}`;
   }
 
   async load(from) {
+    if (!this.info) {
+      return;
+    }
+    this.loading = true;
     try {
-      this.quotes = await api("GET", `${symbolPath(this.params)}/quotes?from=${from}&count=${PAGE_SIZE}`);
-      log(this.quotes.length === 0 ? `${this.params.symbol}: no quotes after this time.` :
-        `${this.params.symbol}: ${this.quotes.length} quotes from ${formatTime(this.quotes[0].time)}.`);
+      this.records = await api("GET", this.pagePath(from));
+      const what = this.candles ? "candles" : "quotes";
+      log(this.records.length === 0 ? `${this.params.symbol}: no ${what} after this time.` :
+        `${this.params.symbol}: ${this.records.length} ${what} from ${this.formatKey(this.records[0].time)}.`);
     } catch (error) {
-      this.quotes = [];
+      this.records = [];
       log(`${this.params.symbol}: ${error.message}`, "error");
     }
-    this.next.disabled = this.quotes.length < PAGE_SIZE;
-    this.hover = -1;
-    this.readout.textContent = "";
-    this.render();
+    this.loading = false;
+    this.done = this.records.length < PAGE_SIZE;
+    this.next.disabled = this.done;
+    this.digits = priceDigits(this.records, this.candles);
+    this.render(true);
   }
 
-  render() {
+  async append() {
+    if (this.loading || this.done || this.records.length === 0) {
+      return;
+    }
+    this.loading = true;
+    let page = [];
+    try {
+      page = await api("GET", this.pagePath(this.nextKey()));
+    } catch (error) {
+      log(`${this.params.symbol}: ${error.message}`, "error");
+    }
+    this.loading = false;
+    this.done = page.length < PAGE_SIZE;
+    this.next.disabled = this.done;
+    if (page.length === 0) {
+      return;
+    }
+    const zoom = this.chart.getOption().dataZoom[0];
+    this.records = this.records.concat(page);
+    let dropped = 0;
+    if (this.records.length > MAX_RECORDS) {
+      dropped = this.records.length - MAX_RECORDS;
+      this.records = this.records.slice(dropped);
+    }
+    this.render(false);
+    if (this.candles) {
+      this.chart.dispatchAction({ type: "dataZoom", startValue: Math.max(0, zoom.startValue - dropped),
+        endValue: Math.max(0, zoom.endValue - dropped) });
+    } else {
+      this.chart.dispatchAction({ type: "dataZoom", startValue: zoom.startValue, endValue: zoom.endValue });
+    }
+  }
+
+  formatKey(key) {
+    return this.candles ? formatSeconds(key, this.info.timeframe) : formatTime(key);
+  }
+
+  render(reset) {
     if (this.name === "chart") {
-      this.draw();
+      this.draw(reset);
       return;
     }
     const fragment = document.createDocumentFragment();
-    for (const record of this.quotes) {
+    for (const record of this.records) {
       const row = element("tr");
-      for (const text of [formatTime(record.time), formatPrice(record.bid),
-          formatPrice(record.ask), Math.round((record.ask - record.bid) * 1e5)]) {
+      const cells = this.candles ?
+        [this.formatKey(record.time), record.open.toFixed(this.digits), record.high.toFixed(this.digits),
+          record.low.toFixed(this.digits), record.close.toFixed(this.digits)] :
+        [formatTime(record.time), record.bid.toFixed(this.digits), record.ask.toFixed(this.digits),
+          Math.round((record.ask - record.bid) * 10 ** this.digits)];
+      for (const text of cells) {
         row.append(element("td", "", String(text)));
       }
       fragment.append(row);
@@ -459,109 +564,126 @@ class SymbolView {
     this.rows.replaceChildren(fragment);
   }
 
-  geometry() {
-    const width = this.canvas.clientWidth;
-    const height = this.canvas.clientHeight;
-    let low = Infinity;
-    let high = -Infinity;
-    for (const record of this.quotes) {
-      low = Math.min(low, record.bid, record.ask);
-      high = Math.max(high, record.bid, record.ask);
-    }
-    const padding = { left: 8, right: 70, top: 12, bottom: 12 };
-    const range = high - low || 1e-5;
-    const count = this.quotes.length;
+  palette() {
+    const style = getComputedStyle(this.element);
+    const value = (name, fallback) => style.getPropertyValue(name).trim() || fallback;
     return {
-      width, height, low, range, padding,
-      x: (index) => padding.left + (width - padding.left - padding.right) * (count === 1 ? 0.5 : index / (count - 1)),
-      y: (price) => padding.top + (height - padding.top - padding.bottom) * (high - price) / range,
-      index: (x) => Math.round((x - padding.left) / (width - padding.left - padding.right) * (count - 1)),
+      text: value("--muted", "#8b8b8b"), grid: value("--grid", "rgba(128,128,128,0.15)"),
+      bid: value("--bid", "#4fc1ff"), ask: value("--ask", "#f48771"),
+      up: value("--up", "#26a69a"), down: value("--down", "#ef5350"),
+      background: value("--bar", "#252526"), border: value("--border", "#444"),
+      font: value("--font", "system-ui, sans-serif"), mono: value("--mono", "monospace"),
     };
   }
 
-  track(event) {
-    const before = this.hover;
-    if (event && this.quotes.length !== 0) {
-      const rect = this.canvas.getBoundingClientRect();
-      this.hover = Math.max(0, Math.min(this.quotes.length - 1, this.geometry().index(event.clientX - rect.left)));
-      const record = this.quotes[this.hover];
-      this.readout.textContent = `${formatTime(record.time)}  bid ${formatPrice(record.bid)}  ` +
-        `ask ${formatPrice(record.ask)}`;
-    } else {
-      this.hover = -1;
-      this.readout.textContent = "";
-    }
-    if (before !== this.hover) {
-      this.draw();
-    }
-  }
-
-  draw() {
-    if (!this.canvas || !this.canvas.isConnected) {
+  draw(reset = true) {
+    if (!this.host || !this.host.isConnected || typeof echarts === "undefined") {
       return;
     }
-    const ratio = window.devicePixelRatio || 1;
-    const shape = this.geometry();
-    this.canvas.width = Math.round(shape.width * ratio);
-    this.canvas.height = Math.round(shape.height * ratio);
-    const context = this.canvas.getContext("2d");
-    context.setTransform(ratio, 0, 0, ratio, 0, 0);
-    context.clearRect(0, 0, shape.width, shape.height);
-    const style = getComputedStyle(this.element);
-    context.font = "11px system-ui, sans-serif";
-    if (this.quotes.length === 0) {
-      context.fillStyle = style.getPropertyValue("--muted");
-      context.fillText("No quotes", 12, 24);
-      return;
-    }
-    context.fillStyle = style.getPropertyValue("--muted");
-    context.strokeStyle = style.getPropertyValue("--grid");
-    context.lineWidth = 1;
-    for (let step = 0; step <= 4; step++) {
-      const price = shape.low + shape.range * step / 4;
-      const level = Math.round(shape.y(price)) + 0.5;
-      context.beginPath();
-      context.moveTo(shape.padding.left, level);
-      context.lineTo(shape.width - shape.padding.right, level);
-      context.stroke();
-      context.fillText(formatPrice(price), shape.width - shape.padding.right + 6, level + 4);
-    }
-    for (const [field, color] of [["bid", "--bid"], ["ask", "--ask"]]) {
-      context.strokeStyle = style.getPropertyValue(color);
-      context.lineWidth = 1.25;
-      context.beginPath();
-      this.quotes.forEach((record, index) => {
-        if (index === 0) {
-          context.moveTo(shape.x(index), shape.y(record[field]));
-        } else {
-          context.lineTo(shape.x(index), shape.y(record[field]));
+    if (!this.chart) {
+      this.chart = echarts.init(this.host, null, { renderer: "canvas" });
+      this.chart.on("datazoom", () => {
+        const zoom = this.chart.getOption().dataZoom[0];
+        if (zoom.end >= 99.5) {
+          this.append();
         }
       });
-      context.stroke();
     }
-    if (this.hover >= 0) {
-      const record = this.quotes[this.hover];
-      const position = Math.round(shape.x(this.hover)) + 0.5;
-      context.strokeStyle = style.getPropertyValue("--muted");
-      context.setLineDash([3, 3]);
-      context.beginPath();
-      context.moveTo(position, shape.padding.top);
-      context.lineTo(position, shape.height - shape.padding.bottom);
-      context.stroke();
-      context.setLineDash([]);
-      for (const [field, color] of [["bid", "--bid"], ["ask", "--ask"]]) {
-        context.fillStyle = style.getPropertyValue(color);
-        context.beginPath();
-        context.arc(position, shape.y(record[field]), 3, 0, Math.PI * 2);
-        context.fill();
-      }
+    const colors = this.palette();
+    const option = {
+      backgroundColor: "transparent",
+      animation: true,
+      animationDuration: 400,
+      animationDurationUpdate: 250,
+      textStyle: { fontFamily: colors.font, color: colors.text, fontSize: 11 },
+      grid: { left: 8, right: 64, top: 12, bottom: 44 },
+      tooltip: {
+        trigger: "axis",
+        axisPointer: { type: "cross", animation: false, label: { backgroundColor: colors.border } },
+        backgroundColor: colors.background,
+        borderColor: colors.border,
+        textStyle: { color: colors.text, fontFamily: colors.mono, fontSize: 12 },
+        formatter: (items) => this.tooltip(items),
+      },
+      xAxis: this.candles ? {
+        type: "category",
+        data: this.records.map((record) => formatSeconds(record.time, this.info.timeframe)),
+        boundaryGap: true,
+        axisLine: { lineStyle: { color: colors.grid } },
+        axisLabel: { color: colors.text },
+        splitLine: { show: false },
+      } : {
+        type: "time",
+        axisLine: { lineStyle: { color: colors.grid } },
+        axisLabel: { color: colors.text, hideOverlap: true },
+        splitLine: { show: true, lineStyle: { color: colors.grid } },
+      },
+      yAxis: {
+        type: "value",
+        scale: true,
+        position: "right",
+        axisLabel: { color: colors.text, formatter: (value) => value.toFixed(this.digits) },
+        splitLine: { lineStyle: { color: colors.grid } },
+      },
+      dataZoom: [
+        { type: "inside", xAxisIndex: 0, filterMode: "filter", zoomOnMouseWheel: true,
+          moveOnMouseMove: true, preventDefaultMouseMove: true },
+        { type: "slider", xAxisIndex: 0, height: 18, bottom: 8, borderColor: colors.border,
+          textStyle: { color: colors.text }, showDetail: false },
+      ],
+      series: this.candles ? [{
+        name: "candles",
+        type: "candlestick",
+        data: this.records.map((record) => [record.open, record.close, record.low, record.high]),
+        itemStyle: { color: colors.up, color0: colors.down, borderColor: colors.up,
+          borderColor0: colors.down },
+        large: this.records.length > 5000,
+      }] : [
+        { name: "bid", type: "line", showSymbol: false, sampling: "lttb", step: false,
+          lineStyle: { width: 1.25, color: colors.bid }, itemStyle: { color: colors.bid },
+          data: this.records.map((record) => [record.time / 1000, record.bid]) },
+        { name: "ask", type: "line", showSymbol: false, sampling: "lttb", step: false,
+          lineStyle: { width: 1.25, color: colors.ask }, itemStyle: { color: colors.ask },
+          data: this.records.map((record) => [record.time / 1000, record.ask]) },
+      ],
+      graphic: this.records.length === 0 ? [{ type: "text", left: 12, top: 12,
+        style: { text: this.info ? "No records" : "Symbol is not available", fill: colors.text } }] : [],
+    };
+    if (reset && this.candles && this.records.length > INITIAL_CANDLES) {
+      option.dataZoom[0].startValue = 0;
+      option.dataZoom[0].endValue = INITIAL_CANDLES - 1;
     }
+    this.chart.setOption(option, { notMerge: reset, lazyUpdate: false });
+  }
+
+  tooltip(items) {
+    if (!items.length) {
+      return "";
+    }
+    const record = this.records[items[0].dataIndex];
+    if (!record) {
+      return "";
+    }
+    if (this.candles) {
+      const digits = this.digits;
+      const change = record.close - record.open;
+      this.readout.textContent = `${this.formatKey(record.time)}  O ${record.open.toFixed(digits)}  ` +
+        `H ${record.high.toFixed(digits)}  L ${record.low.toFixed(digits)}  C ${record.close.toFixed(digits)}`;
+      return `${this.formatKey(record.time)}<br>Open ${record.open.toFixed(digits)}<br>` +
+        `High ${record.high.toFixed(digits)}<br>Low ${record.low.toFixed(digits)}<br>` +
+        `Close ${record.close.toFixed(digits)}<br>Change ${change >= 0 ? "+" : ""}${change.toFixed(digits)}`;
+    }
+    const spread = Math.round((record.ask - record.bid) * 10 ** this.digits);
+    this.readout.textContent = `${formatTime(record.time)}  bid ${record.bid.toFixed(this.digits)}  ` +
+      `ask ${record.ask.toFixed(this.digits)}`;
+    return `${formatTime(record.time)}<br>Bid ${record.bid.toFixed(this.digits)}<br>` +
+      `Ask ${record.ask.toFixed(this.digits)}<br>Spread ${spread}`;
   }
 
   menu() {
     const other = this.name === "chart" ? "quotes" : "chart";
     return [
-      { label: "Reload", action: () => this.load(0) },
+      { label: "Reload", action: () => this.open() },
       { label: other === "chart" ? "Open Chart" : "Open Quotes Table", action: () => openSymbol(other, this.params) },
       "-",
       ...panelLayoutItems(dock.getPanel(this.id)),
@@ -571,6 +693,10 @@ class SymbolView {
   dispose() {
     if (this.observer) {
       this.observer.disconnect();
+    }
+    if (this.chart) {
+      this.chart.dispose();
+      this.chart = null;
     }
     views.delete(this.id);
   }
@@ -1037,7 +1163,7 @@ function applyTheme(key) {
   storageSet(THEME_KEY, state.theme);
   if (dock) {
     dock.updateOptions({ theme });
-    requestAnimationFrame(() => eachView("chart", (view) => view.draw()));
+    requestAnimationFrame(() => eachView("chart", (view) => view.draw(false)));
   }
 }
 
@@ -1107,6 +1233,9 @@ function formatCard(info, options) {
   const body = element("div", "format-body");
   const head = element("div", "format-head");
   head.append(element("span", "format-provider", info.provider), element("span", "format-badge", info.version));
+  if (info.data) {
+    head.append(element("span", `format-badge format-data format-${info.data}`, info.data));
+  }
   for (const kind of info.kinds || []) {
     head.append(element("span", "format-badge format-kind", kind));
   }
@@ -1274,7 +1403,8 @@ async function submitImport(event) {
     const result = await api("POST", `/api/${kind}/providers/${encodeURIComponent(provider)}/symbols?${query}`,
       file, "text/csv");
     byId("import-dialog").close();
-    log(`Imported ${result.count} quotes into ${provider}/${result.name} (${match.info.title}).`);
+    log(`Imported ${result.count} ${result.data === "candles" ? "candles" : "quotes"} into ` +
+      `${provider}/${result.name} (${match.info.title}).`);
     await loadProviders();
     openSymbol("chart", { kind, provider, symbol: result.name });
   } catch (error) {
@@ -1703,14 +1833,19 @@ async function scanDiskPath() {
   }
 }
 
-function diskTarget(symbol) {
+function diskTarget(symbol, group) {
   const target = String(symbol || "").trim().toLowerCase();
   if (!SYMBOL_PATTERN.test(target)) {
     return { target: "", text: "enter a valid name", className: "error" };
-  } else if (disk.plan.symbols.includes(target)) {
-    return { target, text: `${target} (existing, data is added)`, className: "disk-existing" };
+  } else if (group && group.data === "candles" && !group.timeframe) {
+    return { target: "", text: "timeframe is not detected", className: "error" };
   }
-  return { target, text: `${target} (new)`, className: "disk-new" };
+  const suffix = group && group.data === "candles" ? `.${group.timeframe}` : "";
+  const database = target.endsWith(suffix) ? target : target + suffix;
+  if (disk.plan.symbols.includes(database)) {
+    return { target, text: `${database} (existing, data is added)`, className: "disk-existing" };
+  }
+  return { target, text: `${database} (new)`, className: "disk-new" };
 }
 
 function renderDiskPlan() {
@@ -1746,7 +1881,7 @@ function renderDiskPlan() {
     const target = element("td", "disk-target");
     const update = () => {
       symbol.value = symbol.value.toUpperCase();
-      const result = diskTarget(symbol.value);
+      const result = diskTarget(symbol.value, group);
       target.textContent = result.text;
       target.className = `disk-target ${result.className}`;
       if (result.target === "") {
@@ -1755,7 +1890,7 @@ function renderDiskPlan() {
     };
     symbol.addEventListener("input", update);
     symbol.addEventListener("change", () => {
-      check.checked = diskTarget(symbol.value).target !== "";
+      check.checked = diskTarget(symbol.value, group).target !== "";
     });
     symbol.addEventListener("keydown", (event) => {
       if (event.key === "Enter") {
@@ -1772,7 +1907,9 @@ function renderDiskPlan() {
     const count = element("td", "", String(group.files.length));
     count.title = group.files.slice(0, 30).map((file) => file.path).join("\n") +
       (group.files.length > 30 ? `\n… ${group.files.length - 30} more` : "");
-    row.append(target, element("td", "", group.category || "?"), element("td", "", group.title), count,
+    const format = group.data === "candles" ? `${group.title} · candles ${(group.timeframe || "?").toUpperCase()}` :
+      `${group.title} · ticks`;
+    row.append(target, element("td", "", group.category || "?"), element("td", "", format), count,
       element("td", "", formatBytes(group.size)), element("td", "", String(group.score)));
     body.append(row);
     return { group, check, symbol };
@@ -1788,7 +1925,7 @@ function renderDiskPlan() {
 
 async function startDiskImport() {
   const groups = disk.rows.filter((row) => row.check.checked).map((row) => ({
-    symbol: diskTarget(row.symbol.value).target,
+    symbol: diskTarget(row.symbol.value, row.group).target,
     format: row.group.format,
     version: row.group.version,
     files: row.group.files.map((file) => file.path),
@@ -1827,7 +1964,8 @@ async function pollDiskJob() {
     }
     disk.timer = 0;
     const text = `Import ${status.state}: ${status.done - status.skipped} files, ${status.skipped} skipped, ` +
-      `${status.failed} failed, ${status.ticks.toLocaleString()} ticks into ` +
+      `${status.failed} failed, ${status.ticks.toLocaleString()} ticks, ` +
+      `${status.candles.toLocaleString()} candles into ` +
       `${status.symbols.join(", ") || "no symbols"}.`;
     log(text, status.state === "done" && status.failed === 0 ? undefined : "error");
     status.ignored.forEach((line) => log(`Skipped ${line}`));
@@ -1852,7 +1990,8 @@ function renderDiskJob(status) {
   const failed = status.failed ? `, ${status.failed} failed` : "";
   const symbols = status.symbols.length ? ` Symbols: ${status.symbols.join(", ")}.` : "";
   byId("disk-status").textContent = `${status.state}: ${counts}${skipped}${failed}, ` +
-    `${formatBytes(status.bytes)} read, ${status.ticks.toLocaleString()} ticks.${symbols}`;
+    `${formatBytes(status.bytes)} read, ${status.ticks.toLocaleString()} ticks, ` +
+    `${status.candles.toLocaleString()} candles.${symbols}`;
   byId("disk-current").textContent = status.current || (status.error ? status.error : "");
   byId("disk-errors").replaceChildren(...status.errors.map((text) => element("li", "error", text)),
     ...status.ignored.map((text) => element("li", "hint", `skipped ${text}`)));

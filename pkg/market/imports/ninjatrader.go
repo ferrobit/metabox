@@ -13,8 +13,8 @@ type ninjaTraderDecoder struct {
 }
 
 var (
-	_ Importer = ninjaTraderImporter{}
-	_ Decoder  = &ninjaTraderDecoder{}
+	_ TickImporter = ninjaTraderImporter{}
+	_ Decoder      = &ninjaTraderDecoder{}
 )
 
 func (self ninjaTraderImporter) Info() Info {

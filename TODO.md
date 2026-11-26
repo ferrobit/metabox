@@ -112,18 +112,20 @@
       `Write`/`Read` pass nil. The buffer is flushed when it is full, after
       `batch_count` records, after `batch_timeout` (1 s), before the last file
       overflows and before a read through the same batch.
-- [x] Compression (`compression = "zstd"`, `none` by default): data files are
-      kept packed on disk (header `mobxseqz`: count, first key, last key, raw
-      size, then zstd of byte-shuffled records) and unpacked into memory
-      buffers on demand. Writes go to the buffer and mark it dirty; dirty
-      files are packed and written `compression_delay` (5 s) after the last
-      write, on `Sync()` and on `Free()`. At most `cache_files` (16) buffers
-      stay in memory (LRU). `compression_level`: `fastest` (default),
-      `default`, `better`, `best`. A writable open converts files between
-      mapped and packed form when the option changes; a read-only open reads
-      both. Only zstd (klauspost/compress) is supported now.
-- [ ] TODO: Store prices as integer deltas before compression; float64
-      prices limit zstd to about 2x on ticks.
+- [x] Compression (`compression = "zstd"` or `"s2"`, `none` by default):
+      data files are kept packed on disk (header `mobxzstd` for zstd or
+      `mobxs2s2` for S2: count, first key, last key, raw size, then the raw
+      records compressed as is; the database knows nothing about the record
+      format) and unpacked into memory buffers on demand. Writes go to the
+      buffer and mark it dirty; dirty files are packed and written
+      `compression_delay` (5 s) after the last write, on `Sync()` and on
+      `Free()`. At most `cache_files` (16) buffers stay in memory (LRU).
+      `compression_level`: `fastest` (default), `default`, `better`, `best`.
+      Each file keeps its own algorithm, so switching it is lazy; a writable
+      open packs mapped files or unpacks packed ones when compression is
+      turned on or off. zstd compresses better, S2 is about 2x faster.
+- [x] The record size is an explicit `New` argument (required on create,
+      0 on open takes the stored size, a different size is an error).
 - [ ] TODO: Region locks instead of the global lock, if compaction pauses
       become noticeable.
 - [ ] TODO: Huge databases map every file; `vm.max_map_count` (65530 by
@@ -218,6 +220,33 @@
       on the server.
 - [ ] MOEX futures list from ISS; price level check to reject false
       candidates.
+
+### Candles and ticks (`pkg/market/imports/candles.go`, `pkg/catalog`, `web`)
+
+- [x] Data is stored in the type of its format: ticks as `quote.Tick`
+      (24 bytes), candles as `quote.MqlRate` (64 bytes, key = bar open time in
+      seconds). Candles are never turned into ticks and back.
+- [x] `TickImporter` / `RateImporter`; `Stream.Read` for ticks,
+      `Stream.ReadRates` for candles (equal or older bars are skipped).
+- [x] Candle formats: MetaTrader 5 bars (also `<DATETIME>`), MetaTrader 4
+      history CSV and HistData MetaTrader M1, HistData ASCII M1 (also
+      NinjaTrader minute bars), Finam and Stooq `<TICKER>,<PER>,...` bars,
+      Dukascopy candles (GMT and local time), Binance klines, Kibot bars,
+      generic OHLC CSV with a header (Yahoo, Stooq).
+- [x] Timeframe is detected from the smallest step between bars; a candle
+      database is named `<symbol>.<timeframe>` (`eurusd.m1`, `spy.d1`).
+- [x] API: `GET .../symbols/{symbol}` (data, timeframe, count, first key),
+      `GET .../symbols/{symbol}/candles?from=<seconds>&count=`.
+- [x] Chart on Apache ECharts 6.1.0 (`web/vendor/echarts.min.js`, Apache
+      2.0): candlesticks for candles, bid and ask lines for ticks, crosshair
+      with tooltip, wheel zoom, drag, slider, next page loads at the right
+      edge; the quotes table shows OHLC or bid and ask.
+- [ ] Load older data when dragging to the left edge.
+- [ ] Server-side thinning of ticks for wide windows (min and max per pixel).
+- [ ] Trade markers, text labels and clickable objects with pop-ups.
+- [ ] Several charts in one view with linked crosshairs.
+- [ ] Candle icon for candle databases in the navigator.
+- [ ] Volumes are imported into `MqlRate` but not shown.
 
 ## MetaTrader 5 provider (`pkg/market/providers/metatrader5`)
 

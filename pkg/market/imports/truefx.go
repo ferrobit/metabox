@@ -14,8 +14,8 @@ type trueFXDecoder struct {
 }
 
 var (
-	_ Importer = trueFXImporter{}
-	_ Decoder  = &trueFXDecoder{}
+	_ TickImporter = trueFXImporter{}
+	_ Decoder      = &trueFXDecoder{}
 )
 
 func (self trueFXImporter) Info() Info {

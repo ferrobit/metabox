@@ -24,6 +24,13 @@ const ticks = "<DATE>\t<TIME>\t<BID>\t<ASK>\t<LAST>\t<VOLUME>\t<FLAGS>\n" +
 	"\n" +
 	"2024.01.02\t00:00:01\t1.10360\t1.10366\t\t\t6\n"
 
+const bars = "<DATE>\t<TIME>\t<OPEN>\t<HIGH>\t<LOW>\t<CLOSE>\t<TICKVOL>\t<VOL>\t<SPREAD>\n" +
+	"2024.01.02\t00:00:00\t1.10427\t1.10429\t1.10421\t1.10423\t52\t0\t3\n" +
+	"2024.01.02\t00:05:00\t1.10423\t1.10436\t1.10418\t1.10431\t71\t0\t3\n" +
+	"2024.01.02\t00:10:00\t1.10431\t1.10440\t1.10428\t1.10435\t64\t0\t2\n"
+
+const minuteBars = "20240101 170000;1.1;1.2;1.0;1.1;0\n20240101 170100;1.1;1.2;1.0;1.1;0\n"
+
 func metaTrader5(t *testing.T) imports.Importer {
 	importer, err := imports.NewFactory().Find(quote.FormatMetaTrader5, quote.VersionV1)
 	require.NoError(t, err)
@@ -140,6 +147,62 @@ func TestImportSymbol_Batches(t *testing.T) {
 	count, err = catalog.ReadQuotes(KindTest, "mt5", "gbpusd", 0, target)
 	require.NoError(t, err)
 	require.Equal(t, ImportBatch+10, count)
+}
+
+func TestImportSymbol_Candles(t *testing.T) {
+	importer, err := imports.NewFactory().Find(quote.FormatMetaTrader5Bars, "")
+	require.NoError(t, err)
+	catalog := NewCatalog(t.TempDir())
+	defer catalog.Free()
+	_, err = catalog.CreateProvider(KindTest, "mt5")
+	require.NoError(t, err)
+	name, count, err := catalog.ImportSymbol(KindTest, "mt5", "EURUSD", "bars.csv", importer,
+		strings.NewReader(bars))
+	require.NoError(t, err)
+	require.Equal(t, "eurusd.m5", name)
+	require.Equal(t, 3, count)
+	_, _, err = catalog.ImportSymbol(KindTest, "mt5", "EURUSD.M5", "bars.csv", importer,
+		strings.NewReader(bars))
+	require.ErrorIs(t, err, os.ErrExist)
+	header, _, _ := strings.Cut(bars, "\n")
+	_, _, err = catalog.ImportSymbol(KindTest, "mt5", "EURUSD", "bars.csv", importer,
+		strings.NewReader(header+"\n"))
+	require.ErrorContains(t, err, "no candles")
+	_, _, err = catalog.ImportSymbol(KindTest, "mt5", "EURUSD", "bars.csv", importer,
+		strings.NewReader(bars[:strings.Index(bars, "2024.01.02\t00:05")]))
+	require.ErrorIs(t, err, ErrInvalidName)
+	_, _, err = catalog.ImportSymbol(KindTest, "mt5", "EURUSD", "bars.csv", importer,
+		strings.NewReader(header+"\nbad\n"))
+	require.Error(t, err)
+	info, err := catalog.SymbolInfo(KindTest, "mt5", "EURUSD.M5")
+	require.NoError(t, err)
+	require.Equal(t, SymbolInfo{Name: "eurusd.m5", Data: quote.DataCandles, Timeframe: "m5",
+		Count: 3, First: 1704153600}, info)
+	rates := make([]quote.MqlRate, 10)
+	count, err = catalog.ReadRates(KindTest, "mt5", "eurusd.m5", 1704153900, rates)
+	require.NoError(t, err)
+	require.Equal(t, 2, count)
+	require.Equal(t, quote.Double(1.10423), rates[0].Open)
+	require.Equal(t, quote.Long(71), rates[0].TickVol)
+	_, err = catalog.ReadQuotes(KindTest, "mt5", "eurusd.m5", 0, make([]quote.Tick, 1))
+	require.Error(t, err)
+	_, _, err = catalog.ImportSymbol(KindTest, "mt5", "EURUSD", "ticks.csv", metaTrader5(t),
+		strings.NewReader(ticks))
+	require.NoError(t, err)
+	info, err = catalog.SymbolInfo(KindTest, "mt5", "eurusd")
+	require.NoError(t, err)
+	require.Equal(t, SymbolInfo{Name: "eurusd", Data: quote.DataTicks, Count: 4,
+		First: micro("2024.01.02 00:00:00.100")}, info)
+	_, err = catalog.ReadRates(KindTest, "mt5", "eurusd", 0, rates)
+	require.Error(t, err)
+	_, err = catalog.ReadRates(KindTest, "mt5", "missing", 0, rates)
+	require.ErrorIs(t, err, os.ErrNotExist)
+	_, err = catalog.SymbolInfo(KindTest, "mt5", "missing")
+	require.ErrorIs(t, err, os.ErrNotExist)
+	_, err = RatesName("eurusd", "")
+	require.ErrorIs(t, err, ErrInvalidName)
+	_, err = RatesName("bad/name", "m1")
+	require.ErrorIs(t, err, ErrInvalidName)
 }
 
 func makeScanRoot(t *testing.T) string {
@@ -279,6 +342,63 @@ func TestStartImport_Auto(t *testing.T) {
 	}
 }
 
+func TestStartImport_Candles(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "EURUSD_M5_202401020000.csv"),
+		[]byte(bars), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "DAT_ASCII_EURUSD_M1_2024.csv"),
+		[]byte(minuteBars), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "DAT_ASCII_GBPUSD_M1_2024.csv"),
+		[]byte(minuteBars[:strings.IndexByte(minuteBars, '\n')+1]), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "EURUSD_ticks.csv"), []byte(ticks),
+		0o644))
+	catalog := NewCatalog(t.TempDir())
+	defer catalog.Free()
+	factory := imports.NewFactory()
+	dictionary, err := symbols.Defaults()
+	require.NoError(t, err)
+	_, err = catalog.CreateProvider(KindTest, "mixed")
+	require.NoError(t, err)
+	{
+		plan, err := catalog.Scan(context.Background(), KindTest, "mixed", root, factory,
+			dictionary)
+		require.NoError(t, err)
+		targets := map[string]string{}
+		for _, group := range plan.Groups {
+			targets[group.Target] = string(group.Data) + " " + group.Timeframe
+		}
+		require.Equal(t, map[string]string{"eurusd.m5": "candles m5", "eurusd.m1": "candles m1",
+			"": "candles ", "eurusd": "ticks "}, targets)
+	}
+	{
+		status, err := catalog.StartImport(ImportRequest{Kind: KindTest, Provider: "mixed",
+			Root: root, Auto: true}, factory, dictionary)
+		require.NoError(t, err)
+		status = waitJob(t, catalog, status.ID)
+		require.Equal(t, JobDone, status.State)
+		require.Equal(t, 4, status.Files)
+		require.Equal(t, 1, status.Failed)
+		require.Equal(t, []string{"eurusd.m1", "eurusd.m5", "eurusd"}, status.Symbols)
+		require.Equal(t, int64(5), status.Candles)
+		require.Equal(t, int64(4), status.Ticks)
+		require.Len(t, status.Errors, 1)
+		require.Contains(t, status.Errors[0], "DAT_ASCII_GBPUSD_M1_2024.csv")
+	}
+	{
+		status, err := catalog.StartImport(ImportRequest{Kind: KindTest, Provider: "mixed",
+			Root: root, Groups: []ImportGroup{{Symbol: "EURUSD",
+				Format: quote.FormatHistDataBars, Files: []string{"DAT_ASCII_EURUSD_M1_2024.csv"}}}},
+			factory, dictionary)
+		require.NoError(t, err)
+		status = waitJob(t, catalog, status.ID)
+		require.Equal(t, JobDone, status.State)
+		require.Equal(t, []string{"eurusd.m1"}, status.Symbols)
+		info, err := catalog.SymbolInfo(KindTest, "mixed", "eurusd.m1")
+		require.NoError(t, err)
+		require.Equal(t, 2, info.Count)
+	}
+}
+
 func TestStartImport_Groups(t *testing.T) {
 	root := makeScanRoot(t)
 	catalog := NewCatalog(t.TempDir())
@@ -366,7 +486,7 @@ func TestStartImport_Groups(t *testing.T) {
 		require.Equal(t, JobCancelled, job.Status().State)
 		run.run(context.Background(), root+"/missing")
 		require.Equal(t, JobFailed, job.Status().State)
-		_, err := run.writer("a/b")
+		_, err := run.writer("a/b", TickSize)
 		require.ErrorIs(t, err, ErrInvalidName)
 	}
 }

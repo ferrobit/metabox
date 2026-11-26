@@ -16,9 +16,9 @@ type tardisDecoder struct {
 }
 
 var (
-	_ Importer = tardisTradesImporter{}
-	_ Importer = tardisQuotesImporter{}
-	_ Decoder  = &tardisDecoder{}
+	_ TickImporter = tardisTradesImporter{}
+	_ TickImporter = tardisQuotesImporter{}
+	_ Decoder      = &tardisDecoder{}
 )
 
 func (self tardisTradesImporter) Info() Info {

@@ -13,8 +13,8 @@ type binanceDecoder struct {
 }
 
 var (
-	_ Importer = binanceImporter{}
-	_ Decoder  = &binanceDecoder{}
+	_ TickImporter = binanceImporter{}
+	_ Decoder      = &binanceDecoder{}
 )
 
 func (self binanceImporter) Info() Info {

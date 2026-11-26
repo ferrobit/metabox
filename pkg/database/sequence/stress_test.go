@@ -175,7 +175,7 @@ func (self *stressState) create() {
 	self.fileSize = 1 + self.random.IntN(32)
 	path := fmt.Sprintf("%v/%v", self.path, self.stats["create"])
 	self.open(path, modeNew, self.packing(Config{FileSize: self.fileSize *
-		int(unsafe.Sizeof(stressRecord{})), RecordSize: int(unsafe.Sizeof(stressRecord{}))}))
+		int(unsafe.Sizeof(stressRecord{}))}))
 	self.model, self.keys = map[uint64]stressRecord{}, nil
 	self.stats["create"]++
 }
@@ -200,11 +200,8 @@ func (self *stressState) insert() {
 }
 
 func (self *stressState) packing(config Config) Config {
-	config.Compression = CompressionNone
-	if self.random.IntN(2) == 0 {
-		config.Compression = CompressionZstd
-		self.stats["packed"]++
-	}
+	config.Compression = []string{CompressionNone, CompressionZstd, CompressionS2}[self.random.IntN(3)]
+	self.stats[config.Compression]++
 	config.CacheFiles = 1 + self.random.IntN(4)
 	config.CompressionDelay = time.Duration(1+self.random.IntN(20)) * time.Millisecond
 	return config
@@ -212,7 +209,8 @@ func (self *stressState) packing(config Config) Config {
 
 func (self *stressState) open(path string, mode Mode, config Config) {
 	engine := &database{}
-	require.NoError(self.t, engine.internalNew(path, mode, config))
+	require.NoError(self.t, engine.internalNew(path, mode, int(unsafe.Sizeof(stressRecord{})),
+		config))
 	self.engine = engine
 	if engine.writable() {
 		engine.config.BatchSize = (1 + self.random.IntN(3*self.fileSize)) * engine.config.RecordSize

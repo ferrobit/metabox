@@ -21,8 +21,8 @@ type databentoDecoder struct {
 const DatabentoPriceScale = 1e9
 
 var (
-	_ Importer = databentoImporter{}
-	_ Decoder  = &databentoDecoder{}
+	_ TickImporter = databentoImporter{}
+	_ Decoder      = &databentoDecoder{}
 )
 
 func (self databentoImporter) Info() Info {

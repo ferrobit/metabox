@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
+	"unsafe"
 
 	"orion.io/tools/metabox/pkg/database/sequence"
 	"orion.io/tools/metabox/pkg/market/imports"
@@ -14,6 +16,11 @@ import (
 )
 
 const ImportBatch = 4096
+
+const (
+	TickSize = int(unsafe.Sizeof(quote.Tick{}))
+	RateSize = int(unsafe.Sizeof(quote.MqlRate{}))
+)
 
 func (self *Catalog) ImportSymbol(kind, provider, symbol, file string, importer imports.Importer,
 	reader io.Reader) (string, int, error) {
@@ -25,13 +32,19 @@ func (self *Catalog) ImportSymbol(kind, provider, symbol, file string, importer 
 	if _, err = os.Stat(providerPath); err != nil {
 		return "", 0, fmt.Errorf("catalog.ImportSymbol failed to find provider '%v': %w",
 			provider, err)
-	} else if _, err = os.Stat(path); err == nil {
-		return "", 0, fmt.Errorf("catalog.ImportSymbol failed: symbol '%v' %w", name,
-			os.ErrExist)
 	}
 	stream, err := imports.Open(importer, imports.Source{Name: file, Symbol: symbol}, reader)
 	if err != nil {
 		return "", 0, fmt.Errorf("catalog.ImportSymbol failed to open '%v': %w", file, err)
+	} else if stream.Data() == quote.DataCandles {
+		if name, count, err := self.importRates(kind, provider, name, stream); err != nil {
+			return "", 0, fmt.Errorf("catalog.ImportSymbol failed: %w", err)
+		} else {
+			return name, count, nil
+		}
+	} else if _, err = os.Stat(path); err == nil {
+		return "", 0, fmt.Errorf("catalog.ImportSymbol failed: symbol '%v' %w", name,
+			os.ErrExist)
 	}
 	count, err := importTicks(path, stream)
 	if err != nil {
@@ -41,9 +54,32 @@ func (self *Catalog) ImportSymbol(kind, provider, symbol, file string, importer 
 	return name, count, nil
 }
 
+func QuoteKey(record *quote.Tick) uint64 {
+	return binary.NativeEndian.Uint64(utils.MakeSlice(&record.Time))
+}
+
+func RatesName(symbol, timeframe string) (string, error) {
+	if timeframe == "" {
+		return "", fmt.Errorf("%w: timeframe of '%v' is not detected", ErrInvalidName, symbol)
+	}
+	name, err := NormalizeName(symbol)
+	if err != nil {
+		return "", err
+	} else if suffix := "." + timeframe; strings.HasSuffix(name, suffix) {
+		return name, nil
+	} else {
+		return NormalizeName(name + suffix)
+	}
+}
+
+func openSequence(path string, mode sequence.Mode, recordSize int) (sequence.Database,
+	sequence.FreeFunc, error) {
+	return sequence.New(path, mode, recordSize, sequence.Config{})
+}
+
 func importTicks(path string, stream *imports.Stream) (int, error) {
-	database, freeFunc, err := sequence.New(path,
-		sequence.ModeReadWrite|sequence.ModeCreate|sequence.ModeExclusive, sequence.Config{})
+	database, freeFunc, err := openSequence(path,
+		sequence.ModeReadWrite|sequence.ModeCreate|sequence.ModeExclusive, TickSize)
 	defer freeFunc()
 	if err != nil {
 		return 0, fmt.Errorf("failed to create database '%v': %w", path, err)
@@ -66,6 +102,49 @@ func importTicks(path string, stream *imports.Stream) (int, error) {
 	return result, nil
 }
 
-func QuoteKey(record *quote.Tick) uint64 {
-	return binary.NativeEndian.Uint64(utils.MakeSlice(&record.Time))
+func (self *Catalog) importRates(kind, provider, symbol string, stream *imports.Stream) (string,
+	int, error) {
+	batch := make([]quote.MqlRate, ImportBatch)
+	count, err := stream.ReadRates(batch)
+	if errors.Is(err, io.EOF) {
+		return "", 0, errors.New("file has no candles")
+	} else if err != nil {
+		return "", 0, fmt.Errorf("failed to read candles: %w", err)
+	}
+	name, err := RatesName(symbol, imports.Timeframe(batch[:count]))
+	if err != nil {
+		return "", 0, fmt.Errorf("failed to name candles of '%v': %w", symbol, err)
+	}
+	path, name, err := self.symbolPath(kind, provider, name)
+	if err != nil {
+		return "", 0, fmt.Errorf("failed to resolve symbol path: %w", err)
+	} else if _, err = os.Stat(path); err == nil {
+		return "", 0, fmt.Errorf("symbol '%v' %w", name, os.ErrExist)
+	} else if count, err = writeRates(path, stream, batch, count); err != nil {
+		_ = os.RemoveAll(path)
+		return "", 0, fmt.Errorf("failed to import '%v': %w", name, err)
+	}
+	return name, count, nil
+}
+
+func writeRates(path string, stream *imports.Stream, batch []quote.MqlRate,
+	count int) (int, error) {
+	database, freeFunc, err := openSequence(path,
+		sequence.ModeReadWrite|sequence.ModeCreate|sequence.ModeExclusive, RateSize)
+	defer freeFunc()
+	if err != nil {
+		return 0, fmt.Errorf("failed to create database '%v': %w", path, err)
+	}
+	result := 0
+	for {
+		if err = database.Write(sequence.MakeSlice(batch[:count])); err != nil {
+			return result, fmt.Errorf("failed to write candles after %v: %w", result, err)
+		}
+		result += count
+		if count, err = stream.ReadRates(batch); errors.Is(err, io.EOF) {
+			return result, nil
+		} else if err != nil {
+			return result, fmt.Errorf("failed to read candles after %v: %w", result, err)
+		}
+	}
 }

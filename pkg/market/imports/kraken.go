@@ -14,8 +14,8 @@ type krakenDecoder struct {
 }
 
 var (
-	_ Importer = krakenImporter{}
-	_ Decoder  = &krakenDecoder{}
+	_ TickImporter = krakenImporter{}
+	_ Decoder      = &krakenDecoder{}
 )
 
 func (self krakenImporter) Info() Info {

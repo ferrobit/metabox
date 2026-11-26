@@ -13,8 +13,8 @@ type kibotDecoder struct {
 }
 
 var (
-	_ Importer = kibotImporter{}
-	_ Decoder  = &kibotDecoder{}
+	_ TickImporter = kibotImporter{}
+	_ Decoder      = &kibotDecoder{}
 )
 
 func (self kibotImporter) Info() Info {

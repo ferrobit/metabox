@@ -16,6 +16,8 @@ import (
 type Stream struct {
 	reader  *bufio.Reader
 	decoder Decoder
+	rates   RateDecoder
+	data    quote.Data
 	line    int
 	last    uint64
 	started bool
@@ -27,8 +29,19 @@ type utf16Reader struct {
 }
 
 func Open(importer Importer, source Source, reader io.Reader) (*Stream, error) {
-	decoder := importer.NewDecoder(source)
-	if err := decoder.Validate(); err != nil {
+	result := &Stream{}
+	var err error
+	switch importer := importer.(type) {
+	case TickImporter:
+		result.decoder, result.data = importer.NewDecoder(source), quote.DataTicks
+		err = result.decoder.Validate()
+	case RateImporter:
+		result.rates, result.data = importer.NewRateDecoder(source), quote.DataCandles
+		err = result.rates.Validate()
+	default:
+		err = errors.New("importer has no decoder")
+	}
+	if err != nil {
 		return nil, fmt.Errorf("imports.Open failed to prepare '%v' decoder: %w",
 			importer.Info().Format, err)
 	}
@@ -40,36 +53,39 @@ func Open(importer Importer, source Source, reader io.Reader) (*Stream, error) {
 		_, _ = buffered.Discard(2)
 		buffered = bufio.NewReaderSize(&utf16Reader{reader: buffered}, LineSize)
 	}
-	return &Stream{reader: buffered, decoder: decoder}, nil
+	result.reader = buffered
+	return result, nil
 }
 
 func TickKey(tick *quote.Tick) uint64 {
 	return binary.NativeEndian.Uint64(utils.MakeSlice(&tick.Time))
 }
 
+func RateKey(rate *quote.MqlRate) uint64 {
+	return uint64(rate.Time)
+}
+
+func (self *Stream) Data() quote.Data {
+	return self.data
+}
+
 func (self *Stream) Symbol() string {
+	if self.rates != nil {
+		return self.rates.Symbol()
+	}
 	return self.decoder.Symbol()
 }
 
 func (self *Stream) Read(target []quote.Tick) (int, error) {
+	if self.decoder == nil {
+		return 0, fmt.Errorf("stream has %v, not ticks", self.data)
+	}
 	result := 0
 	for result < len(target) && !self.done {
-		data, err := self.reader.ReadSlice('\n')
-		if errors.Is(err, bufio.ErrBufferFull) {
-			return result, fmt.Errorf("line %v is longer than %v bytes", self.line+1, LineSize)
-		} else if errors.Is(err, io.EOF) {
-			self.done = true
-		} else if err != nil {
-			return result, fmt.Errorf("failed to read line %v: %w", self.line+1, err)
-		}
-		if self.line++; len(data) == 0 {
-			continue
-		}
-		line := unsafe.String(unsafe.SliceData(data), len(data))
-		for len(line) != 0 && (line[len(line)-1] == '\n' || line[len(line)-1] == '\r') {
-			line = line[:len(line)-1]
-		}
-		if isBlank(line) {
+		line, err := self.nextLine()
+		if err != nil {
+			return result, err
+		} else if line == "" {
 			continue
 		}
 		tick := &target[result]
@@ -88,6 +104,60 @@ func (self *Stream) Read(target []quote.Tick) (int, error) {
 		return 0, io.EOF
 	}
 	return result, nil
+}
+
+func (self *Stream) ReadRates(target []quote.MqlRate) (int, error) {
+	if self.rates == nil {
+		return 0, fmt.Errorf("stream has %v, not candles", self.data)
+	}
+	result := 0
+	for result < len(target) && !self.done {
+		line, err := self.nextLine()
+		if err != nil {
+			return result, err
+		} else if line == "" {
+			continue
+		}
+		rate := &target[result]
+		if ok, err := self.rates.Decode(line, rate); err != nil {
+			return result, fmt.Errorf("failed to decode line %v: %w", self.line, err)
+		} else if !ok {
+			continue
+		} else if rate.Time <= 0 {
+			return result, fmt.Errorf("invalid bar time (%v) on line %v", rate.Time, self.line)
+		}
+		if key := RateKey(rate); self.started && key <= self.last {
+			continue
+		}
+		self.last, self.started = RateKey(rate), true
+		result++
+	}
+	if result == 0 && self.done {
+		return 0, io.EOF
+	}
+	return result, nil
+}
+
+func (self *Stream) nextLine() (string, error) {
+	data, err := self.reader.ReadSlice('\n')
+	if errors.Is(err, bufio.ErrBufferFull) {
+		return "", fmt.Errorf("line %v is longer than %v bytes", self.line+1, LineSize)
+	} else if errors.Is(err, io.EOF) {
+		self.done = true
+	} else if err != nil {
+		return "", fmt.Errorf("failed to read line %v: %w", self.line+1, err)
+	}
+	if self.line++; len(data) == 0 {
+		return "", nil
+	}
+	line := unsafe.String(unsafe.SliceData(data), len(data))
+	for len(line) != 0 && (line[len(line)-1] == '\n' || line[len(line)-1] == '\r') {
+		line = line[:len(line)-1]
+	}
+	if isBlank(line) {
+		return "", nil
+	}
+	return line, nil
 }
 
 func (self *utf16Reader) Read(target []byte) (int, error) {

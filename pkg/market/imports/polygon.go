@@ -20,9 +20,9 @@ type polygonDecoder struct {
 }
 
 var (
-	_ Importer = polygonTradesImporter{}
-	_ Importer = polygonQuotesImporter{}
-	_ Decoder  = &polygonDecoder{}
+	_ TickImporter = polygonTradesImporter{}
+	_ TickImporter = polygonQuotesImporter{}
+	_ Decoder      = &polygonDecoder{}
 )
 
 func (self polygonTradesImporter) Info() Info {

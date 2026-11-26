@@ -14,8 +14,8 @@ type bybitDecoder struct {
 }
 
 var (
-	_ Importer = bybitImporter{}
-	_ Decoder  = &bybitDecoder{}
+	_ TickImporter = bybitImporter{}
+	_ Decoder      = &bybitDecoder{}
 )
 
 func (self bybitImporter) Info() Info {

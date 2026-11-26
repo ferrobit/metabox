@@ -8,6 +8,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/klauspost/compress/s2"
 	"github.com/klauspost/compress/zstd"
 )
 
@@ -16,13 +17,13 @@ type packer struct {
 	decoder *zstd.Decoder
 	buffers [][]byte
 	packed  []byte
-	plain   []byte
 	loaded  int
 	clock   uint64
 }
 
 const (
 	CompressionNone         = "none"
+	CompressionS2           = "s2"
 	CompressionZstd         = "zstd"
 	DefaultCacheFiles       = 16
 	DefaultCompressionDelay = 5 * time.Second
@@ -31,8 +32,8 @@ const (
 	LevelDefault            = "default"
 	LevelFastest            = "fastest"
 	PackedHeaderSize        = 5 * KeySize
-	PackedMagic             = uint64(0x7a71657378626f6d) // NOTE: Bytes "mobxseqz" on little-endian.
-	ShuffleBlock            = 8
+	PackedMagic             = uint64(0x6474737a78626f6d) // NOTE: Bytes "mobxzstd" on little-endian.
+	S2Magic                 = uint64(0x3273327378626f6d) // NOTE: Bytes "mobxs2s2" on little-endian.
 )
 
 func encoderLevel(level string) (zstd.EncoderLevel, error) {
@@ -49,6 +50,10 @@ func encoderLevel(level string) (zstd.EncoderLevel, error) {
 	return 0, fmt.Errorf("unsupported compression level '%v'", level)
 }
 
+func packedMagic(magic uint64) bool {
+	return magic == PackedMagic || magic == S2Magic
+}
+
 func resizeBuffer(buffer []byte, size int) []byte {
 	if cap(buffer) < size {
 		return make([]byte, size)
@@ -56,102 +61,41 @@ func resizeBuffer(buffer []byte, size int) []byte {
 	return buffer[:size]
 }
 
-func shuffleRecords(target, source []byte, size int) {
-	count := len(source) / size
-	transposeRecords(target, source, size, count, false)
-	transposeTail(target, source, size, count, false)
-}
-
-func transposeBlock(row0, row1, row2, row3, row4, row5, row6, row7 uint64) (uint64, uint64,
-	uint64, uint64, uint64, uint64, uint64, uint64) {
-	const mask8, mask16, mask32 = 0x00ff00ff00ff00ff, 0x0000ffff0000ffff, 0x00000000ffffffff
-	row0, row1 = row0&mask8|(row1&mask8)<<8, (row0>>8)&mask8|row1&^mask8
-	row2, row3 = row2&mask8|(row3&mask8)<<8, (row2>>8)&mask8|row3&^mask8
-	row4, row5 = row4&mask8|(row5&mask8)<<8, (row4>>8)&mask8|row5&^mask8
-	row6, row7 = row6&mask8|(row7&mask8)<<8, (row6>>8)&mask8|row7&^mask8
-	row0, row2 = row0&mask16|(row2&mask16)<<16, (row0>>16)&mask16|row2&^mask16
-	row1, row3 = row1&mask16|(row3&mask16)<<16, (row1>>16)&mask16|row3&^mask16
-	row4, row6 = row4&mask16|(row6&mask16)<<16, (row4>>16)&mask16|row6&^mask16
-	row5, row7 = row5&mask16|(row7&mask16)<<16, (row5>>16)&mask16|row7&^mask16
-	row0, row4 = row0&mask32|(row4&mask32)<<32, (row0>>32)&mask32|row4&^mask32
-	row1, row5 = row1&mask32|(row5&mask32)<<32, (row1>>32)&mask32|row5&^mask32
-	row2, row6 = row2&mask32|(row6&mask32)<<32, (row2>>32)&mask32|row6&^mask32
-	row3, row7 = row3&mask32|(row7&mask32)<<32, (row3>>32)&mask32|row7&^mask32
-	return row0, row1, row2, row3, row4, row5, row6, row7
-}
-
-func transposeRecords(target, source []byte, size, count int, inverse bool) {
-	if inverse {
-		target, source = source, target
-	}
-	order := binary.LittleEndian
-	// NOTE: Records are rows of the matrix, shuffled columns are its columns.
-	for group := 0; group+ShuffleBlock <= size; group += ShuffleBlock {
-		for base := 0; base+ShuffleBlock <= count; base += ShuffleBlock {
-			rows, columns := source[base*size+group:], target[group*count+base:]
-			var row0, row1, row2, row3, row4, row5, row6, row7 uint64
-			if !inverse {
-				row0, row1, row2, row3 = order.Uint64(rows), order.Uint64(rows[size:]),
-					order.Uint64(rows[2*size:]), order.Uint64(rows[3*size:])
-				row4, row5, row6, row7 = order.Uint64(rows[4*size:]), order.Uint64(rows[5*size:]),
-					order.Uint64(rows[6*size:]), order.Uint64(rows[7*size:])
-			} else {
-				row0, row1, row2, row3 = order.Uint64(columns), order.Uint64(columns[count:]),
-					order.Uint64(columns[2*count:]), order.Uint64(columns[3*count:])
-				row4, row5, row6, row7 = order.Uint64(columns[4*count:]),
-					order.Uint64(columns[5*count:]), order.Uint64(columns[6*count:]),
-					order.Uint64(columns[7*count:])
-			}
-			row0, row1, row2, row3, row4, row5, row6, row7 = transposeBlock(row0, row1, row2, row3,
-				row4, row5, row6, row7)
-			if !inverse {
-				order.PutUint64(columns, row0)
-				order.PutUint64(columns[count:], row1)
-				order.PutUint64(columns[2*count:], row2)
-				order.PutUint64(columns[3*count:], row3)
-				order.PutUint64(columns[4*count:], row4)
-				order.PutUint64(columns[5*count:], row5)
-				order.PutUint64(columns[6*count:], row6)
-				order.PutUint64(columns[7*count:], row7)
-			} else {
-				order.PutUint64(rows, row0)
-				order.PutUint64(rows[size:], row1)
-				order.PutUint64(rows[2*size:], row2)
-				order.PutUint64(rows[3*size:], row3)
-				order.PutUint64(rows[4*size:], row4)
-				order.PutUint64(rows[5*size:], row5)
-				order.PutUint64(rows[6*size:], row6)
-				order.PutUint64(rows[7*size:], row7)
-			}
-		}
-	}
-}
-
-func transposeTail(target, source []byte, size, count int, inverse bool) {
-	rows, columns := count/ShuffleBlock*ShuffleBlock, size/ShuffleBlock*ShuffleBlock
-	for index := range count {
-		first := columns
-		if index >= rows {
-			first = 0
-		}
-		for offset := first; offset < size; offset++ {
-			if inverse {
-				target[index*size+offset] = source[offset*count+index]
-			} else {
-				target[offset*count+index] = source[index*size+offset]
-			}
-		}
-	}
-}
-
-func unshuffleRecords(target, source []byte, size int) {
-	count := len(source) / size
-	transposeRecords(target, source, size, count, true)
-	transposeTail(target, source, size, count, true)
-}
-
 func (self *database) compressing() bool {
-	return self.config.Compression == CompressionZstd
+	return self.config.Compression == CompressionZstd || self.config.Compression == CompressionS2
+}
+
+func (self *database) decodeRecords(magic uint64, source, target []byte) ([]byte, error) {
+	if magic == PackedMagic {
+		return self.getPacker().decoder.DecodeAll(source, target[:0])
+	} else if length, err := s2.DecodedLen(source); err != nil {
+		return nil, fmt.Errorf("failed to get decoded length: %w", err)
+	} else if length > len(target) {
+		return nil, fmt.Errorf("decoded length (%v) exceeds buffer", length)
+	} else {
+		return s2.Decode(target[:length], source)
+	}
+}
+
+func (self *database) encodeRecords(header, records []byte) []byte {
+	packer := self.getPacker()
+	if self.config.Compression == CompressionZstd {
+		return packer.encoder.EncodeAll(records, header)
+	}
+	size := len(header) + s2.MaxEncodedLen(len(records))
+	if cap(header) < size {
+		header = append(make([]byte, 0, size), header...)
+	}
+	target := header[len(header):size]
+	switch self.config.CompressionLevel {
+	case LevelBest:
+		target = s2.EncodeBest(target, records)
+	case LevelBetter:
+		target = s2.EncodeBetter(target, records)
+	default:
+		target = s2.Encode(target, records)
+	}
+	return header[:len(header)+len(target)]
 }
 
 func (self *database) evictFile(file *dataFile) error {
@@ -210,28 +154,33 @@ func (self *database) loadFile(file *dataFile) error {
 		return fmt.Errorf("failed to stat packed data file '%v': %w", path, err)
 	}
 	packer.packed = resizeBuffer(packer.packed, int(info.Size()))
-	recordSize := self.config.RecordSize
+	recordSize, data := self.config.RecordSize, self.takeBuffer()
 	if _, err = io.ReadFull(handle, packer.packed); err != nil {
+		self.putBuffer(data)
 		return fmt.Errorf("failed to read packed data file '%v': %w", path, err)
 	} else if count, start, err := self.readPackedHeader(packer.packed); err != nil {
+		self.putBuffer(data)
 		return fmt.Errorf("failed to read header of packed data file '%v': %w", path, err)
 	} else if count != file.count || start != file.start {
+		self.putBuffer(data)
 		return fmt.Errorf("packed data file '%v' has changed (%v records)", path, count)
-	} else if packer.plain, err = packer.decoder.DecodeAll(packer.packed[PackedHeaderSize:],
-		packer.plain[:0]); err != nil {
+	} else if records, err := self.decodeRecords(binary.NativeEndian.Uint64(packer.packed),
+		packer.packed[PackedHeaderSize:], data[file.offset:]); err != nil {
+		self.putBuffer(data)
 		return fmt.Errorf("failed to decompress data file '%v': %w", path, err)
-	} else if len(packer.plain) != count*recordSize {
-		return fmt.Errorf("unexpected decompressed size (%v) of data file '%v'",
-			len(packer.plain), path)
+	} else if len(records) != count*recordSize {
+		self.putBuffer(data)
+		return fmt.Errorf("unexpected decompressed size (%v) of data file '%v'", len(records),
+			path)
+	} else {
+		// NOTE: The offset is kept because readers use it under RLock without the cache lock.
+		end := file.offset + copy(data[file.offset:], records)
+		clear(data[:file.offset])
+		clear(data[end:])
+		binary.NativeEndian.PutUint64(data, HeaderMagic)
+		binary.NativeEndian.PutUint64(data[KeySize:], uint64((file.offset-HeaderSize)/recordSize))
+		file.data = data
 	}
-	// NOTE: The offset is kept because readers use it under RLock without the cache lock.
-	file.data = self.takeBuffer()
-	end := file.offset + len(packer.plain)
-	clear(file.data[:file.offset])
-	clear(file.data[end:])
-	unshuffleRecords(file.data[file.offset:end], packer.plain, recordSize)
-	binary.NativeEndian.PutUint64(file.data, HeaderMagic)
-	binary.NativeEndian.PutUint64(file.data[KeySize:], uint64((file.offset-HeaderSize)/recordSize))
 	return nil
 }
 
@@ -247,10 +196,16 @@ func (self *database) openPacked(file *dataFile, handle *os.File) error {
 	return nil
 }
 
+func (self *database) putBuffer(buffer []byte) {
+	packer := self.getPacker()
+	packer.buffers = append(packer.buffers, buffer)
+	packer.loaded--
+}
+
 func (self *database) readPackedHeader(header []byte) (int, uint64, error) {
 	if len(header) < PackedHeaderSize {
 		return 0, 0, fmt.Errorf("packed header is too short (%v)", len(header))
-	} else if magic := binary.NativeEndian.Uint64(header); magic != PackedMagic {
+	} else if magic := binary.NativeEndian.Uint64(header); !packedMagic(magic) {
 		return 0, 0, fmt.Errorf("invalid packed header magic (%#x)", magic)
 	} else if count := int(binary.NativeEndian.Uint64(header[KeySize:])); count <= 0 ||
 		count > self.capacity() {
@@ -265,9 +220,7 @@ func (self *database) releaseFile(file *dataFile) {
 		file.freeFunc()
 		file.freeFunc = NilFreeFunc
 	} else if file.data != nil {
-		packer := self.getPacker()
-		packer.buffers = append(packer.buffers, file.data)
-		packer.loaded--
+		self.putBuffer(file.data)
 		file.data = nil
 	}
 }
@@ -276,17 +229,18 @@ func (self *database) storeFile(file *dataFile, path string) error {
 	if !file.packed || !file.dirty || file.data == nil {
 		return nil
 	}
-	packer, recordSize := self.getPacker(), self.config.RecordSize
-	records := self.records(file)
-	packer.plain = resizeBuffer(packer.plain, len(records))
-	shuffleRecords(packer.plain, records, recordSize)
+	packer, records := self.getPacker(), self.records(file)
 	header := packer.packed[:0]
-	header = binary.NativeEndian.AppendUint64(header, PackedMagic)
+	magic := PackedMagic
+	if self.config.Compression == CompressionS2 {
+		magic = S2Magic
+	}
+	header = binary.NativeEndian.AppendUint64(header, magic)
 	header = binary.NativeEndian.AppendUint64(header, uint64(file.count))
 	header = binary.NativeEndian.AppendUint64(header, file.start)
 	header = binary.NativeEndian.AppendUint64(header, file.last)
 	header = binary.NativeEndian.AppendUint64(header, uint64(len(records)))
-	packer.packed = packer.encoder.EncodeAll(packer.plain, header)
+	packer.packed = self.encodeRecords(header, records)
 	if err := writeFile(path, packer.packed); err != nil {
 		return fmt.Errorf("failed to write packed data file '%v': %w", path, err)
 	}

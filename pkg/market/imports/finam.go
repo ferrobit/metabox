@@ -19,8 +19,8 @@ type finamDecoder struct {
 }
 
 var (
-	_ Importer = finamImporter{}
-	_ Decoder  = &finamDecoder{}
+	_ TickImporter = finamImporter{}
+	_ Decoder      = &finamDecoder{}
 )
 
 func (self finamImporter) Info() Info {

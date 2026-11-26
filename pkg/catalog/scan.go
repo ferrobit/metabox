@@ -31,6 +31,8 @@ type PlanGroup struct {
 	Format       quote.Format     `json:"format"`
 	Version      quote.Version    `json:"version"`
 	Title        string           `json:"title"`
+	Data         quote.Data       `json:"data"`
+	Timeframe    string           `json:"timeframe"`
 	Alternatives []string         `json:"alternatives"`
 	Files        []PlanFile       `json:"files"`
 	Size         int64            `json:"size"`
@@ -153,16 +155,17 @@ func (self *planBuilder) add(file *walker.File) error {
 		return nil
 	}
 	guess := guessSymbol(self.words, matches[0].Symbol, file.Path)
-	info := matches[0].Importer.Info()
-	key := guess.symbol + "\x00" + string(info.Format) + "\x00" + string(info.Version)
+	info, data := matches[0].Importer.Info(), imports.DataOf(matches[0].Importer)
+	key := guess.symbol + "\x00" + string(info.Format) + "\x00" + string(info.Version) + "\x00" +
+		matches[0].Timeframe
 	index, ok := self.groups[key]
 	if !ok {
 		index = len(self.plan.Groups)
 		self.groups[key] = index
 		group := PlanGroup{Symbol: guess.symbol, Category: guess.category, Score: guess.score,
-			Format: info.Format, Version: info.Version, Title: info.Title,
-			Alternatives: guess.alternatives, Files: []PlanFile{}}
-		if target, err := NormalizeName(guess.symbol); err == nil {
+			Format: info.Format, Version: info.Version, Title: info.Title, Data: data,
+			Timeframe: matches[0].Timeframe, Alternatives: guess.alternatives, Files: []PlanFile{}}
+		if target, err := self.target(guess.symbol, group); err == nil {
 			group.Target, group.Exists = target, slices.Contains(self.plan.Symbols, target)
 		}
 		self.plan.Groups = append(self.plan.Groups, group)
@@ -178,4 +181,11 @@ func (self *planBuilder) skip(name string, size int64, reason string) {
 		self.plan.Skipped = append(self.plan.Skipped, SkippedFile{Path: name, Size: size,
 			Reason: reason})
 	}
+}
+
+func (self *planBuilder) target(symbol string, group PlanGroup) (string, error) {
+	if group.Data == quote.DataCandles {
+		return RatesName(symbol, group.Timeframe)
+	}
+	return NormalizeName(symbol)
 }

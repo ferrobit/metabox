@@ -16,8 +16,8 @@ type histDataDecoder struct {
 const HistDataOffset = -5 * 60 * 60
 
 var (
-	_ Importer = histDataImporter{}
-	_ Decoder  = &histDataDecoder{}
+	_ TickImporter = histDataImporter{}
+	_ Decoder      = &histDataDecoder{}
 )
 
 func (self histDataImporter) Info() Info {

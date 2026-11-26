@@ -19,7 +19,6 @@ import (
 	"unsafe"
 
 	"github.com/BurntSushi/toml"
-	"orion.io/tools/metabox/pkg/market/quote"
 )
 
 type FreeFunc func() // NOTE: Always call returned FreeFunc with defer.
@@ -91,7 +90,6 @@ const (
 	LockAttempts    = 3
 	LockName        = "sequence.lock"
 	NameLength      = 20
-	QuoteSize       = int(unsafe.Sizeof(quote.Tick{}))
 	MergeSuffix     = ".merge" + TempSuffix
 	TempSuffix      = ".tmp"
 )
@@ -101,9 +99,9 @@ var _ Database = &database{}
 func NilFreeFunc() {
 }
 
-func New(path string, mode Mode, config Config) (Database, FreeFunc, error) {
+func New(path string, mode Mode, recordSize int, config Config) (Database, FreeFunc, error) {
 	result := &database{}
-	if err := result.internalNew(path, mode, config); err != nil {
+	if err := result.internalNew(path, mode, recordSize, config); err != nil {
 		return nil, NilFreeFunc, fmt.Errorf("sequence.New failed: %w", err)
 	} else if result.writable() {
 		result.startCompactor(CompactDelay)
@@ -179,7 +177,8 @@ func applyCompression(target *Config, source Config) error {
 	} else if target.CacheFiles <= 0 {
 		target.CacheFiles = DefaultCacheFiles
 	}
-	if target.Compression != CompressionNone && target.Compression != CompressionZstd {
+	if target.Compression != CompressionNone && target.Compression != CompressionZstd &&
+		target.Compression != CompressionS2 {
 		return fmt.Errorf("unsupported compression '%v'", target.Compression)
 	} else if _, err := encoderLevel(target.CompressionLevel); err != nil {
 		return fmt.Errorf("failed to check compression level: %w", err)
@@ -262,9 +261,6 @@ func (self *database) createConfig(configPath string, config Config) error {
 	if config.FileSize == 0 {
 		config.FileSize = DefaultFileSize
 	}
-	if config.RecordSize == 0 {
-		config.RecordSize = QuoteSize
-	}
 	if config.RecordSize < KeySize {
 		return fmt.Errorf("record size is less than key size (%v)", config.RecordSize)
 	} else if config.FileSize < config.RecordSize {
@@ -309,7 +305,9 @@ func (self *database) dropFile(file *dataFile) error {
 	return nil
 }
 
-func (self *database) internalNew(path string, mode Mode, config Config) error {
+func (self *database) internalNew(path string, mode Mode, recordSize int, config Config) error {
+	// NOTE: Record size 0 on open takes the stored one; creation requires an explicit size.
+	config.RecordSize = recordSize
 	if mode&^(ModeAccess|ModeCreate|ModeExclusive|ModeTruncate) != 0 {
 		return fmt.Errorf("unsupported mode (%#x)", mode)
 	} else if access := mode & ModeAccess; access == ModeAccess {
@@ -459,8 +457,8 @@ func (self *database) packedFile(file *dataFile) (bool, error) {
 	}
 	defer handle.Close()
 	magic := make([]byte, KeySize)
-	if _, err = io.ReadFull(handle, magic); err != nil || binary.NativeEndian.Uint64(magic) !=
-		PackedMagic {
+	if _, err = io.ReadFull(handle, magic); err != nil ||
+		!packedMagic(binary.NativeEndian.Uint64(magic)) {
 		return false, nil
 	} else if _, err = handle.Seek(0, io.SeekStart); err != nil {
 		return false, fmt.Errorf("failed to seek data file '%v': %w", path, err)

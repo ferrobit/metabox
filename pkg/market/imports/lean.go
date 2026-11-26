@@ -21,8 +21,8 @@ const (
 )
 
 var (
-	_ Importer = leanImporter{}
-	_ Decoder  = &leanDecoder{}
+	_ TickImporter = leanImporter{}
+	_ Decoder      = &leanDecoder{}
 )
 
 func (self leanImporter) Info() Info {
