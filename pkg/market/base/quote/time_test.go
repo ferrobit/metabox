@@ -15,7 +15,7 @@ func TestNewTime_Flags(t *testing.T) {
 	{
 		value := NewTime(5, 1<<TimeBits)
 		require.Equal(t, uint64(5), value.Microsecond())
-		require.Equal(t, uint64(1<<TimeBits|5), value.value.Get())
+		require.Equal(t, uint64(1<<TimeBits|5), value.value)
 	}
 }
 
@@ -30,7 +30,7 @@ func TestTime_SetMicrosecond(t *testing.T) {
 		value := NewTime(5, 1<<TimeBits)
 		value.SetMicrosecond(42)
 		require.Equal(t, uint64(42), value.Microsecond())
-		require.Equal(t, uint64(1<<TimeBits), value.value.Get()&FlagsMask)
+		require.Equal(t, uint64(1<<TimeBits), value.value&FlagsMask)
 	}
 	{
 		var value Time

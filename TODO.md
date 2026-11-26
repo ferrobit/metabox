@@ -1,1 +1,62 @@
 # metabox TODO
+
+## Sequence database (`pkg/database/sequence`)
+
+### Engine
+
+- [ ] Store fixed-size records. The record size is set when the database is
+      created; by default a record is `quote.Quote` (time stamp + Ask/Bid
+      price), but it may be any other fixed-size structure.
+- [ ] Every record starts with an 8-byte native-endian `uint64` key (time
+      stamp in microseconds); keys are compared as numbers, not bytes.
+- [ ] Optimize for sequential write and sequential read; incoming records
+      are usually already sorted by key.
+- [ ] Inserts into the middle of the database are rare; not supported in the
+      first version (append only).
+
+### Storage layout
+
+- [ ] Create a database in a given directory.
+- [ ] Store data in files inside that directory.
+- [ ] Keep a database config file in TOML format in the directory, with all
+      database parameters as keys (file size, record size, ...).
+- [ ] Name each data file by the key of its first record in microseconds,
+      decimal, zero-padded so that all file names have the same length
+      (e.g. 20 digits for `uint64`).
+
+### Parameters
+
+- [ ] Data file size is set when the database is created.
+- [ ] Default data file size is 2 MiB; it is also the maximum file size.
+- [ ] Record size is set when the database is created; default is
+      `quote.Quote` size.
+
+### Step 1: Write (append)
+
+- [ ] `Write(records)` takes a slice of records with increasing keys.
+- [ ] The engine picks the target file itself: maps the last file, grows it,
+      copies records in.
+- [ ] When a file reaches the size limit (2 MiB by default), start a new file
+      named by the key of its first record.
+
+### Step 2: Index and seek
+
+- [ ] Build an in-memory index of all data files in the database:
+  - start key from the file name;
+  - record count from the file size divided by record size.
+- [ ] `Seek` finds the data file for a given key by binary search over the
+      index.
+
+### Step 3: Read
+
+- [ ] `Read(key, buffer)` takes a `uint64` key and a caller-provided buffer.
+- [ ] Find the file by the index, then binary search inside the mapped file
+      for the first record with key greater than or equal to the given key.
+- [ ] Copy as many records as fit into the buffer, continuing into the next
+      files if needed.
+- [ ] Return the number of records read; it may be less than requested at the
+      end of the database.
+- [ ] Map data files into memory (mmap) instead of `read` calls and extra
+      allocations.
+- [ ] TODO: Later consider returning mapped regions directly (zero copy),
+      including a list of regions when the range spans several files.

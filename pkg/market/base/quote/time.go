@@ -16,19 +16,20 @@ const (
 )
 
 type Time struct {
-	value utils.Uint64BE
+	value uint64
 }
 
 func NewTime(microsecond, flags uint64) Time {
-	return Time{value: utils.NewUint64BE(microsecond | flags)}
+	return Time{value: microsecond | flags}
 }
 
 func (self Time) Microsecond() uint64 {
-	return self.value.Get() & TimeMask
+	return self.value & TimeMask
 }
 
 func (self *Time) SetMicrosecond(microsecond uint64) {
-	self.value.Set(self.value.Get()&FlagsMask | microsecond&TimeMask)
+	self.value &= FlagsMask
+	self.value |= microsecond & TimeMask
 }
 
 func (self Time) Unpack() UTime {
@@ -47,5 +48,5 @@ func (self Time) String() string {
 }
 
 func (self Time) ToString(format string) string {
-	return fmt.Sprintf("%v.%6.6v", self.DateTime().Format(format), self.value.Get()%MaxMicrosecond)
+	return fmt.Sprintf("%v.%6.6v", self.DateTime().Format(format), self.value%MaxMicrosecond)
 }
