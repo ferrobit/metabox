@@ -16,7 +16,7 @@ func (self *database) Read(key uint64, target Slice) (int, error) {
 }
 
 func (self *database) read(key uint64, target Slice) (int, error) {
-	if err := self.checkAccess(FlagWriteOnly); err != nil {
+	if err := self.checkAccess(ModeWriteOnly); err != nil {
 		return 0, fmt.Errorf("failed to check access: %w", err)
 	} else if err := self.checkSlice(target); err != nil {
 		return 0, fmt.Errorf("failed to check target slice: %w", err)

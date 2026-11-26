@@ -24,10 +24,22 @@ type Config struct {
 	RecordSize int `toml:"record_size"`
 }
 
+type Mode int
+
+const (
+	ModeReadOnly  Mode = syscall.O_RDONLY
+	ModeWriteOnly Mode = syscall.O_WRONLY
+	ModeReadWrite Mode = syscall.O_RDWR
+	ModeCreate    Mode = syscall.O_CREAT
+	ModeExclusive Mode = syscall.O_EXCL
+	ModeTruncate  Mode = syscall.O_TRUNC
+	ModeAccess    Mode = ModeReadOnly | ModeWriteOnly | ModeReadWrite
+)
+
 type database struct {
 	locker sync.RWMutex
 	path   string
-	flags  int
+	mode   Mode
 	config Config
 	files  []dataFile
 	writer *os.File
@@ -45,13 +57,6 @@ type dataFile struct {
 const (
 	ConfigName      = "sequence.toml"
 	DefaultFileSize = 2 << 20
-	FlagAccessMode  = FlagReadOnly | FlagWriteOnly | FlagReadWrite
-	FlagCreate      = os.O_CREATE
-	FlagExclusive   = os.O_EXCL
-	FlagReadOnly    = os.O_RDONLY
-	FlagReadWrite   = os.O_RDWR
-	FlagTruncate    = os.O_TRUNC
-	FlagWriteOnly   = os.O_WRONLY
 	KeySize         = int(unsafe.Sizeof(uint64(0)))
 	LockAttempts    = 3
 	LockName        = "sequence.lock"
@@ -62,9 +67,9 @@ const (
 func NilFreeFunc() {
 }
 
-func New(path string, flags int, config Config) (Database, FreeFunc, error) {
+func New(path string, mode Mode, config Config) (Database, FreeFunc, error) {
 	result := &database{}
-	if err := result.internalNew(path, flags, config); err != nil {
+	if err := result.internalNew(path, mode, config); err != nil {
 		return nil, NilFreeFunc, fmt.Errorf("sequence.New failed: %w", err)
 	}
 	return result, result.Free, nil
@@ -142,10 +147,10 @@ func (self *database) Free() {
 	self.unlockDatabase()
 }
 
-func (self *database) checkAccess(denied int) error {
-	if self.flags&FlagAccessMode != denied {
+func (self *database) checkAccess(denied Mode) error {
+	if self.mode&ModeAccess != denied {
 		return nil
-	} else if denied == FlagReadOnly {
+	} else if denied == ModeReadOnly {
 		return errors.New("database is opened read-only")
 	} else {
 		return errors.New("database is opened write-only")
@@ -190,26 +195,26 @@ func (self *database) filePath(file *dataFile) string {
 	return filepath.Join(self.path, makeFileName(file.start))
 }
 
-func (self *database) internalNew(path string, flags int, config Config) error {
-	if flags&^(FlagAccessMode|FlagCreate|FlagExclusive|FlagTruncate) != 0 {
-		return fmt.Errorf("unsupported flags (%#x)", flags)
-	} else if access := flags & FlagAccessMode; access == FlagAccessMode {
+func (self *database) internalNew(path string, mode Mode, config Config) error {
+	if mode&^(ModeAccess|ModeCreate|ModeExclusive|ModeTruncate) != 0 {
+		return fmt.Errorf("unsupported mode (%#x)", mode)
+	} else if access := mode & ModeAccess; access == ModeAccess {
 		return fmt.Errorf("invalid access mode (%#x)", access)
-	} else if access == FlagReadOnly && flags&(FlagCreate|FlagTruncate) != 0 {
+	} else if access == ModeReadOnly && mode&(ModeCreate|ModeTruncate) != 0 {
 		return errors.New("read-only database cannot be created or truncated")
-	} else if flags&FlagExclusive != 0 && flags&FlagCreate == 0 {
-		return errors.New("exclusive flag requires create flag")
+	} else if mode&ModeExclusive != 0 && mode&ModeCreate == 0 {
+		return errors.New("exclusive mode requires create mode")
 	}
-	self.path, self.flags = path, flags
+	self.path, self.mode = path, mode
 	configPath := filepath.Join(path, ConfigName)
 	_, err := os.Stat(configPath)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("failed to stat config '%v': %w", configPath, err)
 	}
 	exists := err == nil
-	if exists && flags&FlagExclusive != 0 {
+	if exists && mode&ModeExclusive != 0 {
 		return fmt.Errorf("database '%v' already exists: %w", path, os.ErrExist)
-	} else if !exists && flags&FlagCreate == 0 {
+	} else if !exists && mode&ModeCreate == 0 {
 		return fmt.Errorf("database '%v' does not exist: %w", path, os.ErrNotExist)
 	} else if err = os.MkdirAll(path, 0o755); err != nil {
 		return fmt.Errorf("failed to create directory '%v': %w", path, err)
@@ -224,7 +229,7 @@ func (self *database) internalNew(path string, flags int, config Config) error {
 	}()
 	if !exists {
 		err = self.createConfig(configPath, config)
-	} else if err = self.readConfig(configPath, config); err == nil && flags&FlagTruncate != 0 {
+	} else if err = self.readConfig(configPath, config); err == nil && mode&ModeTruncate != 0 {
 		err = self.truncate()
 	}
 	if err != nil {
@@ -317,7 +322,7 @@ func (self *database) scan() error {
 	for index := range self.files {
 		file := &self.files[index]
 		flags := os.O_RDONLY
-		if index == len(self.files)-1 && self.flags&FlagAccessMode != FlagReadOnly {
+		if index == len(self.files)-1 && self.mode&ModeAccess != ModeReadOnly {
 			flags = os.O_RDWR
 		}
 		if err = self.openFile(file, flags); err != nil {

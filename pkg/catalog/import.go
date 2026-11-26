@@ -52,7 +52,7 @@ func (self *Catalog) ImportSymbol(kind, provider, symbol string, reader io.Reade
 
 func importTicks(path string, reader io.Reader) (int, error) {
 	database, freeFunc, err := sequence.New(path,
-		sequence.FlagReadWrite|sequence.FlagCreate|sequence.FlagExclusive, sequence.Config{})
+		sequence.ModeReadWrite|sequence.ModeCreate|sequence.ModeExclusive, sequence.Config{})
 	defer freeFunc()
 	if err != nil {
 		return 0, fmt.Errorf("failed to create database '%v': %w", path, err)

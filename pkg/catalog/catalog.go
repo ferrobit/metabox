@@ -139,7 +139,7 @@ func (self *Catalog) open(kind, provider, symbol string) (sequence.Database, err
 	if opened, ok := self.databases[path]; ok {
 		return opened.database, nil
 	}
-	database, freeFunc, err := sequence.New(path, sequence.FlagReadOnly, sequence.Config{})
+	database, freeFunc, err := sequence.New(path, sequence.ModeReadOnly, sequence.Config{})
 	if err != nil {
 		freeFunc()
 		return nil, fmt.Errorf("failed to open symbol '%v': %w", path, err)

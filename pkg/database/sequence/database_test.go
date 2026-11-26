@@ -12,7 +12,7 @@ import (
 	"orion.io/tools/metabox/pkg/market/quote"
 )
 
-const flagNew = FlagReadWrite | FlagCreate | FlagExclusive
+const modeNew = ModeReadWrite | ModeCreate | ModeExclusive
 
 func makeQuotes(keys ...uint64) []quote.Tick {
 	result := make([]quote.Tick, len(keys))
@@ -32,7 +32,7 @@ func quoteKeys(quotes []quote.Tick) []uint64 {
 }
 
 func TestDatabase_Concurrent(t *testing.T) {
-	database, freeFunc, err := New(t.TempDir(), flagNew, Config{FileSize: 4 * QuoteSize})
+	database, freeFunc, err := New(t.TempDir(), modeNew, Config{FileSize: 4 * QuoteSize})
 	defer freeFunc()
 	require.NoError(t, err)
 	var group sync.WaitGroup
@@ -82,63 +82,98 @@ func TestMakeSlice_Types(t *testing.T) {
 func TestNew_Config(t *testing.T) {
 	{
 		path := filepath.Join(t.TempDir(), "db")
-		database, freeFunc, err := New(path, flagNew, Config{})
+		database, freeFunc, err := New(path, modeNew, Config{})
 		defer freeFunc()
 		require.NoError(t, err)
 		require.Equal(t, Config{FileSize: DefaultFileSize, RecordSize: QuoteSize}, database.Config())
 		require.FileExists(t, filepath.Join(path, ConfigName))
-		_, freeFunc, err = New(path, flagNew, Config{})
+		_, freeFunc, err = New(path, modeNew, Config{})
 		defer freeFunc()
 		require.Error(t, err)
 	}
 	{
-		_, freeFunc, err := New(t.TempDir(), flagNew, Config{RecordSize: KeySize - 1})
+		_, freeFunc, err := New(t.TempDir(), modeNew, Config{RecordSize: KeySize - 1})
 		defer freeFunc()
 		require.Error(t, err)
 	}
 	{
-		_, freeFunc, err := New(t.TempDir(), flagNew, Config{FileSize: KeySize, RecordSize: 2 * KeySize})
+		_, freeFunc, err := New(t.TempDir(), modeNew, Config{FileSize: KeySize, RecordSize: 2 * KeySize})
 		defer freeFunc()
 		require.Error(t, err)
 	}
 }
 
-func TestNew_Flags(t *testing.T) {
+func TestNew_Lock(t *testing.T) {
 	path := t.TempDir()
-	for _, flags := range []int{FlagReadWrite | os.O_APPEND, FlagAccessMode,
-		FlagReadOnly | FlagCreate, FlagReadOnly | FlagTruncate, FlagReadWrite | FlagExclusive} {
-		_, freeFunc, err := New(path, flags, Config{})
+	database, freeFunc, err := New(path, modeNew, Config{})
+	defer freeFunc()
+	require.NoError(t, err)
+	require.FileExists(t, filepath.Join(path, LockName))
+	freeFunc()
+	require.NoFileExists(t, filepath.Join(path, LockName))
+	lock, err := os.Create(filepath.Join(path, LockName))
+	require.NoError(t, err)
+	defer lock.Close()
+	{
+		reopened, freeFunc, err := New(path, ModeReadWrite, Config{})
+		defer freeFunc()
+		require.NoError(t, err)
+		require.Equal(t, database.Config(), reopened.Config())
+		freeFunc()
+	}
+	lock, err = os.Create(filepath.Join(path, LockName))
+	require.NoError(t, err)
+	defer lock.Close()
+	require.NoError(t, syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB))
+	{
+		_, freeFunc, err := New(path, ModeReadOnly, Config{})
+		defer freeFunc()
+		require.ErrorIs(t, err, syscall.EWOULDBLOCK)
+	}
+	require.NoError(t, lock.Close())
+	{
+		_, freeFunc, err := New(path, ModeReadOnly, Config{})
+		defer freeFunc()
+		require.NoError(t, err)
+	}
+}
+
+func TestNew_Mode(t *testing.T) {
+	path := t.TempDir()
+	for _, mode := range []Mode{ModeReadWrite | Mode(os.O_APPEND), ModeAccess,
+		ModeReadOnly | ModeCreate, ModeReadOnly | ModeTruncate, ModeReadWrite | ModeExclusive} {
+		_, freeFunc, err := New(path, mode, Config{})
 		defer freeFunc()
 		require.Error(t, err)
 	}
 	{
-		_, freeFunc, err := New(path, FlagReadWrite, Config{})
+		_, freeFunc, err := New(path, ModeReadWrite, Config{})
 		defer freeFunc()
 		require.ErrorIs(t, err, os.ErrNotExist)
 	}
 	{
-		database, freeFunc, err := New(path, flagNew, Config{})
+		database, freeFunc, err := New(path, modeNew, Config{})
 		defer freeFunc()
 		require.NoError(t, err)
 		require.NoError(t, database.Write(MakeSlice(makeQuotes(1, 2, 3))))
-		_, otherFunc, err := New(path, FlagReadOnly, Config{})
+		_, otherFunc, err := New(path, ModeReadOnly, Config{})
 		defer otherFunc()
 		require.Error(t, err)
 		freeFunc()
 		require.NoFileExists(t, filepath.Join(path, LockName))
 	}
 	{
-		_, freeFunc, err := New(path, flagNew, Config{})
+		_, freeFunc, err := New(path, modeNew, Config{})
 		defer freeFunc()
 		require.ErrorIs(t, err, os.ErrExist)
 	}
 	{
-		_, freeFunc, err := New(path, FlagReadWrite, Config{RecordSize: KeySize})
+		_, freeFunc, err := New(path, ModeReadWrite, Config{RecordSize: KeySize})
 		defer freeFunc()
 		require.Error(t, err)
 	}
 	{
-		reader, freeFunc, err := New(path, FlagReadOnly, Config{})
+		reader, freeFunc, err := New(path, ModeReadOnly, Config{})
 		defer freeFunc()
 		require.NoError(t, err)
 		require.Equal(t, 3, reader.Count())
@@ -149,7 +184,7 @@ func TestNew_Flags(t *testing.T) {
 		freeFunc()
 	}
 	{
-		writer, freeFunc, err := New(path, FlagWriteOnly|FlagCreate, Config{})
+		writer, freeFunc, err := New(path, ModeWriteOnly|ModeCreate, Config{})
 		defer freeFunc()
 		require.NoError(t, err)
 		require.NoError(t, writer.Write(MakeSlice(makeQuotes(4))))
@@ -158,7 +193,7 @@ func TestNew_Flags(t *testing.T) {
 		freeFunc()
 	}
 	{
-		cleared, freeFunc, err := New(path, FlagReadWrite|FlagTruncate, Config{})
+		cleared, freeFunc, err := New(path, ModeReadWrite|ModeTruncate, Config{})
 		defer freeFunc()
 		require.NoError(t, err)
 		require.Zero(t, cleared.Count())
@@ -170,44 +205,9 @@ func TestNew_Flags(t *testing.T) {
 	}
 }
 
-func TestNew_Lock(t *testing.T) {
-	path := t.TempDir()
-	database, freeFunc, err := New(path, flagNew, Config{})
-	defer freeFunc()
-	require.NoError(t, err)
-	require.FileExists(t, filepath.Join(path, LockName))
-	freeFunc()
-	require.NoFileExists(t, filepath.Join(path, LockName))
-	lock, err := os.Create(filepath.Join(path, LockName))
-	require.NoError(t, err)
-	defer lock.Close()
-	{
-		reopened, freeFunc, err := New(path, FlagReadWrite, Config{})
-		defer freeFunc()
-		require.NoError(t, err)
-		require.Equal(t, database.Config(), reopened.Config())
-		freeFunc()
-	}
-	lock, err = os.Create(filepath.Join(path, LockName))
-	require.NoError(t, err)
-	defer lock.Close()
-	require.NoError(t, syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB))
-	{
-		_, freeFunc, err := New(path, FlagReadOnly, Config{})
-		defer freeFunc()
-		require.ErrorIs(t, err, syscall.EWOULDBLOCK)
-	}
-	require.NoError(t, lock.Close())
-	{
-		_, freeFunc, err := New(path, FlagReadOnly, Config{})
-		defer freeFunc()
-		require.NoError(t, err)
-	}
-}
-
 func TestNew_Reopen(t *testing.T) {
 	path := t.TempDir()
-	database, freeFunc, err := New(path, flagNew, Config{FileSize: 4 * QuoteSize})
+	database, freeFunc, err := New(path, modeNew, Config{FileSize: 4 * QuoteSize})
 	defer freeFunc()
 	require.NoError(t, err)
 	require.NoError(t, database.Write(MakeSlice(makeQuotes(1, 2, 3, 4, 5, 6, 7, 8, 9, 10))))
@@ -218,7 +218,7 @@ func TestNew_Reopen(t *testing.T) {
 	require.Equal(t, "00000000000000000005", entries[1].Name())
 	require.Equal(t, "00000000000000000009", entries[2].Name())
 	freeFunc()
-	reopened, freeFunc, err := New(path, FlagReadWrite, Config{})
+	reopened, freeFunc, err := New(path, ModeReadWrite, Config{})
 	defer freeFunc()
 	require.NoError(t, err)
 	require.Equal(t, 10, reopened.Count())
@@ -227,14 +227,14 @@ func TestNew_Reopen(t *testing.T) {
 	require.NoError(t, reopened.Write(MakeSlice(makeQuotes(11))))
 	require.Equal(t, 11, reopened.Count())
 	{
-		_, freeFunc, err := New(t.TempDir(), FlagReadWrite, Config{})
+		_, freeFunc, err := New(t.TempDir(), ModeReadWrite, Config{})
 		defer freeFunc()
 		require.Error(t, err)
 	}
 }
 
 func TestRead_Allocations(t *testing.T) {
-	database, freeFunc, err := New(t.TempDir(), flagNew, Config{FileSize: 64 * QuoteSize})
+	database, freeFunc, err := New(t.TempDir(), modeNew, Config{FileSize: 64 * QuoteSize})
 	defer freeFunc()
 	require.NoError(t, err)
 	keys := make([]uint64, 100)
@@ -253,7 +253,7 @@ func TestRead_Allocations(t *testing.T) {
 }
 
 func TestRead_Quotes(t *testing.T) {
-	database, freeFunc, err := New(t.TempDir(), flagNew, Config{FileSize: 4 * QuoteSize})
+	database, freeFunc, err := New(t.TempDir(), modeNew, Config{FileSize: 4 * QuoteSize})
 	defer freeFunc()
 	require.NoError(t, err)
 	source := makeQuotes(2, 4, 6, 8, 10, 12, 14, 16, 18, 20)
@@ -302,7 +302,7 @@ func TestRead_Quotes(t *testing.T) {
 }
 
 func TestWrite_Allocations(t *testing.T) {
-	database, freeFunc, err := New(t.TempDir(), flagNew, Config{})
+	database, freeFunc, err := New(t.TempDir(), modeNew, Config{})
 	defer freeFunc()
 	require.NoError(t, err)
 	source := makeQuotes(make([]uint64, 10)...)
@@ -321,7 +321,7 @@ func TestWrite_Allocations(t *testing.T) {
 }
 
 func TestWrite_Errors(t *testing.T) {
-	database, freeFunc, err := New(t.TempDir(), flagNew, Config{})
+	database, freeFunc, err := New(t.TempDir(), modeNew, Config{})
 	defer freeFunc()
 	require.NoError(t, err)
 	require.Error(t, database.Write(MakeSlice(make([]byte, QuoteSize+1))))
@@ -333,7 +333,7 @@ func TestWrite_Errors(t *testing.T) {
 
 func TestWrite_MqlRates(t *testing.T) {
 	size := int(unsafe.Sizeof(quote.MqlRate{}))
-	database, freeFunc, err := New(t.TempDir(), flagNew, Config{FileSize: 4 * size, RecordSize: size})
+	database, freeFunc, err := New(t.TempDir(), modeNew, Config{FileSize: 4 * size, RecordSize: size})
 	defer freeFunc()
 	require.NoError(t, err)
 	source := make([]quote.MqlRate, 6)
@@ -353,7 +353,7 @@ func TestWrite_MqlRates(t *testing.T) {
 }
 
 func TestWrite_RecordSize(t *testing.T) {
-	database, freeFunc, err := New(t.TempDir(), flagNew,
+	database, freeFunc, err := New(t.TempDir(), modeNew,
 		Config{FileSize: 3 * KeySize, RecordSize: KeySize})
 	defer freeFunc()
 	require.NoError(t, err)

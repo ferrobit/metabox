@@ -63,12 +63,13 @@
 
 ### Step 4: Open flags and locking
 
-- [x] One constructor `New(path, flags, config)` instead of `Create` and
-      `Open`; flags are aliases of `os.O_*` (`FlagReadOnly`, `FlagWriteOnly`,
-      `FlagReadWrite`, `FlagCreate`, `FlagExclusive`, `FlagTruncate`).
+- [x] One constructor `New(path, mode, config)` instead of `Create` and
+      `Open`; `Mode` constants alias `os.O_*` (`ModeReadOnly`,
+      `ModeWriteOnly`, `ModeReadWrite`, `ModeCreate`, `ModeExclusive`,
+      `ModeTruncate`).
 - [x] Read-only databases cannot be created or truncated; `Write` fails on a
       read-only database and `Read` fails on a write-only one.
-- [x] `FlagTruncate` removes all data files and keeps the config.
+- [x] `ModeTruncate` removes all data files and keeps the config.
 - [x] Exclusive lock file `sequence.lock` (`flock`): one owner at a time;
       the kernel releases it if the process dies; `Free` removes it.
 - [ ] Shared lock mode: many readers at once, or a single writer and no
