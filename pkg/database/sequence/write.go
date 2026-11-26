@@ -31,7 +31,7 @@ func (self *database) internalWriteBatch(batch Batch, source Slice) error {
 }
 
 func (self *database) writeRecords(source Slice) error {
-	self.locker.Lock()
+	self.lockWrite()
 	defer self.locker.Unlock()
 	if err := self.write(source); err != nil {
 		return err

@@ -55,7 +55,7 @@ func makeQuotes(keys ...uint64) []quote.Tick {
 
 func crashDatabase(engine *database) {
 	engine.stopCompactor()
-	engine.locker.Lock()
+	engine.lockWrite()
 	defer engine.locker.Unlock()
 	engine.closeJournal()
 	for index := range engine.files {
@@ -130,6 +130,40 @@ func benchmarkBatch(b *testing.B, batch int, config Config) {
 	}
 	require.NoError(b, buffer.Flush())
 	b.ReportMetric(float64(b.N*batch)/b.Elapsed().Seconds(), "records/s")
+}
+
+func benchmarkCold(b *testing.B, batch int, config Config) {
+	config.RecordSize = QuoteSize
+	path := diskDir(b)
+	{
+		database, freeFunc, err := New(path, modeNew, config)
+		defer freeFunc()
+		require.NoError(b, err)
+		fillTicks(b, database, 64*(DefaultFileSize/QuoteSize), 1)
+		freeFunc()
+	}
+	database, freeFunc, err := New(path, ModeReadOnly, config)
+	defer freeFunc()
+	require.NoError(b, err)
+	engine, target := internalOf(database), make([]quote.Tick, batch)
+	b.SetBytes(int64(database.Count() * QuoteSize))
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		b.StopTimer()
+		evictDatabase(b, engine)
+		b.StartTimer()
+		for cursor := uint64(0); ; {
+			count, err := database.Read(cursor, MakeSlice(target))
+			if err != nil {
+				b.Fatal(err)
+			} else if count < batch {
+				break
+			}
+			cursor = target[count-1].Time.Microsecond() + 1
+		}
+	}
+	b.ReportMetric(float64(b.N*database.Count())/b.Elapsed().Seconds(), "records/s")
 }
 
 func benchmarkMerge(b *testing.B, batch int, config Config) {
@@ -213,6 +247,26 @@ func diskDir(tb testing.TB) string {
 	return path
 }
 
+func evictDatabase(tb testing.TB, engine *database) {
+	engine.lockWrite()
+	defer engine.locker.Unlock()
+	engine.cache.Lock()
+	defer engine.cache.Unlock()
+	for index := range engine.files {
+		file := &engine.files[index]
+		if file.packed {
+			engine.releaseFile(file)
+		} else {
+			require.NoError(tb, syscall.Madvise(file.data, syscall.MADV_DONTNEED))
+		}
+		handle, err := os.Open(engine.dataPath(file.name))
+		require.NoError(tb, err)
+		_, _, errno := syscall.Syscall6(syscall.SYS_FADVISE64, handle.Fd(), 0, 0, 4, 0, 0)
+		require.NoError(tb, handle.Close())
+		require.Zero(tb, errno)
+	}
+}
+
 func fillDatabase(tb testing.TB, database Database, count int, step uint64) {
 	source := make([]quote.Tick, 1<<16)
 	for key := uint64(0); count > 0; count -= len(source) {
@@ -294,6 +348,26 @@ func BenchmarkBatch_Medium(b *testing.B) {
 
 func BenchmarkBatch_Small(b *testing.B) {
 	benchmarkBatch(b, 1, Config{})
+}
+
+func BenchmarkColdPacked_Huge(b *testing.B) {
+	benchmarkCold(b, 65536, Config{Compression: CompressionZstd})
+}
+
+func BenchmarkColdS2_Huge(b *testing.B) {
+	benchmarkCold(b, 65536, Config{Compression: CompressionS2})
+}
+
+func BenchmarkCold_Huge(b *testing.B) {
+	benchmarkCold(b, 65536, Config{})
+}
+
+func BenchmarkCold_Large(b *testing.B) {
+	benchmarkCold(b, 4096, Config{})
+}
+
+func BenchmarkCold_Small(b *testing.B) {
+	benchmarkCold(b, 16, Config{})
 }
 
 func BenchmarkMergePacked_Large(b *testing.B) {
@@ -1319,6 +1393,44 @@ func TestRead_Allocations(t *testing.T) {
 		}
 	})
 	require.Zero(t, allocations)
+}
+
+func TestRead_Prefetch(t *testing.T) {
+	keys := make([]uint64, 2000)
+	for index := range keys {
+		keys[index] = uint64(1 + 3*index)
+	}
+	for _, compression := range []string{CompressionNone, CompressionZstd, CompressionS2} {
+		database, freeFunc, err := New(t.TempDir(), modeNew, Config{RecordSize: QuoteSize,
+			FileSize: 64 * QuoteSize, Compression: compression, CacheFiles: 4})
+		defer freeFunc()
+		require.NoError(t, err)
+		require.NoError(t, database.Write(MakeSlice(makeQuotes(keys...))))
+		require.NoError(t, database.Sync())
+		evictDatabase(t, internalOf(database))
+		var group sync.WaitGroup
+		results := make([][]uint64, 4)
+		for worker := range results {
+			group.Go(func() {
+				target := make([]quote.Tick, 50)
+				for key := uint64(worker); ; key = target[len(target)-1].Time.Microsecond() + 1 {
+					if count, err := database.Read(key, MakeSlice(target)); err != nil || count == 0 {
+						return
+					} else {
+						target = target[:count]
+						results[worker] = append(results[worker], quoteKeys(target)...)
+					}
+				}
+			})
+		}
+		group.Wait()
+		for worker, result := range results {
+			require.Equal(t, keys[min(worker/2, 1):], result)
+		}
+		require.NoError(t, database.Write(MakeSlice(makeQuotes(2, 5))))
+		require.Equal(t, len(keys)+2, len(readAll(t, database)))
+		freeFunc()
+	}
 }
 
 func TestRead_Quotes(t *testing.T) {

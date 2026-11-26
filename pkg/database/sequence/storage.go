@@ -13,12 +13,13 @@ import (
 )
 
 type packer struct {
-	encoder *zstd.Encoder
-	decoder *zstd.Decoder
-	buffers [][]byte
-	packed  []byte
-	loaded  int
-	clock   uint64
+	encoder  *zstd.Encoder
+	decoder  *zstd.Decoder
+	buffers  [][]byte
+	packed   []byte
+	prefetch [][]byte
+	loaded   int
+	clock    uint64
 }
 
 const (
@@ -127,7 +128,7 @@ func (self *database) getPacker() *packer {
 		level, _ := encoderLevel(self.config.CompressionLevel)
 		encoder, _ := zstd.NewWriter(nil, zstd.WithEncoderLevel(level),
 			zstd.WithEncoderConcurrency(1), zstd.WithZeroFrames(true))
-		decoder, _ := zstd.NewReader(nil, zstd.WithDecoderConcurrency(1))
+		decoder, _ := zstd.NewReader(nil, zstd.WithDecoderConcurrency(2))
 		self.packer = &packer{encoder: encoder, decoder: decoder}
 	}
 	return self.packer
@@ -140,47 +141,15 @@ func (self *database) loadFile(file *dataFile) error {
 	packer := self.getPacker()
 	packer.clock++
 	file.used = packer.clock
-	if file.data != nil {
+	if self.waitLoading(file); file.data != nil {
 		return nil
 	}
-	path := self.dataPath(file.name)
-	handle, err := os.Open(path)
-	if err != nil {
-		return fmt.Errorf("failed to open packed data file '%v': %w", path, err)
+	data := self.takeBuffer()
+	if err := self.unpackRecords(file, &packer.packed, data); err != nil {
+		self.putBuffer(data)
+		return err
 	}
-	defer handle.Close()
-	info, err := handle.Stat()
-	if err != nil {
-		return fmt.Errorf("failed to stat packed data file '%v': %w", path, err)
-	}
-	packer.packed = resizeBuffer(packer.packed, int(info.Size()))
-	recordSize, data := self.config.RecordSize, self.takeBuffer()
-	if _, err = io.ReadFull(handle, packer.packed); err != nil {
-		self.putBuffer(data)
-		return fmt.Errorf("failed to read packed data file '%v': %w", path, err)
-	} else if count, start, err := self.readPackedHeader(packer.packed); err != nil {
-		self.putBuffer(data)
-		return fmt.Errorf("failed to read header of packed data file '%v': %w", path, err)
-	} else if count != file.count || start != file.start {
-		self.putBuffer(data)
-		return fmt.Errorf("packed data file '%v' has changed (%v records)", path, count)
-	} else if records, err := self.decodeRecords(binary.NativeEndian.Uint64(packer.packed),
-		packer.packed[PackedHeaderSize:], data[file.offset:]); err != nil {
-		self.putBuffer(data)
-		return fmt.Errorf("failed to decompress data file '%v': %w", path, err)
-	} else if len(records) != count*recordSize {
-		self.putBuffer(data)
-		return fmt.Errorf("unexpected decompressed size (%v) of data file '%v'", len(records),
-			path)
-	} else {
-		// NOTE: The offset is kept because readers use it under RLock without the cache lock.
-		end := file.offset + copy(data[file.offset:], records)
-		clear(data[:file.offset])
-		clear(data[end:])
-		binary.NativeEndian.PutUint64(data, HeaderMagic)
-		binary.NativeEndian.PutUint64(data[KeySize:], uint64((file.offset-HeaderSize)/recordSize))
-		file.data = data
-	}
+	file.data = data
 	return nil
 }
 
@@ -193,6 +162,42 @@ func (self *database) openPacked(file *dataFile, handle *os.File) error {
 	}
 	file.last = binary.NativeEndian.Uint64(header[3*KeySize:])
 	file.packed, file.offset, file.data = true, HeaderSize, nil
+	return nil
+}
+
+func (self *database) unpackRecords(file *dataFile, packed *[]byte, data []byte) error {
+	path := self.dataPath(file.name)
+	handle, err := os.Open(path)
+	if err != nil {
+		return fmt.Errorf("failed to open packed data file '%v': %w", path, err)
+	}
+	defer handle.Close()
+	info, err := handle.Stat()
+	if err != nil {
+		return fmt.Errorf("failed to stat packed data file '%v': %w", path, err)
+	}
+	*packed = resizeBuffer(*packed, int(info.Size()))
+	recordSize, source := self.config.RecordSize, *packed
+	if _, err = io.ReadFull(handle, source); err != nil {
+		return fmt.Errorf("failed to read packed data file '%v': %w", path, err)
+	} else if count, start, err := self.readPackedHeader(source); err != nil {
+		return fmt.Errorf("failed to read header of packed data file '%v': %w", path, err)
+	} else if count != file.count || start != file.start {
+		return fmt.Errorf("packed data file '%v' has changed (%v records)", path, count)
+	} else if records, err := self.decodeRecords(binary.NativeEndian.Uint64(source),
+		source[PackedHeaderSize:], data[file.offset:]); err != nil {
+		return fmt.Errorf("failed to decompress data file '%v': %w", path, err)
+	} else if len(records) != count*recordSize {
+		return fmt.Errorf("unexpected decompressed size (%v) of data file '%v'", len(records),
+			path)
+	} else {
+		// NOTE: The offset is kept because readers use it under RLock without the cache lock.
+		end := file.offset + copy(data[file.offset:], records)
+		clear(data[:file.offset])
+		clear(data[end:])
+		binary.NativeEndian.PutUint64(data, HeaderMagic)
+		binary.NativeEndian.PutUint64(data[KeySize:], uint64((file.offset-HeaderSize)/recordSize))
+	}
 	return nil
 }
 

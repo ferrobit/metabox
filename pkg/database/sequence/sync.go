@@ -8,7 +8,7 @@ import (
 )
 
 func (self *database) Sync() error {
-	self.locker.Lock()
+	self.lockWrite()
 	defer self.locker.Unlock()
 	if self.journal != nil {
 		if err := self.checkpoint(); err != nil {

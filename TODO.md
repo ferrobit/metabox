@@ -137,6 +137,11 @@
       mapped files are scanned linearly for torn tails first. A read-only
       open refuses a non-empty journal. Compaction syncs the merged file and
       the directory before removing sources when the journal is on.
+- [x] Sequential reads prefetch the next `PrefetchFiles` (2) files: raw files
+      get `madvise(MADV_WILLNEED)`, packed files are decoded by background
+      goroutines into the cache when `cache_files` is above 2. Readers wait
+      for a file being decoded instead of decoding it twice; writers wait
+      for prefetchers. Cold sequential reads are 1.6-2x faster.
 - [ ] TODO: Region locks instead of the global lock, if compaction pauses
       become noticeable.
 - [ ] TODO: Huge databases map every file; `vm.max_map_count` (65530 by
@@ -267,6 +272,16 @@
       interval list (M1 ... MN1); the choice is kept in the panel layout.
       Candles use an index axis, so weekends leave no gaps.
 - [ ] WebSocket stream for real-time ticks (binary frames).
+- [x] Candle renderer of our own (ECharts custom series): one width for
+      all candles, edges snapped to device pixels, no update animation on
+      zoom, so the chart does not jitter. Tick lines use minmax sampling.
+- [x] Candle styles: Gradient (default), Classic, Hollow, Wick Caps, OHLC
+      Bars, Neon, Glass, Capsule, Outline, Pastel, Monochrome.
+- [x] Settings dialog (File → Settings…, Ctrl+,; `web/settings.js`,
+      `web/settings.css`): sections on the left (Appearance, Charts,
+      Keyboard), editor on the right; Charts shows a live preview of the
+      candle style on random data.
+- [ ] Tick chart is empty when the zoom window falls inside a weekend gap.
 - [ ] Load older data when dragging to the left edge.
 - [ ] Server-side thinning of ticks for wide windows (min and max per pixel).
 - [ ] Trade markers, text labels and clickable objects with pop-ups.

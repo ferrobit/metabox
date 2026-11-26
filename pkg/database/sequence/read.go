@@ -52,6 +52,7 @@ func (self *database) read(key uint64, target Slice) (int, error) {
 			result += count
 		}
 	}
+	self.prefetchNext(fileIdx - 1)
 	return result, nil
 }
 

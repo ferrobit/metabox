@@ -48,7 +48,7 @@ func (self *database) compactGroup(cursor uint64) (uint64, bool, error) {
 	if err != nil {
 		return 0, false, fmt.Errorf("failed to merge data files %v-%v: %w", first, last-1, err)
 	}
-	self.locker.Lock()
+	self.lockWrite()
 	defer self.locker.Unlock()
 	if self.changes != changes {
 		self.releaseFile(&merged)
@@ -86,7 +86,7 @@ func (self *database) runCompactor(delay time.Duration, kick, done <-chan struct
 }
 
 func (self *database) flushPacked() error {
-	self.locker.Lock()
+	self.lockWrite()
 	defer self.locker.Unlock()
 	if self.journal != nil {
 		if err := self.checkpoint(); err != nil {

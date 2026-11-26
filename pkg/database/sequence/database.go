@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unsafe"
@@ -51,22 +52,26 @@ const (
 )
 
 type database struct {
-	locker     sync.RWMutex
-	compactor  sync.Mutex
-	cache      sync.Mutex
-	packer     *packer
-	journal    *journal
-	path       string
-	mode       Mode
-	config     Config
-	files      []dataFile
-	lock       *os.File
-	last       uint64
-	changes    uint64
-	kick       chan struct{}
-	done       chan struct{}
-	group      sync.WaitGroup
-	recovering bool
+	locker      sync.RWMutex
+	compactor   sync.Mutex
+	cache       sync.Mutex
+	packer      *packer
+	journal     *journal
+	path        string
+	mode        Mode
+	config      Config
+	files       []dataFile
+	lock        *os.File
+	last        uint64
+	changes     uint64
+	kick        chan struct{}
+	done        chan struct{}
+	group       sync.WaitGroup
+	recovering  bool
+	prefetched  atomic.Uint64
+	prefetchers sync.WaitGroup
+	loading     []uint64
+	loaded      *sync.Cond
 }
 
 type dataFile struct {
@@ -255,7 +260,7 @@ func (self *database) Count() int {
 
 func (self *database) Free() {
 	self.stopCompactor()
-	self.locker.Lock()
+	self.lockWrite()
 	defer self.locker.Unlock()
 	if self.writable() && self.journal != nil {
 		// NOTE: Free cannot report errors; call Sync before Free to check them.
@@ -337,6 +342,7 @@ func (self *database) dropFile(file *dataFile) error {
 }
 
 func (self *database) internalNew(path string, mode Mode, config Config) error {
+	self.loaded = sync.NewCond(&self.cache)
 	// NOTE: Record size 0 on open takes the stored one; creation requires an explicit size.
 	if mode&^(ModeAccess|ModeCreate|ModeExclusive|ModeTruncate) != 0 {
 		return fmt.Errorf("unsupported mode (%#x)", mode)

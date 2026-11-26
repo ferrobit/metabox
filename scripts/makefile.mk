@@ -45,6 +45,7 @@ serve:
 
 mql5:
 	$(GO) run ./cmd/mql5gen
+	$(GO) run ./cmd/mql5constants
 	$(MAKE) --no-print-directory format
 
 format:

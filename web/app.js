@@ -10,6 +10,21 @@ const CANDLE_FIELDS = ["time", "index", "open", "close", "low", "high"];
 const TICK_STRIDE = TICK_FIELDS.length;
 const CANDLE_STRIDE = CANDLE_FIELDS.length;
 const EMPTY_SERIES = new Float64Array(0);
+const CANDLE_STYLE_KEY = "metabox.candles.style";
+const DEFAULT_CANDLE_STYLE = "gradient";
+const CANDLE_STYLES = [
+  ["gradient", "Gradient"],
+  ["classic", "Classic"],
+  ["hollow", "Hollow"],
+  ["caps", "Wick Caps"],
+  ["bars", "OHLC Bars"],
+  ["neon", "Neon"],
+  ["glass", "Glass"],
+  ["capsule", "Capsule"],
+  ["outline", "Outline"],
+  ["pastel", "Pastel"],
+  ["mono", "Monochrome"],
+];
 const LITTLE_ENDIAN = new Uint8Array(new Float64Array([1]).buffer)[7] === 0x3f;
 const LAYOUT_KEY = "metabox.layout.v1";
 const THEME_KEY = "metabox.theme";
@@ -73,6 +88,7 @@ const state = {
   collapsed: new Set(),
   selected: null,
   theme: "themeArcPlus",
+  candleStyle: DEFAULT_CANDLE_STYLE,
   logs: [],
 };
 
@@ -756,7 +772,8 @@ class SymbolView {
       return;
     }
     if (!this.chart) {
-      this.chart = echarts.init(this.host, null, { renderer: "canvas" });
+      this.chart = echarts.init(this.host, null, { renderer: "canvas",
+        devicePixelRatio: window.devicePixelRatio || 1 });
       this.chart.on("datazoom", () => {
         const zoom = this.chart.getOption().dataZoom[0];
         if (zoom.end >= 99.5) {
@@ -770,8 +787,8 @@ class SymbolView {
     const option = {
       backgroundColor: "transparent",
       animation: true,
-      animationDuration: 400,
-      animationDurationUpdate: 250,
+      animationDuration: 300,
+      animationDurationUpdate: 0,
       textStyle: { fontFamily: colors.font, color: colors.text, fontSize: 11 },
       grid: { left: 8, right: 64, top: 12, bottom: 44 },
       tooltip: {
@@ -809,25 +826,25 @@ class SymbolView {
       },
       dataZoom: [
         { type: "inside", xAxisIndex: 0, filterMode: "filter", zoomOnMouseWheel: true,
-          moveOnMouseMove: true, preventDefaultMouseMove: true },
+          moveOnMouseMove: true, preventDefaultMouseMove: true, minValueSpan: candles ? 10 : undefined },
         { type: "slider", xAxisIndex: 0, height: 18, bottom: 8, borderColor: colors.border,
           textStyle: { color: colors.text }, showDetail: false },
       ],
       series: candles ? [{
         name: "candles",
-        type: "candlestick",
+        type: "custom",
         dimensions: CANDLE_FIELDS,
         encode: { x: "index", y: ["open", "close", "low", "high"], tooltip: ["open", "close", "low", "high"] },
         data: this.data,
-        itemStyle: { color: colors.up, color0: colors.down, borderColor: colors.up,
-          borderColor0: colors.down },
-        large: this.count > 5000,
+        renderItem: candleRenderer(state.candleStyle, colors),
+        clip: true,
+        animation: false,
       }] : [
-        { name: "bid", type: "line", showSymbol: false, sampling: "lttb", dimensions: TICK_FIELDS,
-          encode: { x: "time", y: "bid" }, data: this.data,
+        { name: "bid", type: "line", showSymbol: false, sampling: "minmax", dimensions: TICK_FIELDS,
+          encode: { x: "time", y: "bid" }, data: this.data, animation: false,
           lineStyle: { width: 1.25, color: colors.bid }, itemStyle: { color: colors.bid } },
-        { name: "ask", type: "line", showSymbol: false, sampling: "lttb", dimensions: TICK_FIELDS,
-          encode: { x: "time", y: "ask" }, data: this.data,
+        { name: "ask", type: "line", showSymbol: false, sampling: "minmax", dimensions: TICK_FIELDS,
+          encode: { x: "time", y: "ask" }, data: this.data, animation: false,
           lineStyle: { width: 1.25, color: colors.ask }, itemStyle: { color: colors.ask } },
       ],
       graphic: this.count === 0 ? [{ type: "text", left: 12, top: 12,
@@ -870,6 +887,9 @@ class SymbolView {
     if (this.info && this.info.data === "ticks") {
       items.push({ label: this.candles ? "Show Ticks" : "Show Candles",
         action: () => this.setMode(this.candles ? "ticks" : "candles") });
+    }
+    if (this.candles) {
+      items.push({ label: "Candle Style", submenu: candleStyleItems });
     }
     items.push("-", ...panelLayoutItems(dock.getPanel(this.id)));
     return items;
@@ -1350,6 +1370,137 @@ function applyTheme(key) {
     dock.updateOptions({ theme });
     requestAnimationFrame(() => eachView("chart", (view) => view.draw(false)));
   }
+}
+
+function parseColor(text) {
+  const value = String(text || "").trim();
+  let match = /^#([0-9a-f]{3})$/i.exec(value);
+  if (match) {
+    return match[1].split("").map((digit) => parseInt(digit + digit, 16));
+  }
+  match = /^#([0-9a-f]{6})/i.exec(value);
+  if (match) {
+    return [0, 2, 4].map((offset) => parseInt(match[1].slice(offset, offset + 2), 16));
+  }
+  match = /^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)/i.exec(value);
+  return match ? match.slice(1, 4).map(Number) : null;
+}
+
+function mixColor(color, target, amount) {
+  const source = parseColor(color);
+  const other = parseColor(target);
+  if (!source || !other) {
+    return color;
+  }
+  return `rgb(${source.map((value, index) => Math.round(value + (other[index] - value) * amount)).join(",")})`;
+}
+
+function alphaColor(color, alpha) {
+  const source = parseColor(color);
+  return source ? `rgba(${source.join(",")},${alpha})` : color;
+}
+
+function candleTone(style, colors, color) {
+  const base = style === "mono" ? colors.text : style === "pastel" ? mixColor(color, "#ffffff", 0.35) : color;
+  const result = { color: base, wick: base };
+  if (style === "gradient" || style === "capsule") {
+    result.wick = mixColor(base, colors.text, 0.3);
+    result.fill = new echarts.graphic.LinearGradient(0, 0, 0, 1, [
+      { offset: 0, color: mixColor(base, "#ffffff", 0.22) },
+      { offset: 1, color: mixColor(base, "#000000", 0.22) },
+    ]);
+  } else if (style === "glass") {
+    result.wick = mixColor(base, colors.text, 0.2);
+    result.fill = new echarts.graphic.LinearGradient(0, 0, 1, 0, [
+      { offset: 0, color: mixColor(base, "#ffffff", 0.45) },
+      { offset: 0.38, color: mixColor(base, "#ffffff", 0.12) },
+      { offset: 0.4, color: base },
+      { offset: 1, color: mixColor(base, "#000000", 0.3) },
+    ]);
+  } else if (style === "neon") {
+    result.fill = alphaColor(base, 0.2);
+  } else if (style === "pastel") {
+    result.wick = alphaColor(base, 0.7);
+  }
+  return result;
+}
+
+function candleRenderer(style, colors) {
+  const ratio = window.devicePixelRatio || 1;
+  const pixel = 1 / ratio;
+  const line = Math.max(1, Math.round(ratio)) / ratio;
+  const snap = (value) => Math.round(value * ratio) / ratio;
+  const crisp = (value) => (Math.floor(value * ratio) + 0.5) / ratio;
+  const tone = { up: candleTone(style, colors, colors.up), down: candleTone(style, colors, colors.down) };
+  const glow = (color) => style === "neon" ? { shadowBlur: 6, shadowColor: color } : {};
+  const stroke = (color) => ({ stroke: color, lineWidth: line, ...glow(color) });
+  const segment = (x1, y1, x2, y2, color) => ({ type: "line", silent: true, shape: { x1, y1, x2, y2 },
+    style: stroke(color) });
+  return (params, api) => {
+    const index = api.value("index");
+    const open = api.value("open");
+    const close = api.value("close");
+    const side = close >= open ? tone.up : tone.down;
+    const band = api.size([1, 0])[0];
+    const width = Math.max(pixel, snap(Math.min(band * 0.72, 48)));
+    const left = snap(api.coord([index, open])[0] - width / 2);
+    const middle = crisp(left + width / 2 - pixel / 2);
+    const high = snap(api.coord([index, api.value("high")])[1]);
+    const low = snap(api.coord([index, api.value("low")])[1]);
+    const yOpen = snap(api.coord([index, open])[1]);
+    const yClose = snap(api.coord([index, close])[1]);
+    const top = Math.min(yOpen, yClose);
+    const bottom = Math.max(yOpen, yClose, top + line);
+    const wickColor = side.wick;
+    if (width < 3) {
+      return segment(middle, high, middle, Math.max(low, high + line), side.color);
+    }
+    if (style === "bars") {
+      const tick = Math.max(2, Math.round(width / 2));
+      return { type: "group", children: [segment(middle, high, middle, low, side.color),
+        segment(middle - tick, crisp(yOpen), middle, crisp(yOpen), side.color),
+        segment(middle, crisp(yClose), middle + tick, crisp(yClose), side.color)] };
+    }
+    const children = [segment(middle, high, middle, top, wickColor),
+      segment(middle, bottom, middle, low, wickColor)];
+    if (style === "caps" && width >= 5) {
+      const cap = Math.max(2, Math.round(width * 0.3));
+      children.push(segment(middle - cap, crisp(high), middle + cap, crisp(high), side.color),
+        segment(middle - cap, crisp(low), middle + cap, crisp(low), side.color));
+    }
+    const body = { type: "rect", shape: { x: left, y: top, width, height: bottom - top } };
+    const hollow = style === "outline" || style === "neon" ||
+      ((style === "hollow" || style === "mono") && side === tone.up);
+    if (hollow) {
+      body.shape = { x: crisp(left), y: crisp(top), width: width - pixel,
+        height: Math.max(bottom - top - pixel, 0) };
+      body.style = { fill: side.fill || "transparent", ...stroke(side.color) };
+    } else if (style === "gradient" || style === "glass") {
+      body.shape.r = width >= 6 ? Math.min(2.5, width / 5) : 0;
+      body.style = { fill: side.fill, stroke: width >= 4 ? side.color : null, lineWidth: line };
+    } else if (style === "capsule") {
+      body.shape.r = Math.min(width / 2, (bottom - top) / 2);
+      body.style = { fill: side.fill };
+    } else if (style === "pastel") {
+      body.shape.r = width >= 6 ? 1.5 : 0;
+      body.style = { fill: side.color };
+    } else {
+      body.style = { fill: side.color };
+    }
+    children.push(body);
+    return { type: "group", children };
+  };
+}
+
+function applyCandleStyle(key) {
+  state.candleStyle = CANDLE_STYLES.some(([name]) => name === key) ? key : DEFAULT_CANDLE_STYLE;
+  storageSet(CANDLE_STYLE_KEY, state.candleStyle);
+  eachView("chart", (view) => view.candles && view.draw(false));
+}
+
+function candleStyleItems() {
+  return CANDLE_STYLES.map(([key, label]) => ({ label, checked: state.candleStyle === key,
+    action: () => applyCandleStyle(key) }));
 }
 
 function themeItems() {
@@ -2200,6 +2351,7 @@ const commands = [
     run: openDiskDialog },
   { id: "file.refresh", category: "File", label: "Refresh Providers", shortcut: "Ctrl+Alt+R",
     run: loadProviders },
+  { id: "file.settings", category: "File", label: "Settings…", shortcut: "Ctrl+,", run: () => openSettings() },
   { id: "view.palette", category: "View", label: "Command Palette…", shortcut: "F1", run: openPalette },
   { id: "view.navigator", category: "View", label: "Toggle Navigator", shortcut: "Ctrl+B",
     run: () => toggleUnique("navigator") },
@@ -2257,6 +2409,8 @@ function menubarEntries() {
       commandItem("file.importDisk"),
       "-",
       commandItem("file.refresh"),
+      "-",
+      commandItem("file.settings"),
     ] },
     { label: "View", items: () => [
       commandItem("view.palette"),
@@ -2268,6 +2422,7 @@ function menubarEntries() {
       commandItem("view.welcome"),
       "-",
       { label: "Theme", submenu: themeItems },
+      { label: "Candle Style", submenu: candleStyleItems },
       commandItem("view.nextTheme"),
       "-",
       commandItem("view.resetLayout"),
@@ -2430,6 +2585,8 @@ function createDock() {
 
 function start() {
   state.theme = storageGet(THEME_KEY) || "themeArcPlus";
+  state.candleStyle = CANDLE_STYLES.some(([key]) => key === storageGet(CANDLE_STYLE_KEY)) ?
+    storageGet(CANDLE_STYLE_KEY) : DEFAULT_CANDLE_STYLE;
   applyTheme(state.theme);
   createMenubar(byId("menubar"), menubarEntries());
   createDock();
