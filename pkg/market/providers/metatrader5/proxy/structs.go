@@ -48,7 +48,7 @@ type TradeResult struct {
 	Comment         Text
 	Retcode         Uint
 	RequestId       Uint
-	RetcodeExternal Uint
+	RetcodeExternal Int
 	_               [4]byte
 }
 

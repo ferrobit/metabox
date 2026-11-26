@@ -16,7 +16,7 @@ next to a MetaTrader 5 terminal. The terminal side is a small MQL5 expert; the G
 | `pkg/market/providers/metatrader5/terminal` | Go emulator of the MQL5 side on top of any `metatrader5.API` (normally `virtual.Virtual`), with direct and UDP links. Used by tests. |
 | `cmd/mql5gen` | Generator: reads the Go sources with `go/ast` and writes the MQL5 side and `proxy/hash.go`. |
 | `cmd/mt5expert` | Example DLL (`-buildmode=c-shared`) that exports `MetaboxEntry`. |
-| `ports/mql5/include/metabox` | MQL5 includes: generated `wire.mqh` and `events.mqh`, hand-written `packet.mqh`, `bridge.mqh`, `direct.mqh`, `remote.mqh`, `expert.mqh`. |
+| `ports/mql5/include/metabox` | MQL5 includes: generated `wire.mqh` (ids, header structs, enum converters), `structs.mqh`, `trading.mqh`, `account.mqh`, `environment.mqh` (one per `proxy` file), `functions.mqh` (`MetaboxExecute` dispatcher) and `events.mqh`, hand-written `packet.mqh`, `bridge.mqh`, `direct.mqh`, `remote.mqh`, `expert.mqh`. |
 | `ports/mql5/experts/metabox` | Example experts: `direct.mq5` (DLL) and `remote.mq5` (UDP). |
 
 ### Source of truth and generation

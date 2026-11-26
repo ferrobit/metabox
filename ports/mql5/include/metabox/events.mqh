@@ -5,6 +5,29 @@
 
 #include "bridge.mqh"
 
+struct MetaboxOnDeinitMessage {
+    int reason;
+    uchar reserved[4];
+};
+
+struct MetaboxOnChartEventMessage {
+    long lparam;
+    double dparam;
+    MetaboxText sparam;
+    int event;
+    uchar reserved[4];
+};
+
+struct MetaboxOnBookEventMessage {
+    MetaboxText symbol;
+};
+
+struct MetaboxOnTradeTransactionMessage {
+    MetaboxTradeRequest request;
+    MetaboxTradeTransaction trans;
+    MetaboxTradeResult result;
+};
+
 int MetaboxOnInit() {
     Metabox.BeginEvent(METABOX_ON_INIT, 0);
     MetaboxReturn returned;
@@ -18,7 +41,7 @@ void MetaboxOnDeinit(const int reason) {
     ZeroMemory(message);
     int fixed = Metabox.BeginEvent(METABOX_ON_DEINIT, sizeof(message));
     message.reason = reason;
-    Metabox.output.Put(fixed, message);
+    Metabox.outgoing.Put(fixed, message);
     MetaboxReturn returned;
     ZeroMemory(returned);
     Metabox.Run(returned);
@@ -53,8 +76,8 @@ void MetaboxOnChartEvent(const int event, const long lparam, const double dparam
     message.event = event;
     message.lparam = lparam;
     message.dparam = dparam;
-    Metabox.output.Text(message.sparam, sparam);
-    Metabox.output.Put(fixed, message);
+    Metabox.outgoing.Text(message.sparam, sparam);
+    Metabox.outgoing.Put(fixed, message);
     MetaboxReturn returned;
     ZeroMemory(returned);
     Metabox.Run(returned);
@@ -64,8 +87,8 @@ void MetaboxOnBookEvent(const string symbol) {
     MetaboxOnBookEventMessage message;
     ZeroMemory(message);
     int fixed = Metabox.BeginEvent(METABOX_ON_BOOK_EVENT, sizeof(message));
-    Metabox.output.Text(message.symbol, symbol);
-    Metabox.output.Put(fixed, message);
+    Metabox.outgoing.Text(message.symbol, symbol);
+    Metabox.outgoing.Put(fixed, message);
     MetaboxReturn returned;
     ZeroMemory(returned);
     Metabox.Run(returned);
@@ -83,10 +106,10 @@ void MetaboxOnTradeTransaction(const MqlTradeTransaction &trans, const MqlTradeR
     MetaboxOnTradeTransactionMessage message;
     ZeroMemory(message);
     int fixed = Metabox.BeginEvent(METABOX_ON_TRADE_TRANSACTION, sizeof(message));
-    MetaboxStoreTradeTransaction(Metabox.output, message.trans, trans);
-    MetaboxStoreTradeRequest(Metabox.output, message.request, request);
-    MetaboxStoreTradeResult(Metabox.output, message.result, result);
-    Metabox.output.Put(fixed, message);
+    MetaboxStoreTradeTransaction(Metabox.outgoing, message.trans, trans);
+    MetaboxStoreTradeRequest(Metabox.outgoing, message.request, request);
+    MetaboxStoreTradeResult(Metabox.outgoing, message.result, result);
+    Metabox.outgoing.Put(fixed, message);
     MetaboxReturn returned;
     ZeroMemory(returned);
     Metabox.Run(returned);

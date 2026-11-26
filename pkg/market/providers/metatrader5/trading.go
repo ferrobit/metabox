@@ -61,7 +61,7 @@ type MqlTradeResult struct {
 	Ask             Double
 	Comment         string
 	RequestId       Uint
-	RetcodeExternal Uint
+	RetcodeExternal Int
 }
 
 type Trading interface {
@@ -72,7 +72,7 @@ type Trading interface {
 	OrderSend(request *MqlTradeRequest, result *MqlTradeResult) bool
 	OrderSendAsync(request *MqlTradeRequest, result *MqlTradeResult) bool
 	OrdersTotal() Int
-	OrderGetTicket(index Uint) Ulong
+	OrderGetTicket(index Int) Ulong
 	OrderSelect(ticket Ulong) bool
 	OrderGetInteger(property EnumOrderPropertyInteger) Long
 	OrderGetIntegerValue(property EnumOrderPropertyInteger, value *Long) bool
@@ -143,7 +143,7 @@ func (self TradingStub) OrdersTotal() Int {
 	panic("metatrader5.Trading.OrdersTotal is not implemented")
 }
 
-func (self TradingStub) OrderGetTicket(index Uint) Ulong {
+func (self TradingStub) OrderGetTicket(index Int) Ulong {
 	panic("metatrader5.Trading.OrderGetTicket is not implemented")
 }
 

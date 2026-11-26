@@ -96,7 +96,7 @@ type OrdersTotalResult struct {
 }
 
 type OrderGetTicketRequest struct {
-	Index Uint
+	Index Int
 	_     [4]byte
 }
 
@@ -861,7 +861,7 @@ func (self OrdersTotalResult) Get() (Int, error) {
 	}
 }
 
-func (self *Proxy) DeferOrderGetTicket(index Uint) OrderGetTicketResult {
+func (self *Proxy) DeferOrderGetTicket(index Int) OrderGetTicketResult {
 	pointer, deferred := self.begin(FunctionOrderGetTicket,
 		int(unsafe.Sizeof(OrderGetTicketRequest{})), 0)
 	if pointer != nil {
@@ -872,7 +872,7 @@ func (self *Proxy) DeferOrderGetTicket(index Uint) OrderGetTicketResult {
 	return OrderGetTicketResult{deferred}
 }
 
-func (self *Proxy) OrderGetTicket(index Uint) Ulong {
+func (self *Proxy) OrderGetTicket(index Int) Ulong {
 	returned, err := self.DeferOrderGetTicket(index).Get()
 	self.check(err)
 	return returned

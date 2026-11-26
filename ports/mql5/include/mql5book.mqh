@@ -2664,16 +2664,16 @@ struct MqlTradeCheckResult {
 
 //--- Result of OrderSend and OrderSendAsync
 struct MqlTradeResult {
-    uint retcode;          // Operation result code (TRADE_RETCODE_*)
-    ulong deal;            // Deal ticket, if it is completed
-    ulong order;           // Order ticket, if it is placed
-    double volume;         // Trade volume confirmed by the broker
-    double price;          // Trade price confirmed by the broker
-    double bid;            // Current market Bid price
-    double ask;            // Current market Ask price
-    string comment;        // Broker comment on the operation
-    uint request_id;       // Request ID set by the terminal when sending
-    uint retcode_external; // Response code of the external trading system
+    uint retcode;         // Operation result code (TRADE_RETCODE_*)
+    ulong deal;           // Deal ticket, if it is completed
+    ulong order;          // Order ticket, if it is placed
+    double volume;        // Trade volume confirmed by the broker
+    double price;         // Trade price confirmed by the broker
+    double bid;           // Current market Bid price
+    double ask;           // Current market Ask price
+    string comment;       // Broker comment on the operation
+    uint request_id;      // Request ID set by the terminal when sending
+    int retcode_external; // Response code of the external trading system
 };
 
 //--- Trade transaction (OnTradeTransaction)
@@ -4325,7 +4325,7 @@ bool OrderSendAsync(const MqlTradeRequest &request, MqlTradeResult &result);
 int OrdersTotal();
 
 // Ticket of an active order by index (also selects it)
-ulong OrderGetTicket(uint index);
+ulong OrderGetTicket(int index);
 
 // Selects an active order by ticket
 bool OrderSelect(ulong ticket);

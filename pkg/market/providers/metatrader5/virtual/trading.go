@@ -151,8 +151,8 @@ func (self *Virtual) OrdersTotal() Int {
 	return Int(len(self.orders))
 }
 
-func (self *Virtual) OrderGetTicket(index Uint) Ulong {
-	if int(index) >= len(self.orders) {
+func (self *Virtual) OrderGetTicket(index Int) Ulong {
+	if index < 0 || int(index) >= len(self.orders) {
 		self.selection.orderSelected = false
 		self.setError(metatrader5.ErrTradeOrderNotFound)
 		return 0
