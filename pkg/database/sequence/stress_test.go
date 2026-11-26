@@ -433,7 +433,6 @@ func (self *stressState) stopReaders() {
 func (self *stressState) verify() {
 	self.flush()
 	require.NoError(self.t, self.engine.Check())
-	require.Equal(self.t, len(self.keys), self.engine.Count())
 	target := make([]stressRecord, len(self.keys)+1)
 	count, err := self.engine.Read(0, MakeSlice(target))
 	require.NoError(self.t, err)

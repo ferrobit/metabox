@@ -544,8 +544,7 @@ class SymbolView {
       option.value = name;
       return option;
     }));
-    this.badge.title = `${this.info.count.toLocaleString()} ${this.info.data === "candles" ?
-      "candles" : "ticks"} stored`;
+    this.badge.title = this.info.data === "candles" ? "Candle database" : "Tick database";
     this.reload();
   }
 

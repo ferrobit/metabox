@@ -37,32 +37,40 @@ func (self *database) compact(done <-chan struct{}) error {
 
 func (self *database) compactGroup(cursor uint64) (uint64, bool, error) {
 	self.locker.RLock()
-	first, last := self.findGroup(cursor)
-	if first == last {
+	index, first, last, err := self.findGroup(cursor)
+	if err != nil || index == len(self.files) {
 		self.locker.RUnlock()
-		return 0, false, nil
+		return 0, false, err
 	}
-	changes := self.changes
-	merged, err := self.mergeFiles(first, last)
+	var merged dataFile
+	changes, merging := self.changes, last-first >= 2
+	if merging {
+		merged, err = self.mergeFiles(first, last)
+	}
 	self.locker.RUnlock()
 	if err != nil {
 		return 0, false, fmt.Errorf("failed to merge data files %v-%v: %w", first, last-1, err)
 	}
 	self.lockWrite()
 	defer self.locker.Unlock()
-	if self.changes != changes {
+	if self.changes != changes && merging {
 		self.releaseFile(&merged)
 		if err = os.Remove(self.dataPath(merged.name) + MergeSuffix); err != nil {
 			return 0, false, fmt.Errorf("failed to remove merged data file: %w", err)
 		}
 		return 0, false, nil
+	} else if self.changes != changes {
+		return 0, false, nil
+	} else if !merging {
+		self.files[index].touched = false
+		return self.files[index].name + 1, true, nil
 	} else if err = self.syncMerged(&merged); err != nil {
 		self.releaseFile(&merged)
 		return 0, false, fmt.Errorf("failed to sync merged data file: %w", err)
 	} else if err = self.replaceFiles(first, last, merged); err != nil {
 		return 0, false, fmt.Errorf("failed to replace data files %v-%v: %w", first, last-1, err)
 	}
-	return self.lastKey(&merged) + 1, true, nil
+	return merged.name + 1, true, nil
 }
 
 func (self *database) runCompactor(delay time.Duration, kick, done <-chan struct{}) {
@@ -100,35 +108,42 @@ func (self *database) flushPacked() error {
 	return nil
 }
 
-func (self *database) findGroup(cursor uint64) (int, int) {
+func (self *database) findGroup(cursor uint64) (int, int, int, error) {
 	capacity := self.capacity()
-	first, _ := self.searchFile(cursor)
-	for first < len(self.files) {
-		last, total := first, 0
-		for last < len(self.files) && total+self.files[last].count <= capacity {
+	for index := self.searchName(cursor); index < len(self.files); index++ {
+		if !self.files[index].touched {
+			continue
+		} else if err := self.openLazy(&self.files[index]); err != nil {
+			return 0, 0, 0, fmt.Errorf("failed to open data file %v: %w", index, err)
+		}
+		first, last, total := index, index+1, self.files[index].count
+		for first > 0 && self.openLazy(&self.files[first-1]) == nil &&
+			total+self.files[first-1].count <= capacity {
+			first--
+			total += self.files[first].count
+		}
+		for last < len(self.files) && self.openLazy(&self.files[last]) == nil &&
+			total+self.files[last].count <= capacity {
 			total += self.files[last].count
 			last++
 		}
-		if last-first >= 2 {
-			return first, last
-		}
-		first = max(last, first+1)
+		return index, first, last, nil
 	}
-	return first, first
+	return len(self.files), 0, 0, nil
 }
 
 func (self *database) mergeFiles(first, last int) (dataFile, error) {
 	name := self.files[first].name
 	path := self.dataPath(name) + MergeSuffix
-	result := dataFile{name: name, start: self.files[first].start,
-		last: self.files[last-1].last, offset: HeaderSize, freeFunc: NilFreeFunc}
+	result := dataFile{name: name, offset: HeaderSize, ready: 1, freeFunc: NilFreeFunc}
 	for index := first; index < last; index++ {
 		result.count += self.files[index].count
 	}
 	self.cache.Lock()
 	defer self.cache.Unlock()
 	if self.compressing() {
-		result.packed, result.data = true, self.getBuffer()
+		result.packed, result.magic, result.data = true, self.codecMagic(), self.getBuffer()
+		result.dirty = true
 	} else if handle, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_TRUNC,
 		0o644); err != nil {
 		return dataFile{}, fmt.Errorf("failed to create merged data file '%v': %w", path, err)
@@ -141,7 +156,10 @@ func (self *database) mergeFiles(first, last int) (dataFile, error) {
 			return dataFile{}, fmt.Errorf("failed to map merged data file '%v': %w", path, err)
 		}
 	}
-	self.writeHeader(&result)
+	if !result.packed {
+		result.magic = HeaderMagic
+		self.writeHeader(&result)
+	}
 	offset := HeaderSize
 	for index := first; index < last; index++ {
 		file := &self.files[index]

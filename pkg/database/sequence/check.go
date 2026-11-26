@@ -19,79 +19,67 @@ func (self *database) check() error {
 	var previous uint64
 	for index := range self.files {
 		file := &self.files[index]
-		if err := self.checkLoaded(file); err != nil {
+		if err := self.openLazy(file); err != nil {
+			return fmt.Errorf("failed to open data file %v '%v': %w", index, file.name, err)
+		} else if previous, err = self.checkLoaded(file, previous); err != nil {
 			return fmt.Errorf("failed to check data file %v '%v': %w", index, file.name, err)
-		} else if index != 0 && file.start <= previous {
-			return fmt.Errorf("data file %v start '%v' is not greater than '%v'",
-				index, file.start, previous)
 		}
-		previous = self.lastKey(file)
-	}
-	if length := len(self.files); length != 0 && self.last != previous {
-		return fmt.Errorf("last key '%v' does not match '%v'", self.last, previous)
 	}
 	return nil
 }
 
-func (self *database) checkLoaded(file *dataFile) error {
+func (self *database) checkLoaded(file *dataFile, previous uint64) (uint64, error) {
 	if !file.packed {
-		return self.checkFile(file)
+		return self.checkFile(file, previous)
 	}
 	self.cache.Lock()
 	defer self.cache.Unlock()
 	if err := self.loadFile(file); err != nil {
-		return fmt.Errorf("failed to load packed data file: %w", err)
-	} else if err = self.checkFile(file); err != nil {
-		return err
+		return 0, fmt.Errorf("failed to load packed data file: %w", err)
+	} else if previous, err = self.checkFile(file, previous); err != nil {
+		return 0, err
 	}
-	return self.trimCache()
+	return previous, self.trimCache()
 }
 
-func (self *database) checkFile(file *dataFile) error {
-	recordSize := self.config.RecordSize
-	if file.count <= 0 {
-		return fmt.Errorf("invalid record count (%v)", file.count)
-	} else if file.offset < 0 || file.offset+file.count*recordSize > len(file.data) {
-		return fmt.Errorf("records (%v at %v) exceed mapping", file.count, file.offset)
+func (self *database) checkFile(file *dataFile, previous uint64) (uint64, error) {
+	recordSize, size := self.config.RecordSize, HeaderSize+self.config.FileSize
+	if file.count < 0 || file.count > self.capacity() {
+		return 0, fmt.Errorf("invalid record count (%v)", file.count)
+	} else if file.count == 0 {
+		return previous, nil
+	} else if file.offset < HeaderSize || file.offset+file.count*recordSize > len(file.data) {
+		return 0, fmt.Errorf("records (%v at %v) exceed mapping", file.count, file.offset)
 	}
 	records := self.records(file)
-	if file.name > file.start {
-		return fmt.Errorf("name is greater than start '%v'", file.start)
-	} else if key := self.recordKey(records, 0); key != file.start {
-		return fmt.Errorf("start '%v' does not match first key '%v'", file.start, key)
-	} else if key = self.recordKey(records, file.count-1); key != file.last {
-		return fmt.Errorf("last '%v' does not match last key '%v'", file.last, key)
+	if first := self.recordKey(records, 0); file.name > first {
+		return 0, fmt.Errorf("name is greater than first key '%v'", first)
+	} else if first <= previous {
+		return 0, fmt.Errorf("first key '%v' is not greater than '%v'", first, previous)
 	}
 	for index := 1; index < file.count; index++ {
-		if key, previous := self.recordKey(records, index),
-			self.recordKey(records, index-1); key <= previous {
-			return fmt.Errorf("record %v key '%v' is not greater than '%v'", index, key, previous)
+		if key, prior := self.recordKey(records, index),
+			self.recordKey(records, index-1); key <= prior {
+			return 0, fmt.Errorf("record %v key '%v' is not greater than '%v'", index, key, prior)
 		}
 	}
-	if self.config.Version >= CurrentVersion {
-		if magic := binary.NativeEndian.Uint64(file.data); magic != HeaderMagic {
-			return fmt.Errorf("invalid header magic (%#x)", magic)
-		} else if first, offset := int(binary.NativeEndian.Uint64(file.data[KeySize:])),
-			file.offset; offset != HeaderSize+first*recordSize && (self.writable() ||
-			offset < HeaderSize+first*recordSize) {
-			return fmt.Errorf("header first record (%v) does not match offset (%v)",
-				first, file.offset)
-		} else if file.offset+file.count*recordSize > HeaderSize+self.config.FileSize {
-			return fmt.Errorf("data file overflow (%v records)", file.count)
+	if end := file.offset + file.count*recordSize; end+KeySize <= size &&
+		binary.NativeEndian.Uint64(file.data[end:]) != 0 {
+		return 0, fmt.Errorf("record %v after the last one is not empty", file.count)
+	} else if file.packed {
+		return self.lastKey(file), nil
+	} else if magic := binary.NativeEndian.Uint64(file.data); magic != HeaderMagic {
+		return 0, fmt.Errorf("invalid header magic (%#x)", magic)
+	}
+	for offset := HeaderSize; offset < file.offset; offset += recordSize {
+		if key := binary.NativeEndian.Uint64(file.data[offset:]); key != HeadKey {
+			return 0, fmt.Errorf("head key '%v' at %v is not filled", key, offset)
 		}
 	}
-	size, end := HeaderSize+self.config.FileSize, file.offset+file.count*recordSize
-	if self.config.Version < CurrentVersion {
-		size = end
-	} else if end+KeySize <= size && binary.NativeEndian.Uint64(file.data[end:]) != 0 {
-		return fmt.Errorf("record %v after the last one is not empty", file.count)
+	if info, err := os.Stat(self.dataPath(file.name)); err != nil {
+		return 0, fmt.Errorf("failed to stat data file: %w", err)
+	} else if actual := int(info.Size()); actual != size {
+		return 0, fmt.Errorf("file size (%v) does not match expected size (%v)", actual, size)
 	}
-	if file.packed {
-		return nil
-	} else if info, err := os.Stat(self.dataPath(file.name)); err != nil {
-		return fmt.Errorf("failed to stat data file: %w", err)
-	} else if actual := int(info.Size()); actual != size && (self.writable() || actual < end) {
-		return fmt.Errorf("file size (%v) does not match expected size (%v)", actual, size)
-	}
-	return nil
+	return self.lastKey(file), nil
 }

@@ -144,6 +144,25 @@
       Readers wait for a file being decoded; writers wait for prefetchers.
       Measured on 20 cores: S2 cold reads 1.6 -> 8.6 GB/s at depth 8.
 - [x] New databases use S2 compression by default (`compression = "default"`).
+- [x] Database version 3 (lazy open): `New` only lists file names; a file
+      is opened (header read, mapped or queued for decoding) on its first
+      access. A file name is the lower bound of its keys; reads find the file
+      by binary search over names and move the key past the last returned
+      record, so duplicates left by a crash are skipped. Every data file
+      starts with a 16-byte uncompressed header: codec magic (`mobxseq1`,
+      `mobxzstd`, `mobxs2s2`) and, for packed files, the size of the live
+      records. Raw files keep no offset: readers skip a head of `0xFF..FF`
+      keys and stop at the zero tail; key `0xFF..FF` is reserved.
+      Packed files store only live records. A database may mix codecs; the
+      configured codec applies to new and compacted files.
+- [x] `Count()` removed: nobody needs it and it read every file.
+- [x] No repair scan on open: with the journal off, damaged files after a
+      crash are accepted; with the journal on, recovery opens all files, cuts
+      keys that reach into the next file and replays the journal.
+- [x] Compaction checks only files touched by writes (a flag in the file
+      entry) and their neighbours.
+- [x] `sequence.toml` without `version` is refused as damaged, another
+      version as unsupported; no upgrade code until the format settles.
 - [ ] TODO: Region locks instead of the global lock, if compaction pauses
       become noticeable.
 - [ ] TODO: Huge databases map every file; `vm.max_map_count` (65530 by

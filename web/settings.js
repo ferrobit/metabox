@@ -401,7 +401,7 @@ function renderDatabaseSettings(body, record) {
   folder.type = "text";
   folder.spellcheck = false;
   folder.value = record.dataPath;
-  const status = element("p", "settings-description settings-status", "Changes are saved at once.");
+  const status = element("p", "error settings-status");
   let queue = Promise.resolve();
   const save = () => {
     queue = queue.then(async () => {
@@ -411,8 +411,7 @@ function renderDatabaseSettings(body, record) {
         const result = await api("PUT", "/api/settings/database", JSON.stringify({ dataPath,
           database: form.read() }));
         databaseSettings.record = result;
-        status.classList.remove("error");
-        status.textContent = "Saved. New databases use these settings.";
+        status.textContent = "";
         if (result.dataPath !== saved.dataPath) {
           folder.value = result.dataPath;
           if (typeof loadProviders === "function") {
@@ -421,7 +420,6 @@ function renderDatabaseSettings(body, record) {
         }
       } catch (error) {
         folder.value = saved.dataPath;
-        status.classList.add("error");
         status.textContent = error.message;
       }
     });
@@ -442,6 +440,7 @@ function renderDatabaseSettings(body, record) {
   folderControl.append(folder, browse);
   const folderRow = settingsRow("Database Folder", "Where all databases are stored. The benchmark runs there too.",
     folderControl);
+  folderRow.classList.add("settings-row-stacked");
   const form = databaseForm(record, record.database, save);
   const reset = element("button", "settings-button", "Reset");
   reset.type = "button";
@@ -451,14 +450,18 @@ function renderDatabaseSettings(body, record) {
   });
   const resetRow = settingsRow("Restore Defaults", "Puts page size, cache, prefetch, compression and journal for " +
     "new databases back to the built-in values. The database folder and existing databases stay as they are.", reset);
-  body.replaceChildren(folderRow, element("h4", "settings-subtitle", "New Databases"),
+  const folderSection = element("section", "settings-section");
+  folderSection.append(folderRow);
+  const databaseSection = element("section", "settings-section");
+  databaseSection.append(element("h4", "settings-subtitle", "New Databases"),
     element("p", "settings-description", "Every new database takes these settings. The import dialog can change them " +
       "for one import. Existing databases keep the page size they were created with."),
-    form.element, resetRow, status, buildBenchmarkPanel(record, form, save));
+    form.element, resetRow, status);
+  body.replaceChildren(folderSection, databaseSection, buildBenchmarkPanel(record, form, save));
 }
 
 function buildBenchmarkPanel(record, form, save) {
-  const panel = element("div", "benchmark-panel");
+  const panel = element("section", "settings-section benchmark-panel");
   const size = settingsSelect(BENCHMARK_DATA_SIZES.map((value) => [String(value), `${formatMegabytes(value)} test data`]),
     String(BENCHMARK_DATA_SIZES[3]), () => {});
   const run = element("button", "settings-button", "Run Benchmark");
@@ -480,9 +483,10 @@ function buildBenchmarkPanel(record, form, save) {
   progress.value = 0;
   const live = element("div", "benchmark-live");
   const host = element("div", "benchmark-chart");
-  panel.append(element("h4", "settings-subtitle", "Benchmark"), description,
-    settingsRow("Test Data", "How much data the benchmark writes for every page size.", size), controls, progress, live,
-    host);
+  const result = element("div", "benchmark-result");
+  result.append(progress, live, host);
+  panel.append(element("h4", "settings-subtitle", "Benchmark"), description, result,
+    settingsRow("Test Data", "How much data the benchmark writes for every page size.", size), controls);
   const bench = { host, chart: null, timer: 0, status: null, observer: new ResizeObserver(() => bench.chart &&
     bench.chart.resize()) };
   bench.observer.observe(host);
@@ -581,7 +585,7 @@ function renderBenchmark(bench, status, progress, live) {
       const arrow = !previous ? "" : change > 1 ? " ▲" : change < -1 ? " ▼" : " ≈";
       lines.push(`Page ${formatMegabytes(last.fileSize)}, prefetch ${last.prefetch}: ` +
         `${last.throughput.toFixed(0)} MB/s${arrow}${previous ? ` (${change >= 0 ? "+" : ""}${change.toFixed(1)}%)` : ""}` +
-        ". Measuring the next step…");
+        `${benchmarkPasses(last)}. Measuring the next step…`);
     }
   } else {
     progress.value = status.state === "done" ? 1 : progress.value;
@@ -602,6 +606,13 @@ function renderBenchmark(bench, status, progress, live) {
   }
   live.replaceChildren(...lines.map((line, index) => element("div", index ? "settings-description" : "", line)));
   drawBenchmarkChart(bench, status);
+}
+
+function benchmarkPasses(step) {
+  const passes = (step.passes || []).map((value) => value.toFixed(0)).join(" / ");
+  const parts = [passes && `passes ${passes} MB/s`, step.elapsed && `step ${step.elapsed.toFixed(1)} s`]
+    .filter(Boolean);
+  return parts.length ? `, ${parts.join(", ")}` : "";
 }
 
 function benchmarkSeconds(status) {
@@ -625,7 +636,10 @@ function drawBenchmarkChart(bench, status) {
     legend: { type: "scroll", top: 2, textStyle: { color: colors.text } },
     tooltip: { trigger: "axis", backgroundColor: colors.background, borderColor: colors.border,
       textStyle: { color: colors.text, fontFamily: colors.mono, fontSize: 12 },
-      valueFormatter: (value) => `${Number(value).toFixed(0)} MB/s` },
+      confine: true,
+      formatter: (items) => items.length ? [`Prefetch ${items[0].value[0]}`, ...items.map((item) =>
+        `${item.marker}${item.seriesName}: ${Number(item.value[1]).toFixed(0)} MB/s` +
+        benchmarkPasses(item.data.step))].join("<br>") : "" },
     xAxis: { type: "value", name: "Prefetch", nameLocation: "middle", nameGap: 22, min: 0,
       max: status ? status.maxPrefetch : 8, minInterval: 1, axisLine: { lineStyle: { color: colors.grid } },
       axisLabel: { color: colors.text }, splitLine: { show: false } },
@@ -636,7 +650,7 @@ function drawBenchmarkChart(bench, status) {
       type: "line",
       color: item.color,
       showSymbol: true,
-      data: item.points.map((step) => ({ value: [step.prefetch, step.throughput],
+      data: item.points.map((step) => ({ value: [step.prefetch, step.throughput], step,
         symbolSize: step.best ? 11 : 6 })),
     })),
   }, { notMerge: true });

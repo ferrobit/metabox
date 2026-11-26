@@ -599,6 +599,33 @@ input[type="number"] {
   -moz-appearance: textfield;
 }
 
+progress {
+  -webkit-appearance: none;
+  appearance: none;
+  box-sizing: border-box;
+  height: var(--space-4);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--hover);
+  color: var(--mb-accent);
+  overflow: hidden;
+}
+
+progress::-webkit-progress-bar {
+  border-radius: var(--radius-pill);
+  background: var(--hover);
+}
+
+progress::-webkit-progress-value {
+  border-radius: var(--radius-pill);
+  background: var(--mb-accent);
+}
+
+progress::-moz-progress-bar {
+  border-radius: var(--radius-pill);
+  background: var(--mb-accent);
+}
+
 .input.compact,
 .select.compact,
 .view-toolbar input,

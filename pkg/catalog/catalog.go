@@ -37,7 +37,6 @@ type SymbolInfo struct {
 	Name      string     `json:"name"`
 	Data      quote.Data `json:"data"`
 	Timeframe string     `json:"timeframe"`
-	Count     int        `json:"count"`
 	First     uint64     `json:"first"`
 	Intervals []string   `json:"intervals"`
 }

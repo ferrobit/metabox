@@ -31,7 +31,7 @@ func (self *Catalog) ReadCandles(kind, provider, symbol, timeframe string, from 
 }
 
 func readInfo(database sequence.Database, name string) (SymbolInfo, error) {
-	result := SymbolInfo{Name: name, Data: quote.DataTicks, Count: database.Count()}
+	result := SymbolInfo{Name: name, Data: quote.DataTicks}
 	switch size := database.Config().RecordSize; size {
 	case TickSize:
 		var ticks [1]quote.Tick

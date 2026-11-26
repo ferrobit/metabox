@@ -111,13 +111,18 @@ Never mix tiers inside one component and never use other radii.
 ### Settings pages
 
 - Settings are saved at once on every change (select: on change, number and text field:
-  on Enter or leaving the field). There is no Save button; closing the dialog loses nothing.
-  A status line under the form says "Saved" or shows the error.
+  on Enter or leaving the field). There is no Save button and no "saved automatically" text:
+  the missing button says it. Only a failed save shows a message (error color) under the form.
 - A command that changes settings is a settings row too: name and a clear description of
   what it changes on the left, the button on the right ("Restore Defaults" → Reset).
-- Order inside a block: heading, description, option rows, then the action buttons
-  (right-aligned), then the results (progress, chart). Buttons never sit in the heading.
-- A separator between blocks has the same space above and below (16).
+- Order inside a block: heading, description, result box (if any), option rows, action
+  buttons (right-aligned) at the very bottom. Buttons never sit in the heading.
+- Each block of a settings page is a `section.settings-section`; blocks are split by one thin
+  line (1px `--grid`) with 16 above and below. Nothing else draws lines between blocks.
+- A path field stands under its name and description at full width, Browse right after it.
+- Output of a command (progress, live text, chart) sits in a result box: rounded (6),
+  input background, border; the command's options and buttons go under that box.
+- Progress bars are 4px, rounded, accent value on a `--hover` track.
 - Browse for a folder opens the system folder dialog in the desktop window
   (`metaboxGui.chooseFolder`, GTK file chooser through the desktop portal, so KDE shows its
   own dialog); in a plain browser it falls back to the built-in folder dialog.

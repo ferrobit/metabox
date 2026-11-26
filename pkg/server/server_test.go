@@ -119,7 +119,7 @@ func TestNewHandler_API(t *testing.T) {
 			`"data":"candles"}`, body)
 		status, body = doRequest(t, "GET", api+"/mt5/symbols/eurusd.m1", "")
 		require.Equal(t, http.StatusOK, status)
-		require.JSONEq(t, `{"name":"eurusd.m1","data":"candles","timeframe":"m1","count":2,`+
+		require.JSONEq(t, `{"name":"eurusd.m1","data":"candles","timeframe":"m1",`+
 			`"first":1704146400,"intervals":["m1"]}`, body)
 		status, body = doRequest(t, "GET", api+"/mt5/symbols/eurusd.m1/candles?from=1704146401"+
 			"&format=json", "")
@@ -128,7 +128,7 @@ func TestNewHandler_API(t *testing.T) {
 			body)
 		status, body = doRequest(t, "GET", api+"/mt5/symbols/eurusd", "")
 		require.Equal(t, http.StatusOK, status)
-		require.JSONEq(t, `{"name":"eurusd","data":"ticks","timeframe":"","count":2,`+
+		require.JSONEq(t, `{"name":"eurusd","data":"ticks","timeframe":"",`+
 			`"first":1704153600100000,"intervals":["m1","m5","m15","m30","h1","h4","d1","w1",`+
 			`"mn1"]}`, body)
 		status, body = doRequest(t, "GET", api+"/mt5/symbols/eurusd.m1/candles?index=7", "")

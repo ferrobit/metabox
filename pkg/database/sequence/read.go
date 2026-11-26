@@ -40,16 +40,18 @@ func (self *database) read(key uint64, target Slice) (int, error) {
 	}
 	recordSize, buffer := self.config.RecordSize, target.data
 	limit, result := target.count, 0
-	fileIdx, found := self.searchFile(key)
-	if !found {
-		fileIdx = max(fileIdx-1, 0)
-	}
+	fileIdx := self.searchName(key)
 	for ; fileIdx < len(self.files) && result < limit; fileIdx++ {
-		if count, err := self.readFile(&self.files[fileIdx], key,
-			buffer[result*recordSize:]); err != nil {
+		file := &self.files[fileIdx]
+		if err := self.openLazy(file); err != nil {
+			return result, fmt.Errorf("failed to open data file %v: %w", fileIdx, err)
+		} else if count, err := self.readFile(file, key,
+			buffer[result*recordSize:limit*recordSize]); err != nil {
 			return result, fmt.Errorf("failed to read data file %v: %w", fileIdx, err)
-		} else {
+		} else if count != 0 {
 			result += count
+			// NOTE: Keys after the last returned one skip duplicates left by a crash.
+			key = self.recordKey(buffer, result-1) + 1
 		}
 	}
 	self.prefetchNext(fileIdx - 1)
@@ -57,7 +59,9 @@ func (self *database) read(key uint64, target Slice) (int, error) {
 }
 
 func (self *database) readFile(file *dataFile, key uint64, buffer []byte) (int, error) {
-	if file.packed {
+	if file.count == 0 {
+		return 0, nil
+	} else if file.packed {
 		self.cache.Lock()
 		defer self.cache.Unlock()
 		if err := self.loadFile(file); err != nil {
@@ -66,10 +70,7 @@ func (self *database) readFile(file *dataFile, key uint64, buffer []byte) (int, 
 		defer func() { _ = self.trimCache() }()
 	}
 	recordSize, records := self.config.RecordSize, self.records(file)
-	position := 0
-	if key > file.start {
-		position = self.searchRecord(records, file.count, key)
-	}
+	position := self.searchRecord(records, file.count, key)
 	count := min(file.count-position, len(buffer)/recordSize)
 	copy(buffer, records[position*recordSize:(position+count)*recordSize])
 	return count, nil
@@ -93,6 +94,19 @@ func (self *database) searchEnd(data []byte, count int) int {
 	for offset < length {
 		middle := int(uint(offset+length) >> 1)
 		if self.recordKey(data, middle) != 0 {
+			offset = middle + 1
+		} else {
+			length = middle
+		}
+	}
+	return offset
+}
+
+func (self *database) searchHead(data []byte, count int) int {
+	offset, length := 0, count
+	for offset < length {
+		middle := int(uint(offset+length) >> 1)
+		if self.recordKey(data, middle) == HeadKey {
 			offset = middle + 1
 		} else {
 			length = middle

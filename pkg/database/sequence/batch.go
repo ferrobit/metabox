@@ -100,7 +100,8 @@ func (self *recordBatch) start() {
 		self.limit = min(self.limit, count)
 	}
 	database.locker.RLock()
-	if length := len(database.files); length != 0 {
+	if length := len(database.files); length != 0 &&
+		database.openLazy(&database.files[length-1]) == nil {
 		if room := database.room(length - 1); room > 0 {
 			self.limit = min(self.limit, room)
 		}

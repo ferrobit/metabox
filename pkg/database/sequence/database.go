@@ -1,15 +1,12 @@
 package sequence
 
 import (
-	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -63,7 +60,7 @@ type database struct {
 	config      Config
 	files       []dataFile
 	lock        *os.File
-	last        uint64
+	merged      []byte
 	changes     uint64
 	kick        chan struct{}
 	done        chan struct{}
@@ -77,12 +74,13 @@ type database struct {
 
 type dataFile struct {
 	name     uint64
-	start    uint64
+	magic    uint64
 	offset   int
-	last     uint64
 	count    int
+	ready    uint32 // NOTE: Set atomically once the file is opened.
 	dirty    bool
 	packed   bool
+	touched  bool
 	used     uint64
 	data     []byte
 	freeFunc FreeFunc
@@ -91,11 +89,12 @@ type dataFile struct {
 const (
 	CompactDelay    = 5 * time.Second
 	ConfigName      = "sequence.toml"
-	CurrentVersion  = 2
+	CurrentVersion  = 3
 	DefaultTimeout  = time.Second
 	DefaultFileSize = 2 << 20
+	HeadKey         = ^uint64(0)                 // NOTE: Fills a file head before live records.
 	HeaderMagic     = uint64(0x3171657378626f6d) // NOTE: Bytes "mobxseq1" on little-endian.
-	HeaderSize      = 2 * KeySize
+	HeaderSize      = 2 * KeySize                // NOTE: Codec magic and packed records size.
 	KeySize         = int(unsafe.Sizeof(uint64(0)))
 	LockAttempts    = 3
 	LockName        = "sequence.lock"
@@ -117,15 +116,6 @@ func New(path string, mode Mode, config Config) (Database, FreeFunc, error) {
 		result.startCompactor(CompactDelay)
 	}
 	return result, result.Free, nil
-}
-
-func compareKeys(first, second uint64) int {
-	if first < second {
-		return -1
-	} else if first > second {
-		return 1
-	}
-	return 0
 }
 
 func makeFileName(key uint64) string {
@@ -240,16 +230,6 @@ func (self *database) Config() Config {
 	return self.config
 }
 
-func (self *database) Count() int {
-	self.locker.RLock()
-	defer self.locker.RUnlock()
-	result := 0
-	for index := range self.files {
-		result += self.files[index].count
-	}
-	return result
-}
-
 func (self *database) Free() {
 	self.stopCompactor()
 	self.lockWrite()
@@ -323,6 +303,21 @@ func (self *database) createConfig(configPath string, config Config) error {
 	return nil
 }
 
+func (self *database) cutFile(index int, limit uint64) error {
+	file, recordSize := &self.files[index], self.config.RecordSize
+	if file.count == 0 {
+		return nil
+	} else if err := self.loadFile(file); err != nil {
+		return fmt.Errorf("failed to load data file: %w", err)
+	} else if self.lastKey(file) < limit {
+		return nil
+	}
+	position := self.searchRecord(self.records(file), file.count, limit)
+	clear(file.data[file.offset+position*recordSize : file.offset+file.count*recordSize])
+	file.count, file.dirty, file.touched = position, true, true
+	return nil
+}
+
 func (self *database) dataPath(name uint64) string {
 	return filepath.Join(self.path, makeFileName(name))
 }
@@ -376,9 +371,6 @@ func (self *database) internalNew(path string, mode Mode, config Config) error {
 	} else if err = self.readConfig(configPath, config); err == nil && mode&ModeTruncate != 0 {
 		err = self.truncate()
 	}
-	if err == nil && self.writable() && self.config.Version < CurrentVersion {
-		err = self.upgrade(configPath)
-	}
 	var pending []byte
 	if err != nil {
 		return fmt.Errorf("failed to prepare database '%v': %w", path, err)
@@ -398,7 +390,7 @@ func (self *database) internalNew(path string, mode Mode, config Config) error {
 }
 
 func (self *database) lastKey(file *dataFile) uint64 {
-	return file.last
+	return self.recordKey(self.records(file), file.count-1)
 }
 
 func (self *database) lockDatabase() error {
@@ -422,110 +414,20 @@ func (self *database) lockDatabase() error {
 	return fmt.Errorf("lock file '%v' keeps changing", path)
 }
 
-func (self *database) normalize() error {
-	result, previous := self.files[:0], -1
-	for index := range self.files {
-		file := self.files[index]
-		position := 0
-		if key := uint64(0); previous >= 0 && file.count != 0 &&
-			file.start <= self.lastKey(&result[previous]) {
-			key = self.lastKey(&result[previous])
-			if err := self.loadFile(&file); err != nil {
-				return fmt.Errorf("failed to load data file %v: %w", index, err)
-			}
-			position = self.searchRecord(self.records(&file), file.count, key)
-			if position < file.count && self.recordKey(self.records(&file), position) == key {
-				position++
-			}
-		}
-		file.offset += position * self.config.RecordSize
-		file.count -= position
-		if file.count == 0 {
-			if err := self.dropFile(&file); err != nil {
-				return fmt.Errorf("failed to drop empty data file %v: %w", index, err)
-			}
-			continue
-		}
-		if position != 0 {
-			file.start = self.recordKey(self.records(&file), 0)
-		}
-		if self.writable() {
-			if position != 0 {
-				self.writeHeader(&file)
-			}
-			if err := self.renameFile(&file); err != nil {
-				return fmt.Errorf("failed to rename data file %v: %w", index, err)
-			}
-		}
-		result = append(result, file)
-		previous++
+func (self *database) locateRecords(file *dataFile) {
+	recordSize, capacity := self.config.RecordSize, self.capacity()
+	first := self.searchHead(file.data[HeaderSize:], capacity)
+	file.offset = HeaderSize + first*recordSize
+	if !self.recovering {
+		file.count = self.searchEnd(file.data[file.offset:], capacity-first)
+		return
 	}
-	clear(self.files[len(result):])
-	self.files = result
-	return nil
+	// NOTE: Pages written after the last checkpoint may be lost; the journal restores them.
+	file.count = self.scanEnd(file.data[file.offset:], capacity-first)
+	clear(file.data[file.offset+file.count*recordSize : HeaderSize+capacity*recordSize])
 }
 
 func (self *database) openFile(file *dataFile) error {
-	if packed, err := self.packedFile(file); err != nil {
-		return fmt.Errorf("failed to detect data file format: %w", err)
-	} else if packed && (!self.writable() || self.compressing()) {
-		return nil
-	} else if packed {
-		if err = self.unpackFile(file); err != nil {
-			return fmt.Errorf("failed to unpack data file: %w", err)
-		}
-	}
-	if err := self.mapRaw(file); err != nil {
-		return fmt.Errorf("failed to map data file: %w", err)
-	} else if !self.writable() || !self.compressing() || file.count == 0 {
-		return nil
-	}
-	file.packed, file.dirty = true, true
-	err := self.storeFile(file, self.dataPath(file.name))
-	file.freeFunc()
-	file.freeFunc, file.data, file.offset = NilFreeFunc, nil, HeaderSize
-	if err != nil {
-		return fmt.Errorf("failed to pack data file: %w", err)
-	}
-	return nil
-}
-
-func (self *database) packedFile(file *dataFile) (bool, error) {
-	path := self.dataPath(file.name)
-	handle, err := os.Open(path)
-	if err != nil {
-		return false, fmt.Errorf("failed to open data file '%v': %w", path, err)
-	}
-	defer handle.Close()
-	magic := make([]byte, KeySize)
-	if _, err = io.ReadFull(handle, magic); err != nil ||
-		!packedMagic(binary.NativeEndian.Uint64(magic)) {
-		return false, nil
-	} else if _, err = handle.Seek(0, io.SeekStart); err != nil {
-		return false, fmt.Errorf("failed to seek data file '%v': %w", path, err)
-	} else if err = self.openPacked(file, handle); err != nil {
-		return false, fmt.Errorf("failed to open packed data file '%v': %w", path, err)
-	}
-	return true, nil
-}
-
-func (self *database) unpackFile(file *dataFile) error {
-	if err := self.loadFile(file); err != nil {
-		return fmt.Errorf("failed to load packed data file: %w", err)
-	}
-	defer self.releaseFile(file)
-	file.packed = false
-	if err := writeFile(self.dataPath(file.name), false,
-		file.data[:HeaderSize+file.count*self.config.RecordSize]); err != nil {
-		file.packed = true
-		return fmt.Errorf("failed to write raw data file: %w", err)
-	}
-	file.packed = true
-	return nil
-}
-
-func (self *database) mapRaw(file *dataFile) error {
-	file.packed = false
 	path := self.dataPath(file.name)
 	flags, writable := os.O_RDONLY, self.writable()
 	if writable {
@@ -536,34 +438,90 @@ func (self *database) mapRaw(file *dataFile) error {
 		return fmt.Errorf("failed to open data file '%v': %w", path, err)
 	}
 	defer handle.Close()
-	if info, err := handle.Stat(); err != nil {
+	var header [HeaderSize]byte
+	info, err := handle.Stat()
+	if err != nil {
 		return fmt.Errorf("failed to stat data file '%v': %w", path, err)
-	} else if file.data, file.freeFunc, err = mapFile(handle, HeaderSize+self.config.FileSize,
-		writable); err != nil {
-		return fmt.Errorf("failed to map data file '%v': %w", path, err)
-	} else if err = self.readHeader(file, int(info.Size())); err != nil {
+	} else if info.Size() < int64(HeaderSize) && writable {
+		// NOTE: A file created right before a crash may still be empty.
+		return self.initFile(file, handle)
+	} else if info.Size() < int64(HeaderSize) {
+		file.offset, file.count, file.data = 0, 0, nil
+		return nil
+	} else if _, err = handle.ReadAt(header[:], 0); err != nil {
 		return fmt.Errorf("failed to read header of data file '%v': %w", path, err)
-	} else if size := int64(HeaderSize + self.config.FileSize); writable && info.Size() < size &&
-		self.config.Version >= CurrentVersion {
-		if err = handle.Truncate(size); err != nil {
-			return fmt.Errorf("failed to extend data file '%v': %w", path, err)
+	}
+	recordSize := self.config.RecordSize
+	switch magic, size := binary.NativeEndian.Uint64(header[:]),
+		binary.NativeEndian.Uint64(header[KeySize:]); {
+	case packedMagic(magic):
+		if size%uint64(recordSize) != 0 || size > uint64(self.capacity()*recordSize) {
+			return fmt.Errorf("invalid packed size (%v) of data file '%v'", size, path)
+		}
+		file.packed, file.magic, file.offset = true, magic, HeaderSize
+		file.count, file.data = int(size)/recordSize, nil
+		return nil
+	case magic == HeaderMagic || magic == 0:
+		if err = self.mapRaw(file, handle, info.Size()); err != nil {
+			return fmt.Errorf("failed to map data file '%v': %w", path, err)
+		}
+		return nil
+	default:
+		return fmt.Errorf("invalid header magic (%#x) of data file '%v'", magic, path)
+	}
+}
+
+func (self *database) openLazy(file *dataFile) error {
+	if atomic.LoadUint32(&file.ready) != 0 {
+		return nil
+	}
+	self.cache.Lock()
+	defer self.cache.Unlock()
+	if atomic.LoadUint32(&file.ready) != 0 {
+		return nil
+	} else if err := self.openFile(file); err != nil {
+		return fmt.Errorf("failed to open data file: %w", err)
+	}
+	atomic.StoreUint32(&file.ready, 1)
+	return nil
+}
+
+func (self *database) mapRaw(file *dataFile, handle *os.File, size int64) error {
+	writable, length := self.writable(), HeaderSize+self.config.FileSize
+	if size < int64(length) && !writable {
+		return fmt.Errorf("file is too short (%v)", size)
+	} else if size < int64(length) {
+		if err := handle.Truncate(int64(length)); err != nil {
+			return fmt.Errorf("failed to extend file: %w", err)
 		}
 	}
+	data, freeFunc, err := mapFile(handle, length, writable)
+	if err != nil {
+		return fmt.Errorf("failed to map file: %w", err)
+	}
+	file.packed, file.magic, file.data, file.freeFunc = false, HeaderMagic, data, freeFunc
+	if writable && binary.NativeEndian.Uint64(data) != HeaderMagic {
+		self.writeHeader(file)
+	}
+	self.locateRecords(file)
 	return nil
 }
 
 func (self *database) readConfig(configPath string, config Config) error {
 	if _, err := toml.DecodeFile(configPath, &self.config); err != nil {
 		return fmt.Errorf("failed to read config '%v': %w", configPath, err)
+	} else if self.config.Version == 0 {
+		return fmt.Errorf("config '%v' has no version, database is damaged or unsupported",
+			configPath)
+	} else if self.config.Version != CurrentVersion {
+		return fmt.Errorf("unsupported version (%v) of config '%v', expected (%v)",
+			self.config.Version, configPath, CurrentVersion)
 	} else if self.config.RecordSize < KeySize || self.config.FileSize < self.config.RecordSize {
 		return fmt.Errorf("invalid config '%v'", configPath)
-	} else if self.config.Version > CurrentVersion {
-		return fmt.Errorf("unsupported version (%v) of config '%v'", self.config.Version, configPath)
 	} else if (config.FileSize != 0 && config.FileSize != self.config.FileSize) ||
 		(config.RecordSize != 0 && config.RecordSize != self.config.RecordSize) {
 		return fmt.Errorf("config does not match '%v'", configPath)
 	}
-	self.config.Version = max(self.config.Version, 1)
 	if config.BatchSize > 0 {
 		self.config.BatchSize = config.BatchSize
 	} else if self.config.BatchSize <= 0 {
@@ -586,39 +544,6 @@ func (self *database) readConfig(configPath string, config Config) error {
 	return nil
 }
 
-func (self *database) readHeader(file *dataFile, size int) error {
-	recordSize := self.config.RecordSize
-	if size >= HeaderSize && binary.NativeEndian.Uint64(file.data) == HeaderMagic {
-		if first := binary.NativeEndian.Uint64(file.data[KeySize:]); first > uint64(self.capacity()) {
-			return fmt.Errorf("invalid first record (%v)", first)
-		} else {
-			file.offset = HeaderSize + int(first)*recordSize
-		}
-	} else if self.config.Version < CurrentVersion {
-		file.offset = 0
-	} else if size < HeaderSize {
-		file.offset = size
-	} else {
-		return errors.New("invalid header magic")
-	}
-	if file.offset > size {
-		return fmt.Errorf("file size (%v) is less than data offset (%v)", size, file.offset)
-	}
-	file.count = (size - file.offset) / recordSize
-	if self.recovering && self.config.Version >= CurrentVersion {
-		// NOTE: Pages written after the last checkpoint may be lost; the journal restores them.
-		file.count = self.scanEnd(file.data[file.offset:], file.count)
-		clear(file.data[file.offset+file.count*recordSize : size])
-	} else if self.config.Version >= CurrentVersion {
-		file.count = self.searchEnd(file.data[file.offset:], file.count)
-	}
-	if file.count != 0 {
-		file.start = self.recordKey(self.records(file), 0)
-		file.last = self.recordKey(self.records(file), file.count-1)
-	}
-	return nil
-}
-
 func (self *database) recordKey(data []byte, index int) uint64 {
 	offset := index * self.config.RecordSize
 	return binary.NativeEndian.Uint64(data[offset : offset+KeySize])
@@ -628,19 +553,14 @@ func (self *database) records(file *dataFile) []byte {
 	return file.data[file.offset : file.offset+file.count*self.config.RecordSize]
 }
 
-func (self *database) renameFile(file *dataFile) error {
-	if file.name == file.start {
-		return nil
+func (self *database) renameFile(file *dataFile, name uint64) error {
+	source, target := self.dataPath(file.name), self.dataPath(name)
+	if _, err := os.Lstat(target); err == nil {
+		return fmt.Errorf("data file '%v' already exists: %w", target, os.ErrExist)
+	} else if err = os.Rename(source, target); err != nil {
+		return fmt.Errorf("failed to rename data file '%v' to '%v': %w", source, target, err)
 	}
-	source, target := self.dataPath(file.name), self.dataPath(file.start)
-	if err := os.Link(source, target); errors.Is(err, fs.ErrExist) {
-		return nil
-	} else if err != nil {
-		return fmt.Errorf("failed to link data file '%v' to '%v': %w", source, target, err)
-	} else if err = os.Remove(source); err != nil {
-		return fmt.Errorf("failed to remove data file '%v': %w", source, err)
-	}
-	file.name = file.start
+	file.name = name
 	return nil
 }
 
@@ -657,42 +577,38 @@ func (self *database) scan() error {
 	if err != nil {
 		return fmt.Errorf("failed to read directory '%v': %w", self.path, err)
 	}
+	// NOTE: ReadDir sorts by name, and zero-padded names sort as their keys.
 	for _, entry := range entries {
 		if name := entry.Name(); self.writable() && strings.HasSuffix(name, TempSuffix) {
 			if err = os.Remove(filepath.Join(self.path, name)); err != nil {
 				return fmt.Errorf("failed to remove temporary file '%v': %w", name, err)
 			}
-		} else if start, ok := parseFileName(name); ok && entry.Type().IsRegular() {
-			self.files = append(self.files, dataFile{name: start, start: start, freeFunc: NilFreeFunc})
+		} else if key, ok := parseFileName(name); ok && entry.Type().IsRegular() {
+			self.files = append(self.files, dataFile{name: key, freeFunc: NilFreeFunc})
 		}
 	}
+	if !self.recovering {
+		return nil
+	}
 	for index := range self.files {
-		if err = self.openFile(&self.files[index]); err != nil {
+		if err = self.openLazy(&self.files[index]); err != nil {
 			return fmt.Errorf("failed to open data file %v: %w", index, err)
 		}
 	}
-	slices.SortFunc(self.files, func(first, second dataFile) int {
-		if result := compareKeys(first.start, second.start); result != 0 {
-			return result
+	// NOTE: A crash may leave keys of a file in the next one; the journal replays them.
+	for index := 1; index < len(self.files); index++ {
+		if err = self.cutFile(index-1, self.files[index].name); err != nil {
+			return fmt.Errorf("failed to cut data file %v: %w", index-1, err)
 		}
-		return compareKeys(first.name, second.name)
-	})
-	if err = self.normalize(); err != nil {
-		return fmt.Errorf("failed to normalize data files: %w", err)
-	} else if err = self.trimCache(); err != nil {
-		return fmt.Errorf("failed to trim cache: %w", err)
-	} else if length := len(self.files); length != 0 {
-		self.last = self.lastKey(&self.files[length-1])
 	}
 	return nil
 }
 
-func (self *database) searchFile(key uint64) (int, bool) {
-	// NOTE: Files are indexed in place because the cache updates them under RLock.
+func (self *database) searchName(key uint64) int {
 	result := sort.Search(len(self.files), func(index int) bool {
-		return self.files[index].start >= key
+		return self.files[index].name > key
 	})
-	return result, result < len(self.files) && self.files[result].start == key
+	return max(result-1, 0)
 }
 
 func (self *database) truncate() error {
@@ -723,45 +639,12 @@ func (self *database) unlockDatabase() {
 	}
 }
 
-func (self *database) upgrade(configPath string) error {
-	entries, err := os.ReadDir(self.path)
-	if err != nil {
-		return fmt.Errorf("failed to read directory '%v': %w", self.path, err)
-	}
-	header := make([]byte, HeaderSize)
-	binary.NativeEndian.PutUint64(header, HeaderMagic)
-	for _, entry := range entries {
-		if _, ok := parseFileName(entry.Name()); !ok || !entry.Type().IsRegular() {
-			continue
-		}
-		path := filepath.Join(self.path, entry.Name())
-		if data, err := os.ReadFile(path); err != nil {
-			return fmt.Errorf("failed to read data file '%v': %w", path, err)
-		} else if len(data) >= HeaderSize && binary.NativeEndian.Uint64(data) == HeaderMagic {
-			continue
-		} else if err = writeFile(path, false, header, data); err != nil {
-			return fmt.Errorf("failed to upgrade data file '%v': %w", path, err)
-		}
-	}
-	var buffer bytes.Buffer
-	config := self.config
-	config.Version = CurrentVersion
-	if err = toml.NewEncoder(&buffer).Encode(config); err != nil {
-		return fmt.Errorf("failed to encode config: %w", err)
-	} else if err = writeFile(configPath, false, buffer.Bytes()); err != nil {
-		return fmt.Errorf("failed to write config '%v': %w", configPath, err)
-	}
-	self.config = config
-	return nil
-}
-
 func (self *database) writable() bool {
 	return self.mode&ModeAccess != ModeReadOnly
 }
 
 func (self *database) writeHeader(file *dataFile) {
-	first := (file.offset - HeaderSize) / self.config.RecordSize
 	file.dirty = true
 	binary.NativeEndian.PutUint64(file.data, HeaderMagic)
-	binary.NativeEndian.PutUint64(file.data[KeySize:HeaderSize], uint64(first))
+	binary.NativeEndian.PutUint64(file.data[KeySize:HeaderSize], 0)
 }

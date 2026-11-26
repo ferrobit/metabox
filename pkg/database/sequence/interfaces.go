@@ -9,7 +9,6 @@ type Database interface {
 	Check() error
 	Compact() error
 	Config() Config
-	Count() int
 	Free()
 	NewBatch() (Batch, FreeFunc, error)
 	Read(key uint64, target Slice) (int, error)

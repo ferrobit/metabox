@@ -53,7 +53,9 @@ func (self *database) prefetchNext(index int) {
 	}
 	self.prefetched.Store(self.files[end-1].name)
 	for position := next; position < end; position++ {
-		if file := &self.files[position]; !file.packed {
+		if file := &self.files[position]; self.openLazy(file) != nil || file.count == 0 {
+			continue
+		} else if !file.packed {
 			// NOTE: The hint is advisory; a failed madvise only loses the read-ahead.
 			adviseData(file.data[:file.offset+file.count*self.config.RecordSize])
 		} else if self.config.CacheFiles > count {

@@ -190,7 +190,7 @@ func TestImportSymbol_Candles(t *testing.T) {
 	info, err := catalog.SymbolInfo(KindTest, "mt5", "EURUSD.M5")
 	require.NoError(t, err)
 	require.Equal(t, SymbolInfo{Name: "eurusd.m5", Data: quote.DataCandles, Timeframe: "m5",
-		Count: 3, First: 1704153600, Intervals: []string{"m5"}}, info)
+		First: 1704153600, Intervals: []string{"m5"}}, info)
 	rates := make([]quote.MqlRate, 10)
 	count, err = catalog.ReadRates(KindTest, "mt5", "eurusd.m5", 1704153900, rates)
 	require.NoError(t, err)
@@ -204,7 +204,7 @@ func TestImportSymbol_Candles(t *testing.T) {
 	require.NoError(t, err)
 	info, err = catalog.SymbolInfo(KindTest, "mt5", "eurusd")
 	require.NoError(t, err)
-	require.Equal(t, SymbolInfo{Name: "eurusd", Data: quote.DataTicks, Count: 4,
+	require.Equal(t, SymbolInfo{Name: "eurusd", Data: quote.DataTicks,
 		First: micro("2024.01.02 00:00:00.100"), Intervals: bars.Standard}, info)
 	_, err = catalog.ReadRates(KindTest, "mt5", "eurusd", 0, rates)
 	require.Error(t, err)
@@ -648,7 +648,7 @@ func TestStartImport_Candles(t *testing.T) {
 		require.Equal(t, []string{"eurusd.m1"}, status.Symbols)
 		info, err := catalog.SymbolInfo(KindTest, "mixed", "eurusd.m1")
 		require.NoError(t, err)
-		require.Equal(t, 2, info.Count)
+		require.Equal(t, "m1", info.Timeframe)
 	}
 }
 
