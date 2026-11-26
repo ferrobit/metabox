@@ -11,8 +11,14 @@ CLANG_FORMAT := clang-format
 PORT := 8800
 URL := http://localhost:$(PORT)/
 
+all: metabox metabox.exe
+
 metabox: cmd/metabox/metabox.go
 	$(GO) build -ldflags "$(LDFLAGS)" $<
+
+metabox.exe:
+	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 \
+		$(GO) build -ldflags "$(LDFLAGS)" -o $@ ./cmd/metabox
 
 define stop_metabox
 	pkill -x metabox || true
@@ -78,7 +84,7 @@ profile:
 
 clean:
 	find . -type d -empty -delete
-	$(RM) metabox
+	$(RM) metabox metabox.exe
 	$(RM) metabox_debug
 	$(RM) metabox.log
 	$(RM) metabox.dll metabox.h
@@ -90,4 +96,4 @@ tidy:
 vendor:
 	$(GO) mod vendor
 
-.PHONY: metabox run serve mql5 format mt5expert test stress profile clean tidy vendor
+.PHONY: all metabox metabox.exe run serve mql5 format mt5expert test stress profile clean tidy vendor
