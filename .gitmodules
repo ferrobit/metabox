@@ -1,0 +1,3 @@
+[submodule "lib/go-setjmp"]
+	path = lib/go-setjmp
+	url = https://github.com/ferrobit/go-setjmp.git
