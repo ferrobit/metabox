@@ -110,6 +110,11 @@ Never mix tiers inside one component and never use other radii.
 
 ### Settings pages
 
+- The page title (`.settings-title`) stays pinned at the top while the page scrolls: sticky,
+  dialog background, a 1px `--title-divider` line under it. Every Settings page has it.
+  Once the page is scrolled (class `.scrolled`, set by `workbench.js`), the title casts the
+  same 12px `--scroll-shadow` gradient as the bottom edge (`::after` under the title),
+  because the title covers the shadow of the scroll area.
 - Settings are saved at once on every change (select: on change, number and text field:
   on Enter or leaving the field). There is no Save button and no "saved automatically" text:
   the missing button says it. Only a failed save shows a message (error color) under the form.

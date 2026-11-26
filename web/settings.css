@@ -83,6 +83,22 @@ dialog.settings-dialog {
   font-weight: 600;
 }
 
+.settings-title::after {
+  content: "";
+  position: absolute;
+  top: 100%;
+  right: 0;
+  left: 0;
+  height: var(--space-12);
+  background: linear-gradient(var(--scroll-shadow), transparent);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.settings-page.scrolled > .settings-title::after {
+  opacity: 1;
+}
+
 .settings-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(var(--settings-control-min-width), 1fr);

@@ -216,8 +216,18 @@ const workbench = (() => {
     }).observe(document.body, { childList: true });
   }
 
+  function watchScrollTop() {
+    document.addEventListener("scroll", (event) => {
+      const area = event.target;
+      if (area instanceof Element && area.matches(".settings-page")) {
+        area.classList.toggle("scrolled", area.scrollTop > 0);
+      }
+    }, { capture: true, passive: true });
+  }
+
   document.addEventListener("DOMContentLoaded", create);
   document.addEventListener("DOMContentLoaded", createWindowControls);
   document.addEventListener("DOMContentLoaded", watchDialogs);
+  document.addEventListener("DOMContentLoaded", watchScrollTop);
   return { refresh };
 })();
