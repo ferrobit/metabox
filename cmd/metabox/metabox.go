@@ -12,6 +12,7 @@ import (
 
 	"orion.io/tools/metabox/pkg/catalog"
 	"orion.io/tools/metabox/pkg/config"
+	"orion.io/tools/metabox/pkg/desk"
 	"orion.io/tools/metabox/pkg/gui"
 	"orion.io/tools/metabox/pkg/market/import/symbols"
 	"orion.io/tools/metabox/pkg/server"
@@ -58,6 +59,12 @@ func run(arguments []string) int {
 		fmt.Fprintf(os.Stderr, "metabox: %v\n", err)
 		return 1
 	}
+	terminals, err := desk.NewManager(library, settings.Directory)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "metabox: %v\n", err)
+		return 1
+	}
+	defer terminals.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	if *watchdog {
@@ -67,9 +74,9 @@ func run(arguments []string) int {
 		}()
 	}
 	if *serve {
-		err = server.Serve(ctx, server.DefaultAddress, library, dictionary)
+		err = server.Serve(ctx, server.DefaultAddress, library, dictionary, terminals)
 	} else {
-		err = runWindow(ctx, library, dictionary)
+		err = runWindow(ctx, library, dictionary, terminals)
 	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "metabox: %v\n", err)
@@ -78,17 +85,18 @@ func run(arguments []string) int {
 	return 0
 }
 
-func runWindow(ctx context.Context, library *catalog.Catalog, dictionary *symbols.Database) error {
+func runWindow(ctx context.Context, library *catalog.Catalog, dictionary *symbols.Database,
+	terminals *desk.Manager) error {
 	failures := make(chan error, 1)
 	go func() {
-		failures <- server.Serve(ctx, server.DefaultAddress, library, dictionary)
+		failures <- server.Serve(ctx, server.DefaultAddress, library, dictionary, terminals)
 	}()
 	if err := waitServer(server.DefaultAddress, failures); err != nil {
 		return fmt.Errorf("failed to start server '%v': %w", server.DefaultAddress, err)
 	}
 	closed := make(chan struct{})
 	defer close(closed)
-	go stopWindow(ctx, closed, failures, library)
+	go stopWindow(ctx, closed, failures, library, terminals)
 	path, err := geometryPath()
 	if err != nil {
 		return fmt.Errorf("failed to find window settings: %w", err)
@@ -134,7 +142,7 @@ func geometryPath() (string, error) {
 }
 
 func stopWindow(ctx context.Context, closed chan struct{}, failures chan error,
-	library *catalog.Catalog) {
+	library *catalog.Catalog, terminals *desk.Manager) {
 	select {
 	case <-closed:
 		return
@@ -149,6 +157,7 @@ func stopWindow(ctx context.Context, closed chan struct{}, failures chan error,
 	if err := <-failures; err != nil {
 		fmt.Fprintf(os.Stderr, "metabox: %v\n", err)
 	}
+	terminals.Close()
 	library.Free()
 	os.Exit(0)
 }

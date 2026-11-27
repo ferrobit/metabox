@@ -1,0 +1,157 @@
+package server
+
+import (
+	"encoding/json"
+	"net/http"
+
+	"orion.io/tools/metabox/pkg/desk"
+	"orion.io/tools/metabox/pkg/robots"
+)
+
+type deskHandler struct {
+	terminals *desk.Manager
+}
+
+const (
+	DeskListLimit   = 200
+	DeskRequestSize = 1 << 20
+)
+
+func addDeskRoutes(mux *http.ServeMux, terminals *desk.Manager) {
+	api := &deskHandler{terminals: terminals}
+	mux.HandleFunc("GET /api/desk/kinds", api.listKinds)
+	mux.HandleFunc("GET /api/desk/robots", api.listRobots)
+	mux.HandleFunc("GET /api/desk/terminals", api.listTerminals)
+	mux.HandleFunc("POST /api/desk/terminals", api.addTerminal)
+	mux.HandleFunc("GET /api/desk/terminals/{id}", api.readTerminal)
+	mux.HandleFunc("PUT /api/desk/terminals/{id}", api.updateTerminal)
+	mux.HandleFunc("DELETE /api/desk/terminals/{id}", api.removeTerminal)
+	mux.HandleFunc("POST /api/desk/terminals/{id}/start", api.startTerminal)
+	mux.HandleFunc("POST /api/desk/terminals/{id}/pause", api.pauseTerminal)
+	mux.HandleFunc("POST /api/desk/terminals/{id}/restart", api.restartTerminal)
+	mux.HandleFunc("POST /api/desk/terminals/{id}/trade", api.trade)
+	mux.HandleFunc("POST /api/desk/terminals/{id}/robots", api.attachRobot)
+	mux.HandleFunc("DELETE /api/desk/terminals/{id}/robots/{robot}", api.removeRobot)
+	mux.HandleFunc("POST /api/desk/terminals/{id}/robots/{robot}/start", api.startRobot)
+	mux.HandleFunc("POST /api/desk/terminals/{id}/robots/{robot}/stop", api.stopRobot)
+}
+
+func readBody(writer http.ResponseWriter, request *http.Request, target any) bool {
+	if err := json.NewDecoder(http.MaxBytesReader(writer, request.Body, DeskRequestSize)).
+		Decode(target); err != nil {
+		writeJSON(writer, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return false
+	}
+	return true
+}
+
+func trimSnapshot(snapshot desk.Snapshot) desk.Snapshot {
+	snapshot.Deals = snapshot.Deals[max(0, len(snapshot.Deals)-DeskListLimit):]
+	snapshot.Journal = snapshot.Journal[max(0, len(snapshot.Journal)-DeskListLimit):]
+	return snapshot
+}
+
+func writeSnapshot(writer http.ResponseWriter, status int, snapshot desk.Snapshot, err error) {
+	if err != nil {
+		writeError(writer, err)
+	} else {
+		writeJSON(writer, status, trimSnapshot(snapshot))
+	}
+}
+
+func (self *deskHandler) listKinds(writer http.ResponseWriter, request *http.Request) {
+	writeJSON(writer, http.StatusOK, desk.Kinds())
+}
+
+func (self *deskHandler) listRobots(writer http.ResponseWriter, request *http.Request) {
+	writeJSON(writer, http.StatusOK, robots.Catalog())
+}
+
+func (self *deskHandler) listTerminals(writer http.ResponseWriter, request *http.Request) {
+	result := self.terminals.Terminals()
+	for index := range result {
+		result[index] = trimSnapshot(result[index])
+	}
+	writeJSON(writer, http.StatusOK, result)
+}
+
+func (self *deskHandler) addTerminal(writer http.ResponseWriter, request *http.Request) {
+	var settings desk.Settings
+	if readBody(writer, request, &settings) {
+		snapshot, err := self.terminals.Add(settings)
+		writeSnapshot(writer, http.StatusCreated, snapshot, err)
+	}
+}
+
+func (self *deskHandler) readTerminal(writer http.ResponseWriter, request *http.Request) {
+	snapshot, err := self.terminals.Terminal(request.PathValue("id"))
+	writeSnapshot(writer, http.StatusOK, snapshot, err)
+}
+
+func (self *deskHandler) updateTerminal(writer http.ResponseWriter, request *http.Request) {
+	var settings desk.Settings
+	if readBody(writer, request, &settings) {
+		snapshot, err := self.terminals.Update(request.PathValue("id"), settings)
+		writeSnapshot(writer, http.StatusOK, snapshot, err)
+	}
+}
+
+func (self *deskHandler) removeTerminal(writer http.ResponseWriter, request *http.Request) {
+	if err := self.terminals.Remove(request.PathValue("id")); err != nil {
+		writeError(writer, err)
+	} else {
+		writer.WriteHeader(http.StatusNoContent)
+	}
+}
+
+func (self *deskHandler) startTerminal(writer http.ResponseWriter, request *http.Request) {
+	snapshot, err := self.terminals.SetActive(request.PathValue("id"), true)
+	writeSnapshot(writer, http.StatusOK, snapshot, err)
+}
+
+func (self *deskHandler) pauseTerminal(writer http.ResponseWriter, request *http.Request) {
+	snapshot, err := self.terminals.SetActive(request.PathValue("id"), false)
+	writeSnapshot(writer, http.StatusOK, snapshot, err)
+}
+
+func (self *deskHandler) restartTerminal(writer http.ResponseWriter, request *http.Request) {
+	snapshot, err := self.terminals.Restart(request.PathValue("id"))
+	writeSnapshot(writer, http.StatusOK, snapshot, err)
+}
+
+func (self *deskHandler) trade(writer http.ResponseWriter, request *http.Request) {
+	var body desk.TradeRequest
+	if !readBody(writer, request, &body) {
+		return
+	} else if result, err := self.terminals.Trade(request.PathValue("id"), body); err != nil {
+		writeError(writer, err)
+	} else {
+		writeJSON(writer, http.StatusOK, result)
+	}
+}
+
+func (self *deskHandler) attachRobot(writer http.ResponseWriter, request *http.Request) {
+	var robot desk.Robot
+	if readBody(writer, request, &robot) {
+		snapshot, err := self.terminals.AttachRobot(request.PathValue("id"), robot)
+		writeSnapshot(writer, http.StatusCreated, snapshot, err)
+	}
+}
+
+func (self *deskHandler) removeRobot(writer http.ResponseWriter, request *http.Request) {
+	snapshot, err := self.terminals.RemoveRobot(request.PathValue("id"),
+		request.PathValue("robot"))
+	writeSnapshot(writer, http.StatusOK, snapshot, err)
+}
+
+func (self *deskHandler) startRobot(writer http.ResponseWriter, request *http.Request) {
+	snapshot, err := self.terminals.SetRobotActive(request.PathValue("id"),
+		request.PathValue("robot"), true)
+	writeSnapshot(writer, http.StatusOK, snapshot, err)
+}
+
+func (self *deskHandler) stopRobot(writer http.ResponseWriter, request *http.Request) {
+	snapshot, err := self.terminals.SetRobotActive(request.PathValue("id"),
+		request.PathValue("robot"), false)
+	writeSnapshot(writer, http.StatusOK, snapshot, err)
+}

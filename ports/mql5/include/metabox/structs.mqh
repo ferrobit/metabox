@@ -71,6 +71,41 @@ struct MetaboxTradeTransaction {
     uchar reserved[4];
 };
 
+struct MetaboxTick {
+    datetime time;
+    double bid;
+    double ask;
+    double last;
+    ulong volume;
+    long time_msc;
+    double volume_real;
+    uint flags;
+    uchar reserved[4];
+};
+
+void MetaboxStoreTick(CMetaboxPacket &packet, MetaboxTick &target, const MqlTick &source) {
+    target.time = source.time;
+    target.bid = source.bid;
+    target.ask = source.ask;
+    target.last = source.last;
+    target.volume = source.volume;
+    target.time_msc = source.time_msc;
+    target.volume_real = source.volume_real;
+    target.flags = source.flags;
+}
+
+void MetaboxLoadTick(CMetaboxPacket &packet, const int index, const MetaboxTick &source,
+                     MqlTick &target) {
+    target.time = source.time;
+    target.bid = source.bid;
+    target.ask = source.ask;
+    target.last = source.last;
+    target.volume = source.volume;
+    target.time_msc = source.time_msc;
+    target.volume_real = source.volume_real;
+    target.flags = source.flags;
+}
+
 void MetaboxStoreTradeCheckResult(CMetaboxPacket &packet, MetaboxTradeCheckResult &target,
                                   const MqlTradeCheckResult &source) {
     target.balance = source.balance;

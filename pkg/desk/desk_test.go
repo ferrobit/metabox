@@ -1,0 +1,798 @@
+package desk
+
+import (
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+	"orion.io/tools/metabox/pkg/catalog"
+	"orion.io/tools/metabox/pkg/market/import/providers"
+	"orion.io/tools/metabox/pkg/market/providers/mt5/types"
+	"orion.io/tools/metabox/pkg/market/providers/mt5/virtual"
+	"orion.io/tools/metabox/pkg/market/quote"
+	"orion.io/tools/metabox/pkg/robots"
+)
+
+const (
+	TestTicks   = 6000
+	TestCandles = 120
+)
+
+func tickText(count int, base, wave, spread float64, digits int) string {
+	var result strings.Builder
+	result.WriteString("<DATE>\t<TIME>\t<BID>\t<ASK>\t<LAST>\t<VOLUME>\t<FLAGS>\n")
+	start := time.Date(2024, 1, 2, 0, 0, 0, 0, time.UTC)
+	for index := range count {
+		stamp := start.Add(time.Duration(index) * time.Second)
+		bid := base + wave*math.Sin(float64(index)/40) + wave/4*math.Sin(float64(index)/7)
+		fmt.Fprintf(&result, "%v\t%.*f\t%.*f\t\t\t6\n", stamp.Format("2006.01.02\t15:04:05.000"),
+			digits, bid, digits, bid+spread)
+	}
+	return result.String()
+}
+
+func candleText(count int, base float64) string {
+	var result strings.Builder
+	result.WriteString("<DATE>\t<TIME>\t<OPEN>\t<HIGH>\t<LOW>\t<CLOSE>\t<TICKVOL>\t<VOL>\t<SPREAD>\n")
+	start := time.Date(2024, 1, 2, 0, 0, 0, 0, time.UTC)
+	for index := range count {
+		stamp := start.Add(time.Duration(index) * time.Minute)
+		open := base + 0.00011*float64(index%7)
+		fmt.Fprintf(&result, "%v\t%.5f\t%.5f\t%.5f\t%.5f\t10\t0\t3\n",
+			stamp.Format("2006.01.02\t15:04:05"), open, open+0.00041, open-0.00031, open+0.00021)
+	}
+	return result.String()
+}
+
+func importData(t *testing.T, library *catalog.Catalog, provider, symbol string,
+	format quote.Format, text string) string {
+	importer, err := providers.NewFactory().Find(format, "")
+	require.NoError(t, err)
+	name, _, err := library.ImportSymbol(catalog.KindTest, provider, symbol, "data.csv", importer,
+		strings.NewReader(text))
+	require.NoError(t, err)
+	return name
+}
+
+func makeLibrary(t *testing.T) *catalog.Catalog {
+	result := catalog.NewCatalog(t.TempDir())
+	t.Cleanup(result.Free)
+	for _, provider := range []string{"alpha", "beta"} {
+		_, err := result.CreateProvider(catalog.KindTest, provider)
+		require.NoError(t, err)
+	}
+	importData(t, result, "alpha", "eurusd", quote.FormatMetaTrader5,
+		tickText(TestTicks, 1.1, 0.004, 0.00008, 5))
+	require.Equal(t, "gbpusd.m1", importData(t, result, "alpha", "gbpusd",
+		quote.FormatMetaTrader5Bars, candleText(TestCandles, 1.27)))
+	importData(t, result, "beta", "btcusdt", quote.FormatMetaTrader5,
+		tickText(TestTicks/2, 65000, 300, 0.5, 2))
+	importData(t, result, "beta", "eurusd", quote.FormatMetaTrader5,
+		tickText(TestTicks/2, 1.2, 0.002, 0.0001, 5))
+	return result
+}
+
+func makeSettings(sources ...Source) Settings {
+	return Settings{Name: "Emulator", Sources: sources, Speed: SpeedMax, Paused: true}
+}
+
+func makeRobot(symbol string) Robot {
+	return Robot{ID: "bot-1", Program: robots.MaCrossID, Symbol: symbol, Timeframe: "s5", Magic: 77,
+		Inputs: map[string]float64{"fast": 3, "slow": 8, "lots": 0.1, "stop": 150, "take": 300,
+			"trail": 60}}
+}
+
+func journalHas(snapshot Snapshot, text string) bool {
+	for _, record := range snapshot.Journal {
+		if strings.Contains(record.Text, text) {
+			return true
+		}
+	}
+	return false
+}
+
+func TestEmulator_Errors(t *testing.T) {
+	library := makeLibrary(t)
+	_, err := NewEmulator(nil, makeSettings(Source{Provider: "alpha"}))
+	require.Error(t, err)
+	for _, settings := range []Settings{{Name: "", Sources: []Source{{Provider: "alpha"}}},
+		{Name: strings.Repeat("n", MaxNameLength+1), Sources: []Source{{Provider: "alpha"}}},
+		{Name: "a"}, {Name: "a", Kind: "other", Sources: []Source{{Provider: "alpha"}}},
+		{Name: "a", Balance: -1, Sources: []Source{{Provider: "alpha"}}},
+		{Name: "a", Leverage: -1, Sources: []Source{{Provider: "alpha"}}},
+		{Name: "a", Currency: "DOLLAR", Sources: []Source{{Provider: "alpha"}}},
+		{Name: "a", Speed: -5, Sources: []Source{{Provider: "alpha"}}},
+		{Name: "a", From: "yesterday", Sources: []Source{{Provider: "alpha"}}},
+		{Name: "a", Sources: []Source{{Provider: "bad/name"}}},
+		{Name: "a", Sources: []Source{{Provider: "alpha"}, {Provider: "ALPHA"}}},
+		{Name: "a", Sources: []Source{{Provider: "alpha", Symbols: []string{"bad/name"}}}},
+		{Name: "a", Sources: []Source{{Provider: "missing"}}},
+		{Name: "a", Sources: []Source{{Provider: "alpha", Symbols: []string{"missing"}}}},
+		{Name: "a", Robots: make([]Robot, MaxRobots+1), Sources: []Source{{Provider: "alpha"}}}} {
+		_, err = NewEmulator(library, settings)
+		require.ErrorIs(t, err, ErrInvalid, "%+v", settings)
+	}
+	_, err = library.CreateProvider(catalog.KindTest, "empty")
+	require.NoError(t, err)
+	_, err = NewEmulator(library, makeSettings(Source{Provider: "empty"}))
+	require.ErrorIs(t, err, ErrInvalid)
+}
+
+func TestEmulator_Pacing(t *testing.T) {
+	library := makeLibrary(t)
+	{
+		emulator, err := NewEmulator(library, makeSettings(Source{Provider: "beta",
+			Symbols: []string{"btcusdt"}}))
+		require.NoError(t, err)
+		require.Equal(t, StatePaused, emulator.Snapshot().State)
+		emulator.Start()
+		emulator.Start()
+		require.Eventually(t, func() bool {
+			return emulator.Snapshot().State == StateFinished
+		}, 10*time.Second, 5*time.Millisecond)
+		snapshot := emulator.Snapshot()
+		require.Equal(t, uint64(TestTicks/2), snapshot.Ticks)
+		require.True(t, snapshot.Symbols[0].Finished)
+		require.True(t, journalHas(snapshot, "test data is over"))
+		emulator.Start()
+		require.Equal(t, StateFinished, emulator.Snapshot().State)
+		emulator.Pause()
+		require.Equal(t, StateFinished, emulator.Snapshot().State)
+		require.NoError(t, emulator.Restart())
+		require.Equal(t, StatePaused, emulator.Snapshot().State)
+		require.Zero(t, emulator.Snapshot().Ticks)
+		emulator.Close()
+	}
+	{
+		settings := makeSettings(Source{Provider: "beta", Symbols: []string{"btcusdt"}})
+		settings.Speed, settings.Paused = 20, false
+		emulator, err := NewEmulator(library, settings)
+		require.NoError(t, err)
+		emulator.Start()
+		require.Eventually(t, func() bool {
+			return emulator.Snapshot().Ticks >= 3
+		}, 10*time.Second, 5*time.Millisecond)
+		require.Equal(t, StateRunning, emulator.Snapshot().State)
+		emulator.Pause()
+		snapshot := emulator.Snapshot()
+		require.Equal(t, StatePaused, snapshot.State)
+		require.True(t, snapshot.Paused)
+		require.Less(t, snapshot.Ticks, uint64(TestTicks/4))
+		time.Sleep(20 * time.Millisecond)
+		require.Equal(t, snapshot.Ticks, emulator.Snapshot().Ticks)
+		require.ErrorIs(t, emulator.SetSpeed(-3), ErrInvalid)
+		require.NoError(t, emulator.SetSpeed(0))
+		require.Equal(t, float64(DefaultSpeed), emulator.Settings().Speed)
+		require.NoError(t, emulator.SetSpeed(SpeedMax))
+		require.ErrorIs(t, emulator.Rename(" "), ErrInvalid)
+		require.NoError(t, emulator.Rename(" Second "))
+		require.Equal(t, "Second", emulator.Settings().Name)
+		emulator.Start()
+		require.Eventually(t, func() bool {
+			return emulator.Snapshot().State == StateFinished
+		}, 10*time.Second, 5*time.Millisecond)
+		emulator.Close()
+	}
+	{
+		emulator := &Emulator{}
+		emulator.anchored, emulator.anchorReal = true, time.Now().Add(-time.Hour)
+		require.Negative(t, emulator.due(1000, 1))
+		require.WithinDuration(t, time.Now(), emulator.anchorReal, time.Second)
+		require.Equal(t, MaxWait, emulator.due(1000+3600*1000, 1))
+		require.Equal(t, int64(1000+3600*1000), emulator.anchorModel)
+	}
+}
+
+func TestEmulator_Replay(t *testing.T) {
+	library := makeLibrary(t)
+	settings := makeSettings(Source{Provider: "alpha"}, Source{Provider: "beta"})
+	settings.Currency, settings.Balance, settings.Hedging = "chf", 5000, true
+	emulator, err := NewEmulator(library, settings)
+	require.NoError(t, err)
+	defer emulator.Close()
+	{
+		snapshot := emulator.Snapshot()
+		require.Equal(t, "emulator", snapshot.Kind)
+		require.Equal(t, Account{Balance: 5000, Equity: 5000, Free: 5000, Currency: "CHF",
+			Leverage: DefaultLeverage, Hedging: true}, snapshot.Account)
+		names := make([]string, 0, len(snapshot.Symbols))
+		for _, symbol := range snapshot.Symbols {
+			names = append(names, symbol.Name)
+			require.Zero(t, symbol.Bid)
+			require.Zero(t, symbol.Time)
+		}
+		require.Equal(t, []string{"EURUSD", "GBPUSD", "BTCUSDT", "EURUSD.BETA"}, names)
+		require.Equal(t, SymbolRecord{Name: "GBPUSD", Provider: "alpha", Source: "gbpusd.m1",
+			Data: quote.DataCandles, Timeframe: "m1", Digits: 5, Point: 1e-5,
+			ContractSize: 100000, Base: "GBP", Profit: "CHF"}, snapshot.Symbols[1])
+		require.Equal(t, 2, snapshot.Symbols[2].Digits)
+		require.Equal(t, float64(1), snapshot.Symbols[2].ContractSize)
+		require.Equal(t, "CHF", snapshot.Symbols[2].Profit)
+		require.True(t, journalHas(snapshot, "4 symbols of 2 providers"))
+		require.True(t, journalHas(snapshot, "GBPUSD: no symbol converts USD to CHF"))
+		require.Empty(t, snapshot.Positions)
+		require.NotNil(t, snapshot.Deals)
+		require.NotNil(t, snapshot.Orders)
+	}
+	{
+		last := int64(0)
+		for range 40 {
+			count, err := emulator.Advance(1)
+			require.NoError(t, err)
+			require.Equal(t, 1, count)
+			snapshot := emulator.Snapshot()
+			require.GreaterOrEqual(t, snapshot.Time, last)
+			last = snapshot.Time
+		}
+		snapshot := emulator.Snapshot()
+		require.Equal(t, uint64(40), snapshot.Ticks)
+		start := time.Date(2024, 1, 2, 0, 0, 0, 0, time.UTC).UnixMilli()
+		require.Equal(t, start+12000, last)
+		require.Equal(t, uint64(13), snapshot.Symbols[0].Ticks)
+		require.Equal(t, uint64(1), snapshot.Symbols[1].Ticks)
+		require.Equal(t, 1.27, snapshot.Symbols[1].Bid)
+		require.InDelta(t, 1.27003, snapshot.Symbols[1].Ask, 1e-9)
+		require.Equal(t, start, snapshot.Symbols[1].Time)
+		require.Equal(t, uint64(13), snapshot.Symbols[2].Ticks)
+		require.LessOrEqual(t, snapshot.Symbols[0].Low, snapshot.Symbols[0].Open)
+		require.GreaterOrEqual(t, snapshot.Symbols[0].High, snapshot.Symbols[0].Bid)
+	}
+	{
+		count, err := emulator.Advance(3 * TestTicks)
+		require.NoError(t, err)
+		require.Equal(t, 2*TestTicks+CandlePhases*TestCandles-40, count)
+		count, err = emulator.Advance(10)
+		require.NoError(t, err)
+		require.Zero(t, count)
+		snapshot := emulator.Snapshot()
+		require.Equal(t, uint64(CandlePhases*TestCandles), snapshot.Symbols[1].Ticks)
+		open := 1.27 + 0.00011*float64((TestCandles-1)%7)
+		require.InDelta(t, open+0.00021, snapshot.Symbols[1].Bid, 1e-9)
+		require.InDelta(t, 1.27066+0.00041, snapshot.Symbols[1].High, 1e-9)
+		require.InDelta(t, 1.27-0.00031, snapshot.Symbols[1].Low, 1e-9)
+		for _, symbol := range snapshot.Symbols {
+			require.True(t, symbol.Finished)
+		}
+	}
+	{
+		settings := makeSettings(Source{Provider: "alpha", Symbols: []string{"EURUSD"}})
+		settings.From = "2024-01-02"
+		other, err := NewEmulator(library, settings)
+		require.NoError(t, err)
+		count, err := other.Advance(2 * TestTicks)
+		require.NoError(t, err)
+		require.Equal(t, TestTicks, count)
+		settings.From = "2024-01-03"
+		other, err = NewEmulator(library, settings)
+		require.NoError(t, err)
+		count, err = other.Advance(10)
+		require.NoError(t, err)
+		require.Zero(t, count)
+		require.True(t, journalHas(other.Snapshot(), "EURUSD: no test data in 'alpha/eurusd'"))
+	}
+}
+
+func TestEmulator_Robot(t *testing.T) {
+	library := makeLibrary(t)
+	emulator, err := NewEmulator(library, makeSettings(Source{Provider: "alpha",
+		Symbols: []string{"eurusd"}}))
+	require.NoError(t, err)
+	defer emulator.Close()
+	{
+		bad := makeRobot("EURUSD")
+		bad.ID = ""
+		require.ErrorIs(t, emulator.AttachRobot(bad), ErrInvalid)
+		bad = makeRobot("EURUSD")
+		bad.Program = "missing"
+		require.ErrorIs(t, emulator.AttachRobot(bad), ErrInvalid)
+		bad = makeRobot("GBPUSD")
+		require.ErrorIs(t, emulator.AttachRobot(bad), ErrInvalid)
+		bad = makeRobot("EURUSD")
+		bad.Timeframe = "x9"
+		require.ErrorIs(t, emulator.AttachRobot(bad), ErrInvalid)
+		bad = makeRobot("EURUSD")
+		bad.Magic = 0
+		require.ErrorIs(t, emulator.AttachRobot(bad), ErrInvalid)
+		bad = makeRobot("EURUSD")
+		bad.Inputs = map[string]float64{"unknown": 1}
+		require.ErrorIs(t, emulator.AttachRobot(bad), ErrInvalid)
+		require.ErrorIs(t, emulator.RemoveRobot("missing"), ErrNotFound)
+		require.ErrorIs(t, emulator.SetRobotActive("missing", true), ErrNotFound)
+	}
+	{
+		require.NoError(t, emulator.AttachRobot(makeRobot("EURUSD")))
+		require.ErrorIs(t, emulator.AttachRobot(makeRobot("EURUSD")), ErrInvalid)
+		other := makeRobot("EURUSD")
+		other.ID = "bot-2"
+		require.ErrorIs(t, emulator.AttachRobot(other), ErrInvalid)
+		snapshot := emulator.Snapshot()
+		require.Len(t, snapshot.Instances, 1)
+		require.Equal(t, StateRunning, snapshot.Instances[0].State)
+		require.Equal(t, "MA Cross", snapshot.Instances[0].Name)
+		require.True(t, journalHas(snapshot, "started on EURUSD: averages 3/8, volume 0.10"))
+		require.NotZero(t, snapshot.Time)
+		for _, record := range snapshot.Journal {
+			require.Equal(t, snapshot.Time, record.Time)
+			require.Equal(t, record.Source != snapshot.Name, record.Robot == "bot-1")
+		}
+	}
+	{
+		count, err := emulator.Advance(TestTicks)
+		require.NoError(t, err)
+		require.Equal(t, TestTicks, count)
+		snapshot := emulator.Snapshot()
+		instance := snapshot.Instances[0]
+		require.Equal(t, StateRunning, instance.State, instance.Error)
+		require.Greater(t, instance.Trades, 5)
+		require.Greater(t, instance.Wins, 0)
+		require.Less(t, instance.Wins, instance.Trades)
+		require.Len(t, instance.Curve, instance.Trades)
+		require.InDelta(t, instance.Profit, instance.Curve[len(instance.Curve)-1], 1e-9)
+		require.Greater(t, instance.Drawdown, 0.0)
+		require.True(t, journalHas(snapshot, "buy 0.10 EURUSD at"))
+		require.True(t, journalHas(snapshot, "sell 0.10 EURUSD at"))
+		require.True(t, journalHas(snapshot, "trailing stop of #"))
+		require.True(t, journalHas(snapshot, "closed at"))
+		require.False(t, journalHas(snapshot, "rejected"))
+		entries, profit := map[string]int{}, 0.0
+		for _, deal := range snapshot.Deals {
+			require.Equal(t, "EURUSD", deal.Symbol)
+			require.Equal(t, "bot-1", deal.Robot)
+			require.Equal(t, uint64(77), deal.Magic)
+			require.Equal(t, 0.1, deal.Volume)
+			entries[deal.Entry]++
+			profit += deal.Profit
+		}
+		require.Equal(t, instance.Trades, entries["out"])
+		require.GreaterOrEqual(t, entries["in"], entries["out"])
+		require.InDelta(t, instance.Profit, profit, 1e-6)
+		require.InDelta(t, DefaultBalance+profit, snapshot.Account.Balance, 1e-6)
+		for _, position := range snapshot.Positions {
+			require.Equal(t, "bot-1", position.Robot)
+			require.NotZero(t, position.Stop)
+			require.NotZero(t, position.Take)
+		}
+	}
+	{
+		require.NoError(t, emulator.SetRobotActive("bot-1", false))
+		snapshot := emulator.Snapshot()
+		require.Equal(t, StateStopped, snapshot.Instances[0].State)
+		require.True(t, snapshot.Robots[0].Stopped)
+		require.True(t, journalHas(snapshot, "stopped (reason 1)"))
+		require.NoError(t, emulator.SetRobotActive("bot-1", true))
+		require.Equal(t, StateRunning, emulator.Snapshot().Instances[0].State)
+		require.NoError(t, emulator.Restart())
+		snapshot = emulator.Snapshot()
+		require.Equal(t, StateRunning, snapshot.Instances[0].State)
+		require.Zero(t, snapshot.Instances[0].Trades)
+		require.Empty(t, snapshot.Deals)
+		require.Equal(t, float64(DefaultBalance), snapshot.Account.Balance)
+		require.NoError(t, emulator.RemoveRobot("bot-1"))
+		require.Empty(t, emulator.Snapshot().Instances)
+		require.Empty(t, emulator.Settings().Robots)
+	}
+	{
+		settings := makeSettings(Source{Provider: "alpha", Symbols: []string{"eurusd"}})
+		broken := makeRobot("EURUSD")
+		broken.Program = "missing"
+		stopped := makeRobot("EURUSD")
+		stopped.ID, stopped.Magic, stopped.Stopped = "bot-2", 78, true
+		settings.Robots = []Robot{broken, stopped}
+		other, err := NewEmulator(library, settings)
+		require.NoError(t, err)
+		snapshot := other.Snapshot()
+		require.Equal(t, StateError, snapshot.Instances[0].State)
+		require.Contains(t, snapshot.Instances[0].Error, "unknown robot 'missing'")
+		require.Equal(t, StateStopped, snapshot.Instances[1].State)
+		require.NoError(t, other.SetRobotActive("bot-1", true))
+		require.Equal(t, StateError, other.Snapshot().Instances[0].State)
+		_, err = other.Advance(100)
+		require.NoError(t, err)
+		require.Empty(t, other.Snapshot().Deals)
+		other.Close()
+	}
+}
+
+func TestEmulator_TickAllocations(t *testing.T) {
+	library := makeLibrary(t)
+	emulator, err := NewEmulator(library, makeSettings(Source{Provider: "alpha",
+		Symbols: []string{"eurusd"}}))
+	require.NoError(t, err)
+	defer emulator.Close()
+	robot := makeRobot("EURUSD")
+	robot.Timeframe, robot.Inputs = "h4", map[string]float64{"fast": 500, "slow": 1000}
+	require.NoError(t, emulator.AttachRobot(robot))
+	count, err := emulator.Advance(100)
+	require.NoError(t, err)
+	require.Equal(t, 100, count)
+	allocations := testing.AllocsPerRun(2000, func() {
+		emulator.Advance(1)
+	})
+	require.Zero(t, allocations)
+	snapshot := emulator.Snapshot()
+	require.Equal(t, uint64(2101), snapshot.Ticks)
+	require.Equal(t, StateRunning, snapshot.Instances[0].State)
+}
+
+func TestEmulator_Trade(t *testing.T) {
+	library := makeLibrary(t)
+	emulator, err := NewEmulator(library, makeSettings(Source{Provider: "alpha",
+		Symbols: []string{"eurusd"}}))
+	require.NoError(t, err)
+	defer emulator.Close()
+	{
+		_, err = emulator.Trade(TradeRequest{Action: ActionOpen, Symbol: "EURUSD", Side: SideBuy,
+			Volume: 0.2})
+		require.ErrorIs(t, err, ErrRejected)
+		for _, request := range []TradeRequest{{Action: "other"},
+			{Action: ActionOpen, Symbol: "EURUSD", Side: "up", Volume: 0.1},
+			{Action: ActionOpen, Symbol: "MISSING", Side: SideBuy, Volume: 0.1},
+			{Action: ActionOpen, Symbol: "EURUSD", Side: SideBuy, Type: "iceberg", Volume: 0.1},
+			{Action: ActionClose, Ticket: 999}, {Action: ActionModify, Ticket: 999},
+			{Action: ActionCancel, Ticket: 999}} {
+			_, err = emulator.Trade(request)
+			require.ErrorIs(t, err, ErrInvalid, "%+v", request)
+		}
+	}
+	_, err = emulator.Advance(10)
+	require.NoError(t, err)
+	quote := emulator.Snapshot().Symbols[0]
+	var ticket uint64
+	{
+		result, err := emulator.Trade(TradeRequest{Action: ActionOpen, Symbol: "EURUSD",
+			Side: SideSell, Volume: 0.2, Stop: quote.Ask + 0.005, Take: quote.Bid - 0.005,
+			Comment: "manual"})
+		require.NoError(t, err)
+		require.Equal(t, uint32(types.TradeRetcodeDone), result.Retcode)
+		require.Equal(t, quote.Bid, result.Price)
+		require.Equal(t, 0.2, result.Volume)
+		snapshot := emulator.Snapshot()
+		require.Len(t, snapshot.Positions, 1)
+		position := snapshot.Positions[0]
+		ticket = position.Ticket
+		require.Equal(t, PositionRecord{Ticket: ticket, Symbol: "EURUSD", Side: SideSell,
+			Volume: 0.2, Price: quote.Bid, Stop: quote.Ask + 0.005, Take: quote.Bid - 0.005,
+			Current: quote.Ask, Profit: position.Profit, Time: quote.Time, Comment: "manual"},
+			position)
+		require.InDelta(t, (quote.Bid-quote.Ask)*0.2*100000, position.Profit, 1e-6)
+		require.Len(t, snapshot.Deals, 1)
+		require.Equal(t, "in", snapshot.Deals[0].Entry)
+		require.Equal(t, SideSell, snapshot.Deals[0].Side)
+		require.Empty(t, snapshot.Deals[0].Robot)
+		require.Greater(t, snapshot.Account.Margin, 0.0)
+		require.True(t, journalHas(snapshot, "sell 0.20 EURUSD at"))
+	}
+	{
+		_, err = emulator.Trade(TradeRequest{Action: ActionModify, Ticket: ticket,
+			Stop: quote.Ask + 0.004, Take: quote.Bid - 0.006})
+		require.NoError(t, err)
+		position := emulator.Snapshot().Positions[0]
+		require.Equal(t, quote.Ask+0.004, position.Stop)
+		require.Equal(t, quote.Bid-0.006, position.Take)
+		_, err = emulator.Trade(TradeRequest{Action: ActionModify, Ticket: ticket,
+			Stop: quote.Bid - 0.004})
+		require.ErrorIs(t, err, ErrRejected)
+		require.True(t, journalHas(emulator.Snapshot(), "modify EURUSD rejected"))
+	}
+	{
+		limit, err := emulator.Trade(TradeRequest{Action: ActionOpen, Symbol: "EURUSD",
+			Side: SideBuy, Type: TypeLimit, Volume: 0.1, Price: quote.Bid - 0.05})
+		require.NoError(t, err)
+		require.Equal(t, uint32(types.TradeRetcodeDone), limit.Retcode)
+		stop, err := emulator.Trade(TradeRequest{Action: ActionOpen, Symbol: "EURUSD",
+			Side: SideSell, Type: TypeStop, Volume: 0.1, Price: quote.Bid - 0.05})
+		require.NoError(t, err)
+		snapshot := emulator.Snapshot()
+		require.Len(t, snapshot.Orders, 2)
+		require.Equal(t, OrderRecord{Ticket: limit.Order, Symbol: "EURUSD", Side: SideBuy,
+			Type: "buy limit", Volume: 0.1, Price: quote.Bid - 0.05, Time: quote.Time},
+			snapshot.Orders[0])
+		require.Equal(t, "sell stop", snapshot.Orders[1].Type)
+		_, err = emulator.Trade(TradeRequest{Action: ActionModify, Ticket: limit.Order,
+			Price: quote.Bid - 0.04, Take: quote.Bid})
+		require.NoError(t, err)
+		require.Equal(t, quote.Bid-0.04, emulator.Snapshot().Orders[0].Price)
+		_, err = emulator.Trade(TradeRequest{Action: ActionModify, Ticket: stop.Order,
+			Stop: quote.Bid})
+		require.NoError(t, err)
+		require.Equal(t, quote.Bid-0.05, emulator.Snapshot().Orders[1].Price)
+		_, err = emulator.Trade(TradeRequest{Action: ActionCancel, Ticket: limit.Order})
+		require.NoError(t, err)
+		_, err = emulator.Trade(TradeRequest{Action: ActionCancel, Ticket: stop.Order})
+		require.NoError(t, err)
+		require.Empty(t, emulator.Snapshot().Orders)
+		require.True(t, journalHas(emulator.Snapshot(), "cancelled"))
+	}
+	{
+		_, err = emulator.Advance(20)
+		require.NoError(t, err)
+		result, err := emulator.Trade(TradeRequest{Action: ActionClose, Ticket: ticket})
+		require.NoError(t, err)
+		snapshot := emulator.Snapshot()
+		require.Empty(t, snapshot.Positions)
+		require.Len(t, snapshot.Deals, 2)
+		require.Equal(t, "out", snapshot.Deals[1].Entry)
+		require.Equal(t, SideBuy, snapshot.Deals[1].Side)
+		require.Equal(t, result.Price, snapshot.Deals[1].Price)
+		require.InDelta(t, DefaultBalance+snapshot.Deals[1].Profit, snapshot.Account.Balance,
+			1e-9)
+		require.True(t, journalHas(snapshot, fmt.Sprintf("position #%v closed at", ticket)))
+	}
+	{
+		quote = emulator.Snapshot().Symbols[0]
+		_, err = emulator.Trade(TradeRequest{Action: ActionOpen, Symbol: "EURUSD", Side: SideBuy,
+			Volume: 0.1, Stop: quote.Bid - 0.0002})
+		require.NoError(t, err)
+		_, err = emulator.Advance(400)
+		require.NoError(t, err)
+		snapshot := emulator.Snapshot()
+		require.Empty(t, snapshot.Positions)
+		require.True(t, journalHas(snapshot, "[sl "))
+	}
+}
+
+func TestMakeSpec_Kinds(t *testing.T) {
+	{
+		spec := makeSpec("EURUSD", 5)
+		require.Equal(t, "EUR", spec.CurrencyBase)
+		require.Equal(t, "USD", spec.CurrencyProfit)
+		require.Equal(t, types.Double(100000), spec.ContractSize)
+		require.Equal(t, types.SymbolCalcModeForex, spec.CalcMode)
+		require.Equal(t, types.Int(5), spec.Digits)
+	}
+	{
+		spec := makeSpec("XAUUSD", 2)
+		require.Equal(t, "XAU", spec.CurrencyBase)
+		require.Equal(t, types.Double(100), spec.ContractSize)
+		require.Equal(t, types.SymbolCalcModeCfdleverage, spec.CalcMode)
+	}
+	{
+		spec := makeSpec("BTCUSDT.BETA", 1)
+		require.Equal(t, "BTC", spec.CurrencyBase)
+		require.Equal(t, "USD", spec.CurrencyProfit)
+		require.Equal(t, types.Double(1), spec.ContractSize)
+		require.Equal(t, types.SymbolCalcModeCfdleverage, spec.CalcMode)
+	}
+	{
+		spec := makeSpec("ETHBTC", 6)
+		require.Equal(t, "ETH", spec.CurrencyBase)
+		require.Equal(t, "BTC", spec.CurrencyProfit)
+	}
+	{
+		spec := makeSpec("US500", 1)
+		require.Empty(t, spec.CurrencyBase)
+		require.Empty(t, spec.CurrencyProfit)
+		require.Equal(t, types.Double(1), spec.ContractSize)
+		spec = makeSpec("SI-12.26", 0)
+		require.Empty(t, spec.CurrencyProfit)
+		spec = makeSpec("USD", 2)
+		require.Empty(t, spec.CurrencyProfit)
+	}
+}
+
+func TestManager_Errors(t *testing.T) {
+	library := makeLibrary(t)
+	_, err := NewManager(nil, "")
+	require.Error(t, err)
+	manager, err := NewManager(library, "")
+	require.NoError(t, err)
+	defer manager.Close()
+	require.Equal(t, []Kind{{ID: KindEmulator, Name: "Terminal emulator",
+		Description: Kinds()[0].Description}}, Kinds())
+	require.Empty(t, manager.Terminals())
+	_, err = manager.Add(Settings{Name: "a"})
+	require.ErrorIs(t, err, ErrInvalid)
+	_, err = manager.Terminal("emu-1")
+	require.ErrorIs(t, err, ErrNotFound)
+	_, err = manager.Update("emu-1", makeSettings(Source{Provider: "alpha"}))
+	require.ErrorIs(t, err, ErrNotFound)
+	require.ErrorIs(t, manager.Remove("emu-1"), ErrNotFound)
+	_, err = manager.SetActive("emu-1", true)
+	require.ErrorIs(t, err, ErrNotFound)
+	_, err = manager.Restart("emu-1")
+	require.ErrorIs(t, err, ErrNotFound)
+	_, err = manager.AttachRobot("emu-1", Robot{})
+	require.ErrorIs(t, err, ErrNotFound)
+	_, err = manager.RemoveRobot("emu-1", "bot-1")
+	require.ErrorIs(t, err, ErrNotFound)
+	_, err = manager.SetRobotActive("emu-1", "bot-1", true)
+	require.ErrorIs(t, err, ErrNotFound)
+	_, err = manager.Trade("emu-1", TradeRequest{})
+	require.ErrorIs(t, err, ErrNotFound)
+	snapshot, err := manager.Add(makeSettings(Source{Provider: "alpha"}))
+	require.NoError(t, err)
+	require.Equal(t, "emu-1", snapshot.ID)
+	_, err = manager.Update("emu-1", Settings{Name: ""})
+	require.ErrorIs(t, err, ErrInvalid)
+	_, err = manager.Update("emu-1", makeSettings(Source{Provider: "missing"}))
+	require.ErrorIs(t, err, ErrInvalid)
+	_, err = manager.AttachRobot("emu-1", Robot{Program: "missing", Symbol: "EURUSD"})
+	require.ErrorIs(t, err, ErrInvalid)
+	_, err = manager.RemoveRobot("emu-1", "bot-1")
+	require.ErrorIs(t, err, ErrNotFound)
+	_, err = manager.SetRobotActive("emu-1", "bot-1", true)
+	require.ErrorIs(t, err, ErrNotFound)
+	_, err = manager.Trade("emu-1", TradeRequest{Action: "other"})
+	require.ErrorIs(t, err, ErrInvalid)
+	{
+		directory := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(directory, StoreName), []byte("= bad"),
+			0o644))
+		_, err = NewManager(library, directory)
+		require.Error(t, err)
+	}
+}
+
+func TestManager_Terminals(t *testing.T) {
+	library := makeLibrary(t)
+	directory := filepath.Join(t.TempDir(), "config")
+	manager, err := NewManager(library, directory)
+	require.NoError(t, err)
+	{
+		first, err := manager.Add(makeSettings(Source{Provider: "alpha",
+			Symbols: []string{"eurusd"}}))
+		require.NoError(t, err)
+		require.Equal(t, "emu-1", first.ID)
+		require.Equal(t, StatePaused, first.State)
+		settings := makeSettings(Source{Provider: "beta"})
+		settings.Name, settings.Paused, settings.Speed, settings.Hedging = "Crypto", false, 5, true
+		settings.Robots = []Robot{makeRobot("BTCUSDT")}
+		second, err := manager.Add(settings)
+		require.NoError(t, err)
+		require.Equal(t, "emu-2", second.ID)
+		require.Empty(t, second.Robots)
+		require.Equal(t, StateRunning, second.State)
+		require.Len(t, second.Symbols, 2)
+		require.Len(t, manager.Terminals(), 2)
+	}
+	{
+		snapshot, err := manager.AttachRobot("emu-1", Robot{Program: robots.MaCrossID,
+			Symbol: "EURUSD", Timeframe: "s5", Inputs: makeRobot("EURUSD").Inputs})
+		require.NoError(t, err)
+		require.Equal(t, "bot-5001", snapshot.Instances[0].ID)
+		require.Equal(t, uint64(5001), snapshot.Instances[0].Magic)
+		require.Equal(t, StateRunning, snapshot.Instances[0].State)
+		snapshot, err = manager.AttachRobot("emu-2", Robot{Program: robots.MaCrossID,
+			Symbol: "BTCUSDT", Stopped: true})
+		require.NoError(t, err)
+		require.Equal(t, "bot-5002", snapshot.Instances[0].ID)
+		require.Equal(t, StateStopped, snapshot.Instances[0].State)
+		require.Equal(t, 12.0, snapshot.Instances[0].Inputs["fast"])
+		snapshot, err = manager.SetRobotActive("emu-2", "bot-5002", true)
+		require.NoError(t, err)
+		require.Equal(t, StateRunning, snapshot.Instances[0].State)
+		snapshot, err = manager.SetActive("emu-2", false)
+		require.NoError(t, err)
+		require.Equal(t, StatePaused, snapshot.State)
+		snapshot, err = manager.SetActive("emu-1", true)
+		require.NoError(t, err)
+		require.Equal(t, StateRunning, snapshot.State)
+		require.Eventually(t, func() bool {
+			terminal, err := manager.Terminal("emu-1")
+			return err == nil && terminal.State == StateFinished && terminal.Instances[0].Trades > 5
+		}, 20*time.Second, 5*time.Millisecond)
+		_, err = manager.Trade("emu-1", TradeRequest{Action: ActionOpen, Symbol: "EURUSD",
+			Side: SideBuy, Volume: 0.1})
+		require.NoError(t, err)
+	}
+	manager.Close()
+	{
+		manager, err = NewManager(library, directory)
+		require.NoError(t, err)
+		terminals := manager.Terminals()
+		require.Len(t, terminals, 2)
+		require.Equal(t, "Emulator", terminals[0].Name)
+		require.Equal(t, []Source{{Provider: "alpha", Symbols: []string{"eurusd"}}},
+			terminals[0].Sources)
+		require.False(t, terminals[0].Paused)
+		require.Equal(t, "bot-5001", terminals[0].Instances[0].ID)
+		require.Equal(t, 3.0, terminals[0].Instances[0].Inputs["fast"])
+		require.Eventually(t, func() bool {
+			terminal, err := manager.Terminal("emu-1")
+			return err == nil && terminal.State == StateFinished && terminal.Instances[0].Trades > 5
+		}, 20*time.Second, 5*time.Millisecond)
+		require.Equal(t, "Crypto", terminals[1].Name)
+		require.True(t, terminals[1].Paused)
+		require.True(t, terminals[1].Hedging)
+		require.Equal(t, 5.0, terminals[1].Speed)
+		require.Equal(t, StatePaused, terminals[1].State)
+		require.False(t, terminals[1].Robots[0].Stopped)
+		snapshot, err := manager.AttachRobot("emu-2", Robot{Program: robots.MaCrossID,
+			Symbol: "EURUSD"})
+		require.NoError(t, err)
+		require.Equal(t, "bot-5003", snapshot.Instances[1].ID)
+		snapshot, err = manager.RemoveRobot("emu-2", "bot-5003")
+		require.NoError(t, err)
+		require.Len(t, snapshot.Instances, 1)
+	}
+	{
+		settings := manager.Terminals()[1].Settings
+		settings.Name, settings.Speed = "Renamed", SpeedMax
+		snapshot, err := manager.Update("emu-2", settings)
+		require.NoError(t, err)
+		require.Equal(t, "Renamed", snapshot.Name)
+		require.Equal(t, float64(SpeedMax), snapshot.Speed)
+		require.Len(t, snapshot.Symbols, 2)
+		require.Equal(t, StatePaused, snapshot.State)
+		settings.Sources = []Source{{Provider: "beta", Symbols: []string{"btcusdt"}}}
+		settings.Balance, settings.Paused = 500, false
+		snapshot, err = manager.Update("emu-2", settings)
+		require.NoError(t, err)
+		require.Len(t, snapshot.Symbols, 1)
+		require.Equal(t, 500.0, snapshot.Account.Balance)
+		require.Equal(t, "bot-5002", snapshot.Instances[0].ID)
+		require.Eventually(t, func() bool {
+			terminal, err := manager.Terminal("emu-2")
+			return err == nil && terminal.State == StateFinished
+		}, 20*time.Second, 5*time.Millisecond)
+		snapshot, err = manager.Restart("emu-2")
+		require.NoError(t, err)
+		require.Contains(t, []State{StateRunning, StateFinished}, snapshot.State)
+	}
+	{
+		require.NoError(t, manager.Remove("emu-1"))
+		require.Len(t, manager.Terminals(), 1)
+		manager.Close()
+		library.Free()
+		require.NoError(t, os.RemoveAll(filepath.Join(library.Root(), catalog.KindTest, "beta")))
+		manager, err = NewManager(library, directory)
+		require.NoError(t, err)
+		terminals := manager.Terminals()
+		require.Len(t, terminals, 1)
+		require.Equal(t, StateError, terminals[0].State)
+		require.Contains(t, terminals[0].Error, "unknown test data provider 'beta'")
+		require.NotNil(t, terminals[0].Journal)
+		_, err = manager.SetActive("emu-2", true)
+		require.ErrorIs(t, err, ErrInvalid)
+		_, err = manager.Restart("emu-2")
+		require.ErrorIs(t, err, ErrInvalid)
+		settings := terminals[0].Settings
+		settings.Sources = []Source{{Provider: "alpha", Symbols: []string{"gbpusd.m1"}}}
+		snapshot, err := manager.Update("emu-2", settings)
+		require.NoError(t, err)
+		require.Equal(t, "GBPUSD", snapshot.Symbols[0].Name)
+		require.Equal(t, StateError, snapshot.Instances[0].State)
+		snapshot, err = manager.Add(makeSettings(Source{Provider: "alpha"}))
+		require.NoError(t, err)
+		require.Equal(t, "emu-3", snapshot.ID)
+		manager.Close()
+	}
+}
+
+func TestPriceDigits_Values(t *testing.T) {
+	require.Equal(t, 0, priceDigits(103480))
+	require.Equal(t, 1, priceDigits(5987.4))
+	require.Equal(t, 2, priceDigits(65000.12))
+	require.Equal(t, 3, priceDigits(151.284))
+	require.Equal(t, 5, priceDigits(1.10372))
+	require.Equal(t, MaxDigits, priceDigits(1.0/3))
+	require.Equal(t, 5, tickDigits([]quote.Tick{{Price: quote.Price{Bid: 1.1, Ask: 1.10002}},
+		{Price: quote.Price{Bid: 1.2}}}))
+	require.Equal(t, DefaultDigits, tickDigits(nil))
+	require.Equal(t, 3, rateDigits([]quote.MqlRate{{Open: 151.2, High: 151.284, Low: 151,
+		Close: 151.25}}))
+	require.Equal(t, DefaultDigits, rateDigits([]quote.MqlRate{{}}))
+}
+
+func TestResolveCurrencies_Fallback(t *testing.T) {
+	specs := []virtual.Symbol{makeSpec("EURUSD", 5), makeSpec("USDJPY", 3), makeSpec("EURJPY", 3),
+		makeSpec("EURGBP", 5), makeSpec("GBPCHF", 5), makeSpec("US500", 1)}
+	warnings := resolveCurrencies(specs, "USD")
+	require.Len(t, warnings, 2)
+	require.Contains(t, warnings[0], "EURGBP: no symbol converts GBP to USD")
+	require.Contains(t, warnings[1], "GBPCHF: no symbol converts CHF to USD")
+	require.Equal(t, "USD", specs[0].CurrencyProfit)
+	require.Equal(t, "JPY", specs[1].CurrencyProfit)
+	require.Equal(t, types.SymbolCalcModeForex, specs[2].CalcMode)
+	require.Equal(t, "USD", specs[3].CurrencyProfit)
+	require.Equal(t, types.SymbolCalcModeForex, specs[3].CalcMode)
+	require.Equal(t, "USD", specs[4].CurrencyProfit)
+	require.Equal(t, types.SymbolCalcModeCfdleverage, specs[4].CalcMode)
+	require.Equal(t, "USD", specs[4].CurrencyMargin)
+	require.Empty(t, specs[5].CurrencyProfit)
+}

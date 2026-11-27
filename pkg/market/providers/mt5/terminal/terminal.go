@@ -18,6 +18,7 @@ type Terminal struct {
 	request   MqlTradeRequest
 	result    MqlTradeResult
 	check     MqlTradeCheckResult
+	tick      MqlTick
 	real      Double
 	integer   Long
 	text      string

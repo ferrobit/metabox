@@ -152,19 +152,25 @@ function formatInfo(provider, title, data, kinds, extra) {
     timeZone: 'UTC', delimiter: 'comma', header: true,
     description: 'Comma separated records with a header line. Prices are written with the full number of digits.',
     documents: [`https://www.${provider}.com/docs/export`, `https://www.${provider}.com/docs/format`],
-    example: 'Time,Bid,Ask\n2024.01.02 00:00:00.123,1.08501,1.08507' }, extra);
+    sample: '' }, extra);
 }
 
 const FORMATS = [
-  formatInfo('dukascopy', 'Dukascopy CSV ticks', 'ticks', ['bid', 'ask']),
-  formatInfo('dukascopy', 'Dukascopy CSV candles', 'candles', ['bid']),
-  formatInfo('histdata', 'HistData ASCII ticks', 'ticks', ['bid', 'ask'], { timeZone: 'EST', header: false }),
+  formatInfo('dukascopy', 'Dukascopy CSV ticks', 'ticks', ['bid', 'ask'], { sample: '01_dukascopy_EURUSD_Ticks.csv' }),
+  formatInfo('dukascopy', 'Dukascopy CSV candles', 'candles', ['bid'],
+    { sample: '05_dukascopy_EURUSD_Candlestick_1_Hour_BID_02.01.2024-02.01.2024.csv' }),
+  formatInfo('histdata', 'HistData ASCII ticks', 'ticks', ['bid', 'ask'], { timeZone: 'EST', header: false,
+    sample: '02_histdata_DAT_ASCII_EURUSD_T_201202.csv' }),
   formatInfo('metatrader5', 'MetaTrader 5 exported ticks', 'ticks', ['bid', 'ask', 'last'],
-    { delimiter: 'tab', timeZone: 'broker' }),
-  formatInfo('metatrader5', 'MetaTrader 5 exported candles', 'candles', ['bid'], { delimiter: 'tab' }),
-  formatInfo('binance', 'Binance trades', 'ticks', ['trades'], { markets: 'Crypto', header: false }),
-  formatInfo('binance', 'Binance klines', 'candles', ['trades'], { markets: 'Crypto', header: false }),
-  formatInfo('finam', 'Finam ticks', 'ticks', ['trades'], { markets: 'MOEX stocks', timeZone: 'Europe/Moscow' }),
+    { delimiter: 'tab', timeZone: 'broker', sample: '04_metatrader5_EURUSD_ticks.csv' }),
+  formatInfo('metatrader5', 'MetaTrader 5 exported candles', 'candles', ['bid'], { delimiter: 'tab',
+    sample: '01_metatrader5_EURUSD_M1_202401020000_202401020004.csv' }),
+  formatInfo('binance', 'Binance trades', 'ticks', ['trades'], { markets: 'Crypto', header: false,
+    sample: '07_binance_BTCUSDT-trades-2025-01-01.csv' }),
+  formatInfo('binance', 'Binance klines', 'candles', ['trades'], { markets: 'Crypto', header: false,
+    sample: '06_binance_BTCUSDT-1m-2025-01-01.csv' }),
+  formatInfo('finam', 'Finam ticks', 'ticks', ['trades'], { markets: 'MOEX stocks', timeZone: 'Europe/Moscow',
+    sample: '15_finam_SBER_ticks_default.txt' }),
 ];
 
 const FILES = { path: '/home/user/quotes', parent: '/home/user', home: '/home/user', entries: [
@@ -305,6 +311,88 @@ const MESSAGES = {
     text: 'MetaTrader 5 terminal is not connected.', details: '' },
 };
 
+// NOTE: Terminal emulators of /api/desk. The stand has none by default, so the demo desk looks as
+// before; a scene that shows one overrides GET /api/desk/terminals with [emulator()]. The clock of
+// the emulator stands three hours into the mock ticks, its quotes are the ticks at that time.
+const DESK_TIME = START_MS + 3 * 3600000;
+const DESK_KINDS = [{ id: 'emulator', name: 'Terminal emulator',
+  description: 'A virtual MetaTrader 5 trade server inside metabox.' }];
+const DESK_ROBOTS = [{ id: 'ma-cross', name: 'MA Cross', version: '1.5.0', style: 'Trend',
+  description: 'Follows the trend: enters when the fast moving average crosses the slow one, protects the ' +
+    'position with a stop loss, a take profit and a trailing stop.',
+  inputs: [{ key: 'fast', title: 'Fast period', value: 12 }, { key: 'slow', title: 'Slow period', value: 48 },
+    { key: 'lots', title: 'Volume, lots', value: 0.1 }, { key: 'stop', title: 'Stop loss, points', value: 350 },
+    { key: 'take', title: 'Take profit, points', value: 700 },
+    { key: 'trail', title: 'Trailing stop, points', value: 200 }] }];
+const DESK_SYMBOLS = [['dukascopy', 'eurusd', 100000], ['dukascopy', 'gbpusd', 100000], ['dukascopy', 'usdjpy', 100000],
+  ['dukascopy', 'xauusd', 100], ['binance', 'btcusdt', 1]];
+const TRADE_DONE = { retcode: 10009, comment: 'Request completed', order: 12, deal: 12, price: 1.0852, volume: 0.1 };
+
+function emulatorSymbol([provider, source, contractSize]) {
+  const data = ticksOf(source);
+  const digits = baseOf(source)[1];
+  const last = Math.max(0, lowerBound(data, 3, DESK_TIME) - 1);
+  let high = -Infinity;
+  let low = Infinity;
+  for (let index = 0; index <= last; index++) {
+    high = Math.max(high, data[index * 3 + 1]);
+    low = Math.min(low, data[index * 3 + 1]);
+  }
+  return { name: source.toUpperCase(), provider, source, data: 'ticks', timeframe: '', digits,
+    point: 10 ** -digits, contractSize, base: source.slice(0, 3).toUpperCase(), profit: 'USD',
+    bid: data[last * 3 + 1], ask: data[last * 3 + 2], open: data[1], high, low, time: Math.floor(data[last * 3]),
+    ticks: last + 1, finished: false };
+}
+
+function emulator() {
+  const symbols = DESK_SYMBOLS.map(emulatorSymbol);
+  const [euro, , , gold] = symbols;
+  const minute = 60000;
+  const inputs = Object.fromEntries(DESK_ROBOTS[0].inputs.map((input) => [input.key, input.value]));
+  const robot = { id: 'bot-5001', program: 'ma-cross', symbol: 'EURUSD', timeframe: 'M5', magic: 5001, inputs,
+    stopped: false };
+  const deal = (ticket, minutes, side, entry, price, profit) => ({ ticket, order: ticket,
+    position: entry === 'in' ? ticket : ticket - 1, symbol: 'EURUSD', side, entry, volume: 0.1, price, profit, swap: 0,
+    commission: 0, time: DESK_TIME - minutes * minute, magic: 5001, robot: robot.id, comment: 'ma-cross' });
+  const note = (id, minutes, source, text, level, owner) => ({ id, time: DESK_TIME - minutes * minute, source,
+    robot: owner || '', level: level || 'info', text });
+  const title = 'MA Cross · EURUSD';
+  return { id: 'emu-1', kind: 'emulator', name: 'Emulator', balance: 10000, currency: 'USD', leverage: 100,
+    hedging: false, speed: 60, from: '', paused: false, robots: [robot],
+    sources: [{ provider: 'dukascopy', symbols: [] }, { provider: 'binance', symbols: ['btcusdt'] }],
+    state: 'running', error: '', time: DESK_TIME, ticks: symbols.reduce((sum, item) => sum + item.ticks, 0),
+    account: { balance: 10046.3, equity: 10061.5, profit: 15.2, margin: 315.4, free: 9746.1, level: 3190.1,
+      currency: 'USD', leverage: 100, hedging: false },
+    symbols,
+    positions: [
+      { ticket: 9, symbol: 'EURUSD', side: 'buy', volume: 0.1, price: round(euro.bid - 0.00094, 5),
+        stop: round(euro.bid - 0.00444, 5), take: round(euro.bid + 0.00606, 5), current: euro.bid, profit: 9.4,
+        swap: 0, time: DESK_TIME - 24 * minute, magic: 5001, robot: robot.id, comment: 'ma-cross' },
+      { ticket: 11, symbol: 'XAUUSD', side: 'sell', volume: 0.05, price: round(gold.ask + 1.16, 2), stop: 0, take: 0,
+        current: gold.ask, profit: 5.8, swap: 0, time: DESK_TIME - 9 * minute, magic: 0, robot: '',
+        comment: 'manual' }],
+    orders: [{ ticket: 12, symbol: 'GBPUSD', side: 'buy', type: 'limit', volume: 0.2,
+      price: round(symbols[1].bid - 0.0021, 5), stop: 0, take: 0, time: DESK_TIME - 4 * minute, magic: 0, robot: '',
+      comment: 'manual' }],
+    deals: [deal(3, 151, 'sell', 'in', 1.08412, 0), deal(4, 118, 'buy', 'out', 1.08377, 3.5),
+      deal(5, 118, 'buy', 'in', 1.08379, 0), deal(6, 77, 'sell', 'out', 1.08521, 14.2),
+      deal(7, 77, 'sell', 'in', 1.08519, 0), deal(8, 24, 'buy', 'out', round(euro.bid - 0.00096, 5), -6.1),
+      deal(9, 24, 'buy', 'in', round(euro.bid - 0.00094, 5), 0)],
+    instances: [Object.assign({ name: 'MA Cross', state: 'running', error: '', started: DESK_TIME - 176 * minute,
+      trades: 3, wins: 2, profit: 11.6, drawdown: 0.1, curve: [0, 3.5, 17.7, 11.6] }, robot)],
+    journal: [
+      note(1, 180, 'Emulator', 'terminal emulator is ready: 5 symbols of 2 providers, balance 10000.00 USD'),
+      note(2, 176, title, 'robot attached to EURUSD M5, magic 5001', 'info', robot.id),
+      note(3, 176, title, 'started on EURUSD: averages 12/48, volume 0.10', 'info', robot.id),
+      note(4, 151, title, 'sell 0.10 EURUSD at 1.08412, sl 1.08762, tp 1.07712, order #3', 'info', robot.id),
+      note(5, 118, title, 'buy 0.10 EURUSD at 1.08379, sl 1.08029, tp 1.09079, order #5', 'info', robot.id),
+      note(6, 77, title, 'sell 0.10 EURUSD at 1.08519, sl 1.08869, tp 1.07819, order #7', 'info', robot.id),
+      note(7, 31, title, 'trailing stop moved to 1.08702', 'info', robot.id),
+      note(8, 24, title, 'buy 0.10 EURUSD, order #9', 'info', robot.id),
+      note(9, 9, 'Emulator', 'sell 0.05 XAUUSD, order #11'),
+      note(10, 6, 'Emulator', 'open GBPUSD rejected: Invalid volume (retcode 10014)', 'error')] };
+}
+
 const ROUTES = [
   ['POST', /^\/api\/ping$/, () => ({})],
   ['POST', /^\/api\/browser$/, () => ({})],
@@ -337,6 +425,18 @@ const ROUTES = [
   ['GET', /^\/api\/dictionary\/classify$/, (match, query) => classify(query.get('path'))],
   ['GET', /^\/api\/dictionary\/symbols\/([^/]+)$/, (match) => entriesOf(match[1])],
   ['POST', /^\/api\/dictionary\/symbols\/([^/]+)\/update$/, () => ({ added: 12, updated: 3 })],
+  ['GET', /^\/api\/desk\/kinds$/, () => DESK_KINDS],
+  ['GET', /^\/api\/desk\/robots$/, () => DESK_ROBOTS],
+  ['GET', /^\/api\/desk\/terminals$/, () => []],
+  ['POST', /^\/api\/desk\/terminals$/, () => ({ status: 201, json: emulator() })],
+  ['GET', /^\/api\/desk\/terminals\/[^/]+$/, () => emulator()],
+  ['PUT', /^\/api\/desk\/terminals\/[^/]+$/, () => emulator()],
+  ['DELETE', /^\/api\/desk\/terminals\/[^/]+$/, () => ({})],
+  ['POST', /^\/api\/desk\/terminals\/[^/]+\/(start|pause|restart)$/, () => emulator()],
+  ['POST', /^\/api\/desk\/terminals\/[^/]+\/trade$/, () => TRADE_DONE],
+  ['POST', /^\/api\/desk\/terminals\/[^/]+\/robots$/, () => ({ status: 201, json: emulator() })],
+  ['DELETE', /^\/api\/desk\/terminals\/[^/]+\/robots\/[^/]+$/, () => emulator()],
+  ['POST', /^\/api\/desk\/terminals\/[^/]+\/robots\/[^/]+\/(start|stop)$/, () => emulator()],
   ['GET', /^\/api\/([^/]+)\/providers$/, (match) => PROVIDERS[match[1]] || []],
   ['POST', /^\/api\/([^/]+)\/providers$/, () => ({ name: 'created' })],
   ['GET', /^\/api\/[^/]+\/providers\/[^/]+\/symbols\/([^/]+)$/, (match) => symbolInfo(decodeURIComponent(match[1]))],
@@ -373,4 +473,5 @@ function respond(method, url, overrides, delivered) {
   return { status: UNKNOWN_STATUS, json: { error: `no mock for ${key}` } };
 }
 
-module.exports = { respond, UNKNOWN_STATUS, benchmarkStatus, jobStatus, MESSAGES, PROVIDERS, PLAN, SETTINGS };
+module.exports = { respond, UNKNOWN_STATUS, benchmarkStatus, jobStatus, emulator, MESSAGES, PROVIDERS, PLAN,
+  SETTINGS };

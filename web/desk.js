@@ -1,9 +1,10 @@
 "use strict";
 
-// NOTE: Demo model of the trading desk. Nothing here talks to a terminal or to the server:
-// terminals, live quotes, robots, test runs, positions and orders are generated in the browser,
-// so that the interface can be designed before the server gets these APIs. The provider catalog
-// repeats the sources of docs/tick_samples/README.md.
+// NOTE: Model of the trading desk. Most of it is a demo: terminals, live quotes, robots, test runs,
+// positions and orders are generated in the browser, so that the interface can be designed before
+// the server gets these APIs. The provider catalog repeats the sources of docs/tick_samples/README.md.
+// Terminal emulators are real: they live on the server (pkg/desk, /api/desk) and are mirrored into
+// the same model, see the "Terminal emulators" part below.
 const desk = (() => {
   const TICKING_KEY = "metabox.demo.ticking";
   const CUSTOM_PROVIDERS_KEY = "metabox.providers.custom";
@@ -34,6 +35,25 @@ const desk = (() => {
       null],
   ];
   const TIMEFRAMES = { m1: 60, m5: 300, m15: 900, m30: 1800, h1: 3600, h4: 14400, d1: 86400 };
+  const FRAME_UNITS = { s: 1, m: 60, h: 3600, d: 86400, w: 604800, mn: 2592000 };
+  const REMOTE_API = "/api/desk";
+  const REMOTE_DATA = "/api/test/providers";
+  const REMOTE_POLL = 1000;
+  const REMOTE_RETRY = 10000;
+  const REMOTE_PROVIDER = "metatrader5";
+  const REMOTE_LINK = "emulator";
+  const REMOTE_STATUS = { running: "connected", finished: "connected" };
+  const REMOTE_ROBOT_STATUS = { running: "running", error: "error" };
+  const REMOTE_NOTES = { paused: "paused", finished: "test data is over", stopped: "stopped" };
+  const REMOTE_WINDOW = 20 * 60000;
+  const REMOTE_WINDOW_GROWTH = 8;
+  const REMOTE_WINDOW_TRIES = 4;
+  const REMOTE_WINDOW_ENOUGH = 500;
+  const REMOTE_PAGES = 32;
+  const SPEED_MAX = -1;
+  const SPEEDS = [[1, "×1, real time"], [10, "×10"], [60, "×60, a minute per second"], [600, "×600"],
+    [3600, "×3600, an hour per second"], [SPEED_MAX, "Maximum"]];
+  const LOG_LIMIT = 200;
 
   const PROVIDERS = [
     ["dukascopy", "Dukascopy", "https://www.dukascopy.com", "broker", ["Forex", "CFD"], "",
@@ -158,6 +178,7 @@ const desk = (() => {
   let base = DEMO_NOW;
   let started = 0;
   let next = random(20261126);
+  const remote = { timer: 0, delay: 0, sequence: 0, applied: 0, notes: new Map() };
 
   function random(seed) {
     let value = seed >>> 0;
@@ -198,7 +219,12 @@ const desk = (() => {
     }
   }
 
-  function now() {
+  // NOTE: A terminal emulator has its own clock: the time of the test data it replays.
+  function now(owner) {
+    const item = owner ? terminal(owner) : null;
+    if (item && item.remote) {
+      return item.clock;
+    }
     return ticking ? base + (Date.now() - started) : base;
   }
 
@@ -216,7 +242,18 @@ const desk = (() => {
     }
   }
 
-  function spec(symbol) {
+  function spec(symbol, owner) {
+    const item = owner ? terminal(owner) : null;
+    const live = item && item.remote ? quote(owner, symbol) : null;
+    if (live) {
+      return live.info;
+    } else if (!SYMBOLS[symbol]) {
+      for (const other of quotes.values()) {
+        if (other.symbol === symbol && other.info.source) {
+          return other.info;
+        }
+      }
+    }
     const [description, category, digits, price, value, spread] = SYMBOLS[symbol] || [symbol, "Other", 2, 100, 1, 5];
     return { symbol, description, category, digits, price, value, spread, point: 10 ** -digits };
   }
@@ -325,6 +362,9 @@ const desk = (() => {
   }
 
   function positionProfit(position) {
+    if (position.remote) {
+      return position.profit;
+    }
     const item = quote(position.terminal, position.symbol);
     if (!item) {
       return 0;
@@ -338,6 +378,12 @@ const desk = (() => {
   function account(id) {
     const item = terminal(id);
     const positions = model.positions.filter((position) => position.terminal === id);
+    if (item.remote) {
+      const funds = item.funds;
+      return { balance: funds.balance, profit: round(funds.profit, 2), equity: round(funds.equity, 2),
+        margin: round(funds.margin, 2), free: round(funds.free, 2), currency: item.currency,
+        positions: positions.length };
+    }
     const profit = positions.reduce((sum, position) => sum + positionProfit(position), 0);
     const margin = positions.reduce((sum, position) => sum + position.margin, 0);
     return { balance: item.balance, profit: round(profit, 2), equity: round(item.balance + profit, 2),
@@ -397,10 +443,14 @@ const desk = (() => {
   }
 
   function placeOrder(order) {
-    if (order.type === "market") {
+    const owner = terminal(order.terminal);
+    if (owner && owner.remote) {
+      return trade(owner, { action: "open", symbol: order.symbol, side: order.side, type: order.type,
+        volume: order.volume, price: order.price || 0, stop: order.stop || 0, take: order.take || 0,
+        comment: order.comment || "" });
+    } else if (order.type === "market") {
       return openPosition(order);
     }
-    const owner = terminal(order.terminal);
     if (!owner || owner.status !== "connected") {
       throw new Error("the terminal is not connected");
     }
@@ -422,6 +472,11 @@ const desk = (() => {
       return;
     }
     const position = model.positions[index];
+    if (position.remote) {
+      report(terminal(position.terminal), trade(terminal(position.terminal),
+        { action: "close", ticket: position.ticket }));
+      return;
+    }
     const item = quote(position.terminal, position.symbol);
     const price = position.side === "buy" ? item.bid : item.ask;
     const profit = addDeal(position, price, "out");
@@ -453,7 +508,10 @@ const desk = (() => {
 
   function cancelOrder(id) {
     const index = model.orders.findIndex((order) => order.id === id);
-    if (index >= 0) {
+    if (index >= 0 && model.orders[index].remote) {
+      const owner = terminal(model.orders[index].terminal);
+      report(owner, trade(owner, { action: "cancel", ticket: model.orders[index].ticket }));
+    } else if (index >= 0) {
       const [order] = model.orders.splice(index, 1);
       journal(terminal(order.terminal).name, `order #${order.id} cancelled`);
       emit("trade");
@@ -462,7 +520,12 @@ const desk = (() => {
 
   function setTerminalStatus(id, status) {
     const item = terminal(id);
-    if (!item || item.status === status) {
+    if (item && item.remote) {
+      if (item.status !== status || item.state === "error") {
+        report(item, command(item, status === "connected" ? "start" : "pause"));
+      }
+      return;
+    } else if (!item || item.status === status) {
       return;
     }
     item.status = status;
@@ -485,7 +548,9 @@ const desk = (() => {
 
   function saveTerminal(data) {
     let item = terminal(data.id);
-    if (!item) {
+    if (data.link === REMOTE_LINK || (item && item.remote)) {
+      return saveRemote(item && item.remote ? item : null, data);
+    } else if (!item) {
       const slug = data.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "terminal";
       let id = slug;
       for (let index = 2; terminal(id); index++) {
@@ -507,11 +572,29 @@ const desk = (() => {
   }
 
   function removeTerminal(id) {
+    const item = terminal(id);
+    if (item && item.remote) {
+      report(item, call("DELETE", `/terminals/${encodeURIComponent(id)}`).then(() => dropTerminal(id)));
+    } else {
+      dropTerminal(id);
+    }
+  }
+
+  function dropTerminal(id) {
     const index = model.terminals.findIndex((item) => item.id === id);
     if (index < 0) {
       return;
     }
     const [item] = model.terminals.splice(index, 1);
+    if (item.remote) {
+      remote.notes.delete(id);
+      model.deals = model.deals.filter((deal) => deal.terminal !== id);
+      for (const [key, entry] of quotes) {
+        if (entry.terminal === id) {
+          quotes.delete(key);
+        }
+      }
+    }
     model.positions = model.positions.filter((position) => position.terminal !== id);
     model.orders = model.orders.filter((order) => order.terminal !== id);
     model.instances = model.instances.filter((worker) => worker.terminal !== id);
@@ -523,7 +606,7 @@ const desk = (() => {
 
   function workerLog(worker, text, level) {
     worker.log.push({ time: now(), text, level: level || "info" });
-    if (worker.log.length > 200) {
+    if (worker.log.length > LOG_LIMIT) {
       worker.log.shift();
     }
   }
@@ -534,7 +617,10 @@ const desk = (() => {
       return;
     }
     const owner = terminal(worker.terminal);
-    if (status === "running" && (!owner || owner.status !== "connected")) {
+    if (worker.remote) {
+      report(owner, command(owner, `robots/${encodeURIComponent(id)}/${status === "running" ? "start" : "stop"}`));
+      return;
+    } else if (status === "running" && (!owner || owner.status !== "connected")) {
       worker.status = "error";
       worker.error = "The terminal is not connected";
       workerLog(worker, "cannot start: the terminal is not connected", "error");
@@ -562,6 +648,10 @@ const desk = (() => {
 
   function attachRobot(data) {
     const program = robot(data.robot);
+    const owner = terminal(data.terminal);
+    if (owner && owner.remote) {
+      return attachRemote(owner, program, data);
+    }
     const worker = { id: `robot-${++model.magic}`, robot: data.robot, terminal: data.terminal, symbol: data.symbol,
       timeframe: data.timeframe, status: "stopped", magic: model.magic, started: 0, trades: 0, wins: 0, profit: 0,
       drawdown: 0, error: "", inputs: data.inputs || Object.fromEntries(program.inputs.map(([key, , value]) =>
@@ -578,7 +668,10 @@ const desk = (() => {
 
   function removeRobot(id) {
     const index = model.instances.findIndex((worker) => worker.id === id);
-    if (index >= 0) {
+    if (index >= 0 && model.instances[index].remote) {
+      const owner = terminal(model.instances[index].terminal);
+      report(owner, command(owner, `robots/${encodeURIComponent(id)}`, "DELETE"));
+    } else if (index >= 0) {
       const [worker] = model.instances.splice(index, 1);
       journal(instanceTitle(worker), "robot removed");
       emit("robots");
@@ -818,7 +911,7 @@ const desk = (() => {
     const changed = [];
     for (const item of quotes.values()) {
       const owner = terminal(item.terminal);
-      if (owner && owner.status === "connected" && next() < 0.45 && moveQuote(item, time)) {
+      if (owner && !owner.remote && owner.status === "connected" && next() < 0.45 && moveQuote(item, time)) {
         changed.push(item);
       }
     }
@@ -827,7 +920,7 @@ const desk = (() => {
     }
     let traded = false;
     for (const worker of model.instances) {
-      if (worker.status !== "running" || next() > 0.012) {
+      if (worker.remote || worker.status !== "running" || next() > 0.012) {
         continue;
       }
       const open = model.positions.find((position) => position.robot === worker.id);
@@ -953,6 +1046,8 @@ const desk = (() => {
     const target = parsePath(path);
     if (!target || !quote(target.terminal, target.symbol)) {
       throw new Error("symbol is not available on this terminal");
+    } else if (isRemote(target.terminal)) {
+      return fetchJSON(sourcePath(target)).then((info) => ({ ...info, name: target.symbol, symbol: target.symbol }));
     }
     return { name: target.symbol, symbol: target.symbol, data: "ticks", timeframe: "",
       intervals: Object.keys(TIMEFRAMES), count: HISTORY_TICKS };
@@ -964,7 +1059,9 @@ const desk = (() => {
       throw new Error("symbol is not available on this terminal");
     }
     const count = Math.min(Number(target.query.get("count") || 1000), 10000);
-    if (target.what === "candles") {
+    if (isRemote(target.terminal)) {
+      return remoteSeries(target, count);
+    } else if (target.what === "candles") {
       const data = candlesOf(target.terminal, target.symbol, target.query.get("timeframe") || "m1");
       const first = lowerBound(data, 6, Number(target.query.get("from") || 0) * 1000);
       const result = data.slice(first * 6, (first + count) * 6);
@@ -977,6 +1074,421 @@ const desk = (() => {
     const data = seriesOf(target.terminal, target.symbol).ticks;
     const first = lowerBound(data, 3, Number(target.query.get("from") || 0) / 1000);
     return data.slice(first * 3, (first + count) * 3);
+  }
+
+  // NOTE: Terminal emulators. An emulator is a virtual trade server that replays test data on the
+  // metabox server (pkg/desk). The desk asks for the state of all emulators once a second and mirrors
+  // it into the model: terminals, quotes, positions, orders, deals, robots and journal lines of an
+  // emulator carry remote: true (a journal line carries its terminal) and are never touched by the
+  // demo generator. Their actions are requests to /api/desk; the answer is the new state.
+  async function call(method, path, body) {
+    const options = { method, headers: {} };
+    if (body !== undefined) {
+      options.body = JSON.stringify(body);
+      options.headers["Content-Type"] = "application/json";
+    }
+    const response = await fetch(REMOTE_API + path, options);
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(data.error || response.statusText || `request failed (${response.status})`);
+    }
+    return data;
+  }
+
+  async function fetchJSON(path) {
+    const response = await fetch(path);
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(data.error || response.statusText);
+    }
+    return data;
+  }
+
+  async function fetchSeries(path) {
+    const response = await fetch(path);
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      throw new Error(data.error || response.statusText);
+    }
+    return new Float64Array(await response.arrayBuffer());
+  }
+
+  // NOTE: A failed action of a button has no dialog to show the reason in, so it goes to the journal.
+  function report(owner, pending) {
+    return pending.catch((reason) => {
+      journal(owner ? owner.name : "Terminals", reason.message, "error");
+    });
+  }
+
+  function command(owner, action, method) {
+    return call(method || "POST", `/terminals/${encodeURIComponent(owner.id)}/${action}`).then(applyOne);
+  }
+
+  function trade(owner, body) {
+    return call("POST", `/terminals/${encodeURIComponent(owner.id)}/trade`, body).then((result) => {
+      refresh();
+      return result;
+    });
+  }
+
+  function isRemote(id) {
+    const item = terminal(id);
+    return !!item && !!item.remote;
+  }
+
+  function speedLabel(speed) {
+    return speed === SPEED_MAX ? "maximum speed" : `×${speed}`;
+  }
+
+  function frameSeconds(name) {
+    const match = /^(mn|[smhdw])(\d+)$/.exec(String(name).toLowerCase());
+    return match ? FRAME_UNITS[match[1]] * Number(match[2]) : TIMEFRAMES.m1;
+  }
+
+  // NOTE: Records of emulators are kept in place (views hold them) and stay ahead of the demo ones.
+  function mergeRecords(list, owner, fresh) {
+    const pending = new Map(fresh.map((record) => [record.id, record]));
+    for (let index = list.length - 1; index >= 0; index--) {
+      const existing = list[index];
+      if (existing.terminal !== owner || !existing.remote) {
+        continue;
+      }
+      const update = pending.get(existing.id);
+      if (update) {
+        Object.assign(existing, update);
+        pending.delete(existing.id);
+      } else {
+        list.splice(index, 1);
+      }
+    }
+    const at = list.findIndex((record) => !record.remote);
+    list.splice(at < 0 ? list.length : at, 0, ...pending.values());
+  }
+
+  function applyQuotes(item, records, result) {
+    const names = new Set();
+    for (const record of records) {
+      const key = quoteKey(item.id, record.name);
+      const known = SYMBOLS[record.name];
+      const info = { symbol: record.name, description: known ? known[0] : record.name,
+        category: `${record.provider}/${record.source}`, digits: record.digits, price: record.bid,
+        value: record.contractSize, spread: record.point > 0 ? Math.round((record.ask - record.bid) / record.point) : 0,
+        point: record.point, provider: record.provider, source: record.source, data: record.data,
+        timeframe: record.timeframe, finished: record.finished };
+      let entry = quotes.get(key);
+      names.add(record.name);
+      if (!entry) {
+        entry = { terminal: item.id, symbol: record.name, info, bid: 0, ask: 0, open: 1, high: 0, low: 0,
+          direction: 0, time: 0, ticks: -1 };
+        quotes.set(key, entry);
+      }
+      if (entry.ticks === record.ticks && entry.bid === record.bid && entry.ask === record.ask) {
+        continue;
+      }
+      const direction = entry.bid === 0 || record.bid === entry.bid ? entry.direction : record.bid > entry.bid ? 1 : -1;
+      Object.assign(entry, { info, bid: record.bid, ask: record.ask, open: record.open || record.bid || 1,
+        high: record.high || record.bid, low: record.low || record.bid, direction, time: record.time,
+        ticks: record.ticks });
+      if (record.bid > 0) {
+        result.quotes.push(entry);
+      }
+    }
+    for (const [key, entry] of quotes) {
+      if (entry.terminal === item.id && !names.has(entry.symbol)) {
+        quotes.delete(key);
+      }
+    }
+  }
+
+  function applyTrades(item, snapshot, result) {
+    const common = (record) => ({ id: `${item.id}:${record.ticket}`, ticket: record.ticket, terminal: item.id,
+      symbol: record.symbol, side: record.side, volume: record.volume, price: record.price, time: record.time,
+      robot: record.robot || "", comment: record.comment || "", remote: true });
+    const positions = (snapshot.positions || []).map((record) => ({ ...common(record), stop: record.stop,
+      take: record.take, current: record.current, profit: round(record.profit + record.swap, 2), margin: 0 }));
+    const orders = (snapshot.orders || []).map((record) => ({ ...common(record), stop: record.stop,
+      take: record.take, type: `${record.side} ${record.type}` }));
+    const deals = (snapshot.deals || []).map((record) => ({ ...common(record), entry: record.entry,
+      profit: round(record.profit + record.swap + record.commission, 2), position: record.position }));
+    const last = deals.length === 0 ? 0 : deals[deals.length - 1].ticket;
+    const signature = [positions.map((record) => `${record.ticket}/${record.volume}/${record.stop}/${record.take}`),
+      orders.map((record) => `${record.ticket}/${record.volume}/${record.price}/${record.stop}/${record.take}`),
+      `${deals.length}/${last}`].join("|");
+    mergeRecords(model.positions, item.id, positions);
+    mergeRecords(model.orders, item.id, orders);
+    if (item.trades !== signature) {
+      item.trades = signature;
+      model.deals = model.deals.filter((deal) => deal.terminal !== item.id).concat(deals);
+      result.trade = true;
+    }
+  }
+
+  // NOTE: A robot the server runs but this window does not know yet still needs a library record.
+  function ensureProgram(record) {
+    if (!robot(record.program)) {
+      ROBOTS.unshift({ id: record.program, name: record.name || record.program, version: "", style: "Server",
+        description: "", server: true, inputs: Object.entries(record.inputs || {}).map(([key, value]) =>
+          [key, key, value]) });
+    }
+  }
+
+  function applyRobots(item, records, result) {
+    const fresh = records.map((record) => {
+      ensureProgram(record);
+      const curve = record.curve || [];
+      const existing = instance(record.id);
+      return { id: record.id, robot: record.program, terminal: item.id, symbol: record.symbol,
+        timeframe: record.timeframe || "M1", status: REMOTE_ROBOT_STATUS[record.state] || "stopped",
+        magic: record.magic, started: record.started, trades: record.trades, wins: record.wins,
+        profit: round(record.profit, 2), drawdown: record.drawdown, error: record.error || "",
+        inputs: record.inputs || {}, equity: curve.length < 2 ? [0, ...curve, ...(curve.length ? [] : [0])] : curve,
+        log: existing && existing.remote ? existing.log : [], remote: true };
+    });
+    const signature = fresh.map((worker) => [worker.id, worker.status, worker.trades, worker.profit, worker.error,
+      worker.equity.length].join("/")).join("|");
+    mergeRecords(model.instances, item.id, fresh);
+    if (item.robots !== signature) {
+      item.robots = signature;
+      result.robots = true;
+    }
+  }
+
+  // NOTE: Journal lines of an emulator have growing ids. A rebuilt emulator starts from 1 again: that is
+  // seen by a known id with another text, and then every line is taken as new.
+  function applyJournal(item, entries, result) {
+    let seen = remote.notes.get(item.id) || { id: 0, text: "" };
+    const same = entries.find((entry) => entry.id === seen.id);
+    if (entries.length !== 0 && (entries[entries.length - 1].id < seen.id || (same && same.text !== seen.text))) {
+      seen = { id: 0, text: "" };
+    }
+    for (const entry of entries) {
+      if (entry.id <= seen.id) {
+        continue;
+      }
+      seen = { id: entry.id, text: entry.text };
+      const line = { time: entry.time || item.clock, text: entry.text, level: entry.level || "info" };
+      model.journal.push({ ...line, id: ++model.note, source: entry.source, terminal: item.id });
+      const worker = entry.robot ? instance(entry.robot) : null;
+      if (worker && worker.remote) {
+        worker.log.push(line);
+        if (worker.log.length > LOG_LIMIT) {
+          worker.log.shift();
+        }
+        result.robots = true;
+      }
+      result.journal = true;
+    }
+    remote.notes.set(item.id, seen);
+    if (model.journal.length > JOURNAL_LIMIT) {
+      model.journal.splice(0, model.journal.length - JOURNAL_LIMIT);
+    }
+  }
+
+  function applyTerminal(snapshot, result) {
+    let item = terminal(snapshot.id);
+    if (item && !item.remote) {
+      return;
+    } else if (!item) {
+      item = { id: snapshot.id, remote: true, provider: REMOTE_PROVIDER, link: REMOTE_LINK, mode: "demo", ping: 0,
+        rate: 1, symbols: [] };
+      model.terminals.splice(model.terminals.filter((other) => other.remote).length, 0, item);
+    }
+    const records = snapshot.symbols || [];
+    const symbols = records.map((record) => record.name);
+    const sources = snapshot.sources || [];
+    const funds = snapshot.account || { balance: 0, equity: 0, profit: 0, margin: 0, free: 0 };
+    const signature = [snapshot.name, snapshot.state, snapshot.error, snapshot.speed, symbols.join(",")].join("|");
+    Object.assign(item, { name: snapshot.name, status: REMOTE_STATUS[snapshot.state] || "disconnected",
+      state: snapshot.state, error: snapshot.error || "", clock: snapshot.time, funds, symbols,
+      note: snapshot.state === "error" ? snapshot.error || "error" : snapshot.state === "running" ?
+        `replay ${speedLabel(snapshot.speed)}` : REMOTE_NOTES[snapshot.state] || snapshot.state,
+      address: `test data, ${speedLabel(snapshot.speed)}`, server: "Emulator",
+      account: sources.map((source) => source.provider).join(", "), currency: snapshot.currency,
+      balance: funds.balance, leverage: `1:${snapshot.leverage}`,
+      settings: { sources, balance: snapshot.balance, currency: snapshot.currency, leverage: snapshot.leverage,
+        hedging: snapshot.hedging, speed: snapshot.speed, from: snapshot.from || "", paused: !!snapshot.paused } });
+    if (item.signature !== signature) {
+      item.signature = signature;
+      result.terminals = true;
+    }
+    applyQuotes(item, records, result);
+    applyRobots(item, snapshot.instances || [], result);
+    applyTrades(item, snapshot, result);
+    applyJournal(item, snapshot.journal || [], result);
+  }
+
+  function announce(result) {
+    if (result.terminals) {
+      emit("terminals");
+    }
+    if (result.quotes.length !== 0) {
+      emit("quotes", result.quotes);
+    }
+    if (result.robots) {
+      emit("robots");
+    }
+    if (result.trade || result.terminals) {
+      emit("trade");
+    }
+    if (result.journal) {
+      emit("journal");
+    }
+  }
+
+  function applyOne(snapshot) {
+    const result = { quotes: [], terminals: false, trade: false, robots: false, journal: false };
+    applyTerminal(snapshot, result);
+    announce(result);
+    return terminal(snapshot.id);
+  }
+
+  function applyAll(list) {
+    const result = { quotes: [], terminals: false, trade: false, robots: false, journal: false };
+    const seen = new Set(list.map((snapshot) => snapshot.id));
+    for (const snapshot of list) {
+      applyTerminal(snapshot, result);
+    }
+    for (const item of [...model.terminals]) {
+      if (item.remote && !seen.has(item.id)) {
+        dropTerminal(item.id);
+      }
+    }
+    announce(result);
+  }
+
+  // NOTE: An answer that comes after a newer one was applied is dropped. Without a server (a plain
+  // browser demo) or with an older one the desk asks again rarely and stays a pure demo.
+  async function refresh() {
+    const sequence = ++remote.sequence;
+    let delay = REMOTE_POLL;
+    try {
+      const list = await call("GET", "/terminals");
+      if (sequence > remote.applied && Array.isArray(list)) {
+        remote.applied = sequence;
+        applyAll(list);
+      }
+    } catch (error) {
+      delay = REMOTE_RETRY;
+    }
+    if (delay !== remote.delay) {
+      remote.delay = delay;
+      clearInterval(remote.timer);
+      remote.timer = setInterval(() => {
+        if (!document.hidden) {
+          refresh();
+        }
+      }, delay);
+    }
+  }
+
+  async function loadPrograms() {
+    try {
+      for (const program of await call("GET", "/robots")) {
+        const record = { id: program.id, name: program.name, version: program.version, style: program.style,
+          description: program.description, server: true,
+          inputs: program.inputs.map((input) => [input.key, input.title, input.value]) };
+        const index = ROBOTS.findIndex((item) => item.id === program.id);
+        ROBOTS.splice(index < 0 ? 0 : index, index < 0 ? 0 : 1, record);
+      }
+      emit("robots");
+    } catch (error) {
+      return;
+    }
+  }
+
+  function saveRemote(item, data) {
+    const body = { kind: REMOTE_LINK, name: data.name, sources: data.sources, balance: data.balance,
+      currency: data.currency, leverage: data.leverage, hedging: data.hedging, speed: data.speed, from: data.from,
+      paused: item ? item.settings.paused : false };
+    return call(item ? "PUT" : "POST", item ? `/terminals/${encodeURIComponent(item.id)}` : "/terminals", body)
+      .then(applyOne);
+  }
+
+  function restartTerminal(id) {
+    const item = terminal(id);
+    if (item && item.remote) {
+      report(item, command(item, "restart"));
+    }
+  }
+
+  function attachRemote(owner, program, data) {
+    if (!program || !program.server) {
+      const names = ROBOTS.filter((item) => item.server).map((item) => item.name).join(", ");
+      throw new Error(`“${program ? program.name : data.robot}” is a demo robot of this window. A terminal ` +
+        `emulator runs the robots of the server${names ? `: ${names}` : ""}.`);
+    }
+    const known = new Set(model.instances.map((worker) => worker.id));
+    const inputs = Object.fromEntries(Object.entries(data.inputs || {}).filter(([, value]) =>
+      typeof value === "number"));
+    return call("POST", `/terminals/${encodeURIComponent(owner.id)}/robots`, { program: data.robot,
+      symbol: data.symbol, timeframe: data.timeframe, inputs, stopped: !data.start }).then((snapshot) => {
+      applyOne(snapshot);
+      return model.instances.find((worker) => worker.terminal === owner.id && !known.has(worker.id));
+    });
+  }
+
+  function sourcePath(target) {
+    const info = quote(target.terminal, target.symbol).info;
+    return `${REMOTE_DATA}/${encodeURIComponent(info.provider)}/symbols/${encodeURIComponent(info.source)}`;
+  }
+
+  // NOTE: The history of an emulator symbol is the test data itself, cut at the tick the terminal has
+  // shown last: a chart must not look into the future of the replay.
+  function cutSeries(data, stride, limit, count) {
+    const end = lowerBound(data, stride, limit + 0.0005);
+    return data.subarray(Math.max(0, end - count) * stride, end * stride);
+  }
+
+  // NOTE: A chart opened without a start time shows the latest records. The test data is read forward
+  // only, so the window before the clock is widened until it holds enough ticks, and a dense window
+  // is read page by page up to the clock. Less than a full page is returned: the view then knows
+  // that the history is complete and adds live ticks to it.
+  async function latestTicks(root, limit, count) {
+    let data = new Float64Array(0);
+    let span = REMOTE_WINDOW;
+    for (let attempt = 0; attempt < REMOTE_WINDOW_TRIES; attempt++, span *= REMOTE_WINDOW_GROWTH) {
+      const first = Math.max(0, limit - span);
+      let from = Math.round(first * 1000);
+      data = new Float64Array(0);
+      for (let page = 0; page < REMOTE_PAGES; page++) {
+        const part = await fetchSeries(`${root}/quotes?from=${from}&count=${count}`);
+        const joined = new Float64Array(data.length + part.length);
+        joined.set(data);
+        joined.set(part, data.length);
+        data = joined.subarray(Math.max(0, joined.length - count * 3));
+        if (part.length < count * 3 || part[part.length - 3] >= limit) {
+          break;
+        }
+        from = Math.round(part[part.length - 3] * 1000) + 1;
+      }
+      data = cutSeries(data, 3, limit, count - 1);
+      if (data.length >= REMOTE_WINDOW_ENOUGH * 3 || first === 0) {
+        break;
+      }
+    }
+    return data;
+  }
+
+  async function remoteSeries(target, count) {
+    const item = quote(target.terminal, target.symbol);
+    const root = sourcePath(target);
+    const limit = item.time || terminal(target.terminal).clock;
+    const from = Number(target.query.get("from") || 0);
+    if (target.what !== "candles") {
+      return from === 0 ? latestTicks(root, limit, count) :
+        cutSeries(await fetchSeries(`${root}/quotes?from=${from}&count=${count}`), 3, limit, count);
+    }
+    const timeframe = target.query.get("timeframe") || item.info.timeframe || "m1";
+    const seconds = frameSeconds(timeframe);
+    const index = Number(target.query.get("index") || 0);
+    const first = from !== 0 ? from : Math.max(0, Math.floor(limit / 1000) - (count - 1) * seconds);
+    const data = await fetchSeries(`${root}/candles?from=${first}&count=${count}` +
+      `&timeframe=${encodeURIComponent(timeframe)}&index=${index}`);
+    const result = cutSeries(data, 6, limit - seconds * 1000 + 1, from === 0 ? count - 1 : count).slice();
+    for (let offset = 1; offset < result.length; offset += 6) {
+      result[offset] = index + (offset - 1) / 6;
+    }
+    return result;
   }
 
   function mixBucket(value) {
@@ -993,10 +1505,12 @@ const desk = (() => {
     const lines = [];
     const count = source.count;
     const live = params.kind === "live";
+    const holder = live ? terminal(params.provider) : null;
+    const real = !!holder && !!holder.remote;
     const worker = live ? model.instances.find((item) => item.terminal === params.provider &&
       item.symbol === params.symbol) : null;
     const program = robot(worker ? worker.robot : "ma-cross");
-    const owner = worker ? instanceTitle(worker) : `${program.name} · preview`;
+    const owner = worker ? instanceTitle(worker) : real ? holder.name : `${program.name} · preview`;
     const flagOwner = worker ? worker.id : `preview/${program.id}`;
     const symbol = String(params.symbol).toUpperCase();
     const price = (value) => value.toFixed(digits);
@@ -1005,14 +1519,16 @@ const desk = (() => {
     if (live) {
       for (const position of model.positions) {
         if (position.terminal === params.provider && position.symbol === params.symbol) {
-          lines.push({ kind: "position", id: position.id, side: position.side, price: position.price,
+          lines.push({ kind: "position", id: position.id, ticket: position.ticket || position.id,
+            side: position.side, price: position.price,
             stop: position.stop, take: position.take, volume: position.volume, robot: position.robot,
             time: position.time });
         }
       }
       for (const order of model.orders) {
         if (order.terminal === params.provider && order.symbol === params.symbol) {
-          lines.push({ kind: "order", id: order.id, side: order.side, type: order.type, price: order.price,
+          lines.push({ kind: "order", id: order.id, ticket: order.ticket || order.id, side: order.side,
+            type: order.type, price: order.price,
             volume: order.volume, robot: order.robot, time: order.time });
         }
       }
@@ -1040,7 +1556,9 @@ const desk = (() => {
     let slowSum = 0;
     let previous = 0;
     let opened = null;
-    for (let index = 0; index < count; index++) {
+    // NOTE: Signals and notes below are an invention of the demo. A terminal emulator shows only what
+    // really happened on it: its positions, orders, deals and the messages of its robots.
+    for (let index = 0; index < count && !real; index++) {
       fastSum += source.close[index] - (index >= fast ? source.close[index - fast] : 0);
       slowSum += source.close[index] - (index >= slow ? source.close[index - slow] : 0);
       if (index < slow) {
@@ -1081,7 +1599,7 @@ const desk = (() => {
     }
     const bucketSize = source.candles ? Math.max(60000, source.time[1] - source.time[0]) : 60000;
     let bucket = Math.floor(first / bucketSize);
-    for (let index = slow; index < count; index++) {
+    for (let index = slow; index < count && !real; index++) {
       const current = Math.floor(source.time[index] / bucketSize);
       if (current === bucket) {
         continue;
@@ -1099,8 +1617,10 @@ const desk = (() => {
         toggles: toggle ? [{ name: toggle[0], label: toggle[1], hint: toggle[2] }] : [] });
     }
     if (worker) {
+      // NOTE: A server robot logs every step (each move of a trailing stop): the chart keeps its problems
+      // only, the trades are marked by the positions and deals themselves.
       for (const line of worker.log) {
-        if (line.time >= first && line.time <= last) {
+        if (line.time >= first && line.time <= last && (!real || line.level !== "info")) {
           const index = indexOf(line.time);
           marks.push({ ...common, key: `${prefix}/log/${line.time}/${line.text}`, type: "note",
             level: line.level === "error" ? "error" : "info", index, time: line.time, price: source.high[index],
@@ -1125,8 +1645,8 @@ const desk = (() => {
             level: "info", side: position.side, index: indexOf(position.time), time: position.time,
             price: position.price, position: position.id,
             title: `${position.side === "buy" ? "Buy" : "Sell"} ${position.volume.toFixed(2)} ${symbol}`,
-            text: `Position #${position.id} opened at ${price(position.price)}.`,
-            facts: [["Ticket", String(position.id)], ["Volume", position.volume.toFixed(2)],
+            text: `Position #${position.ticket} opened at ${price(position.price)}.`,
+            facts: [["Ticket", String(position.ticket)], ["Volume", position.volume.toFixed(2)],
               ["Price", price(position.price)]] });
         }
       }
@@ -1139,8 +1659,10 @@ const desk = (() => {
             level: deal.profit >= 0 ? "success" : "warning", side: deal.side, index: indexOf(deal.time),
             time: deal.time, price: deal.price, profit: deal.profit,
             title: `Position closed, ${deal.profit >= 0 ? "+" : "−"}${Math.abs(deal.profit).toFixed(2)}`,
-            text: `Deal #${deal.id}: ${deal.side} ${deal.volume.toFixed(2)} ${symbol} at ${price(deal.price)}.`,
-            facts: [["Ticket", String(deal.id)], ["Volume", deal.volume.toFixed(2)], ["Price", price(deal.price)],
+            text: `Deal #${deal.ticket || deal.id}: ${deal.side} ${deal.volume.toFixed(2)} ${symbol} at ` +
+              `${price(deal.price)}.`,
+            facts: [["Ticket", String(deal.ticket || deal.id)], ["Volume", deal.volume.toFixed(2)],
+              ["Price", price(deal.price)],
               ["Profit", deal.profit.toFixed(2)]] });
         }
       }
@@ -1158,15 +1680,20 @@ const desk = (() => {
     if (ticking) {
       timer = setInterval(tick, TICK_MILLISECONDS);
     }
+    if (typeof fetch === "function") {
+      loadPrograms();
+      refresh();
+    }
   }
 
   start();
   return {
-    TIMEFRAMES, PROVIDER_KINDS, robots: ROBOTS, model, on, now, spec, quote, terminal, robot, instance,
+    TIMEFRAMES, PROVIDER_KINDS, SPEEDS, robots: ROBOTS, model, on, now, spec, quote, terminal, robot, instance,
     instanceTitle, provider, account, summary, positionProfit, placeOrder, closePosition, closeAll, cancelOrder,
-    setTerminalStatus, saveTerminal, removeTerminal, setRobotStatus, setAllRobots, attachRobot, removeRobot,
+    setTerminalStatus, saveTerminal, removeTerminal, restartTerminal, setRobotStatus, setAllRobots, attachRobot,
+    removeRobot,
     startRun, stopRun, removeRun, runTrades, saveProvider, removeProvider, handles, request, series, tick,
-    pinJournal, flag, setFlag, chartMarks,
+    pinJournal, flag, setFlag, chartMarks, refresh,
     get ticking() {
       return ticking && timer !== 0;
     },

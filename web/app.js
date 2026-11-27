@@ -7,6 +7,8 @@ const LIVE_REDRAW = 500;
 const INITIAL_CANDLES = 200;
 const DEFAULT_TIMEFRAME = "m1";
 const TICK_FIELDS = ["time", "bid", "ask"];
+const CSV_DELIMITERS = [[",", "comma separated"], [";", "semicolon separated"], ["\t", "tab separated"]];
+const CSV_COLORS = 6;
 const CANDLE_FIELDS = ["time", "index", "open", "close", "low", "high"];
 const TICK_STRIDE = TICK_FIELDS.length;
 const CANDLE_STRIDE = CANDLE_FIELDS.length;
@@ -800,11 +802,53 @@ class SymbolView {
   onLive(changed) {
     const quote = changed.find((item) => item.terminal === this.params.provider &&
       item.symbol === this.params.symbol);
-    if (!quote || !this.info || this.candles || this.loading || !this.done) {
+    if (!quote || !this.info || this.loading || !this.done) {
+      return;
+    } else if (quote.info.source) {
+      this.extend();
+    } else if (!this.candles) {
+      this.pending.push(quote.time, quote.bid, quote.ask);
+      this.schedule();
+    }
+  }
+
+  // NOTE: The history of a terminal emulator is test data that grows with the clock of the terminal.
+  // New records are read from it instead of the sampled quote, so the ticks and candles of the chart
+  // are exactly those the terminal has played, at any speed of the replay.
+  async extend() {
+    const stride = this.stride;
+    let page = null;
+    this.loading = true;
+    try {
+      page = await this.fetchPage(this.nextKey(), this.nextIndex());
+    } catch (error) {
+      log(`${this.params.symbol}: ${error.message}`, "error");
+    } finally {
+      this.loading = false;
+    }
+    if (this.disposed || page === null || page.length === 0) {
       return;
     }
-    this.pending.push(quote.time, quote.bid, quote.ask);
-    this.schedule();
+    let data = joinSeries(this.data, page);
+    if (data.length > MAX_RECORDS * stride) {
+      data = data.subarray(data.length - MAX_RECORDS * stride);
+    }
+    this.data = data;
+    if (this.name !== "chart") {
+      this.appendRows(page.length / stride);
+      return;
+    }
+    if (document.hidden) {
+      return;
+    }
+    // NOTE: One redraw per answer of the server: the desk asks an emulator once a second, which is
+    // rarer than LIVE_REDRAW, and never while the window is hidden.
+    const zoom = this.chart && !chartOptions.follow ? this.chart.getOption().dataZoom[0] : null;
+    this.updateControls();
+    this.study.draw(false, true);
+    if (zoom && this.chart) {
+      this.chart.dispatchAction({ type: "dataZoom", startValue: zoom.startValue, endValue: zoom.endValue });
+    }
   }
 
   // NOTE: Ticks and events of the desk are collected and shown at most once per LIVE_REDRAW: a redraw
@@ -1970,6 +2014,72 @@ function fileSymbol(name) {
   return symbolName(name.replace(/\.[^.]*$/, "").replace(/^\d{2}_[a-z0-9]+_/, "").split(/[_\s]/)[0]);
 }
 
+// NOTE: The fields of one line of a delimited file. A delimiter inside double quotes is text.
+function csvFields(line, delimiter) {
+  const fields = [];
+  let start = 0;
+  let quoted = false;
+  for (let index = 0; index <= line.length; index++) {
+    if (line[index] === '"') {
+      quoted = !quoted;
+    } else if (index === line.length || (line[index] === delimiter && !quoted)) {
+      fields.push(line.slice(start, index));
+      start = index + 1;
+    }
+  }
+  return fields;
+}
+
+function csvDelimiter(line) {
+  let result = CSV_DELIMITERS[0];
+  for (const item of CSV_DELIMITERS) {
+    if (csvFields(line, item[0]).length > csvFields(line, result[0]).length) {
+      result = item;
+    }
+  }
+  return result;
+}
+
+// NOTE: The example of a format is its sample file from docs (web/samples.js, named by the server
+// in info.sample). Every column has its own color, as Rainbow CSV paints it, the header line is
+// bold, the margin counts the lines, and a field names its column in the tooltip.
+function sampleBlock(info) {
+  const lines = info.sample ? FORMAT_SAMPLES[info.sample] : null;
+  if (!lines || lines.length === 0) {
+    return null;
+  }
+  const [delimiter, delimiterName] = csvDelimiter(lines[0]);
+  const names = info.header ? csvFields(lines[0], delimiter) : [];
+  const code = element("pre", "sample-code");
+  code.tabIndex = 0;
+  lines.forEach((line, row) => {
+    const node = element("div", `sample-line${info.header && row === 0 ? " sample-head" : ""}`);
+    csvFields(line, delimiter).forEach((field, column) => {
+      if (column > 0) {
+        node.append(element("span", "csv-delimiter", delimiter));
+      }
+      const part = element("span", `csv-${column % CSV_COLORS}`, field);
+      part.title = `Column ${column + 1}${names[column] ? `: ${names[column]}` : ""}`;
+      node.append(part);
+    });
+    code.append(node);
+  });
+  const copy = iconButton("copy", "Copy the example", async () => {
+    try {
+      await navigator.clipboard.writeText(`${lines.join("\n")}\n`);
+      log(`Example ${info.sample} is copied.`);
+    } catch (error) {
+      getSelection().selectAllChildren(code);
+    }
+  });
+  const bar = element("div", "sample-bar");
+  bar.append(icon("file"), element("span", "sample-name", info.sample),
+    element("span", "sample-note", `${lines.length} lines, ${delimiterName}`), copy);
+  const root = element("div", "sample");
+  root.append(bar, code);
+  return root;
+}
+
 function formatCard(info, options) {
   const card = element(options && options.selectable ? "label" : "div", "format-card");
   if (options && options.selectable) {
@@ -2113,7 +2223,9 @@ function renderFormats(formats) {
       button.classList.toggle("active", position === index);
       button.setAttribute("aria-selected", String(position === index));
     }
-    detail.replaceChildren(formatCard(formats[index], { documents: true }));
+    const sample = sampleBlock(formats[index]);
+    detail.replaceChildren(formatCard(formats[index], { documents: true }),
+      ...(sample ? [group("file-code", "Example", sample)] : []));
     detail.scrollTop = 0;
   };
   let provider = "";

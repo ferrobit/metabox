@@ -1,3 +1,3 @@
 package proxy
 
-const Hash = 0x22cc76ae9c814869
+const Hash = 0xc2893ee0885e7dfa

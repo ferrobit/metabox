@@ -18,6 +18,7 @@ import (
 
 	"orion.io/tools/metabox/pkg/catalog"
 	"orion.io/tools/metabox/pkg/config"
+	"orion.io/tools/metabox/pkg/desk"
 	imports "orion.io/tools/metabox/pkg/market/import"
 	"orion.io/tools/metabox/pkg/market/import/providers"
 	"orion.io/tools/metabox/pkg/market/import/symbols"
@@ -92,10 +93,12 @@ const (
 	MillisecondsPerSecond      = 1000
 )
 
-func NewHandler(catalog *catalog.Catalog, dictionary *symbols.Database) http.Handler {
+func NewHandler(catalog *catalog.Catalog, dictionary *symbols.Database,
+	terminals *desk.Manager) http.Handler {
 	api := &apiHandler{catalog: catalog, factory: providers.NewFactory(), dictionary: dictionary,
 		client: &http.Client{Timeout: symbols.UpdateTimeout}}
 	mux := http.NewServeMux()
+	addDeskRoutes(mux, terminals)
 	mux.Handle("GET /", http.FileServerFS(web.Files))
 	mux.HandleFunc("POST /api/ping", hub.watchdog.ping)
 	mux.HandleFunc("POST /api/browser", openBrowser)
@@ -129,8 +132,9 @@ func NewHandler(catalog *catalog.Catalog, dictionary *symbols.Database) http.Han
 	return mux
 }
 
-func Run(address string, catalog *catalog.Catalog, dictionary *symbols.Database) error {
-	server := &http.Server{Addr: address, Handler: NewHandler(catalog, dictionary),
+func Run(address string, catalog *catalog.Catalog, dictionary *symbols.Database,
+	terminals *desk.Manager) error {
+	server := &http.Server{Addr: address, Handler: NewHandler(catalog, dictionary, terminals),
 		ReadHeaderTimeout: ReadHeaderTimeout}
 	if err := server.ListenAndServe(); err != nil {
 		return fmt.Errorf("server.Run failed to listen on '%v': %w", address, err)
@@ -146,12 +150,13 @@ func writeJSON(writer http.ResponseWriter, status int, value any) {
 
 func writeError(writer http.ResponseWriter, err error) {
 	status := http.StatusInternalServerError
-	if errors.Is(err, catalog.ErrInvalidName) || errors.Is(err, symbols.ErrInvalidCategory) {
+	if errors.Is(err, catalog.ErrInvalidName) || errors.Is(err, symbols.ErrInvalidCategory) ||
+		errors.Is(err, desk.ErrInvalid) {
 		status = http.StatusBadRequest
 	} else if errors.Is(err, os.ErrExist) || errors.Is(err, catalog.ErrBusy) ||
-		errors.Is(err, catalog.ErrBenchmarkBusy) {
+		errors.Is(err, catalog.ErrBenchmarkBusy) || errors.Is(err, desk.ErrRejected) {
 		status = http.StatusConflict
-	} else if errors.Is(err, os.ErrNotExist) {
+	} else if errors.Is(err, os.ErrNotExist) || errors.Is(err, desk.ErrNotFound) {
 		status = http.StatusNotFound
 	}
 	writeJSON(writer, status, map[string]string{"error": err.Error()})

@@ -110,6 +110,20 @@ func (self *Terminal) call(index int) error {
 		return self.resetLastError(index, record.Sequence)
 	case proxy.FunctionSetUserError:
 		return self.setUserError(index, record.Sequence)
+	case proxy.FunctionSymbolsTotal:
+		return self.symbolsTotal(index, record.Sequence)
+	case proxy.FunctionSymbolName:
+		return self.symbolName(index, record.Sequence)
+	case proxy.FunctionSymbolSelect:
+		return self.symbolSelect(index, record.Sequence)
+	case proxy.FunctionSymbolInfoTick:
+		return self.symbolInfoTick(index, record.Sequence)
+	case proxy.FunctionSymbolInfoInteger:
+		return self.symbolInfoInteger(index, record.Sequence)
+	case proxy.FunctionSymbolInfoDouble:
+		return self.symbolInfoDouble(index, record.Sequence)
+	case proxy.FunctionSymbolInfoString:
+		return self.symbolInfoString(index, record.Sequence)
 	default:
 		return fmt.Errorf("unexpected function '%v'", record.Function)
 	}

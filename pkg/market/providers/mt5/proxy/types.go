@@ -9,6 +9,7 @@ type Long = types.Long
 type Uint = types.Uint
 type Ulong = types.Ulong
 type Ushort = types.Ushort
+type MqlTick = types.MqlTick
 type MqlTradeCheckResult = types.MqlTradeCheckResult
 type MqlTradeRequest = types.MqlTradeRequest
 type MqlTradeResult = types.MqlTradeResult

@@ -19,6 +19,12 @@ type DirectLink struct {
 	done   chan struct{}
 }
 
+// NOTE: LoopbackLink runs the expert in the same process: an event goes straight to its proxy.
+type LoopbackLink struct {
+	proxy  *proxy.Proxy
+	buffer []byte
+}
+
 type RemoteLink struct {
 	conn    *net.UDPConn
 	server  netip.AddrPort
@@ -30,6 +36,7 @@ const MaxDatagram = 65504
 
 var (
 	_ proxy.Transport = &DirectLink{}
+	_ proxy.Transport = &LoopbackLink{}
 	_ proxy.Transport = &RemoteLink{}
 )
 
@@ -38,6 +45,13 @@ func NewDirectLink(target *direct.Direct) (*DirectLink, error) {
 		return nil, errors.New("unexpected <nil> direct entry point")
 	}
 	return &DirectLink{direct: target, done: make(chan struct{})}, nil
+}
+
+func NewLoopbackLink(target *proxy.Proxy) (*LoopbackLink, error) {
+	if target == nil {
+		return nil, errors.New("unexpected <nil> proxy")
+	}
+	return &LoopbackLink{proxy: target}, nil
 }
 
 func DialRemote(local, server string, timeout time.Duration) (*RemoteLink, error) {
@@ -63,6 +77,11 @@ func (self *DirectLink) Exchange(packet []byte) ([]byte, error) {
 func (self *DirectLink) enter() {
 	self.output, self.err = self.direct.Entry(self.input)
 	self.done <- struct{}{}
+}
+
+func (self *LoopbackLink) Exchange(packet []byte) ([]byte, error) {
+	self.buffer = append(self.buffer[:0], packet...)
+	return self.proxy.Handle(self.buffer)
 }
 
 func (self *RemoteLink) Address() netip.AddrPort {

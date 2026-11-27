@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"orion.io/tools/metabox/pkg/catalog"
 	"orion.io/tools/metabox/pkg/config"
+	"orion.io/tools/metabox/pkg/desk"
 	imports "orion.io/tools/metabox/pkg/market/import"
 	"orion.io/tools/metabox/pkg/market/import/symbols"
 	"orion.io/tools/metabox/pkg/market/quote"
@@ -53,10 +54,17 @@ func makeDictionary(t *testing.T) *symbols.Database {
 	return dictionary
 }
 
+func makeTerminals(t *testing.T, library *catalog.Catalog) *desk.Manager {
+	terminals, err := desk.NewManager(library, "")
+	require.NoError(t, err)
+	t.Cleanup(terminals.Close)
+	return terminals
+}
+
 func TestNewHandler_API(t *testing.T) {
 	library := catalog.NewCatalog(t.TempDir())
 	defer library.Free()
-	server := httptest.NewServer(NewHandler(library, makeDictionary(t)))
+	server := httptest.NewServer(NewHandler(library, makeDictionary(t), makeTerminals(t, library)))
 	defer server.Close()
 	api := server.URL + "/api/test/providers"
 	{
@@ -164,7 +172,7 @@ func TestNewHandler_Database(t *testing.T) {
 	root := t.TempDir()
 	library := catalog.NewCatalog(root)
 	defer library.Free()
-	server := httptest.NewServer(NewHandler(library, makeDictionary(t)))
+	server := httptest.NewServer(NewHandler(library, makeDictionary(t), makeTerminals(t, library)))
 	defer server.Close()
 	api := server.URL + "/api/settings/database"
 	{
@@ -234,10 +242,158 @@ func TestNewHandler_Database(t *testing.T) {
 	}
 }
 
+func TestNewHandler_Desk(t *testing.T) {
+	library := catalog.NewCatalog(t.TempDir())
+	defer library.Free()
+	server := httptest.NewServer(NewHandler(library, makeDictionary(t), makeTerminals(t, library)))
+	defer server.Close()
+	api := server.URL + "/api/desk"
+	{
+		status, _ := doRequest(t, "POST", server.URL+"/api/test/providers", `{"name":"mt5"}`)
+		require.Equal(t, http.StatusCreated, status)
+		var data strings.Builder
+		data.WriteString("<DATE>\t<TIME>\t<BID>\t<ASK>\n")
+		for index := range 3000 {
+			bid := 1.1 + 0.004*math.Sin(float64(index)/40)
+			data.WriteString(time.Unix(1704153600+int64(index), 0).UTC().Format(
+				"2006.01.02\t15:04:05") + "\t" + strconv.FormatFloat(bid, 'f', 5, 64) + "\t" +
+				strconv.FormatFloat(bid+0.00008, 'f', 5, 64) + "\n")
+		}
+		status, _ = doRequest(t, "POST", server.URL+"/api/test/providers/mt5/symbols?name=EURUSD",
+			data.String())
+		require.Equal(t, http.StatusCreated, status)
+	}
+	{
+		status, body := doRequest(t, "GET", api+"/kinds", "")
+		require.Equal(t, http.StatusOK, status)
+		var kinds []desk.Kind
+		require.NoError(t, json.Unmarshal([]byte(body), &kinds))
+		require.Equal(t, desk.Kinds(), kinds)
+		status, body = doRequest(t, "GET", api+"/robots", "")
+		require.Equal(t, http.StatusOK, status)
+		require.Contains(t, body, `"id":"ma-cross"`)
+		require.Contains(t, body, `{"key":"fast","title":"Fast period","value":12}`)
+		status, body = doRequest(t, "GET", api+"/terminals", "")
+		require.Equal(t, http.StatusOK, status)
+		require.JSONEq(t, "[]", body)
+	}
+	var snapshot desk.Snapshot
+	{
+		status, _ := doRequest(t, "POST", api+"/terminals", `{`)
+		require.Equal(t, http.StatusBadRequest, status)
+		status, _ = doRequest(t, "POST", api+"/terminals", `{"name":"Emulator"}`)
+		require.Equal(t, http.StatusBadRequest, status)
+		status, _ = doRequest(t, "POST", api+"/terminals",
+			`{"name":"Emulator","sources":[{"provider":"missing"}]}`)
+		require.Equal(t, http.StatusBadRequest, status)
+		status, body := doRequest(t, "POST", api+"/terminals", `{"name":"Emulator","speed":-1,`+
+			`"paused":true,"sources":[{"provider":"mt5","symbols":["eurusd"]}]}`)
+		require.Equal(t, http.StatusCreated, status)
+		require.NoError(t, json.Unmarshal([]byte(body), &snapshot))
+		require.Equal(t, "emu-1", snapshot.ID)
+		require.Equal(t, desk.KindEmulator, snapshot.Kind)
+		require.Equal(t, desk.StatePaused, snapshot.State)
+		require.Equal(t, "EURUSD", snapshot.Symbols[0].Name)
+		require.Equal(t, 10000.0, snapshot.Account.Balance)
+		require.Contains(t, body, `"positions":[]`)
+		require.Contains(t, body, `"deals":[]`)
+		status, body = doRequest(t, "GET", api+"/terminals/emu-1", "")
+		require.Equal(t, http.StatusOK, status)
+		require.Contains(t, body, `"id":"emu-1"`)
+		status, _ = doRequest(t, "GET", api+"/terminals/emu-9", "")
+		require.Equal(t, http.StatusNotFound, status)
+	}
+	{
+		status, _ := doRequest(t, "POST", api+"/terminals/emu-1/robots", `{`)
+		require.Equal(t, http.StatusBadRequest, status)
+		status, _ = doRequest(t, "POST", api+"/terminals/emu-1/robots",
+			`{"program":"missing","symbol":"EURUSD"}`)
+		require.Equal(t, http.StatusBadRequest, status)
+		status, _ = doRequest(t, "POST", api+"/terminals/emu-9/robots",
+			`{"program":"ma-cross","symbol":"EURUSD"}`)
+		require.Equal(t, http.StatusNotFound, status)
+		status, body := doRequest(t, "POST", api+"/terminals/emu-1/robots", `{"program":"ma-cross",`+
+			`"symbol":"EURUSD","timeframe":"s5","inputs":{"fast":3,"slow":8,"stop":150,"take":300,`+
+			`"trail":60}}`)
+		require.Equal(t, http.StatusCreated, status)
+		require.NoError(t, json.Unmarshal([]byte(body), &snapshot))
+		require.Equal(t, "bot-5001", snapshot.Instances[0].ID)
+		require.Equal(t, desk.StateRunning, snapshot.Instances[0].State)
+		status, body = doRequest(t, "POST", api+"/terminals/emu-1/robots/bot-5001/stop", "")
+		require.Equal(t, http.StatusOK, status)
+		require.Contains(t, body, `"state":"stopped"`)
+		status, _ = doRequest(t, "POST", api+"/terminals/emu-1/robots/bot-9/start", "")
+		require.Equal(t, http.StatusNotFound, status)
+		status, _ = doRequest(t, "POST", api+"/terminals/emu-1/robots/bot-5001/start", "")
+		require.Equal(t, http.StatusOK, status)
+	}
+	{
+		status, _ := doRequest(t, "POST", api+"/terminals/emu-1/trade", `{`)
+		require.Equal(t, http.StatusBadRequest, status)
+		status, _ = doRequest(t, "POST", api+"/terminals/emu-1/trade", `{"action":"other"}`)
+		require.Equal(t, http.StatusBadRequest, status)
+		status, body := doRequest(t, "POST", api+"/terminals/emu-1/trade",
+			`{"action":"open","symbol":"EURUSD","side":"buy","volume":0.1}`)
+		require.Equal(t, http.StatusConflict, status)
+		require.Contains(t, body, "trade request rejected")
+		status, _ = doRequest(t, "POST", api+"/terminals/emu-1/start", "")
+		require.Equal(t, http.StatusOK, status)
+		require.Eventually(t, func() bool {
+			_, body := doRequest(t, "GET", api+"/terminals/emu-1", "")
+			return json.Unmarshal([]byte(body), &snapshot) == nil &&
+				snapshot.State == desk.StateFinished
+		}, 20*time.Second, 10*time.Millisecond)
+		require.Equal(t, uint64(3000), snapshot.Ticks)
+		require.Greater(t, snapshot.Instances[0].Trades, 3)
+		require.NotEmpty(t, snapshot.Deals)
+		require.LessOrEqual(t, len(snapshot.Journal), DeskListLimit)
+		status, body = doRequest(t, "POST", api+"/terminals/emu-1/trade",
+			`{"action":"open","symbol":"EURUSD","side":"sell","volume":0.1,"comment":"manual"}`)
+		require.Equal(t, http.StatusOK, status)
+		var result desk.TradeResult
+		require.NoError(t, json.Unmarshal([]byte(body), &result))
+		require.Equal(t, uint32(10009), result.Retcode)
+		status, body = doRequest(t, "GET", api+"/terminals", "")
+		require.Equal(t, http.StatusOK, status)
+		require.Contains(t, body, `"comment":"manual"`)
+	}
+	{
+		status, body := doRequest(t, "POST", api+"/terminals/emu-1/pause", "")
+		require.Equal(t, http.StatusOK, status)
+		require.Contains(t, body, `"paused":true`)
+		status, body = doRequest(t, "POST", api+"/terminals/emu-1/restart", "")
+		require.Equal(t, http.StatusOK, status)
+		require.NoError(t, json.Unmarshal([]byte(body), &snapshot))
+		require.Equal(t, desk.StatePaused, snapshot.State)
+		require.Zero(t, snapshot.Ticks)
+		require.Empty(t, snapshot.Deals)
+		status, _ = doRequest(t, "PUT", api+"/terminals/emu-1", `{`)
+		require.Equal(t, http.StatusBadRequest, status)
+		status, _ = doRequest(t, "PUT", api+"/terminals/emu-9", `{"name":"x"}`)
+		require.Equal(t, http.StatusNotFound, status)
+		status, body = doRequest(t, "PUT", api+"/terminals/emu-1", `{"name":"Renamed","speed":5,`+
+			`"paused":true,"sources":[{"provider":"mt5","symbols":["eurusd"]}]}`)
+		require.Equal(t, http.StatusOK, status)
+		require.Contains(t, body, `"name":"Renamed"`)
+		require.Contains(t, body, `"speed":5`)
+		status, body = doRequest(t, "DELETE", api+"/terminals/emu-1/robots/bot-5001", "")
+		require.Equal(t, http.StatusOK, status)
+		require.Contains(t, body, `"instances":[]`)
+		status, _ = doRequest(t, "DELETE", api+"/terminals/emu-1", "")
+		require.Equal(t, http.StatusNoContent, status)
+		status, _ = doRequest(t, "DELETE", api+"/terminals/emu-1", "")
+		require.Equal(t, http.StatusNotFound, status)
+		for _, action := range []string{"start", "pause", "restart"} {
+			status, _ = doRequest(t, "POST", api+"/terminals/emu-1/"+action, "")
+			require.Equal(t, http.StatusNotFound, status)
+		}
+	}
+}
+
 func TestNewHandler_Import(t *testing.T) {
 	library := catalog.NewCatalog(t.TempDir())
 	defer library.Free()
-	server := httptest.NewServer(NewHandler(library, makeDictionary(t)))
+	server := httptest.NewServer(NewHandler(library, makeDictionary(t), makeTerminals(t, library)))
 	defer server.Close()
 	api := server.URL + "/api/test/providers"
 	{
@@ -296,7 +452,7 @@ func TestNewHandler_Import(t *testing.T) {
 func TestNewHandler_ImportFolder(t *testing.T) {
 	library := catalog.NewCatalog(t.TempDir())
 	defer library.Free()
-	server := httptest.NewServer(NewHandler(library, makeDictionary(t)))
+	server := httptest.NewServer(NewHandler(library, makeDictionary(t), makeTerminals(t, library)))
 	defer server.Close()
 	root := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "audjpy"), 0o755))
@@ -389,7 +545,7 @@ func TestNewHandler_ImportFolder(t *testing.T) {
 func TestNewHandler_Index(t *testing.T) {
 	library := catalog.NewCatalog(t.TempDir())
 	defer library.Free()
-	server := httptest.NewServer(NewHandler(library, makeDictionary(t)))
+	server := httptest.NewServer(NewHandler(library, makeDictionary(t), makeTerminals(t, library)))
 	defer server.Close()
 	{
 		status, body := doRequest(t, "GET", server.URL+"/", "")
@@ -418,7 +574,7 @@ func TestNewHandler_Symbols(t *testing.T) {
 	}))
 	defer sources.Close()
 	require.NoError(t, dictionary.SetSources(symbols.CategoryCrypto, []string{sources.URL}))
-	server := httptest.NewServer(NewHandler(library, dictionary))
+	server := httptest.NewServer(NewHandler(library, dictionary, makeTerminals(t, library)))
 	defer server.Close()
 	api := server.URL + "/api/dictionary"
 	{
@@ -471,5 +627,5 @@ func TestNewHandler_Symbols(t *testing.T) {
 func TestRun_BadAddress(t *testing.T) {
 	library := catalog.NewCatalog(t.TempDir())
 	defer library.Free()
-	require.Error(t, Run("bad address", library, makeDictionary(t)))
+	require.Error(t, Run("bad address", library, makeDictionary(t), makeTerminals(t, library)))
 }

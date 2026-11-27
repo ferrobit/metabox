@@ -3,7 +3,7 @@
 #ifndef METABOX_WIRE_MQH
 #define METABOX_WIRE_MQH
 
-#define METABOX_HASH 0x22cc76ae9c814869
+#define METABOX_HASH 0xc2893ee0885e7dfa
 #define METABOX_MAGIC 0x3558424d
 #define METABOX_VERSION 1
 #define METABOX_ALIGNMENT 8
@@ -77,6 +77,13 @@
 #define METABOX_ACCOUNT_INFO_STRING 202
 #define METABOX_RESET_LAST_ERROR 300
 #define METABOX_SET_USER_ERROR 301
+#define METABOX_SYMBOLS_TOTAL 400
+#define METABOX_SYMBOL_NAME 401
+#define METABOX_SYMBOL_SELECT 402
+#define METABOX_SYMBOL_INFO_TICK 403
+#define METABOX_SYMBOL_INFO_INTEGER 404
+#define METABOX_SYMBOL_INFO_DOUBLE 405
+#define METABOX_SYMBOL_INFO_STRING 406
 
 struct MetaboxHeader {
     ulong hash;
@@ -304,6 +311,30 @@ int MetaboxWirePositionType(const ENUM_POSITION_TYPE value) {
 
 ENUM_POSITION_TYPE MetaboxNativePositionType(const int value) {
     return (ENUM_POSITION_TYPE)value;
+}
+
+int MetaboxWireSymbolInfoDouble(const ENUM_SYMBOL_INFO_DOUBLE value) {
+    return (int)value;
+}
+
+ENUM_SYMBOL_INFO_DOUBLE MetaboxNativeSymbolInfoDouble(const int value) {
+    return (ENUM_SYMBOL_INFO_DOUBLE)value;
+}
+
+int MetaboxWireSymbolInfoInteger(const ENUM_SYMBOL_INFO_INTEGER value) {
+    return (int)value;
+}
+
+ENUM_SYMBOL_INFO_INTEGER MetaboxNativeSymbolInfoInteger(const int value) {
+    return (ENUM_SYMBOL_INFO_INTEGER)value;
+}
+
+int MetaboxWireSymbolInfoString(const ENUM_SYMBOL_INFO_STRING value) {
+    return (int)value;
+}
+
+ENUM_SYMBOL_INFO_STRING MetaboxNativeSymbolInfoString(const int value) {
+    return (ENUM_SYMBOL_INFO_STRING)value;
 }
 
 int MetaboxWireTradeRequestActions(const ENUM_TRADE_REQUEST_ACTIONS value) {

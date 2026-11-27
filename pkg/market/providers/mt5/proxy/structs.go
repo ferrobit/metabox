@@ -72,6 +72,22 @@ type TradeTransaction struct {
 	_              [4]byte
 }
 
+type Tick struct {
+	Time       Datetime
+	Bid        Double
+	Ask        Double
+	Last       Double
+	Volume     Ulong
+	TimeMsc    Long
+	VolumeReal Double
+	Flags      Uint
+	_          [4]byte
+}
+
+func TickLength(source *MqlTick) int {
+	return 0
+}
+
 func TradeRequestLength(source *MqlTradeRequest) int {
 	if source == nil {
 		return 0
@@ -252,5 +268,31 @@ func (self *TradeTransaction) Load(reader *Reader, index int, target *MqlTradeTr
 	if target.Symbol, err = reader.String(index, self.Symbol); err != nil {
 		return fmt.Errorf("failed to load TradeTransaction symbol: %w", err)
 	}
+	return nil
+}
+
+func (self *Tick) Store(writer *Writer, source *MqlTick) {
+	if source == nil {
+		return
+	}
+	self.Time = source.Time
+	self.Bid = source.Bid
+	self.Ask = source.Ask
+	self.Last = source.Last
+	self.Volume = source.Volume
+	self.TimeMsc = source.TimeMsc
+	self.VolumeReal = source.VolumeReal
+	self.Flags = source.Flags
+}
+
+func (self *Tick) Load(reader *Reader, index int, target *MqlTick) error {
+	target.Time = self.Time
+	target.Bid = self.Bid
+	target.Ask = self.Ask
+	target.Last = self.Last
+	target.Volume = self.Volume
+	target.TimeMsc = self.TimeMsc
+	target.VolumeReal = self.VolumeReal
+	target.Flags = self.Flags
 	return nil
 }

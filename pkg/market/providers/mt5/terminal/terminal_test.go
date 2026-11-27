@@ -208,6 +208,47 @@ func TestProxy_Errors(t *testing.T) {
 	}
 }
 
+func TestProxy_Symbols(t *testing.T) {
+	target, api, _ := makeLocal(t)
+	require.Equal(t, Int(1), api.SymbolsTotal(false))
+	require.Equal(t, TestSymbol, api.SymbolName(0, true))
+	require.True(t, api.SymbolSelect(TestSymbol, true))
+	var tick MqlTick
+	require.True(t, api.SymbolInfoTick(TestSymbol, &tick))
+	require.Equal(t, MqlTick{Time: StartTime, Bid: 1.1, Ask: 1.1001, TimeMsc: StartTime * 1000},
+		tick)
+	require.Equal(t, Long(5), api.SymbolInfoInteger(TestSymbol, types.SymbolDigits))
+	require.Equal(t, Long(10), api.SymbolInfoInteger(TestSymbol, types.SymbolSpread))
+	require.Equal(t, Double(1.1), api.SymbolInfoDouble(TestSymbol, types.SymbolBid))
+	require.Equal(t, target.SymbolInfoDouble(TestSymbol, types.SymbolPoint),
+		api.SymbolInfoDouble(TestSymbol, types.SymbolPoint))
+	require.Equal(t, "USD", api.SymbolInfoString(TestSymbol, types.SymbolCurrencyProfit))
+	require.Equal(t, Int(0), api.GetLastError())
+	require.NoError(t, api.Err())
+	{
+		require.False(t, api.SymbolInfoTick("GBPUSD", &tick))
+		require.Equal(t, Int(types.ErrMarketUnknownSymbol), api.GetLastError())
+		require.False(t, api.SymbolSelect("GBPUSD", true))
+		require.Equal(t, "", api.SymbolName(5, true))
+		require.Zero(t, api.SymbolInfoDouble("GBPUSD", types.SymbolBid))
+		require.Zero(t, api.SymbolInfoInteger(TestSymbol, types.SymbolSector))
+		require.Equal(t, Int(types.ErrMarketWrongProperty), api.GetLastError())
+		require.Equal(t, "", api.SymbolInfoString("GBPUSD", types.SymbolPath))
+		require.NoError(t, api.Err())
+	}
+	{
+		allocations := testing.AllocsPerRun(100, func() {
+			info := api.DeferSymbolInfoTick(TestSymbol)
+			point := api.DeferSymbolInfoDouble(TestSymbol, types.SymbolPoint)
+			info.Get(&tick)
+			point.Get()
+			api.SymbolInfoInteger(TestSymbol, types.SymbolTradeStopsLevel)
+			api.SymbolInfoString(TestSymbol, types.SymbolCurrencyBase)
+		})
+		require.Zero(t, allocations)
+	}
+}
+
 func TestProxy_Trading(t *testing.T) {
 	target, api, _ := makeLocal(t)
 	var margin, profit, value Double

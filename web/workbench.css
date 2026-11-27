@@ -125,6 +125,12 @@ body.scheme-dark {
   --up-soft: rgba(38, 166, 154, 0.16);
   --down-soft: rgba(239, 83, 80, 0.16);
   --status-error: #b91007;
+  --csv-0: #9cdcfe;
+  --csv-1: #ce9178;
+  --csv-2: #b5cea8;
+  --csv-3: #dcdcaa;
+  --csv-4: #c586c0;
+  --csv-5: #4ec9b0;
 }
 
 body.scheme-light {
@@ -142,6 +148,12 @@ body.scheme-light {
   --up-soft: rgba(8, 153, 129, 0.12);
   --down-soft: rgba(224, 52, 63, 0.1);
   --status-error: #c72e0f;
+  --csv-0: #0451a5;
+  --csv-1: #a31515;
+  --csv-2: #098658;
+  --csv-3: #795e26;
+  --csv-4: #af00db;
+  --csv-5: #267f99;
   --warning-color: #9a6700;
   --success-color: #1a7f37;
   --scroll-shadow: rgba(0, 0, 0, 0.14);

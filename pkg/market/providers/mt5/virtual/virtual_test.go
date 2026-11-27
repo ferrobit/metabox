@@ -409,6 +409,102 @@ func TestOrderSendAsync_Placed(t *testing.T) {
 	require.Equal(t, Int(1), virtual.PositionsTotal())
 }
 
+func TestSymbolInfo_Values(t *testing.T) {
+	virtual := makeVirtual(t, types.AccountMarginModeRetailNetting)
+	require.Equal(t, Int(1), virtual.SymbolsTotal(true))
+	require.Equal(t, TestSymbol, virtual.SymbolName(0, true))
+	require.True(t, virtual.SymbolSelect(TestSymbol, true))
+	require.True(t, virtual.SymbolIsSynchronized(TestSymbol))
+	custom := true
+	require.True(t, virtual.SymbolExist(TestSymbol, &custom))
+	require.False(t, custom)
+	require.False(t, virtual.SymbolExist("GBPUSD", nil))
+	var tick MqlTick
+	require.True(t, virtual.SymbolInfoTick(TestSymbol, &tick))
+	require.Equal(t, Double(1.1), tick.Bid)
+	require.Equal(t, Double(1.1001), tick.Ask)
+	require.Equal(t, Datetime(StartTime), tick.Time)
+	var initial, maintenance Double
+	require.True(t, virtual.SymbolInfoMarginRate(TestSymbol, types.OrderTypeBuy, &initial,
+		&maintenance))
+	require.Equal(t, Double(1), initial)
+	require.Equal(t, Double(1), maintenance)
+	{
+		for property, expected := range map[types.EnumSymbolInfoInteger]Long{
+			types.SymbolDigits: 5, types.SymbolSpread: 10, types.SymbolSelect: 1,
+			types.SymbolCustom: 0, types.SymbolTime: StartTime,
+			types.SymbolTimeMsc: StartTime * 1000, types.SymbolTicksBookdepth: 0,
+			types.SymbolTradeCalcMode:      Long(types.SymbolCalcModeForex),
+			types.SymbolTradeMode:          Long(types.SymbolTradeModeFull),
+			types.SymbolTradeStopsLevel:    0,
+			types.SymbolTradeFreezeLevel:   0,
+			types.SymbolTradeExemode:       Long(types.SymbolTradeExecutionMarket),
+			types.SymbolSwapMode:           0,
+			types.SymbolSwapRollover3days:  Long(types.Wednesday),
+			types.SymbolFillingMode:        Long(types.SymbolFillingFok | types.SymbolFillingIoc),
+			types.SymbolMarginHedgedUseLeg: 0} {
+			require.Equal(t, expected, virtual.SymbolInfoInteger(TestSymbol, property), property)
+		}
+		require.NotZero(t, virtual.SymbolInfoInteger(TestSymbol, types.SymbolExpirationMode))
+		require.NotZero(t, virtual.SymbolInfoInteger(TestSymbol, types.SymbolOrderMode))
+	}
+	{
+		for property, expected := range map[types.EnumSymbolInfoDouble]Double{
+			types.SymbolBid: 1.1, types.SymbolAsk: 1.1001, types.SymbolLast: 0,
+			types.SymbolVolumeReal: 0, types.SymbolPoint: 0.00001,
+			types.SymbolTradeTickValue: 1, types.SymbolTradeTickSize: 0.00001,
+			types.SymbolTradeContractSize: 100000, types.SymbolVolumeMin: 0.01,
+			types.SymbolVolumeMax: 100, types.SymbolVolumeStep: 0.01, types.SymbolVolumeLimit: 0,
+			types.SymbolSwapLong: 0, types.SymbolSwapShort: 0, types.SymbolMarginInitial: 0,
+			types.SymbolMarginMaintenance: 0, types.SymbolMarginHedged: 0,
+			types.SymbolTradeFaceValue: 0, types.SymbolTradeAccruedInterest: 0} {
+			require.InDelta(t, float64(expected),
+				float64(virtual.SymbolInfoDouble(TestSymbol, property)), 1e-9, property)
+		}
+	}
+	{
+		require.Equal(t, "EUR", virtual.SymbolInfoString(TestSymbol, types.SymbolCurrencyBase))
+		require.Equal(t, "USD", virtual.SymbolInfoString(TestSymbol, types.SymbolCurrencyProfit))
+		require.Equal(t, "EUR", virtual.SymbolInfoString(TestSymbol, types.SymbolCurrencyMargin))
+		require.Equal(t, TestSymbol, virtual.SymbolInfoString(TestSymbol, types.SymbolDescription))
+		require.Equal(t, "", virtual.SymbolInfoString(TestSymbol, types.SymbolIsin))
+	}
+	{
+		virtual.ResetLastError()
+		require.False(t, virtual.SymbolInfoTick("GBPUSD", &tick))
+		require.Equal(t, Int(types.ErrMarketUnknownSymbol), virtual.GetLastError())
+		require.False(t, virtual.SymbolInfoTick(TestSymbol, nil))
+		require.Equal(t, Int(types.ErrInvalidParameter), virtual.GetLastError())
+		require.False(t, virtual.SymbolSelect(TestSymbol, false))
+		require.Equal(t, Int(types.ErrMarketSelectError), virtual.GetLastError())
+		require.False(t, virtual.SymbolSelect("GBPUSD", true))
+		require.False(t, virtual.SymbolIsSynchronized("GBPUSD"))
+		require.Equal(t, "", virtual.SymbolName(-1, true))
+		require.False(t, virtual.SymbolInfoMarginRate("GBPUSD", types.OrderTypeBuy, &initial,
+			&maintenance))
+		require.False(t, virtual.SymbolInfoMarginRate(TestSymbol, types.OrderTypeBuy, nil, nil))
+		require.False(t, virtual.SymbolInfoIntegerValue(TestSymbol, types.SymbolDigits, nil))
+		require.False(t, virtual.SymbolInfoDoubleValue(TestSymbol, types.SymbolBid, nil))
+		require.False(t, virtual.SymbolInfoStringValue(TestSymbol, types.SymbolPath, nil))
+		require.Zero(t, virtual.SymbolInfoInteger("GBPUSD", types.SymbolDigits))
+		require.Zero(t, virtual.SymbolInfoDouble("GBPUSD", types.SymbolBid))
+		require.Equal(t, "", virtual.SymbolInfoString("GBPUSD", types.SymbolPath))
+		require.Zero(t, virtual.SymbolInfoInteger(TestSymbol, types.SymbolSector))
+		require.Equal(t, Int(types.ErrMarketWrongProperty), virtual.GetLastError())
+		require.Zero(t, virtual.SymbolInfoDouble(TestSymbol, types.SymbolSessionOpen))
+		require.Equal(t, "", virtual.SymbolInfoString(TestSymbol,
+			types.EnumSymbolInfoString(-1)))
+	}
+	{
+		fresh, err := New(Config{})
+		require.NoError(t, err)
+		require.NoError(t, fresh.AddSymbol(DefaultSymbol("USDJPY")))
+		require.False(t, fresh.SymbolInfoTick("USDJPY", &tick))
+		require.Equal(t, Int(types.ErrMarketLasttimeUnknown), fresh.GetLastError())
+		require.Zero(t, fresh.SymbolInfoDouble("USDJPY", types.SymbolTradeTickValue))
+	}
+}
+
 func TestTick_Allocations(t *testing.T) {
 	virtual := makeVirtual(t, types.AccountMarginModeRetailHedging)
 	virtual.SetHandler(&recorder{})

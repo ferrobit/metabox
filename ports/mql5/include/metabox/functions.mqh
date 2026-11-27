@@ -6,6 +6,7 @@
 #include "trading.mqh"
 #include "account.mqh"
 #include "environment.mqh"
+#include "symbols.mqh"
 
 bool MetaboxExecute(CMetaboxPacket &incoming, const int index, CMetaboxPacket &outgoing) {
     switch (incoming.Function(index)) {
@@ -109,6 +110,20 @@ bool MetaboxExecute(CMetaboxPacket &incoming, const int index, CMetaboxPacket &o
             return MetaboxCallResetLastError(incoming, index, outgoing);
         case METABOX_SET_USER_ERROR:
             return MetaboxCallSetUserError(incoming, index, outgoing);
+        case METABOX_SYMBOLS_TOTAL:
+            return MetaboxCallSymbolsTotal(incoming, index, outgoing);
+        case METABOX_SYMBOL_NAME:
+            return MetaboxCallSymbolName(incoming, index, outgoing);
+        case METABOX_SYMBOL_SELECT:
+            return MetaboxCallSymbolSelect(incoming, index, outgoing);
+        case METABOX_SYMBOL_INFO_TICK:
+            return MetaboxCallSymbolInfoTick(incoming, index, outgoing);
+        case METABOX_SYMBOL_INFO_INTEGER:
+            return MetaboxCallSymbolInfoInteger(incoming, index, outgoing);
+        case METABOX_SYMBOL_INFO_DOUBLE:
+            return MetaboxCallSymbolInfoDouble(incoming, index, outgoing);
+        case METABOX_SYMBOL_INFO_STRING:
+            return MetaboxCallSymbolInfoString(incoming, index, outgoing);
     }
     return false;
 }

@@ -40,7 +40,7 @@ Scripts, in this order:
 | `menu.js` | menu engine: `menus.context`, `menus.dropdown` |
 | `workbench.js` | own dockview themes, activity bar, window buttons of the desktop window |
 | `themes.js` | `themes`: the list of color themes, the loader of VS Code theme files |
-| `desk.js` | `desk`: the demo model of the trading desk and its events |
+| `desk.js` | `desk`: the model of the trading desk (a demo plus the terminal emulators of the server) and its events |
 | `deskviews.js` | helpers (`icon`, `pill`, `money`, `listRow`, `emptyState`), side views, bottom tables, pages |
 | `dialogs.js` | the dialog kit: `dialogs`, `formDialog`, `confirmDialog`, `group`, `field`, `optionCards`, … |
 | `deskdialogs.js` | dialogs of the desk: order, robot, test run, terminal, provider |
@@ -106,7 +106,7 @@ What the builders give:
 
 | Builder | Result |
 | --- | --- |
-| `formDialog(options)` | the window: title bar, lead, body, error band, footer. `onSubmit` may throw: the text of the error is shown in the band and the dialog stays open |
+| `formDialog(options)` | the window: title bar, lead, body, error band, footer. `onSubmit` may throw: the text of the error is shown in the band and the dialog stays open. It may return a promise (a request to the server): the dialog waits with a disabled button, closes when the promise resolves and shows the reason when it rejects |
 | `confirmDialog({ title, icon, tone, question, text, label, danger, action })` | one question with an icon tile |
 | `dialogLead({ icon, title, text, tone, aside })` | the lead; `lead.set({...})` changes it later |
 | `group(icon, title, note?, ...nodes)` | a caption with an icon and the nodes under it; `{ collapsed }` instead of the note makes it foldable |
@@ -162,6 +162,21 @@ Rules of the code:
 - Events: `quotes`, `trade`, `robots`, `terminals`, `runs`, `journal`, `providers`.
 - When the server gets the real API, the functions of `desk` keep their names and start to call
   it. A view must not notice.
+- Terminal emulators are the first real part. They live on the server (`pkg/desk`, `/api/desk`);
+  `desk` asks for them once a second and mirrors them into the same model. A terminal, a quote, a
+  position, an order, a deal and a robot of an emulator carry `remote: true`, a journal line
+  carries its `terminal`. The demo generator never touches them.
+- An action on a remote record is a request: `desk.saveTerminal`, `desk.attachRobot` and
+  `desk.placeOrder` then return a promise (give it to `formDialog` or show its error), the
+  actions of buttons (`closePosition`, `cancelOrder`, `setTerminalStatus`, `setRobotStatus`,
+  `removeRobot`, `removeTerminal`, `restartTerminal`) write a failure to the journal.
+- Ask for the properties of a symbol with its terminal: `desk.spec(symbol, terminal)`; show the
+  ticket of a record as `record.ticket || record.id` (the id of a remote record is
+  `<terminal>:<ticket>`); take the time of a terminal from `desk.now(terminal)`: an emulator
+  lives in the time of its test data.
+- The chart of an emulator symbol reads the test data itself, cut at the clock of the terminal
+  (`remoteSeries` in `desk.js`), and grows by the new records after every answer of the server
+  (`SymbolView.extend`).
 - Test data is real already: `api("GET", "/api/...")` in `web/app.js`. A new endpoint gets a mock
   in `scripts/uishots/mock.js` in the same change.
 
@@ -303,3 +318,9 @@ node scripts/uiaudit.js                    heights, paddings, radii, font sizes 
   menu "Draw" of a chart are built from that list; the default goes to `CHART_OPTION_DEFAULTS`.
 - A file added to `web/` and not to `web/web.go`: it works on the stand and is missing in the
   program.
+- An example of a file typed by hand into the UI. The examples of Help → Supported Import Formats
+  are the files of `docs/tick_samples` and `docs/candle_samples`, the same ones the importers are
+  tested with. `make samples` (`node scripts/websamples.js`) packs them into `web/samples.js`
+  (`FORMAT_SAMPLES`, file name → lines); an importer names its file in `Info.Sample`, and
+  `sampleBlock` (web/app.js) colors the columns (`--csv-0` … `--csv-5`, one color per column, the
+  header in bold). A new or changed sample: run `make samples` again, never edit `web/samples.js`.

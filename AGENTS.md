@@ -40,10 +40,10 @@
   packing rules and regenerates `proxy/hash.go`, `ports/mql5/include/metabox` and
   the handlers of `terminal`.
 - Do not edit generated MQL5 files: `wire.mqh`, `structs.mqh`, `trading.mqh`, `account.mqh`,
-  `environment.mqh`, `functions.mqh`, `events.mqh` (one file per `proxy` file) and
+  `environment.mqh`, `symbols.mqh`, `functions.mqh`, `events.mqh` (one file per `proxy` file) and
   `experts/metabox/constants.mq5`.
 - Do not edit generated Go files of the emulator `pkg/market/providers/mt5/terminal`:
-  `functions.go`, `trading.go`, `account.go`, `environment.go`, `events.go`. Change
+  `functions.go`, `trading.go`, `account.go`, `environment.go`, `symbols.go`, `events.go`. Change
   `cmd/mql5gen/terminal.go` and run `make mql5`. `terminal.go`, `links.go`, `types.go` and
   the tests stay hand-written.
 - MQL5 files (`.mqh`, `.mql`, `.mq5`) use the C++ style of `.clang-format` in the project
@@ -61,9 +61,12 @@
   builders of `web/dialogs.js`; never style a dialog in place.
 - Every action is a command (`commands` in `web/app.js`); menus, the palette, shortcuts and
   buttons only run commands.
-- `web/desk.js` is the demo model of the trading desk (terminals, quotes, robots, runs, trades,
-  journal, chart marks). Views read it only through `desk.*` and its events; the server replaces
-  it later. Test data (providers, symbols, import, database) is real and comes from the API.
+- `web/desk.js` is the model of the trading desk (terminals, quotes, robots, runs, trades,
+  journal, chart marks). Views read it only through `desk.*` and its events. Most of it is a demo
+  that the server replaces later. Terminal emulators are real already: they live in `pkg/desk`
+  (`/api/desk`), the model mirrors them once a second, their records carry `remote: true` and
+  their actions are requests to the server. Test data (providers, symbols, import, database) is
+  real and comes from the API.
 - Charts are built by `ChartStudy` in `web/chart.js` (indicators, linked panes, marks, popovers);
   `SymbolView` in `web/app.js` only loads the data.
 - Files and folders are chosen with the system dialog of the desktop window
@@ -96,3 +99,12 @@
 - Format: a subject line of at most 65 characters, an empty line, then a
   body wrapped at 74 characters, in English.
 - `scripts/commit.txt` is ignored by git; never commit it.
+
+## Robots and terminal emulators
+
+- A robot is a `mt5.Handler` of `pkg/robots` written against `mt5.API`; it never imports
+  `virtual` or `desk`. Register it in `registry` of `pkg/robots/robots.go` and describe its inputs
+  in its `Program`. A robot does not allocate in `OnTick`.
+- `pkg/desk` runs robots on terminal emulators: `virtual.Virtual` plus a replay of test data plus a
+  loopback bridge per robot. Design and the HTTP API: `docs/architecture.md`.
+- A new endpoint of `/api/desk` gets a mock in `scripts/uishots/mock.js` in the same change.

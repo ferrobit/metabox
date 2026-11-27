@@ -540,6 +540,22 @@ function formDialog(options) {
     fail: (reason) => {
       error.textContent = reason instanceof Error ? reason.message : String(reason);
     } };
+  // NOTE: onSubmit may return a promise (a request to the server): the dialog stays open and busy
+  // until it settles, and shows the reason when it fails.
+  const wait = (pending) => {
+    form.classList.add("busy");
+    if (submit) {
+      submit.disabled = true;
+    }
+    pending.then(() => dialog.close("ok"), (reason) => {
+      form.classList.remove("busy");
+      if (submit) {
+        submit.disabled = false;
+      }
+      context.fail(reason);
+    });
+  };
+  context.wait = wait;
   form.addEventListener("submit", (event) => {
     if (event.submitter && event.submitter.value === "cancel") {
       return;
@@ -549,8 +565,12 @@ function formDialog(options) {
       return;
     }
     try {
-      options.onSubmit(context);
-      dialog.close("ok");
+      const pending = options.onSubmit(context);
+      if (pending && typeof pending.then === "function") {
+        wait(pending);
+      } else {
+        dialog.close("ok");
+      }
     } catch (reason) {
       context.fail(reason);
     }

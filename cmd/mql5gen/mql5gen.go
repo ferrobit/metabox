@@ -93,9 +93,9 @@ const (
 )
 
 var (
-	groups    = []string{"Trading", "Account", "Environment", "Handler"}
-	fileOrder = []string{"wire", "structs", "trading", "account", "environment", "functions",
-		"events"}
+	groups    = []string{"Trading", "Account", "Environment", "Symbols", "Handler"}
+	fileOrder = []string{"wire", "structs", "trading", "account", "environment", "symbols",
+		"functions", "events"}
 )
 
 var scalars = map[string][3]string{

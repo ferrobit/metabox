@@ -14,6 +14,7 @@ const LIVE = { kind: 'live', provider: 'mt5-main', symbol: 'EURUSD' };
 const GOLD = { kind: 'live', provider: 'mt5-main', symbol: 'XAUUSD' };
 const THEMES = ['themeModernDark', 'themeModernLight', 'themeAbyss', 'themeDracula', 'themeNord', 'themeMonokai',
   'themeCatppuccinMocha', 'themeGithubDark', 'themeGithubLight', 'themeSolarizedLight'];
+const EMULATED = { kind: 'live', provider: 'emu-1', symbol: 'EURUSD' };
 const TALL = [1400, 1000];
 // NOTE: A chart is laid out again one frame after its panel changes size: marks are asked after that.
 const LAYOUT_PAUSE = 300;
@@ -35,6 +36,12 @@ const steps = (...list) => async (page) => {
   }
   return result;
 };
+
+// NOTE: A scene with a terminal emulator answers GET /api/desk/terminals with one emulator and
+// waits until the desk has mirrored it into its model.
+const EMULATOR = { 'GET /api/desk/terminals$': [mock.emulator()] };
+const emulated = (page) => page.waitForFunction(() => desk.model.terminals.some((item) => item.remote) &&
+  desk.model.instances.some((item) => item.remote));
 
 const open = (name, params, options) => (page) => page.evaluate(([name, params, options]) => {
   const panel = openSymbol(name, params, options);
@@ -196,6 +203,12 @@ const scenes = [
   { group: 'Workbench', name: 'main-terminals', title: 'Terminals and the provider catalog', run: side('terminals') },
   { group: 'Workbench', name: 'main-terminals-offline', title: 'All terminals disconnected', run: steps(
     side('terminals'), command('terminals.disconnectAll')) },
+  { group: 'Workbench', name: 'main-emulator', title: 'Terminal emulator: terminals and positions', mock: EMULATOR,
+    run: steps(emulated, side('terminals'), bottom('positions')) },
+  { group: 'Workbench', name: 'main-emulator-market', title: 'Terminal emulator: market watch and journal',
+    mock: EMULATOR, run: steps(emulated, side('market'), bottom('journal')) },
+  { group: 'Workbench', name: 'main-emulator-robot', title: 'Terminal emulator: page of a server robot',
+    mock: EMULATOR, size: TALL, run: steps(emulated, side('robots'), call('openRobot', 'bot-5001')) },
   { group: 'Workbench', name: 'main-orders', title: 'Panel: pending orders', run: steps(desk, bottom('orders')) },
   { group: 'Workbench', name: 'main-history', title: 'Panel: history of deals', run: steps(desk, bottom('history')) },
   { group: 'Workbench', name: 'main-journal', title: 'Panel: journal', run: steps(desk, bottom('journal')) },
@@ -222,6 +235,10 @@ const scenes = [
     run: open('chart', EURUSD) },
 
   { group: 'Chart', name: 'chart-live-ticks', title: 'Live ticks with the trade buttons', run: chart(LIVE) },
+  { group: 'Chart', name: 'chart-emulator-ticks', title: 'Terminal emulator: ticks of the test data up to its clock',
+    mock: EMULATOR, run: steps(emulated, chart(EMULATED)) },
+  { group: 'Chart', name: 'chart-emulator-candles', title: 'Terminal emulator: candles with real deals of a robot',
+    mock: EMULATOR, run: steps(emulated, chart(EMULATED, 'm5'), command('view.panel')) },
   { group: 'Chart', name: 'chart-live-candles', title: 'Live candles: position lines, signals, notes',
     run: steps(chart(LIVE, 'm5'), command('view.panel')) },
   { group: 'Chart', name: 'chart-test-ticks', title: 'Test data: ticks', run: chart(EURUSD) },
@@ -339,6 +356,19 @@ const scenes = [
   { group: 'Dialogs', name: 'dialog-run', title: 'New test run', run: (page) =>
     page.evaluate(() => openRunDialog({ robot: 'ma-cross', provider: 'dukascopy', symbol: 'eurusd' })) },
   { group: 'Dialogs', name: 'dialog-terminal', title: 'Add a terminal', run: command('terminals.add') },
+  { group: 'Dialogs', name: 'dialog-terminal-emulator', title: 'Add a terminal: emulator on test data', size: TALL,
+    run: async (page) => {
+      await command('terminals.add')(page);
+      await page.locator('dialog[open] .option-title', { hasText: 'Terminal emulator' }).click();
+      await page.locator('dialog[open] input[required]').fill('Emulator');
+      await page.locator('dialog[open] .source-row input').nth(0).check();
+      await page.locator('dialog[open] .source-row input').nth(2).check();
+      await page.locator('dialog[open] .source-chip', { hasText: 'btcusdt.m1' }).click();
+    } },
+  { group: 'Dialogs', name: 'dialog-terminal-emulator-edit', title: 'Edit a terminal emulator', mock: EMULATOR,
+    size: TALL, run: steps(emulated, call('openTerminalDialog', 'emu-1')) },
+  { group: 'Dialogs', name: 'dialog-order-emulator', title: 'New order on a terminal emulator', mock: EMULATOR,
+    run: steps(emulated, (page) => page.evaluate(() => openOrderDialog({ terminal: 'emu-1', symbol: 'XAUUSD' }))) },
   { group: 'Dialogs', name: 'dialog-terminal-edit', title: 'Edit a terminal', run: (page) =>
     page.evaluate(() => openTerminalDialog('binance-futures')) },
   { group: 'Dialogs', name: 'dialog-provider-add', title: 'Add a provider to the catalog', run: (page) =>
@@ -389,6 +419,12 @@ const scenes = [
   { group: 'Dialogs', name: 'dialog-import-unknown', title: 'Upload a quotes file: unknown format',
     run: chooseFile('unknown.csv') },
   { group: 'Dialogs', name: 'dialog-formats', title: 'Supported import formats', run: command('help.formats') },
+  { group: 'Dialogs', name: 'dialog-formats-tabs', title: 'Import formats: example of a tab separated file',
+    run: steps(command('help.formats'), (page) =>
+      page.locator('#formats-list .side-nav-item', { hasText: 'MetaTrader 5 exported ticks' }).click()) },
+  { group: 'Dialogs', name: 'dialog-formats-wide', title: 'Import formats: example with long lines, light theme',
+    theme: 'themeModernLight', run: steps(command('help.formats'), (page) =>
+      page.locator('#formats-list .side-nav-item', { hasText: 'Binance klines' }).click()) },
   { group: 'Dialogs', name: 'dialog-dictionary', title: 'Symbol dictionary: currencies',
     run: command('tools.dictionary') },
   { group: 'Dialogs', name: 'dialog-dictionary-crypto', title: 'Symbol dictionary: downloadable list',

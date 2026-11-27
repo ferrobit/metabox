@@ -422,9 +422,12 @@ Next stages:
 - [ ] Swap modes with position reopen; commission modes (percent, daily,
       monthly) and `DEAL_FEE`.
 - [ ] `LIMIT_POSITIONS`, `CLOSE_ORDER_EXIST`.
-- [ ] `Symbols` (`SymbolInfo*`) and `MarketBook` interfaces on `Virtual`.
-- [ ] Strategy tester loop: read ticks from the sequence database, call the
-      handler (`OnTick`, `OnTrade`, `OnTradeTransaction`).
+- [x] `Symbols` on `Virtual`: `SymbolsTotal`, `SymbolName`, `SymbolSelect`,
+      `SymbolInfoTick`, `SymbolInfoInteger`, `SymbolInfoDouble`,
+      `SymbolInfoString`.
+- [ ] `MarketBook` and the rest of `Symbols` on `Virtual`.
+- [x] Replay loop: read test data from the catalog, call the handler
+      (`OnTick`, `OnTrade`, `OnTradeTransaction`) - `pkg/desk`.
 - [ ] Check against a real terminal: `HistorySelect` selects orders by
       `ORDER_TIME_SETUP`; close-by deal prices; TP fill price.
 
@@ -434,11 +437,13 @@ Design and packing rules: `docs/architecture.md`.
 
 - [x] Wire format: header, records, texts, kinds, protocol hash.
 - [x] `proxy`: batched calls, deferred results, events, Done packet.
-- [x] 45 Trading, 3 Account, 3 Environment functions and 13 events.
+- [x] 45 Trading, 3 Account, 3 Environment, 7 Symbols functions and
+      13 events.
 - [x] `cmd/mql5gen`: MQL5 side generated from the Go sources (`make mql5`).
 - [x] `direct`: DLL entry point with `go-setjmp`; checked from C through cgo.
 - [x] `remote`: UDP server without stack switching.
-- [x] `terminal`: Go emulator of the MQL5 side on `virtual.Virtual`, direct and UDP links.
+- [x] `terminal`: Go emulator of the MQL5 side on `virtual.Virtual`, direct, UDP and
+      loopback (in-process) links.
 
 ### Next steps
 
@@ -447,8 +452,41 @@ Design and packing rules: `docs/architecture.md`.
 - [ ] Check `go-setjmp` on Windows.
 - [ ] Generate the Go glue (`Defer`/`Get`, terminal executors) with `mql5gen` too.
 - [ ] Split packets larger than one UDP datagram; retry on loss.
-- [ ] Add the other interfaces (Symbols, MarketBook, Timeseries) to the proxy.
+- [ ] Add the other interfaces (MarketBook, Timeseries, the rest of Symbols) to the proxy.
+- [ ] Recompile the MQL5 experts after the Symbols group: the protocol hash changed.
 - [ ] Map `OnCalculate` arrays.
+
+## Robots and terminal emulators (`pkg/robots`, `pkg/desk`)
+
+Design and the HTTP API: `docs/architecture.md`.
+
+- [x] `pkg/robots`: library of robots (`Catalog`, `Find`, `New`), inputs with
+      defaults, a journal interface.
+- [x] Robot `ma-cross`: two moving averages on its own bars, open with stop
+      loss and take profit, close on the opposite signal, trailing stop.
+- [x] `desk.Emulator`: virtual trade server + replay of test data + robots
+      behind a loopback bridge; model clock with a speed; no allocation per
+      tick.
+- [x] Test data of a terminal is chosen at creation: providers and symbols
+      (`Source`); ticks and candles (four ticks per candle).
+- [x] `desk.Manager`: several terminals, stored in `terminals.toml`.
+- [x] HTTP API `/api/desk`: terminals, manual trades, robots.
+- [x] Web: "Terminal emulator" in the Add Terminal dialog with a choice of
+      providers and symbols; quotes, positions, orders, deals, robots,
+      journal and charts of an emulator come from the server.
+
+### Next steps
+
+- [ ] Store the account of an emulator, so that a restart continues the
+      replay instead of starting it again.
+- [ ] Test runs of the Tester view on top of `desk.Emulator` at the maximum
+      speed, with a report (the runs of the web interface are a demo).
+- [ ] Symbol specifications (contract size, margin, currencies) from the
+      symbol dictionary instead of the guess by name.
+- [ ] Per-robot selection state in `virtual.Virtual` (`PositionSelect` is
+      shared by all robots of a terminal).
+- [ ] More robots; the other robots of the web library are a demo.
+- [ ] Swaps and commissions of an emulator.
 
 ## Configuration (`pkg/config`)
 

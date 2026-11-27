@@ -7,12 +7,13 @@ import (
 	"net/http"
 
 	"orion.io/tools/metabox/pkg/catalog"
+	"orion.io/tools/metabox/pkg/desk"
 	"orion.io/tools/metabox/pkg/market/import/symbols"
 )
 
 func Serve(ctx context.Context, address string, catalog *catalog.Catalog,
-	dictionary *symbols.Database) error {
-	server := &http.Server{Addr: address, Handler: NewHandler(catalog, dictionary),
+	dictionary *symbols.Database, terminals *desk.Manager) error {
+	server := &http.Server{Addr: address, Handler: NewHandler(catalog, dictionary, terminals),
 		ReadHeaderTimeout: ReadHeaderTimeout}
 	stopped := make(chan error, 1)
 	go func() {

@@ -189,7 +189,7 @@ class MarketSide {
     this.list.replaceChildren();
     for (const item of desk.model.terminals) {
       const symbols = item.symbols.filter((symbol) => !filter || symbol.toLowerCase().includes(filter) ||
-        desk.spec(symbol).description.toLowerCase().includes(filter));
+        desk.spec(symbol, item.id).description.toLowerCase().includes(filter));
       if (filter && symbols.length === 0) {
         continue;
       }
@@ -266,11 +266,22 @@ class MarketSide {
   }
 }
 
+// NOTE: A terminal emulator is real and says what its replay does; the other terminals are a demo.
+function terminalPill(item) {
+  return item.remote ? pill("emulator", "accent") : pill(item.mode === "demo" ? "demo" : "real",
+    item.mode === "demo" ? "" : "warn");
+}
+
+function terminalNote(item) {
+  return item.remote ? item.note : item.status === "connected" ? `${item.ping} ms` : "offline";
+}
+
 function terminalMenu(item) {
   const connected = item.status === "connected";
   return [
-    { label: connected ? "Disconnect" : "Connect",
+    { label: item.remote ? (connected ? "Pause Replay" : "Start Replay") : connected ? "Disconnect" : "Connect",
       action: () => desk.setTerminalStatus(item.id, connected ? "disconnected" : "connected") },
+    ...(item.remote ? [{ label: "Restart Replay", action: () => desk.restartTerminal(item.id) }] : []),
     { label: "Edit Terminal…", action: () => openTerminalDialog(item.id) },
     "-",
     { label: "New Order…", disabled: !connected, action: () => openOrderDialog({ terminal: item.id }) },
@@ -452,10 +463,10 @@ class TerminalsSide {
       const state = desk.account(item.id);
       terminals.append(listRow({
         mark: statusDot(kind, title), title: item.name,
-        pills: [pill(item.mode === "demo" ? "demo" : "real", item.mode === "demo" ? "" : "warn")],
+        pills: [terminalPill(item)],
         value: connected ? `${money(state.equity)} ${item.currency}` : "",
         sub: `${provider ? provider.name : item.provider} · ${item.server} · ${item.account}`,
-        note: connected ? `${item.ping} ms` : "offline",
+        note: terminalNote(item),
         actions: [
           iconButton(connected ? "debug-disconnect" : "plug", connected ? "Disconnect" : "Connect", () =>
             desk.setTerminalStatus(item.id, connected ? "disconnected" : "connected")),
@@ -648,11 +659,12 @@ class TradeView {
       ["Open price", "num"], ["S / L", "num"], ["T / P", "num"], ["Price", "num"], ["Profit", "num"], ["Robot"],
       ["Terminal"], [""]]);
     for (const position of desk.model.positions) {
-      const info = desk.spec(position.symbol);
+      const info = desk.spec(position.symbol, position.terminal);
       const row = element("tr");
       const price = cell("", "num");
       const profit = cell("", "num");
-      row.append(cell(position.symbol, "symbol"), cell(String(position.id), "num muted"), cell(stamp(position.time)),
+      row.append(cell(position.symbol, "symbol"), cell(String(position.ticket || position.id), "num muted"),
+        cell(stamp(position.time)),
         sideCell(position.side), cell(position.volume.toFixed(2), "num"), cell(priceText(info, position.price), "num"),
         cell(priceText(info, position.stop), "num"), cell(priceText(info, position.take), "num"), price, profit,
         robotCell(position.robot), cell(terminalName(position.terminal)),
@@ -707,10 +719,11 @@ class TradeView {
     const { table, body } = tableOf([["Symbol"], ["Ticket", "num"], ["Time (UTC)"], ["Type"], ["Volume", "num"],
       ["Price", "num"], ["S / L", "num"], ["T / P", "num"], ["Market", "num"], ["Robot"], ["Terminal"], [""]]);
     for (const order of desk.model.orders) {
-      const info = desk.spec(order.symbol);
+      const info = desk.spec(order.symbol, order.terminal);
       const price = cell("", "num");
       const row = element("tr");
-      row.append(cell(order.symbol, "symbol"), cell(String(order.id), "num muted"), cell(stamp(order.time)),
+      row.append(cell(order.symbol, "symbol"), cell(String(order.ticket || order.id), "num muted"),
+        cell(stamp(order.time)),
         sideCell(order.type), cell(order.volume.toFixed(2), "num"), cell(priceText(info, order.price), "num"),
         cell(priceText(info, order.stop), "num"), cell(priceText(info, order.take), "num"), price,
         robotCell(order.robot), cell(terminalName(order.terminal)),
@@ -733,10 +746,11 @@ class TradeView {
       ["Volume", "num"], ["Price", "num"], ["Profit", "num"], ["Robot"], ["Terminal"], [""]]);
     let total = 0;
     for (const deal of [...desk.model.deals].reverse()) {
-      const info = desk.spec(deal.symbol);
+      const info = desk.spec(deal.symbol, deal.terminal);
       const row = element("tr");
       total += deal.profit;
-      row.append(cell(stamp(deal.time)), cell(String(deal.id), "num muted"), cell(deal.symbol, "symbol"),
+      row.append(cell(stamp(deal.time)), cell(String(deal.ticket || deal.id), "num muted"),
+        cell(deal.symbol, "symbol"),
         sideCell(deal.side), cell(deal.entry, "muted"), cell(deal.volume.toFixed(2), "num"),
         cell(priceText(info, deal.price), "num"),
         cell(deal.entry === "out" ? money(deal.profit, true) : "", `num ${signClass(deal.profit)}`),
@@ -951,7 +965,7 @@ class HomeView {
 
   render() {
     const { header, actions } = pageHeader("home", "Trading desk",
-      "Robots, terminals and test runs in one place. Everything on this page is demo data for now.");
+      "Robots, terminals and test runs in one place. Terminal emulators trade on test data, the rest is a demo.");
     actions.append(actionButton("New Order", "arrow-swap", () => runCommand("trade.newOrder"), "primary"),
       actionButton("Attach Robot", "robot", () => runCommand("robots.attach")),
       actionButton("New Test Run", "beaker", () => runCommand("tester.newRun")),
@@ -995,9 +1009,9 @@ class HomeView {
       const connected = item.status === "connected";
       const account = desk.account(item.id);
       terminals.body.append(listRow({ mark: statusDot(kind, title), title: item.name,
-        pills: [pill(item.mode === "demo" ? "demo" : "real", item.mode === "demo" ? "" : "warn")],
+        pills: [terminalPill(item)],
         value: connected ? `${money(account.equity)} ${item.currency}` : "",
-        sub: `${item.server} · ${item.account}`, note: connected ? `${item.ping} ms` : "offline",
+        sub: `${item.server} · ${item.account}`, note: terminalNote(item),
         open: () => openTerminalDialog(item.id) }));
     }
     const runs = section("Recent test runs", ["Show all", () => showSide("tester")]);
@@ -1104,7 +1118,7 @@ class RobotView {
     tile("Trades", String(worker.trades), worker.trades ?
       `${Math.round(worker.wins / worker.trades * 100)}% profitable` : "no trades yet"),
     tile("Max drawdown", `${worker.drawdown.toFixed(1)}%`, "of the balance"),
-    tile("Uptime", active ? duration(desk.now() - worker.started) : DASH,
+    tile("Uptime", active ? duration(desk.now(worker.terminal) - worker.started) : DASH,
       active ? `since ${stamp(worker.started)}` : title.toLowerCase()));
     const curve = section("Closed profit");
     const host = element("div", "equity-chart");
@@ -1133,9 +1147,10 @@ class RobotView {
         ["Time (UTC)"], [""]], "flat");
       for (const position of positions) {
         const row = element("tr");
-        row.append(cell(String(position.id), "num muted"), sideCell(position.side),
+        row.append(cell(String(position.ticket || position.id), "num muted"), sideCell(position.side),
           cell(position.volume.toFixed(2), "num"),
-          cell(priceText(desk.spec(position.symbol), position.price), "num"), cell(stamp(position.time)),
+          cell(priceText(desk.spec(position.symbol, position.terminal), position.price), "num"),
+          cell(stamp(position.time)),
           actionCell("close", "Close Position", () => desk.closePosition(position.id)));
         body.append(row);
       }

@@ -1,7 +1,8 @@
 "use strict";
 
 // NOTE: Dialogs of the trading desk: manual order, robot on a symbol, test run, terminal,
-// provider of the catalog. They change only the demo model of desk.js.
+// provider of the catalog. They change the model of desk.js: the demo part of it at once, a
+// terminal emulator through a request to the server (the action then returns a promise).
 
 const TIMEFRAME_LABELS = ["M1", "M5", "M15", "M30", "H1", "H4", "D1"];
 const RUN_MODELS = [
@@ -20,9 +21,16 @@ const TERMINAL_LINKS = [
     text: "Fastest. The terminal runs on this computer." },
   { key: "remote", icon: "radio-tower", title: "UDP over the network", placeholder: "0.0.0.0:9200",
     text: "The expert sends datagrams to metabox." },
+  { key: "emulator", icon: "beaker", title: "Terminal emulator", placeholder: "",
+    text: "A virtual trade server that replays test data." },
   { key: "api", icon: "cloud", title: "Broker or exchange API", placeholder: "api.example.com",
     text: "REST and WebSocket with an API key." },
 ];
+const EMULATOR_LINK = "emulator";
+const EMULATOR_DEFAULTS = { sources: [], balance: 10000, currency: "USD", leverage: 100, hedging: false, speed: 60,
+  from: "" };
+const MARGIN_MODES = [["netting", "Netting: one position per symbol"],
+  ["hedging", "Hedging: several positions per symbol"]];
 const ACCOUNT_MODES = [
   { key: "demo", icon: "beaker", title: "Demo account", text: "Paper money: safe to experiment." },
   { key: "real", icon: "shield", title: "Real account", text: "Real money: orders reach the market.",
@@ -46,7 +54,8 @@ function confirmRemoveTerminal(id) {
   if (item) {
     confirmDialog({ title: "Remove Terminal", icon: "trash", tone: "error", danger: true, label: "Remove",
       labelIcon: "trash", question: `Remove “${item.name}” with its robots from metabox?`,
-      text: "Nothing changes in the terminal itself: positions, orders and the account stay as they are.",
+      text: item.remote ? "The emulator stops: its virtual account, positions and history are dropped. The test " +
+        "data stays." : "Nothing changes in the terminal itself: positions, orders and the account stay as they are.",
       action: () => desk.removeTerminal(id) });
   }
 }
@@ -94,8 +103,12 @@ function openOrderDialog(preset) {
       const sell = element("button", "order-side sell");
       const buy = element("button", "order-side buy");
       const sides = element("div", "order-sides");
+      const note = menuNote("beaker", "");
       const paint = () => {
         const quote = desk.quote(owner.value, symbol.value);
+        note.lastChild.textContent = desk.terminal(owner.value).remote ?
+          "Emulator: the order is executed on test data by the server." :
+          "Demo: only the demo account of this window changes.";
         if (!quote) {
           return;
         }
@@ -128,9 +141,16 @@ function openOrderDialog(preset) {
             if (order.type !== "market") {
               order.price = numberValue(price, "Price", 0);
             }
-            desk.placeOrder(order);
-            context.close();
-            showBottom(order.type === "market" ? "positions" : "orders");
+            const done = () => {
+              context.close();
+              showBottom(order.type === "market" ? "positions" : "orders");
+            };
+            const placed = desk.placeOrder(order);
+            if (placed && typeof placed.then === "function") {
+              placed.then(done, context.fail);
+            } else {
+              done();
+            }
           } catch (reason) {
             context.fail(reason);
           }
@@ -157,7 +177,7 @@ function openOrderDialog(preset) {
         group("shield", "Protection and comment", "optional",
           fieldRow(field("Stop loss", stop), field("Take profit", take), field("Comment", comment))),
         sides);
-      context.side.append(menuNote("beaker", "Demo: only the demo account of this window changes."));
+      context.side.append(note);
       context.onClose(desk.on("quotes", paint));
       fillSymbols();
       paint();
@@ -246,9 +266,17 @@ function openAttachDialog(preset) {
       context.read = () => ({ robot: picker.program.value, terminal: owner.value, symbol: symbol.value,
         timeframe: timeframe.value, inputs: picker.read(), start: run.checked });
     }, onSubmit: (context) => {
-      const worker = desk.attachRobot(context.read());
-      showSide("robots");
-      openRobot(worker.id);
+      const done = (worker) => {
+        showSide("robots");
+        if (worker) {
+          openRobot(worker.id);
+        }
+      };
+      const attached = desk.attachRobot(context.read());
+      if (attached && typeof attached.then === "function") {
+        return attached.then(done);
+      }
+      return done(attached);
     } });
 }
 
@@ -323,10 +351,121 @@ function openRunDialog(preset) {
     } });
 }
 
+function symbolCount(count) {
+  return count === 1 ? "1 symbol" : `${count} symbols`;
+}
+
+// NOTE: Test data of a terminal emulator: providers are switched on one by one, and every symbol of
+// a provider is a chip. All chips on means the whole provider, with the symbols it gets later.
+function sourcePicker(sources, onChange) {
+  const list = element("div", "source-list");
+  const rows = [];
+  for (const provider of (state.providers || []).filter((item) => item.symbols.length !== 0)) {
+    const source = sources.find((item) => item.provider === provider.name);
+    const chosen = new Set(source && source.symbols && source.symbols.length !== 0 ? source.symbols :
+      provider.symbols);
+    const check = element("input");
+    check.type = "checkbox";
+    check.checked = !!source;
+    const head = element("label", "check source-head");
+    const count = element("span", "source-count");
+    head.append(check, element("span", "source-name", provider.name), count);
+    const chips = element("div", "source-symbols");
+    const paint = () => {
+      const active = provider.symbols.filter((symbol) => chosen.has(symbol)).length;
+      chips.hidden = !check.checked;
+      count.textContent = !check.checked ? symbolCount(provider.symbols.length) :
+        active === provider.symbols.length ? "all symbols" : `${active} of ${provider.symbols.length}`;
+    };
+    for (const symbol of provider.symbols) {
+      const chip = element("button", "source-chip", symbol);
+      chip.type = "button";
+      chip.setAttribute("aria-pressed", String(chosen.has(symbol)));
+      chip.addEventListener("click", () => {
+        if (!chosen.delete(symbol)) {
+          chosen.add(symbol);
+        }
+        chip.setAttribute("aria-pressed", String(chosen.has(symbol)));
+        paint();
+        onChange();
+      });
+      chips.append(chip);
+    }
+    check.addEventListener("change", () => {
+      paint();
+      onChange();
+    });
+    const row = element("div", "source-row");
+    row.append(head, chips);
+    list.append(row);
+    rows.push({ provider, check, chosen, paint });
+  }
+  list.read = () => rows.filter((row) => row.check.checked).map((row) => {
+    const symbols = row.provider.symbols.filter((symbol) => row.chosen.has(symbol));
+    if (symbols.length === 0) {
+      throw new Error(`Test data: choose at least one symbol of ${row.provider.name}.`);
+    }
+    return { provider: row.provider.name, symbols: symbols.length === row.provider.symbols.length ? [] : symbols };
+  });
+  list.count = () => rows.filter((row) => row.check.checked).reduce((sum, row) =>
+    sum + row.provider.symbols.filter((symbol) => row.chosen.has(symbol)).length, 0);
+  list.providers = rows.length;
+  rows.forEach((row) => row.paint());
+  return list;
+}
+
+function emulatorFields(context, settings) {
+  const start = settings || EMULATOR_DEFAULTS;
+  const data = group("database", "Test data", "");
+  const note = () => data.setNote(list.count() === 0 ? "nothing chosen" : symbolCount(list.count()));
+  const list = sourcePicker(start.sources, note);
+  note();
+  if (list.providers === 0) {
+    const link = element("button", "link-button", "Import Test Data…");
+    link.type = "button";
+    link.addEventListener("click", () => {
+      context.dialog.close("cancel");
+      runCommand("file.importDisk");
+    });
+    data.append(alertBox("info", "There is no test data yet: import quotes first.", link));
+  } else {
+    data.append(list);
+  }
+  const balance = inputOf("text", String(start.balance), { inputMode: "decimal" });
+  const currency = inputOf("text", start.currency, { maxLength: 3, placeholder: "USD" });
+  const leverage = inputOf("text", String(start.leverage), { inputMode: "numeric" });
+  const mode = selectOf(MARGIN_MODES, start.hedging ? "hedging" : "netting");
+  const speeds = desk.SPEEDS.some(([value]) => value === start.speed) ? desk.SPEEDS :
+    [...desk.SPEEDS, [start.speed, `×${start.speed}`]];
+  const speed = selectOf(speeds.map(([value, label]) => [String(value), label]), String(start.speed));
+  const from = inputOf("text", start.from, { placeholder: "the first record" });
+  const account = group("account", "Account", "virtual money",
+    fieldRow(field("Balance", balance), field("Currency", currency), field("Leverage, 1 to", leverage)),
+    field("Position accounting", mode));
+  const replay = group("history", "Replay", fieldRow(field("Speed", speed, "Model time per real second."),
+    field("From (UTC)", inputWithIcon("calendar", from), "A day as YYYY-MM-DD, or empty.")));
+  const read = () => {
+    const sources = list.read();
+    if (sources.length === 0) {
+      throw new Error("Test data: switch on at least one provider.");
+    } else if (!/^[A-Za-z]{3}$/.test(currency.value.trim())) {
+      currency.focus();
+      throw new Error("Currency: enter three letters, for example USD.");
+    } else if (from.value.trim() !== "") {
+      parseDay(from, "From");
+    }
+    return { sources, balance: numberValue(balance, "Balance", 1), currency: currency.value.trim().toUpperCase(),
+      leverage: Math.round(numberValue(leverage, "Leverage", 1)), hedging: mode.value === "hedging",
+      speed: Number(speed.value), from: from.value.trim() };
+  };
+  return { groups: [data, account, replay], read };
+}
+
 function openTerminalDialog(id, preset) {
   const existing = id ? desk.terminal(id) : null;
-  const record = existing || { name: "", provider: (preset && preset.provider) || "metatrader5", link: "direct",
-    address: "", server: "", account: "", mode: "demo" };
+  const virtual = !!existing && !!existing.remote;
+  const record = existing || { name: "", provider: (preset && preset.provider) || "metatrader5",
+    link: (preset && preset.link) || "direct", address: "", server: "", account: "", mode: "demo" };
   formDialog({ title: existing ? "Edit Terminal" : "Add Terminal", icon: "plug", className: "wide",
     submit: existing ? "Save" : "Add Terminal", submitIcon: existing ? "save" : "add",
     lead: { icon: "plug" }, build: (context) => {
@@ -335,24 +474,44 @@ function openTerminalDialog(id, preset) {
         .map((item) => [item.id, `${item.name} · ${desk.PROVIDER_KINDS[item.kind] || item.kind}`]), record.provider);
       const address = inputOf("text", record.address);
       const server = inputOf("text", record.server, { placeholder: "Broker-Server" });
-      const account = inputOf("text", record.account, { placeholder: "login or account id" });
+      const login = inputOf("text", record.account, { placeholder: "login or account id" });
       const key = inputOf("password", "", { placeholder: "stored on the server, never shown" });
       const keyField = field("API key", inputWithIcon("key", key));
+      const emulator = emulatorFields(context, virtual ? existing.settings : null);
+      const about = menuNote("beaker", virtual ? "The name and the speed apply at once, anything else restarts " +
+        "the replay." : "Runs inside metabox: prices come from test data.");
+      // NOTE: An emulator stays an emulator and a live terminal stays live: the kind is chosen once.
+      const allowed = (key, bridge) => virtual ? key === EMULATOR_LINK : key === EMULATOR_LINK ?
+        bridge && !existing : bridge ? key !== "api" : key === "api";
       const paint = () => {
         const item = desk.provider(provider.value);
-        const bridge = item && item.live === "bridge";
+        const bridge = !!item && item.live === "bridge";
         for (const option of TERMINAL_LINKS) {
-          link.enable(option.key, bridge ? option.key !== "api" : option.key === "api");
+          link.enable(option.key, allowed(option.key, bridge));
         }
-        if (bridge ? link.value === "api" : link.value !== "api") {
+        if (!allowed(link.value, bridge)) {
           link.select(bridge ? "direct" : "api");
         }
+        const emulated = link.value === EMULATOR_LINK;
         address.placeholder = TERMINAL_LINKS.find((option) => option.key === link.value).placeholder;
         keyField.hidden = link.value !== "api";
-        context.lead.set({ icon: PROVIDER_ICONS[item ? item.kind : "custom"] || "plug",
-          title: item ? item.name : "Terminal", text: providerLine(item) });
+        target.hidden = emulated;
+        account.hidden = emulated;
+        test.hidden = emulated;
+        about.hidden = !emulated;
+        result.hidden = result.hidden || emulated;
+        provider.disabled = virtual;
+        for (const box of emulator.groups) {
+          box.hidden = !emulated;
+        }
+        context.lead.set({ icon: emulated ? "beaker" : PROVIDER_ICONS[item ? item.kind : "custom"] || "plug",
+          title: emulated ? "Terminal emulator" : item ? item.name : "Terminal",
+          text: emulated ? "A virtual trade server inside metabox. It shows the symbols of the test data you " +
+            "choose, replays their history as live quotes and executes orders of robots and manual orders." :
+            providerLine(item) });
       };
       const link = optionCards(TERMINAL_LINKS, record.link, paint);
+      link.classList.add("two");
       const mode = optionCards(ACCOUNT_MODES, record.mode);
       const result = menuNote("info", "Demo: the connection is not checked yet.");
       result.hidden = true;
@@ -362,11 +521,13 @@ function openTerminalDialog(id, preset) {
         result.hidden = false;
       });
       provider.addEventListener("change", paint);
+      const target = fieldRow(field("Address", address), keyField);
+      const account = group("account", "Account", fieldRow(field("Server", server), field("Account", login)),
+        mode);
       context.body.append(
         group("server", "Terminal", fieldRow(field("Name", name), field("Provider", provider))),
-        group("link", "Connection", link, fieldRow(field("Address", address), keyField)),
-        group("account", "Account", fieldRow(field("Server", server), field("Account", account)), mode));
-      context.side.append(test);
+        group("link", "Connection", link, target), ...emulator.groups, account);
+      context.side.append(test, about);
       if (existing) {
         const remove = buttonIcon(element("button", "", "Remove…"), "trash");
         remove.type = "button";
@@ -379,15 +540,19 @@ function openTerminalDialog(id, preset) {
       context.side.append(result);
       paint();
       context.read = () => ({ id: existing ? existing.id : "", name: name.value.trim(), provider: provider.value,
-        link: link.value, address: address.value.trim() || address.placeholder, server: server.value.trim() ||
-          "not set", account: account.value.trim() || "not set", mode: mode.value });
+        link: link.value, ...(link.value === EMULATOR_LINK ? emulator.read() : {
+          address: address.value.trim() || address.placeholder, server: server.value.trim() || "not set",
+          account: login.value.trim() || "not set", mode: mode.value }) });
     }, onSubmit: (context) => {
       const data = context.read();
       if (data.name === "") {
         throw new Error("Enter a name for the terminal.");
       }
-      desk.saveTerminal(data);
-      showSide("terminals");
+      const saved = desk.saveTerminal(data);
+      if (saved && typeof saved.then === "function") {
+        return saved.then(() => showSide("terminals"));
+      }
+      return showSide("terminals");
     } });
 }
 

@@ -12,12 +12,14 @@ const (
 	lineLimit    = 100
 )
 
-var terminalOrder = []string{"functions", "trading", "account", "environment", "events"}
+var terminalOrder = []string{"functions", "trading", "account", "environment", "symbols",
+	"events"}
 
 var scratches = map[string]string{
 	"Double":              "real",
 	"Long":                "integer",
 	"string":              "text",
+	"MqlTick":             "tick",
 	"MqlTradeRequest":     "request",
 	"MqlTradeResult":      "result",
 	"MqlTradeCheckResult": "check",

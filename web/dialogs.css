@@ -823,8 +823,15 @@ dialog:is(#dictionary-dialog, #formats-dialog) {
 }
 
 .formats-detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-16);
   padding: var(--space-16);
   overflow: auto;
+}
+
+.formats-detail > * {
+  flex: none;
 }
 
 .formats-detail > .format-card {
