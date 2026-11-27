@@ -307,6 +307,7 @@ const MESSAGES = {
 
 const ROUTES = [
   ['POST', /^\/api\/ping$/, () => ({})],
+  ['POST', /^\/api\/browser$/, () => ({})],
   ['GET', /^\/api\/import\/formats$/, () => FORMATS],
   ['POST', /^\/api\/import\/detect$/, (match, query) => {
     const name = (query.get('file') || '').toUpperCase();

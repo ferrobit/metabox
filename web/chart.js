@@ -6,8 +6,29 @@
 
 const CHART_OPTIONS_KEY = "metabox.chart.options";
 const CHART_STUDY_KEY = "metabox.chart.study";
-const CHART_OPTION_DEFAULTS = { smoothing: 0, animation: true, fill: true, follow: true, tooltip: true,
-  trades: true, signals: true, notes: true, lines: true, last: true, muted: [] };
+const CHART_OPTION_DEFAULTS = { smoothing: 0, animation: true, follow: true, tooltip: true, ask: true, area: true,
+  gradient: true, spread: true, bands: true, zones: true, grid: true, crosshair: true, slider: true,
+  trades: true, signals: true, notes: true, lines: true, last: true, flashHold: 0.2, flashFade: 0.5, muted: [] };
+// NOTE: Everything a chart draws beyond the price itself has its own switch: [option, label, description].
+// Settings and the chart menu are built from this list, so a new decoration is one line here.
+const CHART_DECORATIONS = [
+  ["ask", "Ask Line", "The second line of a tick chart, above the bid."],
+  ["area", "Area under the Price Line", "The tone between the bid line and the bottom of a tick chart."],
+  ["gradient", "Gradient in the Area", "The area fades to the bottom. Off: one flat tone."],
+  ["spread", "Fill between Bid and Ask", "The spread as a band between the two lines of a tick chart."],
+  ["bands", "Fill inside Channels and Bands", "The cloud between the lines of Bollinger Bands and channels."],
+  ["zones", "Oscillator Zones", "The shaded middle zone of RSI and similar indicators."],
+  ["grid", "Grid Lines", "The lines of the price and time scales behind the plot."],
+  ["crosshair", "Crosshair", "The lines that follow the mouse, with the values under it in the legend and the " +
+    "tooltip. Off: the legend shows the last values."],
+  ["slider", "Zoom Bar under the Chart", "The small copy of the whole chart with the visible part marked."],
+];
+const AREA_TONE = 0.22;
+const AREA_FLAT = 0.1;
+const SPREAD_TONE = 0.14;
+const FLASH_LIMIT = 1;
+const FLASH_STEP = 0.05;
+const FLASH_LEAST = 0.001;
 const CHART_OPTION_LABELS = [["trades", "Trades"], ["signals", "Signals"], ["notes", "Robot Notes"],
   ["lines", "Position and Order Lines"], ["last", "Last Price Line"]];
 const SMOOTHING_LABELS = ["No smoothing", "Light smoothing", "Strong smoothing"];
@@ -29,6 +50,7 @@ const MAIN_MIN = 140;
 const PANE_SHARE = 0.58;
 const CHART_TOP = 8;
 const CHART_BOTTOM = 50;
+const CHART_BOTTOM_BARE = 28;
 const CHART_LEFT = 8;
 const AXIS_MIN = 56;
 const FOURIER_SCAN = 48;
@@ -37,15 +59,32 @@ const MARK_ICONS = { info: "info", warning: "warning", error: "error", success: 
 const MARK_GLYPHS = { info: "", warning: "", error: "", success: "" };
 const MARK_TYPES = { trade: "trades", signal: "signals", note: "notes" };
 
+// NOTE: "fill" was one switch for every fill before each decoration got its own.
 const chartOptions = (() => {
   const values = { ...CHART_OPTION_DEFAULTS };
   try {
-    Object.assign(values, JSON.parse(localStorage.getItem(CHART_OPTIONS_KEY) || "{}"));
+    const stored = JSON.parse(localStorage.getItem(CHART_OPTIONS_KEY) || "{}");
+    if (stored.fill === false && stored.area === undefined) {
+      Object.assign(stored, { area: false, spread: false, bands: false, zones: false });
+    }
+    delete stored.fill;
+    Object.assign(values, stored);
   } catch (error) {
     console.warn("metabox: chart options ignored", error);
   }
   return values;
 })();
+
+// NOTE: The rows of Market Watch read the times of their highlight from the root element (desk.css):
+// how long a changed quote stays lit and how long it fades. A fade of 0 s is one step.
+function applyHighlight() {
+  const root = document.documentElement;
+  const hold = Math.min(Math.max(Number(chartOptions.flashHold) || 0, 0), FLASH_LIMIT);
+  const fade = Math.min(Math.max(Number(chartOptions.flashFade) || 0, 0), FLASH_LIMIT);
+  root.style.setProperty("--flash-hold", `${hold}s`);
+  root.style.setProperty("--flash-fade", `${Math.max(fade, FLASH_LEAST)}s`);
+  root.dataset.quoteHighlight = hold + fade > 0 ? "on" : "off";
+}
 
 function chartStore(key, value) {
   try {
@@ -58,14 +97,21 @@ function chartStore(key, value) {
 function setChartOption(name, value) {
   chartOptions[name] = value;
   chartStore(CHART_OPTIONS_KEY, chartOptions);
+  if (name === "flashHold" || name === "flashFade") {
+    applyHighlight();
+    return;
+  }
   eachView("chart", (view) => view.syncOptions());
 }
 
 function resetChartOptions() {
   Object.assign(chartOptions, CHART_OPTION_DEFAULTS, { muted: [] });
   chartStore(CHART_OPTIONS_KEY, chartOptions);
+  applyHighlight();
   eachView("chart", (view) => view.syncOptions());
 }
+
+applyHighlight();
 
 function muteSource(source, muted) {
   const list = chartOptions.muted.filter((item) => item !== source);
@@ -797,6 +843,7 @@ class ChartStudy {
       x: new Float64Array(count), open: new Float64Array(count), high: new Float64Array(count),
       low: new Float64Array(count), close: new Float64Array(count) };
     this.display = data;
+    this.band = null;
     if (view.candles) {
       for (let index = 0; index < count; index++) {
         const offset = index * CANDLE_STRIDE;
@@ -836,6 +883,9 @@ class ChartStudy {
       }
       source.top = ask;
       source.bottom = bid;
+      if (chartOptions.spread && count > 0) {
+        this.band = packSeries(source.time, bid, ask.map((value, index) => value - bid[index]));
+      }
     }
     this.source = source;
     this.results.clear();
@@ -878,7 +928,7 @@ class ChartStudy {
   layout(colors) {
     const height = this.view.host.clientHeight;
     const panes = this.items.filter((item) => item.placement === "pane" && !item.hidden);
-    const room = height - CHART_TOP - CHART_BOTTOM;
+    const room = height - CHART_TOP - (chartOptions.slider ? CHART_BOTTOM : CHART_BOTTOM_BARE);
     let heights = panes.map((item) => item.height);
     const gaps = panes.length * PANE_GAP;
     const wanted = heights.reduce((sum, value) => sum + value, 0);
@@ -961,7 +1011,7 @@ class ChartStudy {
           data: packSeries(source.x, part.values, part.tone), renderItem: barsRenderer(colors, source.candles),
           clip: true, animation: false, z: 2 });
       } else if (part.kind === "band") {
-        if (chartOptions.fill) {
+        if (chartOptions.bands) {
           list.push({ ...base, id: `${id}/cloud`, type: "custom",
             dimensions: ["x", "lower", "upper", "previous", "previousLower", "previousUpper"],
             encode: { x: "x", y: ["lower", "upper"] },
@@ -984,7 +1034,7 @@ class ChartStudy {
         markLine: { silent: true, symbol: "none", animation: false, label: { show: false },
           lineStyle: { color: colors.border, type: "dashed", width: 1 },
           data: levels.map((value) => ({ yAxis: value })) },
-        markArea: indicator.zone && chartOptions.fill ? { silent: true, animation: false,
+        markArea: indicator.zone && chartOptions.zones ? { silent: true, animation: false,
           itemStyle: { color: alphaColor(colors.text, 0.06) },
           data: [[{ yAxis: indicator.zone[0] }, { yAxis: indicator.zone[1] }]] } : undefined });
     }
@@ -1090,7 +1140,7 @@ class ChartStudy {
       axisLine, axisTick: { show: index === last },
       axisLabel: { show: index === last, color: colors.text, hideOverlap: true, alignMinLabel: "left",
         alignMaxLabel: "right", formatter: candles ? (value) => view.candleLabel(value) : undefined },
-      splitLine: { show: !candles, lineStyle: { color: colors.grid } },
+      splitLine: { show: !candles && chartOptions.grid, lineStyle: { color: colors.grid } },
       axisPointer: { label: { show: index === last } },
     }));
     // NOTE: The scale stretches to the lines of positions and orders that are near the visible prices,
@@ -1106,7 +1156,7 @@ class ChartStudy {
       max: (extent) => this.glide("y0", "max", reach(extent)),
       axisLabel: { color: colors.text, fontFamily: colors.mono, showMinLabel: false, showMaxLabel: false,
         formatter: (value) => value.toFixed(digits) },
-      splitLine: { lineStyle: { color: colors.grid } } }];
+      splitLine: { show: chartOptions.grid, lineStyle: { color: colors.grid } } }];
     this.formats = [null];
     const series = [];
     const lines = this.priceLines(colors);
@@ -1122,9 +1172,21 @@ class ChartStudy {
       const tick = (id, field, color, extra) => ({ id, name: field, type: "line", showSymbol: false,
         sampling: "minmax", dimensions: TICK_FIELDS, encode: { x: "time", y: field }, data: this.display, animation,
         smooth, lineStyle: { width: 1.25, color }, itemStyle: { color }, z: 4, emphasis: { disabled: true }, ...extra });
-      series.push(tick("price", "bid", colors.bid, { markLine: lines, areaStyle: chartOptions.fill ? { origin: "start",
-        color: { type: "linear", x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: alphaColor(colors.bid, 0.22) },
-          { offset: 1, color: alphaColor(colors.bid, 0) }] } } : undefined }), tick("ask", "ask", colors.ask));
+      const tone = chartOptions.gradient ? { type: "linear", x: 0, y: 0, x2: 0, y2: 1, colorStops: [
+        { offset: 0, color: alphaColor(colors.bid, AREA_TONE) }, { offset: 1, color: alphaColor(colors.bid, 0) }] } :
+        alphaColor(colors.bid, AREA_FLAT);
+      const band = this.band;
+      series.push(tick("price", "bid", colors.bid, { markLine: lines, stack: band ? "spread" : undefined,
+        areaStyle: chartOptions.area ? { origin: "start", color: tone, opacity: 1 } : undefined }));
+      if (band) {
+        // NOTE: The band is the spread stacked on the bid: a line without a stroke, only its area is seen.
+        series.push(tick("spread", "spread", colors.ask, { dimensions: ["time", "bid", "spread"], data: band,
+          stack: "spread", silent: true, lineStyle: { opacity: 0 }, tooltip: { show: false }, z: 2,
+          areaStyle: { color: alphaColor(colors.ask, SPREAD_TONE), opacity: 1 } }));
+      }
+      if (chartOptions.ask) {
+        series.push(tick("ask", "ask", colors.ask));
+      }
     }
     for (const item of this.items.filter((entry) => !entry.hidden)) {
       const indicator = indicatorOf(item.key);
@@ -1143,7 +1205,7 @@ class ChartStudy {
           max: indicator.bounds ? indicator.bounds[1] : (extent) => this.glide(item.id, "max", extent, rest),
           axisLabel: { color: colors.text, fontFamily: colors.mono, showMinLabel: false, showMaxLabel: false,
             formatter: (value) => this.formatValue(item, value) },
-          splitLine: { lineStyle: { color: colors.grid } } });
+          splitLine: { show: chartOptions.grid, lineStyle: { color: colors.grid } } });
       }
       series.push(...this.seriesOf(item, Math.max(0, pane), axis, colors));
     }
@@ -1182,7 +1244,8 @@ class ChartStudy {
         { id: "inside", type: "inside", xAxisIndex: all, filterMode: "filter", zoomOnMouseWheel: true,
           moveOnMouseMove: true, preventDefaultMouseMove: true, minValueSpan: candles ? 10 : undefined,
           throttle: ZOOM_THROTTLE },
-        { id: "slider", type: "slider", xAxisIndex: all, height: 16, bottom: 6, left: info.left, right: info.right,
+        { id: "slider", type: "slider", show: chartOptions.slider, xAxisIndex: all, height: 16, bottom: 6,
+          left: info.left, right: info.right,
           showDetail: false, brushSelect: false, throttle: ZOOM_THROTTLE, borderColor: colors.grid,
           backgroundColor: "transparent",
           fillerColor: alphaColor(colors.accent, 0.14), moveHandleSize: 0,
@@ -1262,7 +1325,7 @@ class ChartStudy {
   }
 
   trigger() {
-    return this.panning ? "none" : "mousemove|click";
+    return this.panning || !chartOptions.crosshair ? "none" : "mousemove|click";
   }
 
   // NOTE: The crosshair and the tooltip of every mouse move cost more than the shift of the window
@@ -1703,9 +1766,9 @@ function chartOptionItems(study) {
     { label: "Smoothing", submenu: SMOOTHING_LABELS.map((label, level) => ({ label,
       checked: chartOptions.smoothing === level, action: () => setChartOption("smoothing", level) })) },
     toggle("animation", "Animation"),
-    toggle("fill", "Fill Areas and Bands"),
     toggle("follow", "Follow the Latest Price"),
     toggle("tooltip", "Tooltip near the Cursor"),
+    { label: "Draw", submenu: CHART_DECORATIONS.map(([name, label]) => toggle(name, label)) },
     "-",
     ...chartMarkItems(),
     "-",

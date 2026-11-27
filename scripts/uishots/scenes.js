@@ -244,6 +244,18 @@ const scenes = [
   { group: 'Chart', name: 'chart-plain', title: 'No marks, no fills, no indicators',
     storage: { 'metabox.chart.options': '{"trades":false,"signals":false,"notes":false,"lines":false,"fill":false,' +
       '"last":false}' }, run: steps(chart(LIVE, 'm5'), indicators(), command('view.panel')) },
+  { group: 'Chart', name: 'chart-ticks-bare', title: 'Ticks with every decoration switched off',
+    storage: { 'metabox.chart.options': '{"ask":false,"area":false,"gradient":false,"spread":false,"bands":false,' +
+      '"zones":false,"grid":false,"crosshair":false,"slider":false,"last":false}' },
+    run: steps(chart(LIVE), indicators('bands', 'rsi'), command('view.panel')) },
+  { group: 'Chart', name: 'chart-ticks-flat', title: 'Ticks: flat area, no band between bid and ask',
+    storage: { 'metabox.chart.options': '{"gradient":false,"spread":false}' },
+    run: steps(chart(LIVE), command('view.panel')) },
+  { group: 'Chart', name: 'chart-draw-menu', title: 'Chart options menu: what is drawn',
+    run: steps(chart(LIVE), async (page) => {
+      await page.locator('.view-toolbar .icon-button[title="Chart options"]').click();
+      await item(page, 'Draw');
+    }) },
   { group: 'Chart', name: 'chart-note-warning', title: 'Robot note: warning with a switch and the way to the journal',
     run: steps(chart(LIVE, 'm5'), command('view.panel'), clickMark('note', 'warning')) },
   { group: 'Chart', name: 'chart-note-error', title: 'Robot note: error',

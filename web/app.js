@@ -2948,6 +2948,7 @@ const commands = [
   { id: "window.closeOthers", category: "Window", label: "Close Other Panels in Group",
     run: () => dock.activePanel && closeOthers(dock.activePanel) },
   { id: "window.closeAll", category: "Window", label: "Close All Editors", run: closeEditors },
+  { id: "window.browser", category: "Window", label: "Open in Browser", run: openInBrowser },
   { id: "tools.dictionary", category: "Tools", label: "Symbol Dictionary…", shortcut: "Ctrl+Alt+D",
     run: openDictionaryDialog },
   { id: "tools.database", category: "Tools", label: "Database Settings…", run: () => openSettings("database") },
@@ -2966,6 +2967,17 @@ function activeChart() {
     found = found || view;
   });
   return found;
+}
+
+// NOTE: The server starts the system browser on its own address: the desktop window cannot open
+// a page outside itself, and the browser draws the same desk.
+async function openInBrowser() {
+  try {
+    await api("POST", "/api/browser");
+    log("The desk is opened in the system browser.");
+  } catch (error) {
+    log(`The system browser did not start: ${error.message}`, "error");
+  }
 }
 
 function closeEditors() {
@@ -3081,6 +3093,8 @@ function menubarEntries() {
       commandItem("window.close"),
       commandItem("window.closeOthers"),
       commandItem("window.closeAll"),
+      "-",
+      commandItem("window.browser"),
     ] },
     { label: "Help", items: () => [
       commandItem("view.home"),

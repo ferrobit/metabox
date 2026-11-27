@@ -204,7 +204,8 @@ footer      notes and secondary buttons on the left · Cancel · primary button
 - A page (`.page`) is at most 1180 px wide: a header with an icon, title, subtitle and actions;
   a row of tiles with the key numbers; then cards. A card has a title and at most one link.
 - Live values flash once when they change (`flash-up`, `flash-down`) and show the direction
-  with an arrow. Nothing else animates in a list.
+  with an arrow. How long the flash stays lit and how long it fades (0 to 1 s each) is set in
+  Settings, Charts, "Market Watch". Nothing else animates in a list.
 
 ## 7. Charts
 

@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "gui.h"
 
@@ -65,6 +66,10 @@ static struct {
     void (*gtk_window_get_size)(void *, int *, int *);
     void (*gtk_window_get_position)(void *, int *, int *);
     void (*gtk_window_set_decorated)(void *, int);
+    void (*gtk_window_set_titlebar)(void *, void *);
+    void *(*gtk_fixed_new)(void);
+    void *(*gdk_display_get_default)(void);
+    const char *(*g_type_name_from_instance)(void *);
     void (*gtk_window_maximize)(void *);
     void (*gtk_window_unmaximize)(void *);
     void (*gtk_window_iconify)(void *);
@@ -106,6 +111,7 @@ static struct {
     void *window;
     void *view;
     char region[16];
+    int wayland;
     int pending;
     int button;
     double x_root;
@@ -136,9 +142,30 @@ static const char *script =
         return "missing symbol " #name;                                                            \
     }
 
+static int has_value(const char *name) {
+    const char *value = getenv(name);
+    return value && *value;
+}
+
+// NOTE: Keeps the page on the video card. A Wayland session gets a native Wayland window:
+// through X11 the NVIDIA driver cannot hand frames over (blank window), and other drivers
+// lose speed there. NVIDIA on Wayland needs explicit sync off, NVIDIA on X11 works only
+// without the DMA-BUF renderer, that is on the CPU. Variables set by the user win.
+static void choose_backend(void) {
+    int nvidia = access("/proc/driver/nvidia/version", F_OK) == 0;
+    setenv("GDK_BACKEND", has_value("WAYLAND_DISPLAY") ? "wayland" : "x11", 0);
+    if (!nvidia) {
+        return;
+    }
+    if (strncmp(getenv("GDK_BACKEND"), "wayland", 7) == 0) {
+        setenv("__NV_DISABLE_EXPLICIT_SYNC", "1", 0);
+    } else {
+        setenv("WEBKIT_DISABLE_DMABUF_RENDERER", "1", 0);
+    }
+}
+
 const char *metabox_gui_open(void) {
-    setenv("WEBKIT_DISABLE_DMABUF_RENDERER", "1", 0);
-    setenv("GDK_BACKEND", "x11", 0);
+    choose_backend();
     setenv("GTK_USE_PORTAL", "1", 0);
     void *handle = NULL;
     for (size_t index = 0; index < sizeof(libraries) / sizeof(libraries[0]) && !handle; index++) {
@@ -155,6 +182,10 @@ const char *metabox_gui_open(void) {
     LOAD(handle, gtk_window_get_size);
     LOAD(handle, gtk_window_get_position);
     LOAD(handle, gtk_window_set_decorated);
+    LOAD(handle, gtk_window_set_titlebar);
+    LOAD(handle, gtk_fixed_new);
+    LOAD(handle, gdk_display_get_default);
+    LOAD(handle, g_type_name_from_instance);
     LOAD(handle, gtk_window_maximize);
     LOAD(handle, gtk_window_unmaximize);
     LOAD(handle, gtk_window_iconify);
@@ -383,7 +414,9 @@ static int on_configure(void *widget, void *event, void *data) {
     if (!state.geometry.maximized) {
         state.previous = state.geometry;
         api.gtk_window_get_size(state.window, &state.geometry.width, &state.geometry.height);
-        api.gtk_window_get_position(state.window, &state.geometry.x, &state.geometry.y);
+        if (!state.wayland) {
+            api.gtk_window_get_position(state.window, &state.geometry.x, &state.geometry.y);
+        }
     }
     return 0;
 }
@@ -407,6 +440,11 @@ static void on_destroy(void *widget, void *data) {
     (void)widget;
     (void)data;
     api.gtk_main_quit();
+}
+
+static int is_wayland(void) {
+    void *display = api.gdk_display_get_default();
+    return display && strcmp(api.g_type_name_from_instance(display), "GdkWaylandDisplay") == 0;
 }
 
 static void set_icon(const void *icon, unsigned long icon_size) {
@@ -436,6 +474,7 @@ int metabox_gui_run(const char *title, const char *url, const void *icon, unsign
     memset(&state, 0, sizeof(state));
     state.geometry = *geometry;
     state.previous = *geometry;
+    state.wayland = is_wayland();
     void *manager = api.webkit_user_content_manager_new();
     api.webkit_user_content_manager_register_script_message_handler(manager, "metabox");
     connect(manager, "script-message-received::metabox", (void *)on_message);
@@ -447,6 +486,11 @@ int metabox_gui_run(const char *title, const char *url, const void *icon, unsign
     api.gtk_window_set_title(state.window, title);
     set_icon(icon, icon_size);
     api.gtk_window_set_decorated(state.window, 0);
+    if (state.wayland) {
+        // NOTE: An undecorated GTK 3 window still asks a Wayland compositor for a server side
+        // title bar. A custom title bar (never shown here) makes it announce its own instead.
+        api.gtk_window_set_titlebar(state.window, api.gtk_fixed_new());
+    }
     api.gtk_window_set_default_size(state.window, geometry->width, geometry->height);
     if (geometry->x >= 0 && geometry->y >= 0) {
         api.gtk_window_move(state.window, geometry->x, geometry->y);

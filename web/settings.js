@@ -388,15 +388,8 @@ function buildChartSettings(page) {
     });
     return control;
   };
-  page.append(settingsRow("Smoothing", "Ticks are averaged, candles become Heikin-Ashi, indicator lines are rounded.",
-    settingsSelect(SMOOTHING_LABELS.map((label, level) => [String(level), label]), String(chartOptions.smoothing),
-      (level) => setChartOption("smoothing", Number(level)))),
-  settingsRow("Animation", "Lines and marks appear and move smoothly.", check("animation")),
-  settingsRow("Fill Areas and Bands", "The area under the tick line, channel bands and oscillator zones.",
-    check("fill")),
-  settingsRow("Follow the Latest Price", "A live chart keeps its right edge on the newest tick.", check("follow")),
-  settingsRow("Tooltip near the Cursor", "The legend in the corner shows the same values without it.",
-    check("tooltip")));
+  const flash = (name) => settingsSlider(chartOptions[name], 0, FLASH_LIMIT, FLASH_STEP,
+    (value) => `${value.toFixed(2)} s`, (value) => setChartOption(name, value));
   const preview = element("div", "settings-preview");
   const toolbar = element("div", "settings-preview-bar");
   const caption = element("span", "settings-description", "Preview with random M15 candles. Wheel to zoom, drag to move.");
@@ -410,7 +403,24 @@ function buildChartSettings(page) {
   toolbar.append(caption, shuffle);
   const host = element("div", "settings-chart");
   preview.append(toolbar, host);
-  page.append(preview);
+  page.append(preview, settingsCaption("settings-gear", "Behavior"),
+    settingsRow("Smoothing", "Ticks are averaged, candles become Heikin-Ashi, indicator lines are rounded.",
+      settingsSelect(SMOOTHING_LABELS.map((label, level) => [String(level), label]), String(chartOptions.smoothing),
+        (level) => setChartOption("smoothing", Number(level)))),
+    settingsRow("Animation", "Lines and marks appear and move smoothly.", check("animation")),
+    settingsRow("Follow the Latest Price", "A live chart keeps its right edge on the newest tick.", check("follow")),
+    settingsRow("Tooltip near the Cursor", "The legend in the corner shows the same values without it.",
+      check("tooltip")),
+    settingsCaption("paintcan", "Decorations"),
+    element("p", "settings-description", "Each one costs a little drawing time. Switch off what you do not need: " +
+      "the chart gets lighter."),
+    ...CHART_DECORATIONS.map(([name, label, about]) => settingsRow(label, about, check(name))),
+    settingsCaption("tag", "Marks"),
+    ...CHART_OPTION_LABELS.map(([name, label]) => settingsRow(label, "", check(name))),
+    settingsCaption("pulse", "Market Watch"),
+    settingsRow("Quote Highlight: Stays Lit", "How long a row stays lit after its price changed.", flash("flashHold")),
+    settingsRow("Quote Highlight: Fades", "How long the light fades after that. 0 s: it goes out at once. " +
+      "Both at 0 s: no highlight.", flash("flashFade")));
   settings.preview = { host, chart: null };
   settings.observer = new ResizeObserver(() => settings.preview && settings.preview.chart &&
     settings.preview.chart.resize());
@@ -558,6 +568,21 @@ function prefetchOptions(cores, current) {
     result.push([String(count), `${count} ${count === 1 ? "page" : "pages"} ahead`]);
   }
   return result;
+}
+
+function settingsSlider(value, min, max, step, format, onChange) {
+  const root = element("div", "settings-inline");
+  const input = element("input", "slider");
+  input.type = "range";
+  Object.assign(input, { min, max, step });
+  input.value = value;
+  const text = element("span", "slider-value", format(Number(input.value)));
+  input.addEventListener("input", () => {
+    text.textContent = format(Number(input.value));
+    onChange(Number(input.value));
+  });
+  root.append(input, text);
+  return root;
 }
 
 function settingsNumber(value, min, max, step) {

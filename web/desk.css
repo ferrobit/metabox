@@ -122,6 +122,7 @@
 .quote-row {
   user-select: none;
   position: relative;
+  z-index: 0;
   display: grid;
   grid-template-columns: var(--icon-size) minmax(64px, 1fr) auto auto 46px;
   align-items: center;
@@ -190,43 +191,47 @@
   visibility: hidden;
 }
 
-/* NOTE: The flash is one step, not a fade: a fade repaints the rows 60 times a second, and with ticks
-   twice a second some row is always fading, so the window never stops painting. */
+/* NOTE: The flash is a layer under the text that changes nothing but its opacity: the video card
+   blends it and the row itself is not painted again. A fade of the row background painted the rows
+   60 times a second, and with ticks twice a second the window never stopped painting. The times
+   come from Settings, Charts: the row stays lit for --flash-hold (the delay of the animation, its
+   first frame shows meanwhile) and fades for --flash-fade; a fade of 0 s is one step. */
 
-@keyframes flash-up {
-  from { background: var(--up-soft); }
-  to { background: transparent; }
+@keyframes flash {
+  from { opacity: 1; }
+  to { opacity: 0; }
 }
 
-@keyframes flash-up-again {
-  from { background: var(--up-soft); }
-  to { background: transparent; }
+@keyframes flash-again {
+  from { opacity: 1; }
+  to { opacity: 0; }
 }
 
-@keyframes flash-down {
-  from { background: var(--down-soft); }
-  to { background: transparent; }
+.quote-row.flash-up::before,
+.quote-row.flash-down::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  opacity: 0;
+  pointer-events: none;
+  animation: flash var(--flash-fade, 0.5s) ease-out var(--flash-hold, 0.2s) backwards;
 }
 
-@keyframes flash-down-again {
-  from { background: var(--down-soft); }
-  to { background: transparent; }
+.quote-row.flash-up::before {
+  background: var(--up-soft);
 }
 
-.flash-up {
-  animation: flash-up 0.4s steps(1, end);
+.quote-row.flash-down::before {
+  background: var(--down-soft);
 }
 
-.flash-up.again {
-  animation-name: flash-up-again;
+.quote-row.again::before {
+  animation-name: flash-again;
 }
 
-.flash-down {
-  animation: flash-down 0.4s steps(1, end);
-}
-
-.flash-down.again {
-  animation-name: flash-down-again;
+:root[data-quote-highlight="off"] .quote-row::before {
+  display: none;
 }
 
 /* Tables of positions, orders and deals. */

@@ -289,9 +289,17 @@ node scripts/uiaudit.js                    heights, paddings, radii, font sizes 
 - A handler left on `desk` after the view is closed.
 - A color of the page used inside the status bar (`--up`, `--text-secondary`): unreadable when a
   theme paints the status bar blue. The status bar has its own tokens.
-- A fading CSS animation on rows that change with every tick (the flash of Market Watch): some row
-  was always fading, so WebKit painted the window 60 times a second and one core stayed busy.
-  Something that repeats with the ticks changes in one step (`steps(1, end)`), and an animation
-  is started again by its second name, not by reading `offsetWidth`.
+- A fading CSS animation of a painted property (the background of a Market Watch row) on rows
+  that change with every tick: some row was always fading, so WebKit painted the window 60 times a
+  second and one core stayed busy. Something that repeats with the ticks animates only `opacity`
+  or `transform` of its own layer (the flash is a `::before` under the text; the video card blends
+  it) and can be made one step for a machine without a video card: the sliders "Quote Highlight"
+  (stays lit, fades; 0 s of fade is one step). Measured without a video card: a fade of 0.5 s keeps
+  25 % of a core busy on the home page, one step 10 %. An animation is started again by its second
+  name, not by reading `offsetWidth`.
+- A decoration of a chart without its own switch. Everything a chart draws beyond the price (a
+  fill, a gradient, a band, the grid, the crosshair, the zoom bar) is one line in
+  `CHART_DECORATIONS` (web/chart.js): the option, the label and the description. Settings and the
+  menu "Draw" of a chart are built from that list; the default goes to `CHART_OPTION_DEFAULTS`.
 - A file added to `web/` and not to `web/web.go`: it works on the stand and is missing in the
   program.
