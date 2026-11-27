@@ -79,6 +79,14 @@
   `scripts/uishots/mock.js`. `node scripts/uishots.js --serve` opens the UI with mocked data.
   `node scripts/uiaudit.js` prints the heights, paddings, radii and font sizes of the controls.
 
+## Threads
+
+- When a thread accepts a new task, the first thing it does is rename itself so that the title
+  names this task (for example "Rename the database to series"). Only then it starts the work.
+  The user finds a thread by its title and dictates the next message there: a thread that still
+  carries the name of its previous task gets messages meant for another one. If the rename is
+  refused, the thread asks the coordinator to rename it and says so to the user.
+
 ## Mistakes
 
 - When you notice your own mistake (wrong file, stray output, broken command,
