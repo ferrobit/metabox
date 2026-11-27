@@ -97,6 +97,7 @@ func NewHandler(catalog *catalog.Catalog, dictionary *symbols.Database,
 	terminals *desk.Manager) http.Handler {
 	api := &apiHandler{catalog: catalog, factory: providers.NewFactory(), dictionary: dictionary,
 		client: &http.Client{Timeout: symbols.UpdateTimeout}}
+	catalog.SetDictionary(dictionary)
 	mux := http.NewServeMux()
 	addDeskRoutes(mux, terminals)
 	mux.Handle("GET /", http.FileServerFS(web.Files))
@@ -375,8 +376,10 @@ func (self *apiHandler) importSymbol(writer http.ResponseWriter, request *http.R
 		writeError(writer, err)
 		return
 	}
+	options := catalog.ImportOptions{Database: database,
+		Separate: query.Get("separate") == "true"}
 	if name, count, err := self.catalog.ImportSymbolWith(request.PathValue("kind"),
-		request.PathValue("provider"), name, file, database, importer, reader); err != nil {
+		request.PathValue("provider"), name, file, options, importer, reader); err != nil {
 		writeError(writer, err)
 	} else {
 		writeJSON(writer, http.StatusCreated, map[string]any{"name": name, "count": count,

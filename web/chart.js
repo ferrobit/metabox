@@ -1492,9 +1492,9 @@ class ChartStudy {
           const title = element("div", "chart-title");
           const frame = view.candles ? view.timeframe.toUpperCase() : "ticks";
           this.ohlc = element("span", "chart-ohlc");
-          title.append(element("strong", "", String(view.params.symbol).toUpperCase()),
+          title.append(element("strong", "", symbolBase(view.params.symbol)),
             element("span", "muted", view.params.kind === "live" ? `${terminalName(view.params.provider)} · ${frame}` :
-              `${view.params.provider} · ${frame}`), this.ohlc);
+              `${desk.providerName(view.params.provider)} · ${frame}`), this.ohlc);
           legend.append(title);
           for (const item of this.items.filter((entry) => entry.placement === "main" || entry.hidden)) {
             legend.append(this.chip(item, colors));
@@ -1595,7 +1595,7 @@ class ChartStudy {
       const make = (side, label) => {
         const button = element("button", `chart-trade-button ${side}`);
         button.type = "button";
-        button.title = `${label} ${String(view.params.symbol).toUpperCase()}: opens the order dialog`;
+        button.title = `${label} ${symbolBase(view.params.symbol)}: opens the order dialog`;
         const price = element("span", "chart-trade-price");
         button.append(element("span", "chart-trade-side", label), price);
         button.addEventListener("click", () => openOrderDialog(target));

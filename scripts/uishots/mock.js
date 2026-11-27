@@ -10,15 +10,15 @@ const START_MS = Date.UTC(2024, 0, 2, 0, 0, 0);
 const TIMEFRAMES = { s1: 1, s5: 5, s15: 15, m1: 60, m5: 300, m15: 900, m30: 1800, h1: 3600, h4: 14400, d1: 86400 };
 const INTERVALS = Object.keys(TIMEFRAMES);
 
-const PRICES = { eurusd: [1.0850, 5], gbpusd: [1.2710, 5], usdjpy: [141.250, 3], audjpy: [96.480, 3],
-  xauusd: [2063.40, 2], btcusdt: [42350.5, 1], sber: [271.40, 2] };
+const PRICES = { EURUSD: [1.0850, 5], GBPUSD: [1.2710, 5], USDJPY: [141.250, 3], AUDJPY: [96.480, 3],
+  XAUUSD: [2063.40, 2], BTCUSDT: [42350.5, 1], SBER: [271.40, 2] };
 
 const PROVIDERS = {
   test: [
-    { name: 'dukascopy', symbols: ['eurusd', 'gbpusd', 'usdjpy', 'xauusd'] },
-    { name: 'histdata', symbols: ['audjpy', 'eurusd.m1'] },
-    { name: 'binance', symbols: ['btcusdt', 'btcusdt.m1'] },
-    { name: 'finam', symbols: ['sber.h1'] },
+    { name: 'dukascopy', symbols: ['EURUSD', 'EURUSD@20261127', 'GBPUSD', 'USDJPY', 'XAUUSD'] },
+    { name: 'histdata', symbols: ['AUDJPY', 'EURUSD.m1'] },
+    { name: 'binance', symbols: ['BTCUSDT', 'BTCUSDT.m1'] },
+    { name: 'finam', symbols: ['SBER.h1'] },
     { name: 'empty', symbols: [] },
   ],
   realtime: [],
@@ -48,7 +48,7 @@ function round(value, digits) {
 }
 
 function baseOf(symbol) {
-  return PRICES[symbol.split('.')[0]] || [100, 2];
+  return PRICES[symbol.split('.')[0]] || PRICES[symbol.split('.')[0].toUpperCase()] || [100, 2];
 }
 
 const tickCache = new Map();
@@ -118,8 +118,13 @@ function lowerBound(data, stride, key) {
   return low;
 }
 
+// NOTE: 'EURUSD@20261127' is a database of EURUSD that was imported without merging.
+function withoutVariant(symbol) {
+  return symbol.replace(/@\d{8}(-\d+)?/, '');
+}
+
 function symbolInfo(symbol) {
-  const [name, timeframe] = symbol.split('.');
+  const [name, timeframe] = withoutVariant(symbol).split('.');
   if (timeframe) {
     return { name: symbol, symbol: name, data: 'candles', timeframe, intervals: [timeframe], count: CANDLE_COUNT };
   }
@@ -127,13 +132,13 @@ function symbolInfo(symbol) {
 }
 
 function readQuotes(symbol, query) {
-  const data = ticksOf(symbol);
+  const data = ticksOf(withoutVariant(symbol));
   const first = lowerBound(data, 3, Number(query.get('from') || 0) / 1000);
   return page(data, 3, first, Math.min(Number(query.get('count') || 1000), 10000));
 }
 
 function readCandles(symbol, query) {
-  const [name, stored] = symbol.split('.');
+  const [name, stored] = withoutVariant(symbol).split('.');
   const timeframe = stored || query.get('timeframe') || 'm1';
   const source = candlesOf(name, timeframe);
   const first = lowerBound(source, 6, Number(query.get('from') || 0) * 1000);
@@ -147,7 +152,8 @@ function readCandles(symbol, query) {
 }
 
 function formatInfo(provider, title, data, kinds, extra) {
-  return Object.assign({ provider, title, data, kinds, version: 'v1', format: `${provider}-${data}`,
+  return Object.assign({ provider, providerId: provider, title, data, kinds, version: 'v1',
+    format: `${provider}-${data}`,
     website: `https://www.${provider}.com`, markets: 'Forex, metals, CFD', timeFormat: 'yyyy.MM.dd HH:mm:ss.SSS',
     timeZone: 'UTC', delimiter: 'comma', header: true,
     description: 'Comma separated records with a header line. Prices are written with the full number of digits.',
@@ -185,28 +191,43 @@ const FILES = { path: '/home/user/quotes', parent: '/home/user', home: '/home/us
   { name: 'readme.txt', kind: 'file', size: 1024, modified: '2026-09-01T12:00:00Z' },
 ] };
 
-function planGroup(symbol, category, title, data, timeframe, count, size, score, alternatives) {
-  return { symbol, category, title, data, timeframe, size, score, alternatives,
+function planGroup(provider, symbol, category, title, data, timeframe, count, size, score, alternatives) {
+  return { provider, symbol, category, title, data, timeframe, size, score, alternatives,
     files: Array.from({ length: count }, (_, index) => ({ path: `${symbol.toLowerCase()}/part_${index + 1}.csv`,
       size: Math.floor(size / count) })) };
 }
 
-const PLAN = { root: '/home/user/quotes', files: 214, size: 18234567890, symbols: ['eurusd', 'gbpusd', 'eurusd.m1'],
+// NOTE: A scan without a provider files every group under the provider of its file format.
+const PLAN_STORED = { histdata: ['AUDJPY', 'EURUSD', 'EURUSD.m1'], metatrader5: [], dukascopy: ['EURUSD', 'XAUUSD'],
+  binance: ['BTCUSDT'], finam: [] };
+const PLAN = { root: '/home/user/quotes', provider: '', files: 214, size: 18234567890, symbols: [],
+  stored: PLAN_STORED,
   groups: [
-    planGroup('EURUSD', 'currency', 'HistData ASCII ticks', 'ticks', '', 96, 9123456789, 98, ['EURUSD', 'EUR']),
-    planGroup('GBPUSD', 'currency', 'HistData ASCII ticks', 'ticks', '', 60, 5123456789, 97, []),
-    planGroup('EURUSD', 'currency', 'MetaTrader 5 exported candles', 'candles', 'm1', 12, 623456789, 95, []),
-    planGroup('XAUUSD', 'metal', 'Dukascopy CSV ticks', 'ticks', '', 24, 2123456789, 91, ['XAUUSD', 'GOLD']),
-    planGroup('BTCUSDT', 'crypto', 'Binance klines', 'candles', '', 12, 123456789, 74, []),
-    planGroup('', '', 'Finam ticks', 'ticks', '', 4, 23456789, 12, ['SBER', 'SBERP']),
+    planGroup('histdata', 'EURUSD', 'currency', 'HistData ASCII ticks', 'ticks', '', 96, 9123456789, 98,
+      ['EURUSD', 'EUR']),
+    planGroup('histdata', 'GBPUSD', 'currency', 'HistData ASCII ticks', 'ticks', '', 60, 5123456789, 97, []),
+    planGroup('metatrader5', 'EURUSD', 'currency', 'MetaTrader 5 exported candles', 'candles', 'm1', 12, 623456789,
+      95, []),
+    planGroup('dukascopy', 'XAUUSD', 'metal', 'Dukascopy CSV ticks', 'ticks', '', 24, 2123456789, 91,
+      ['XAUUSD', 'GOLD']),
+    planGroup('binance', 'BTCUSDT', 'crypto', 'Binance klines', 'candles', '', 12, 123456789, 74, []),
+    planGroup('finam', '', '', 'Finam ticks', 'ticks', '', 4, 23456789, 12, ['SBER', 'SBERP']),
   ],
   skipped: [{ path: 'readme.txt', size: 1024, reason: 'unknown file format' },
     { path: 'histdata/notes.pdf', size: 345678, reason: 'not a text file' }] };
 
+// NOTE: With a chosen provider every group of the plan belongs to it.
+function planFor(provider) {
+  const symbols = PLAN_STORED[provider] || ['EURUSD', 'GBPUSD', 'EURUSD.m1'];
+  return Object.assign({}, PLAN, { provider, symbols, stored: { [provider]: symbols },
+    groups: PLAN.groups.map((group) => Object.assign({}, group, { provider })) });
+}
+
 function jobStatus(state) {
   return { id: 1, state, files: 214, done: state === 'running' ? 87 : 214, skipped: 2, failed: 1,
     bytes: state === 'running' ? 7423456789 : 18234567890, ticks: state === 'running' ? 412345678 : 1012345678,
-    candles: 2345678, symbols: ['eurusd', 'gbpusd', 'eurusd.m1', 'xauusd'],
+    candles: 2345678, providers: ['histdata', 'metatrader5', 'dukascopy'],
+    symbols: ['EURUSD', 'GBPUSD', 'EURUSD.m1', 'XAUUSD'],
     current: state === 'running' ? 'histdata/gbpusd/DAT_ASCII_GBPUSD_T_201407.csv' : '',
     errors: ['histdata/gbpusd/DAT_ASCII_GBPUSD_T_201103.csv: line 120394: cannot parse "1.6O23" as price'],
     ignored: ['readme.txt: unknown file format'], error: '' };
@@ -303,8 +324,8 @@ function classify(path) {
 
 const MESSAGES = {
   error: { id: 1, target: 'popup', level: 'error', title: 'Database error', html: false,
-    text: 'The database of dukascopy/eurusd cannot be opened: the lock file is held by another process.',
-    details: 'open /home/user/.config/metabox/data/test/dukascopy/eurusd/sequence.lock: resource temporarily unavailable' },
+    text: 'The database of dukascopy/EURUSD cannot be opened: the lock file is held by another process.',
+    details: 'open /home/user/.config/metabox/data/test/dukascopy/eurusd/series.lock: resource temporarily unavailable' },
   info: { id: 2, target: 'popup', level: 'info', title: 'Import finished', html: true,
     text: 'Imported <b>214 files</b> into 4 symbols. <a href="#">Open the log</a>.', details: '' },
   console: { id: 3, target: 'console', level: 'error', title: 'Terminal bridge', html: false,
@@ -324,8 +345,8 @@ const DESK_ROBOTS = [{ id: 'ma-cross', name: 'MA Cross', version: '1.5.0', style
     { key: 'lots', title: 'Volume, lots', value: 0.1 }, { key: 'stop', title: 'Stop loss, points', value: 350 },
     { key: 'take', title: 'Take profit, points', value: 700 },
     { key: 'trail', title: 'Trailing stop, points', value: 200 }] }];
-const DESK_SYMBOLS = [['dukascopy', 'eurusd', 100000], ['dukascopy', 'gbpusd', 100000], ['dukascopy', 'usdjpy', 100000],
-  ['dukascopy', 'xauusd', 100], ['binance', 'btcusdt', 1]];
+const DESK_SYMBOLS = [['dukascopy', 'EURUSD', 100000], ['dukascopy', 'GBPUSD', 100000], ['dukascopy', 'USDJPY', 100000],
+  ['dukascopy', 'XAUUSD', 100], ['binance', 'BTCUSDT', 1]];
 const TRADE_DONE = { retcode: 10009, comment: 'Request completed', order: 12, deal: 12, price: 1.0852, volume: 0.1 };
 
 function emulatorSymbol([provider, source, contractSize]) {
@@ -359,7 +380,7 @@ function emulator() {
   const title = 'MA Cross · EURUSD';
   return { id: 'emu-1', kind: 'emulator', name: 'Emulator', balance: 10000, currency: 'USD', leverage: 100,
     hedging: false, speed: 60, from: '', paused: false, robots: [robot],
-    sources: [{ provider: 'dukascopy', symbols: [] }, { provider: 'binance', symbols: ['btcusdt'] }],
+    sources: [{ provider: 'dukascopy', symbols: [] }, { provider: 'binance', symbols: ['BTCUSDT'] }],
     state: 'running', error: '', time: DESK_TIME, ticks: symbols.reduce((sum, item) => sum + item.ticks, 0),
     account: { balance: 10046.3, equity: 10061.5, profit: 15.2, margin: 315.4, free: 9746.1, level: 3190.1,
       currency: 'USD', leverage: 100, hedging: false },
@@ -440,7 +461,8 @@ const ROUTES = [
   ['GET', /^\/api\/([^/]+)\/providers$/, (match) => PROVIDERS[match[1]] || []],
   ['POST', /^\/api\/([^/]+)\/providers$/, () => ({ name: 'created' })],
   ['GET', /^\/api\/[^/]+\/providers\/[^/]+\/symbols\/([^/]+)$/, (match) => symbolInfo(decodeURIComponent(match[1]))],
-  ['POST', /^\/api\/[^/]+\/providers\/[^/]+\/symbols$/, () => ({ symbol: 'eurusd', count: 125000 })],
+  ['POST', /^\/api\/[^/]+\/providers\/[^/]+\/symbols$/, () =>
+    ({ name: 'EURUSD', count: 125000, format: 'metatrader5-ticks', data: 'ticks' })],
   ['GET', /^\/api\/[^/]+\/providers\/[^/]+\/symbols\/([^/]+)\/quotes$/, (match, query) =>
     ({ body: readQuotes(decodeURIComponent(match[1]), query), fields: 'time,bid,ask' })],
   ['GET', /^\/api\/[^/]+\/providers\/[^/]+\/symbols\/([^/]+)\/candles$/, (match, query) =>
@@ -473,5 +495,5 @@ function respond(method, url, overrides, delivered) {
   return { status: UNKNOWN_STATUS, json: { error: `no mock for ${key}` } };
 }
 
-module.exports = { respond, UNKNOWN_STATUS, benchmarkStatus, jobStatus, emulator, MESSAGES, PROVIDERS, PLAN,
-  SETTINGS };
+module.exports = { respond, UNKNOWN_STATUS, benchmarkStatus, jobStatus, emulator, planFor, MESSAGES, PROVIDERS,
+  PLAN, SETTINGS };

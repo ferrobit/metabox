@@ -1,4 +1,4 @@
-package sequence
+package series
 
 import (
 	"fmt"
@@ -8,12 +8,12 @@ func (self *database) Sync() error {
 	self.lockWrite()
 	defer self.locker.Unlock()
 	if self.journal != nil {
-		if err := self.checkpoint(); err != nil {
-			return fmt.Errorf("sequence.Sync failed: %w", err)
+		if err := self.report(self.checkpoint()); err != nil {
+			return fmt.Errorf("series.Sync failed: %w", err)
 		}
 		return nil
-	} else if err := self.sync(); err != nil {
-		return fmt.Errorf("sequence.Sync failed: %w", err)
+	} else if err := self.report(self.sync()); err != nil {
+		return fmt.Errorf("series.Sync failed: %w", err)
 	}
 	return nil
 }

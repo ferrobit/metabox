@@ -1,4 +1,4 @@
-package sequence
+package series
 
 import (
 	"errors"
@@ -6,11 +6,13 @@ import (
 	"os"
 	"slices"
 	"time"
+
+	"orion.io/tools/metabox/pkg/log"
 )
 
 func (self *database) Compact() error {
-	if err := self.compact(nil); err != nil {
-		return fmt.Errorf("sequence.Compact failed: %w", err)
+	if err := self.report(self.compact(nil)); err != nil {
+		return fmt.Errorf("series.Compact failed: %w", err)
 	}
 	return nil
 }
@@ -70,6 +72,10 @@ func (self *database) compactGroup(cursor uint64) (uint64, bool, error) {
 	} else if err = self.replaceFiles(first, last, merged); err != nil {
 		return 0, false, fmt.Errorf("failed to replace data files %v-%v: %w", first, last-1, err)
 	}
+	if self.log.Enabled(log.LevelDebug) {
+		self.log.Debug("database '%v': data files %v-%v are merged into '%v'", self.path, first,
+			last-1, makeFileName(merged.name))
+	}
 	return merged.name + 1, true, nil
 }
 
@@ -85,10 +91,10 @@ func (self *database) runCompactor(delay time.Duration, kick, done <-chan struct
 			timer.Reset(delay)
 			flusher.Reset(self.config.CompressionDelay)
 		case <-timer.C:
-			// NOTE: A failed background pass is retried after the next write or reopen.
-			_ = self.compact(done)
+			// NOTE: A failed background pass is logged and retried after the next write or reopen.
+			_ = self.report(self.compact(done))
 		case <-flusher.C:
-			_ = self.flushPacked()
+			_ = self.report(self.flushPacked())
 		}
 	}
 }

@@ -1,4 +1,4 @@
-package sequence
+package series
 
 import (
 	"context"
@@ -62,7 +62,7 @@ func Benchmark(ctx context.Context, path string, options BenchmarkOptions,
 	progressFunc ProgressFunc) (Config, error) {
 	result, err := internalBenchmark(ctx, path, options, progressFunc)
 	if err != nil {
-		return Config{}, fmt.Errorf("sequence.Benchmark failed: %w", err)
+		return Config{}, fmt.Errorf("series.Benchmark failed: %w", err)
 	}
 	return result, nil
 }

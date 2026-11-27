@@ -106,7 +106,18 @@
   exists, overwrite it.
 - Format: a subject line of at most 65 characters, an empty line, then a
   body wrapped at 74 characters, in English.
-- `scripts/commit.txt` is ignored by git; never commit it.
+- Commands that you cannot run yourself (removing or moving files and
+  folders, for example) go to `scripts/commit.run`, a bash script next to
+  `scripts/commit.txt`. The target `prepare`, the first dependency of
+  `all`, `metabox`, `metabox.exe` and `test`, runs it with `bash -ex` from
+  the project root and deletes it; the build starts only after that. A
+  failed command stops `make` and keeps the file.
+- Write one command per line, with paths relative to the project root, and
+  only commands that are safe to run twice (`rm -rf`, `mkdir -p`). If the
+  file already exists, read it and append your lines; never drop the lines
+  of other threads.
+- `scripts/commit.txt` and `scripts/commit.run` are ignored by git; never
+  commit them.
 
 ## Robots and terminal emulators
 

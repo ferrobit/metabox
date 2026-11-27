@@ -21,7 +21,8 @@ var (
 
 func (self dukascopyImporter) Info() imports.Info {
 	return imports.Info{Format: quote.FormatDukascopy, Version: quote.VersionV1,
-		Title: "Dukascopy historical tick data", Provider: "Dukascopy Bank SA",
+		ProviderID: "dukascopy",
+		Title:      "Dukascopy historical tick data", Provider: "Dukascopy Bank SA",
 		Website: "https://www.dukascopy.com", Markets: "FX, metals, CFDs, crypto",
 		Kinds: []quote.Kind{quote.KindQuotes}, Delimiter: ",", Header: true,
 		TimeFormat: "dd.MM.yyyy HH:mm:ss.SSS", TimeZone: "GMT",

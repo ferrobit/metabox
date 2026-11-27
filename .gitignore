@@ -3,6 +3,7 @@
 /metabox_debug
 /metabox.log
 /scripts/commit.txt
+/scripts/commit.run
 /cmd/metabox/*.syso
 
 /dist/

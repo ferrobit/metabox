@@ -14,6 +14,7 @@ import (
 	"orion.io/tools/metabox/pkg/config"
 	"orion.io/tools/metabox/pkg/desk"
 	"orion.io/tools/metabox/pkg/gui"
+	"orion.io/tools/metabox/pkg/log"
 	"orion.io/tools/metabox/pkg/market/import/symbols"
 	"orion.io/tools/metabox/pkg/server"
 )
@@ -55,6 +56,8 @@ func run(arguments []string) int {
 	}
 	library := catalog.NewCatalog(settings.DataPath)
 	defer library.Free()
+	library.SetLog(log.NewLogger(os.Stderr, log.LevelInfo))
+	library.SetDictionary(dictionary)
 	if err = library.SetDatabase(settings.Directory, settings.Database); err != nil {
 		fmt.Fprintf(os.Stderr, "metabox: %v\n", err)
 		return 1

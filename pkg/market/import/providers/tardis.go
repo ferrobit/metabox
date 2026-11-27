@@ -24,7 +24,8 @@ var (
 
 func (self tardisTradesImporter) Info() imports.Info {
 	return imports.Info{Format: quote.FormatTardisTrades, Version: quote.VersionV1,
-		Title: "Tardis.dev downloadable CSV: trades", Provider: "Tardis.dev",
+		ProviderID: "tardis",
+		Title:      "Tardis.dev downloadable CSV: trades", Provider: "Tardis.dev",
 		Website: "https://tardis.dev", Markets: "crypto, 40+ exchanges",
 		Kinds: []quote.Kind{quote.KindTrades}, Delimiter: ",", Header: true,
 		TimeFormat: "Unix epoch µs", TimeZone: "UTC",
@@ -43,7 +44,8 @@ func (self tardisTradesImporter) NewDecoder(source imports.Source) imports.Decod
 
 func (self tardisQuotesImporter) Info() imports.Info {
 	return imports.Info{Format: quote.FormatTardisQuotes, Version: quote.VersionV1,
-		Title: "Tardis.dev downloadable CSV: quotes", Provider: "Tardis.dev",
+		ProviderID: "tardis",
+		Title:      "Tardis.dev downloadable CSV: quotes", Provider: "Tardis.dev",
 		Website: "https://tardis.dev", Markets: "crypto, 40+ exchanges",
 		Kinds: []quote.Kind{quote.KindQuotes}, Delimiter: ",", Header: true,
 		TimeFormat: "Unix epoch µs", TimeZone: "UTC",

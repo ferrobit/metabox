@@ -20,7 +20,8 @@ var (
 
 func (self ninjaTraderImporter) Info() imports.Info {
 	return imports.Info{Format: quote.FormatNinjaTrader, Version: quote.VersionV1,
-		Title: "NinjaTrader 8 tick export", Provider: "NinjaTrader Group LLC",
+		ProviderID: "ninjatrader",
+		Title:      "NinjaTrader 8 tick export", Provider: "NinjaTrader Group LLC",
 		Website: "https://ninjatrader.com", Markets: "futures, FX, stocks",
 		Kinds: []quote.Kind{quote.KindTrades, quote.KindQuotes}, Delimiter: ";",
 		Header: false, TimeFormat: "yyyyMMdd HHmmss fffffff",

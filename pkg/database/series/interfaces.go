@@ -1,4 +1,4 @@
-package sequence
+package series
 
 type Batch interface {
 	Flush() error

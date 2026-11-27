@@ -88,12 +88,12 @@ func TestNewHandler_API(t *testing.T) {
 	{
 		status, body := doRequest(t, "POST", api+"/mt5/symbols?name=EURUSD", ticks)
 		require.Equal(t, http.StatusCreated, status)
-		require.JSONEq(t, `{"name":"eurusd","count":2,"format":"metatrader5","data":"ticks"}`, body)
+		require.JSONEq(t, `{"name":"EURUSD","count":2,"format":"metatrader5","data":"ticks"}`, body)
 		status, _ = doRequest(t, "POST", api+"/missing/symbols?name=eurusd", ticks)
 		require.Equal(t, http.StatusNotFound, status)
 		status, body = doRequest(t, "GET", api, "")
 		require.Equal(t, http.StatusOK, status)
-		require.JSONEq(t, `[{"name":"mt5","symbols":["eurusd"]}]`, body)
+		require.JSONEq(t, `[{"name":"mt5","symbols":["EURUSD"]}]`, body)
 	}
 	{
 		status, body := doRequest(t, "GET", api+"/mt5/symbols/eurusd/quotes?count=1&format=json",
@@ -123,11 +123,11 @@ func TestNewHandler_API(t *testing.T) {
 		bars := "20240101 170000;1.1;1.2;1.0;1.15;0\n20240101 170100;1.15;1.3;1.1;1.2;0\n"
 		status, body := doRequest(t, "POST", api+"/mt5/symbols?name=EURUSD&file=bars.csv", bars)
 		require.Equal(t, http.StatusCreated, status)
-		require.JSONEq(t, `{"name":"eurusd.m1","count":2,"format":"histdata-bars",`+
+		require.JSONEq(t, `{"name":"EURUSD.m1","count":2,"format":"histdata-bars",`+
 			`"data":"candles"}`, body)
 		status, body = doRequest(t, "GET", api+"/mt5/symbols/eurusd.m1", "")
 		require.Equal(t, http.StatusOK, status)
-		require.JSONEq(t, `{"name":"eurusd.m1","data":"candles","timeframe":"m1",`+
+		require.JSONEq(t, `{"name":"EURUSD.m1","data":"candles","timeframe":"m1",`+
 			`"first":1704146400,"intervals":["m1"]}`, body)
 		status, body = doRequest(t, "GET", api+"/mt5/symbols/eurusd.m1/candles?from=1704146401"+
 			"&format=json", "")
@@ -136,7 +136,7 @@ func TestNewHandler_API(t *testing.T) {
 			body)
 		status, body = doRequest(t, "GET", api+"/mt5/symbols/eurusd", "")
 		require.Equal(t, http.StatusOK, status)
-		require.JSONEq(t, `{"name":"eurusd","data":"ticks","timeframe":"",`+
+		require.JSONEq(t, `{"name":"EURUSD","data":"ticks","timeframe":"",`+
 			`"first":1704153600100000,"intervals":["m1","m5","m15","m30","h1","h4","d1","w1",`+
 			`"mn1"]}`, body)
 		status, body = doRequest(t, "GET", api+"/mt5/symbols/eurusd.m1/candles?index=7", "")
@@ -403,6 +403,7 @@ func TestNewHandler_Import(t *testing.T) {
 		require.NoError(t, json.Unmarshal([]byte(body), &formats))
 		require.Len(t, formats, 25)
 		require.Equal(t, quote.VersionV1, formats[0].Version)
+		require.Contains(t, body, `"providerId":"dukascopy"`)
 	}
 	{
 		status, body := doRequest(t, "POST", server.URL+"/api/import/detect?file=ticks.csv",
@@ -422,7 +423,11 @@ func TestNewHandler_Import(t *testing.T) {
 		status, body := doRequest(t, "POST", api+"/mt5/symbols?name=gbpusd&format=metatrader5"+
 			"&version=v1", ticks)
 		require.Equal(t, http.StatusCreated, status)
-		require.JSONEq(t, `{"name":"gbpusd","count":2,"format":"metatrader5","data":"ticks"}`, body)
+		require.JSONEq(t, `{"name":"GBPUSD","count":2,"format":"metatrader5","data":"ticks"}`, body)
+		status, body = doRequest(t, "POST", api+"/mt5/symbols?name=GbpUsd&format=metatrader5"+
+			"&separate=true", ticks)
+		require.Equal(t, http.StatusCreated, status)
+		require.Contains(t, body, `"name":"GBPUSD@`+time.Now().Format(catalog.VariantFormat)+`"`)
 		database := url.QueryEscape(`{"pageSize":4194304,"compression":"zstd"}`)
 		status, _ = doRequest(t, "POST", api+"/mt5/symbols?name=eurusd&format=metatrader5"+
 			"&database="+database, ticks)
@@ -445,7 +450,7 @@ func TestNewHandler_Import(t *testing.T) {
 			"1735689600.0412,93410.0,0.0025,b,m,,79532001\n"
 		status, body := doRequest(t, "POST", api+"/mt5/symbols?file=XBTUSD.csv", data)
 		require.Equal(t, http.StatusCreated, status)
-		require.JSONEq(t, `{"name":"xbtusd","count":1,"format":"kraken","data":"ticks"}`, body)
+		require.JSONEq(t, `{"name":"XBTUSD","count":1,"format":"kraken","data":"ticks"}`, body)
 	}
 }
 
@@ -501,6 +506,12 @@ func TestNewHandler_ImportFolder(t *testing.T) {
 		require.Len(t, plan.Groups, 1)
 		require.Equal(t, "AUDJPY", plan.Groups[0].Symbol)
 		require.Len(t, plan.Skipped, 2)
+		status, body = doRequest(t, "POST", server.URL+"/api/import/scan",
+			`{"kind":"test","path":`+strconv.Quote(root)+`}`)
+		require.Equal(t, http.StatusOK, status)
+		require.NoError(t, json.Unmarshal([]byte(body), &plan))
+		require.Empty(t, plan.Provider)
+		require.Equal(t, "histdata", plan.Groups[0].Provider)
 		status, _ = doRequest(t, "POST", server.URL+"/api/import/scan", "{")
 		require.Equal(t, http.StatusBadRequest, status)
 		status, _ = doRequest(t, "POST", server.URL+"/api/import/scan",
@@ -526,7 +537,7 @@ func TestNewHandler_ImportFolder(t *testing.T) {
 			time.Sleep(10 * time.Millisecond)
 		}
 		require.Equal(t, catalog.JobDone, job.State)
-		require.Equal(t, []string{"audjpy"}, job.Symbols)
+		require.Equal(t, []string{"AUDJPY"}, job.Symbols)
 		status, _ = doRequest(t, "POST", jobURL+"/cancel", "")
 		require.Equal(t, http.StatusOK, status)
 		status, _ = doRequest(t, "POST", server.URL+"/api/import/run", "{")

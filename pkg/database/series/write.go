@@ -1,4 +1,4 @@
-package sequence
+package series
 
 import (
 	"errors"
@@ -12,8 +12,8 @@ func (self *database) Write(source Slice) error {
 }
 
 func (self *database) WriteBatch(batch Batch, source Slice) error {
-	if err := self.internalWriteBatch(batch, source); err != nil {
-		return fmt.Errorf("sequence.WriteBatch failed: %w", err)
+	if err := self.report(self.internalWriteBatch(batch, source)); err != nil {
+		return fmt.Errorf("series.WriteBatch failed: %w", err)
 	}
 	return nil
 }

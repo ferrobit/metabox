@@ -1,4 +1,4 @@
-package sequence
+package series
 
 import (
 	"fmt"
@@ -10,8 +10,8 @@ func (self *database) Read(key uint64, target Slice) (int, error) {
 
 func (self *database) ReadBatch(batch Batch, key uint64, target Slice) (int, error) {
 	count, err := self.internalReadBatch(batch, key, target)
-	if err != nil {
-		return count, fmt.Errorf("sequence.ReadBatch failed: %w", err)
+	if self.report(err) != nil {
+		return count, fmt.Errorf("series.ReadBatch failed: %w", err)
 	}
 	return count, nil
 }
@@ -67,7 +67,7 @@ func (self *database) readFile(file *dataFile, key uint64, buffer []byte) (int, 
 		if err := self.loadFile(file); err != nil {
 			return 0, fmt.Errorf("failed to load data file: %w", err)
 		}
-		defer func() { _ = self.trimCache() }()
+		defer func() { _ = self.report(self.trimCache()) }()
 	}
 	recordSize, records := self.config.RecordSize, self.records(file)
 	position := self.searchRecord(records, file.count, key)

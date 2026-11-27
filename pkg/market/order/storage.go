@@ -8,7 +8,7 @@ import (
 	"slices"
 	"unsafe"
 
-	"orion.io/tools/metabox/pkg/database/sequence"
+	"orion.io/tools/metabox/pkg/database/series"
 )
 
 type FreeFunc func() // NOTE: Always call returned FreeFunc with defer.
@@ -54,8 +54,8 @@ type MemoryStorage struct {
 type FileStorage struct {
 	path    string
 	durable bool
-	archive sequence.Database
-	syncs   sequence.Database
+	archive series.Database
+	syncs   series.Database
 	buffer  []byte
 }
 
@@ -89,13 +89,13 @@ func bytesOf[T any](items []T) []byte {
 		len(items)*int(unsafe.Sizeof(item)))
 }
 
-func openSequence(path string, size int, durable bool) (sequence.Database, error) {
-	config := sequence.DefaultConfig()
-	config.RecordSize, config.Compression = size, sequence.CompressionNone
+func openSeries(path string, size int, durable bool) (series.Database, error) {
+	config := series.DefaultConfig()
+	config.RecordSize, config.Compression = size, series.CompressionNone
 	if durable {
-		config.Journal = sequence.JournalSync
+		config.Journal = series.JournalSync
 	}
-	database, _, err := sequence.New(path, sequence.ModeReadWrite|sequence.ModeCreate, config)
+	database, _, err := series.New(path, series.ModeReadWrite|series.ModeCreate, config)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open database '%v': %w", path, err)
 	}
@@ -179,21 +179,21 @@ func (self *FileStorage) Save(header Header, records []Record) error {
 }
 
 func (self *FileStorage) Archive(closing *Closing) error {
-	if err := self.archive.Write(sequence.MakeSlice([]Closing{*closing})); err != nil {
+	if err := self.archive.Write(series.MakeSlice([]Closing{*closing})); err != nil {
 		return fmt.Errorf("failed to write closing '%v': %w", closing.Deal, err)
 	}
 	return nil
 }
 
 func (self *FileStorage) Log(entry *SyncEntry) error {
-	if err := self.syncs.Write(sequence.MakeSlice([]SyncEntry{*entry})); err != nil {
+	if err := self.syncs.Write(series.MakeSlice([]SyncEntry{*entry})); err != nil {
 		return fmt.Errorf("failed to write sync '%v': %w", entry.Sync, err)
 	}
 	return nil
 }
 
 func (self *FileStorage) ReadArchive(deal Ulong, target []Closing) (int, error) {
-	count, err := self.archive.Read(uint64(deal), sequence.MakeSlice(target))
+	count, err := self.archive.Read(uint64(deal), series.MakeSlice(target))
 	if err != nil {
 		return count, fmt.Errorf("failed to read archive from '%v': %w", deal, err)
 	}
@@ -201,7 +201,7 @@ func (self *FileStorage) ReadArchive(deal Ulong, target []Closing) (int, error) 
 }
 
 func (self *FileStorage) ReadSyncs(sync Ulong, target []SyncEntry) (int, error) {
-	count, err := self.syncs.Read(uint64(sync), sequence.MakeSlice(target))
+	count, err := self.syncs.Read(uint64(sync), series.MakeSlice(target))
 	if err != nil {
 		return count, fmt.Errorf("failed to read syncs from '%v': %w", sync, err)
 	}
@@ -212,10 +212,10 @@ func (self *FileStorage) open() error {
 	var err error
 	if err = os.MkdirAll(self.path, 0o755); err != nil {
 		return fmt.Errorf("failed to create '%v': %w", self.path, err)
-	} else if self.archive, err = openSequence(filepath.Join(self.path, ArchiveName),
+	} else if self.archive, err = openSeries(filepath.Join(self.path, ArchiveName),
 		int(unsafe.Sizeof(Closing{})), self.durable); err != nil {
 		return fmt.Errorf("failed to open archive: %w", err)
-	} else if self.syncs, err = openSequence(filepath.Join(self.path, SyncsName),
+	} else if self.syncs, err = openSeries(filepath.Join(self.path, SyncsName),
 		int(unsafe.Sizeof(SyncEntry{})), self.durable); err != nil {
 		return fmt.Errorf("failed to open syncs: %w", err)
 	}

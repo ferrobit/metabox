@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"orion.io/tools/metabox/pkg/config"
-	"orion.io/tools/metabox/pkg/database/sequence"
+	"orion.io/tools/metabox/pkg/database/series"
 	"orion.io/tools/metabox/pkg/market/synthetic"
 )
 
@@ -21,17 +21,17 @@ type BenchmarkRequest struct {
 }
 
 type BenchmarkStatus struct {
-	ID          int                      `json:"id"`
-	State       string                   `json:"state"`
-	Cores       int                      `json:"cores"`
-	DataSize    int64                    `json:"dataSize"`
-	PageSizes   []int                    `json:"pageSizes"`
-	MaxPrefetch int                      `json:"maxPrefetch"`
-	Steps       []sequence.BenchmarkStep `json:"steps"`
-	Result      *config.Database         `json:"result"`
-	Error       string                   `json:"error,omitempty"`
-	Started     time.Time                `json:"started"`
-	Finished    time.Time                `json:"finished"`
+	ID          int                    `json:"id"`
+	State       string                 `json:"state"`
+	Cores       int                    `json:"cores"`
+	DataSize    int64                  `json:"dataSize"`
+	PageSizes   []int                  `json:"pageSizes"`
+	MaxPrefetch int                    `json:"maxPrefetch"`
+	Steps       []series.BenchmarkStep `json:"steps"`
+	Result      *config.Database       `json:"result"`
+	Error       string                 `json:"error,omitempty"`
+	Started     time.Time              `json:"started"`
+	Finished    time.Time              `json:"finished"`
 }
 
 type benchmarkJob struct {
@@ -49,8 +49,8 @@ const (
 var ErrBenchmarkBusy = errors.New("benchmark is already running")
 
 func BenchmarkPageSizes() []int {
-	return append([]int{sequence.DefaultFileSize / 16, sequence.DefaultFileSize / 8},
-		sequence.BenchmarkFileSizes()...)
+	return append([]int{series.DefaultFileSize / 16, series.DefaultFileSize / 8},
+		series.BenchmarkFileSizes()...)
 }
 
 func (self *Catalog) StartBenchmark(request BenchmarkRequest) (BenchmarkStatus, error) {
@@ -96,11 +96,11 @@ func (self *Catalog) internalStartBenchmark(request BenchmarkRequest) (Benchmark
 	job := &benchmarkJob{cancel: cancel, status: BenchmarkStatus{ID: self.benchmarkIndex,
 		State: JobRunning, Cores: cores, DataSize: request.DataSize,
 		PageSizes: BenchmarkPageSizes(), MaxPrefetch: maxPrefetch,
-		Steps: []sequence.BenchmarkStep{}, Started: time.Now().UTC()}}
+		Steps: []series.BenchmarkStep{}, Started: time.Now().UTC()}}
 	self.benchmark = job
 	// NOTE: Extra above MaxPrefetch turns off the early stop, so every page size is measured
 	// with every prefetch from 0 to the number of cores.
-	options := sequence.BenchmarkOptions{Config: request.Database.Create(TickSize),
+	options := series.BenchmarkOptions{Config: request.Database.Create(TickSize),
 		DataSize: request.DataSize, FileSizes: job.status.PageSizes, MaxPrefetch: maxPrefetch,
 		Extra: float64(maxPrefetch + 1), Generate: generator.Fill}
 	self.running.Add(1)
@@ -148,8 +148,8 @@ func (self *benchmarkJob) Status() BenchmarkStatus {
 }
 
 func (self *benchmarkJob) run(ctx context.Context, root string, database config.Database,
-	options sequence.BenchmarkOptions) {
-	settings, err := sequence.Benchmark(ctx, root, options, self.progress)
+	options series.BenchmarkOptions) {
+	settings, err := series.Benchmark(ctx, root, options, self.progress)
 	self.mutex.Lock()
 	defer self.mutex.Unlock()
 	self.status.Finished = time.Now().UTC()
@@ -167,7 +167,7 @@ func (self *benchmarkJob) run(ctx context.Context, root string, database config.
 	}
 }
 
-func (self *benchmarkJob) progress(step sequence.BenchmarkStep) {
+func (self *benchmarkJob) progress(step series.BenchmarkStep) {
 	self.mutex.Lock()
 	defer self.mutex.Unlock()
 	self.status.Steps = append(self.status.Steps, step)

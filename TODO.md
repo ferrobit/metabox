@@ -1,6 +1,6 @@
 # metabox TODO
 
-## Sequence database (`pkg/database/sequence`)
+## Series database (`pkg/database/series`)
 
 ### Engine
 
@@ -70,14 +70,14 @@
 - [x] Read-only databases cannot be created or truncated; `Write` fails on a
       read-only database and `Read` fails on a write-only one.
 - [x] `ModeTruncate` removes all data files and keeps the config.
-- [x] Exclusive lock file `sequence.lock` (`flock`): one owner at a time;
+- [x] Exclusive lock file `series.lock` (`flock`): one owner at a time;
       the kernel releases it if the process dies; `Free` removes it.
 - [ ] Shared lock mode: many readers at once, or a single writer and no
       readers.
 
 ### Step 5: Middle writes and compaction
 
-- [x] Database version 2 (`version` key in `sequence.toml`): every data file
+- [x] Database version 2 (`version` key in `series.toml`): every data file
       starts with a 16-byte header (magic `mboxseq1`, index of the first live
       record). Version 1 databases open read-only as is and are upgraded on
       the first writable open.
@@ -128,7 +128,7 @@
       required on create, 0 on open takes the stored size, a different size
       is an error. The database knows nothing about the record format.
 - [x] Optional journal (`journal = "sync"`, `none` by default): every write
-      is appended to `sequence.journal` as a block (magic `jrnl`, length,
+      is appended to `series.journal` as a block (magic `jrnl`, length,
       CRC32C, records) and fsynced before the data files change. Records
       moved between files by middle writes are journaled too. A checkpoint
       (`Sync()`, `Free()`, `compression_delay` after the last write, or a
@@ -161,12 +161,36 @@
       keys that reach into the next file and replays the journal.
 - [x] Compaction checks only files touched by writes (a flag in the file
       entry) and their neighbours.
-- [x] `sequence.toml` without `version` is refused as damaged, another
+- [x] `series.toml` without `version` is refused as damaged, another
       version as unsupported; no upgrade code until the format settles.
 - [ ] TODO: Region locks instead of the global lock, if compaction pauses
       become noticeable.
 - [ ] TODO: Huge databases map every file; `vm.max_map_count` (65530 by
       default) limits a database to about 128 GiB with 2 MiB files.
+
+### Step 6: Series, identity and log
+
+- [x] The package is `pkg/database/series` (it was `sequence`); a database
+      keeps `series.toml`, `series.lock` and `series.journal`.
+- [x] Database version 4: `series.toml` holds `uuid` (made when the database
+      is created), `provider` (short name) and `symbol` (in the letter case
+      it was recognized with). A data file header is 32 bytes: codec magic,
+      packed size, UUID of the database. The journal starts with a 24-byte
+      header (magic `mobxjrnl`, UUID); the lock file holds the UUID as text.
+- [x] A data file or a journal with another UUID is not ours. A writable
+      database removes it and logs a warning (a data file is emptied and
+      keeps its name, so the list of files of a reader stays valid); a
+      read-only database skips it. The check runs when the file is first
+      read, not when the database is opened.
+- [x] A folder with the old `sequence.toml` is refused as the old format:
+      remove it and import the data again.
+- [x] `pkg/log`: `Logger` (`Debug`, `Info`, `Warn`, `Error`, `Panic`,
+      `Enabled`), `NilLogger` and `NewLogger(writer, level)`. `Config.Log`
+      passes it to a database: every error of the database API and of its
+      background work (compaction, flush, prefetch, batch timer, `Free`)
+      goes to the log. `Catalog.SetLog` hands it to every database; the
+      program logs to stderr (`metabox.log`) from level `INFO`.
+- [ ] TODO: Show warnings and errors of the log in the UI.
 
 ## Web interface (`web`, `pkg/server`)
 
@@ -251,6 +275,28 @@
       written at once; unknown formats and symbols are skipped and listed.
 - [x] Web: File, Import from Disk (Ctrl+Alt+F): folder browser, Import (one
       pass) or Preview (editable plan), progress with Stop.
+- [x] Names (2026-11-27): a provider is kept by its short identifier and
+      shown by its full name; a symbol is composed from the dictionary
+      entries as they are spelled there (`symbols.Database.Spell`), a symbol
+      the dictionary does not know is shown in upper case. The folder of a
+      database is always lower case: `catalog.SymbolName` turns it back
+      into the symbol.
+- [x] Provider of an import (2026-11-27): every importer names its provider
+      (`imports.Info.ProviderID`). An import without a provider (`"provider":
+      ""`, the default "Detect automatically") files every symbol under the
+      provider of its file format and creates the provider when needed;
+      `PlanGroup.Provider`, `Plan.Stored`, `ImportGroup.Provider`,
+      `JobStatus.Providers`.
+- [x] Do not merge symbols (2026-11-27, `"separate": true`, off by
+      default): data of a symbol that exists goes into a new database
+      `<symbol>@<yyyymmdd>[-<n>][.<timeframe>]` (`catalog.VariantName`);
+      otherwise it is added to the existing one, the single file upload
+      too. The tree marks a database as `default` or by its import date.
+- [x] Web: a provider is created by a form (name, identifier, kind,
+      website, markets, description), also as a copy of an existing one;
+      identifiers are unique. The catalog of user providers is still kept
+      in the browser.
+- [ ] Keep the cards of user providers on the server, not in the browser.
 - [ ] Preview of a TAR.GZ archive reads it twice (scan and import).
 - [ ] Choose the format in the plan when several importers fit a file.
 - [ ] Upload from another computer (`webkitdirectory`) if the browser is not
@@ -306,7 +352,7 @@
       `data_path`, switched at runtime), defaults for new databases (page
       size, cache, prefetch, compression, level, delay, journal) in
       `~/.config/metabox/database.toml`; Save and Reset to Defaults.
-- [x] Run Benchmark (`sequence.Benchmark` in the database folder, 2 GiB of
+- [x] Run Benchmark (`series.Benchmark` in the database folder, 2 GiB of
       synthetic ticks by default): pages 128 KB to 8 MB, prefetch a third
       of the steps past the fastest one, live chart of MB/s per prefetch,
       Cancel, Apply Result (cache = 2 × prefetch). Each page size's test
@@ -493,8 +539,9 @@ Design and the HTTP API: `docs/architecture.md`.
 - [x] Keep config in `~/.config/metabox/config.toml`.
 - [x] `data_path` points to quote data; default is `data` next to the config.
 - [x] Data layout: `<data>/<kind>/<provider>/<symbol>/` with lowercase names,
-      where kind is `test` or `realtime` and each symbol is a sequence
-      database.
+      where kind is `test` or `realtime`, provider is its short identifier
+      and each symbol is a series database; a separate import of a symbol
+      is `<symbol>@<yyyymmdd>[-<n>]`.
 - [x] `database.toml` next to `config.toml` holds the defaults for new
       databases; `catalog.SaveRoot` changes `data_path` and closes open
       databases (refused while an import or a benchmark runs).

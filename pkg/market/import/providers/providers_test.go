@@ -166,6 +166,7 @@ func TestFactory_Find(t *testing.T) {
 		info := importer.Info()
 		require.NotEmpty(t, info.Title)
 		require.NotEmpty(t, info.Provider)
+		require.Regexp(t, `^[a-z0-9][a-z0-9._-]{0,63}$`, info.ProviderID)
 		require.True(t, strings.HasPrefix(info.Website, "http"))
 		require.NotEmpty(t, info.Kinds)
 		require.NotEmpty(t, info.Documents)

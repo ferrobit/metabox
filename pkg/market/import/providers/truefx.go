@@ -21,7 +21,8 @@ var (
 
 func (self trueFXImporter) Info() imports.Info {
 	return imports.Info{Format: quote.FormatTrueFX, Version: quote.VersionV1,
-		Title: "TrueFX historical tick data", Provider: "TrueFX (Integral)",
+		ProviderID: "truefx",
+		Title:      "TrueFX historical tick data", Provider: "TrueFX (Integral)",
 		Website: "https://www.truefx.com", Markets: "FX, about 15 major pairs since 2009",
 		Kinds: []quote.Kind{quote.KindQuotes}, Delimiter: ",", Header: false,
 		TimeFormat: "yyyyMMdd HH:mm:ss.SSS", TimeZone: "UTC (GMT)",

@@ -1,6 +1,6 @@
 //go:build !linux
 
-package sequence
+package series
 
 func dropCache(path string) error {
 	// NOTE: Without a page cache drop the benchmark measures warm reads.

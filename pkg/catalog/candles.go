@@ -3,7 +3,7 @@ package catalog
 import (
 	"fmt"
 
-	"orion.io/tools/metabox/pkg/database/sequence"
+	"orion.io/tools/metabox/pkg/database/series"
 	"orion.io/tools/metabox/pkg/market/bars"
 	imports "orion.io/tools/metabox/pkg/market/import"
 	"orion.io/tools/metabox/pkg/market/quote"
@@ -30,19 +30,19 @@ func (self *Catalog) ReadCandles(kind, provider, symbol, timeframe string, from 
 	}
 }
 
-func readInfo(database sequence.Database, name string) (SymbolInfo, error) {
+func readInfo(database series.Database, name string) (SymbolInfo, error) {
 	result := SymbolInfo{Name: name, Data: quote.DataTicks}
 	switch size := database.Config().RecordSize; size {
 	case TickSize:
 		var ticks [1]quote.Tick
-		if count, err := database.Read(0, sequence.MakeSlice(ticks[:])); err != nil {
+		if count, err := database.Read(0, series.MakeSlice(ticks[:])); err != nil {
 			return SymbolInfo{}, fmt.Errorf("failed to read '%v': %w", name, err)
 		} else if result.Intervals = bars.Timeframes(); count != 0 {
 			result.First = QuoteKey(&ticks[0])
 		}
 	case RateSize:
 		rates := make([]quote.MqlRate, imports.ProbeRates)
-		if count, err := database.Read(0, sequence.MakeSlice(rates)); err != nil {
+		if count, err := database.Read(0, series.MakeSlice(rates)); err != nil {
 			return SymbolInfo{}, fmt.Errorf("failed to read '%v': %w", name, err)
 		} else if result.Data = quote.DataCandles; count != 0 {
 			result.First = imports.RateKey(&rates[0])
@@ -57,7 +57,7 @@ func readInfo(database sequence.Database, name string) (SymbolInfo, error) {
 	return result, nil
 }
 
-func readCandles(database sequence.Database, name, timeframe string, from uint64,
+func readCandles(database series.Database, name, timeframe string, from uint64,
 	target []quote.MqlRate) (int, error) {
 	info, err := readInfo(database, name)
 	if err != nil {
@@ -67,7 +67,7 @@ func readCandles(database sequence.Database, name, timeframe string, from uint64
 			return 0, fmt.Errorf("%w: candles '%v' have only timeframe '%v'", ErrInvalidName,
 				name, info.Timeframe)
 		}
-		return database.Read(from, sequence.MakeSlice(target))
+		return database.Read(from, series.MakeSlice(target))
 	} else if timeframe == "" {
 		return 0, fmt.Errorf("%w: timeframe is required for ticks", ErrInvalidName)
 	}
@@ -80,11 +80,11 @@ func readCandles(database sequence.Database, name, timeframe string, from uint64
 		bars.NewBuilder(seconds), target)
 }
 
-func aggregate(database sequence.Database, key uint64, source []quote.Tick,
+func aggregate(database series.Database, key uint64, source []quote.Tick,
 	builder bars.Builder, target []quote.MqlRate) (int, error) {
 	result, work := 0, 0
 	for result < len(target) {
-		count, err := database.Read(key, sequence.MakeSlice(source))
+		count, err := database.Read(key, series.MakeSlice(source))
 		if err != nil {
 			return result, fmt.Errorf("failed to read ticks after %v: %w", key, err)
 		} else if count == 0 {

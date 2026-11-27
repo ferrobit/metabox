@@ -92,6 +92,8 @@ const desk = (() => {
       "Russian broker. Export of trades and bars of the Moscow Exchange instruments."],
     ["moex", "Moscow Exchange", "https://www.moex.com", "exchange", ["Stocks", "Bonds", "Forex"], "",
       "The exchange itself: full order log files of the stock and currency markets."],
+    ["generic", "Other sources", "https://stooq.com", "custom", ["Any"], "",
+      "Files of no particular provider: any CSV whose header names the date and the prices."],
   ];
 
   const PROVIDER_KINDS = { broker: "Broker", exchange: "Exchange", vendor: "Data vendor", platform: "Trading platform",
@@ -720,7 +722,8 @@ const desk = (() => {
       status: "running", progress: 0, started: now(), seconds: 0, inputs: data.inputs || {} };
     run.result = runResult(`run/${run.id}`, run.deposit);
     model.runs.unshift(run);
-    journal("Tester", `run #${run.id} started: ${robot(run.robot).name} on ${run.provider}/${run.symbol}`);
+    journal("Tester", `run #${run.id} started: ${robot(run.robot).name} on ` +
+      `${providerName(run.provider)} · ${run.symbol}`);
     emit("runs");
     return run;
   }
@@ -756,6 +759,12 @@ const desk = (() => {
   function saveCatalog() {
     store(CUSTOM_PROVIDERS_KEY, JSON.stringify(model.catalog.filter((item) => item.origin === "user")));
     emit("providers");
+  }
+
+  // NOTE: A provider is kept by its short identifier; people read its full name.
+  function providerName(id) {
+    const item = model.catalog.find((entry) => entry.id === id);
+    return item ? item.name : String(id || "");
   }
 
   function provider(id) {
@@ -1171,7 +1180,7 @@ const desk = (() => {
       const key = quoteKey(item.id, record.name);
       const known = SYMBOLS[record.name];
       const info = { symbol: record.name, description: known ? known[0] : record.name,
-        category: `${record.provider}/${record.source}`, digits: record.digits, price: record.bid,
+        category: `${providerName(record.provider)} · ${record.source}`, digits: record.digits, price: record.bid,
         value: record.contractSize, spread: record.point > 0 ? Math.round((record.ask - record.bid) / record.point) : 0,
         point: record.point, provider: record.provider, source: record.source, data: record.data,
         timeframe: record.timeframe, finished: record.finished };
@@ -1303,7 +1312,7 @@ const desk = (() => {
       note: snapshot.state === "error" ? snapshot.error || "error" : snapshot.state === "running" ?
         `replay ${speedLabel(snapshot.speed)}` : REMOTE_NOTES[snapshot.state] || snapshot.state,
       address: `test data, ${speedLabel(snapshot.speed)}`, server: "Emulator",
-      account: sources.map((source) => source.provider).join(", "), currency: snapshot.currency,
+      account: sources.map((source) => providerName(source.provider)).join(", "), currency: snapshot.currency,
       balance: funds.balance, leverage: `1:${snapshot.leverage}`,
       settings: { sources, balance: snapshot.balance, currency: snapshot.currency, leverage: snapshot.leverage,
         hedging: snapshot.hedging, speed: snapshot.speed, from: snapshot.from || "", paused: !!snapshot.paused } });
@@ -1605,7 +1614,7 @@ const desk = (() => {
         continue;
       }
       bucket = current;
-      const mixed = mixBucket(current ^ seedOf(prefix));
+      const mixed = mixBucket(current ^ seedOf(prefix.toLowerCase()));
       if (mixed % MARK_NOTE_EVERY !== 0) {
         continue;
       }
@@ -1689,8 +1698,8 @@ const desk = (() => {
   start();
   return {
     TIMEFRAMES, PROVIDER_KINDS, SPEEDS, robots: ROBOTS, model, on, now, spec, quote, terminal, robot, instance,
-    instanceTitle, provider, account, summary, positionProfit, placeOrder, closePosition, closeAll, cancelOrder,
-    setTerminalStatus, saveTerminal, removeTerminal, restartTerminal, setRobotStatus, setAllRobots, attachRobot,
+    instanceTitle, provider, providerName, account, summary, positionProfit, placeOrder, closePosition, closeAll,
+    cancelOrder, setTerminalStatus, saveTerminal, removeTerminal, restartTerminal, setRobotStatus, setAllRobots, attachRobot,
     removeRobot,
     startRun, stopRun, removeRun, runTrades, saveProvider, removeProvider, handles, request, series, tick,
     pinJournal, flag, setFlag, chartMarks, refresh,

@@ -1,4 +1,4 @@
-package sequence
+package series
 
 import (
 	"errors"
@@ -21,8 +21,8 @@ type recordBatch struct {
 var _ Batch = &recordBatch{}
 
 func (self *database) NewBatch() (Batch, FreeFunc, error) {
-	if err := self.checkAccess(ModeReadOnly); err != nil {
-		return nil, NilFreeFunc, fmt.Errorf("sequence.NewBatch failed: %w", err)
+	if err := self.report(self.checkAccess(ModeReadOnly)); err != nil {
+		return nil, NilFreeFunc, fmt.Errorf("series.NewBatch failed: %w", err)
 	}
 	recordSize := self.config.RecordSize
 	size := max(self.config.BatchSize/recordSize, 1) * recordSize
@@ -35,8 +35,8 @@ func (self *database) NewBatch() (Batch, FreeFunc, error) {
 func (self *recordBatch) Flush() error {
 	self.locker.Lock()
 	defer self.locker.Unlock()
-	if err := self.flush(); err != nil {
-		return fmt.Errorf("sequence.Batch.Flush failed: %w", err)
+	if err := self.database.report(self.flush()); err != nil {
+		return fmt.Errorf("series.Batch.Flush failed: %w", err)
 	}
 	return nil
 }
@@ -46,7 +46,8 @@ func (self *recordBatch) Free() {
 	defer self.locker.Unlock()
 	if !self.freed {
 		self.timer.Stop()
-		_ = self.flush()
+		// NOTE: Free cannot return errors, it logs them; call Flush before Free to check them.
+		_ = self.database.report(self.flush())
 		self.freed = true
 	}
 }
@@ -68,7 +69,7 @@ func (self *database) ownBatch(batch Batch) (*recordBatch, error) {
 func (self *recordBatch) expire() {
 	self.locker.Lock()
 	defer self.locker.Unlock()
-	if err := self.flush(); err != nil && self.failure == nil {
+	if err := self.database.report(self.flush()); err != nil && self.failure == nil {
 		self.failure = err
 	}
 }

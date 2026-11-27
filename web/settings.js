@@ -1144,6 +1144,7 @@ function providerCard(item) {
   if (item.kind !== "vendor") {
     actions.append(settingsButton("Add Terminal…", () => leaveSettings(() => openTerminalDialog("", { provider: item.id }))));
   }
+  actions.append(settingsButton("Duplicate…", () => openProviderEditor("", { copy: item.id })));
   if (item.origin === "user") {
     actions.append(settingsButton("Edit…", () => openProviderEditor(item.id)),
       settingsButton("Remove…", () => confirmDialog({ title: "Remove Provider", icon: "trash", tone: "error",

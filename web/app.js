@@ -274,16 +274,37 @@ function symbolKey(params) {
   return `${params.kind}/${params.provider}/${params.symbol}`;
 }
 
+// NOTE: A symbol is '<symbol>[@<import date>[-<number>]][.<timeframe>]'. It keeps the letters the dictionary
+// spells it with; the date marks a database that was imported without merging, the timeframe marks candles.
+const SYMBOL_PARTS = /^(.*?)(?:@(\d{4})(\d{2})(\d{2})(?:-(\d+))?)?(?:\.((?:mn|[smhdw])\d+))?$/i;
+
+function symbolParts(symbol) {
+  const match = SYMBOL_PARTS.exec(String(symbol || "")) || [];
+  return { name: match[1] || "", date: match[2] ? `${match[2]}-${match[3]}-${match[4]}` : "",
+    number: Number(match[5]) || 1, timeframe: (match[6] || "").toUpperCase() };
+}
+
 function symbolData(symbol) {
-  return /\.[a-z]+\d+$/.test(symbol) ? "candles" : "ticks";
+  return symbolParts(symbol).timeframe ? "candles" : "ticks";
+}
+
+// NOTE: The date of the import of a separate database, "" for the default database of a symbol.
+function symbolVariant(symbol) {
+  const parts = symbolParts(symbol);
+  return parts.date === "" ? "" : parts.number > 1 ? `${parts.date} (${parts.number})` : parts.date;
 }
 
 function symbolBase(symbol) {
-  return symbolData(symbol) === "candles" ? symbol.slice(0, symbol.lastIndexOf(".")) : symbol;
+  const variant = symbolVariant(symbol);
+  return variant ? `${symbolParts(symbol).name} - ${variant}` : symbolParts(symbol).name;
 }
 
 function symbolTimeframe(symbol) {
-  return symbolData(symbol) === "candles" ? symbol.slice(symbol.lastIndexOf(".") + 1).toUpperCase() : "";
+  return symbolParts(symbol).timeframe;
+}
+
+function symbolLabel(symbol) {
+  return symbolData(symbol) === "candles" ? `${symbolBase(symbol)} ${symbolTimeframe(symbol)}` : symbolBase(symbol);
 }
 
 function resetSymbolInfos() {
@@ -391,7 +412,7 @@ class NavigatorView {
     const filtered = text !== "" || this.kind !== "all";
     const items = [];
     for (const provider of state.providers) {
-      const named = text !== "" && provider.name.toLowerCase().includes(text);
+      const named = text !== "" && `${provider.name} ${desk.providerName(provider.name)}`.toLowerCase().includes(text);
       const symbols = provider.symbols.filter((symbol) => (this.kind === "all" || symbolData(symbol) === this.kind) &&
         (text === "" || named || symbol.toLowerCase().includes(text)));
       if (!filtered || symbols.length !== 0 || (named && this.kind === "all")) {
@@ -421,7 +442,7 @@ class NavigatorView {
     actions.append(iconButton("import", "Import Test Data…", () => openDiskDialog(provider.name)));
     row.title = known ? `${known.name} · ${known.markets.join(", ")}` : provider.name;
     row.append(chevron, icon((known && PROVIDER_ICONS[known.kind]) || "database", "tree-icon"),
-      element("span", "tree-label", provider.name),
+      element("span", "tree-label", desk.providerName(provider.name)),
       element("span", "tree-about", known ? known.markets.join(", ") : ""), actions,
       element("span", "side-count", filtered ? `${symbols.length} / ${provider.symbols.length}` :
         String(provider.symbols.length)));
@@ -449,8 +470,14 @@ class NavigatorView {
         openRunDialog({ provider: params.provider, symbol: params.symbol })),
       iconButton("table", "Open Quotes Table", () => openSymbol("quotes", params)),
       iconButton("split", "Open Chart to the Side", () => openSymbol("chart", params, { fresh: true, side: "right" })));
-    entry.append(icon(DATA_KINDS[data][0], "tree-icon"), element("span", "tree-label", symbolBase(params.symbol)),
-      pill(data === "candles" ? symbolTimeframe(params.symbol) : "ticks"), actions, count);
+    const variant = symbolVariant(params.symbol);
+    const name = symbolParts(params.symbol).name;
+    // NOTE: The tree is narrow: the mark next to the name is "default" or the date of a separate import.
+    const mark = element("span", "tree-about", variant || "default");
+    entry.title = variant ? `${name} - ${variant}: a separate database, imported ${variant}` :
+      `${name}: the default database of the symbol`;
+    entry.append(icon(DATA_KINDS[data][0], "tree-icon"), element("span", "tree-label", name),
+      pill(data === "candles" ? symbolTimeframe(params.symbol) : "ticks"), mark, actions, count);
     entry.tabIndex = 0;
     entry.dataset.key = key;
     if (sameSymbol(state.selected, params)) {
@@ -561,7 +588,7 @@ class NavigatorView {
     const provider = desk.provider(selected.provider);
     const title = element("div", "data-detail-text");
     title.append(element("span", "data-detail-title", symbolBase(selected.symbol)),
-      element("span", "data-detail-about", provider ? `${selected.provider} · ${provider.markets.join(", ")}` :
+      element("span", "data-detail-about", provider ? `${provider.name} · ${provider.markets.join(", ")}` :
         selected.provider));
     const top = element("div", "data-detail-head");
     top.append(iconTile(DATA_KINDS[data][0], data === "candles" ? "up" : ""), title);
@@ -572,6 +599,8 @@ class NavigatorView {
     const facts = element("dl", "data-facts");
     facts.append(element("dt", "", "Stored as"), element("dd", "", data === "candles" ?
       `${symbolTimeframe(selected.symbol)} candles` : "ticks (bid and ask)"),
+    element("dt", "", "Database"), element("dd", "", symbolVariant(selected.symbol) ?
+      `separate, imported ${symbolVariant(selected.symbol)}` : "default"),
     element("dt", "", "Records"), element("dd", "number", known ? (Number(info.count) || 0).toLocaleString("en-US") :
       info ? "not available" : "…"),
     element("dt", "", "Timeframes"), frames);
@@ -646,7 +675,7 @@ function providerMenu(provider, key) {
     "-",
     { label: state.collapsed.has(key) ? "Expand" : "Collapse", action: () => toggleProvider(key) },
     { label: "Provider Details…", action: () => openSettings("providers") },
-    { label: "Copy Name", action: () => copyText(provider) },
+    { label: "Copy Name", action: () => copyText(desk.providerName(provider)) },
     "-",
     { label: "Refresh", action: () => loadProviders() },
   ];
@@ -1550,8 +1579,8 @@ function editorPosition() {
 }
 
 function symbolTitle(name, params) {
-  const owner = params.kind === "live" ? terminalName(params.provider) : params.provider;
-  return name === "chart" ? `${params.symbol} · ${owner}` : `${params.symbol} quotes`;
+  const owner = params.kind === "live" ? terminalName(params.provider) : desk.providerName(params.provider);
+  return name === "chart" ? `${symbolLabel(params.symbol)} · ${owner}` : `${symbolLabel(params.symbol)} quotes`;
 }
 
 function addSymbolPanel(name, params, position, floating) {
@@ -1951,24 +1980,15 @@ function syncThemes() {
   applyTheme(themes.find(wanted) ? wanted : themes.find(state.theme) ? state.theme : DEFAULT_THEME);
 }
 
-function openProviderDialog() {
-  byId("provider-name").value = "";
-  byId("provider-error").textContent = "";
-  byId("provider-catalog").replaceChildren(...desk.model.catalog
-    .filter((item) => !state.providers.some((provider) => provider.name === item.id))
-    .map((item) => new Option(item.name, item.id)));
-  byId("provider-dialog").showModal();
-}
-
 function fillImportProviders(select, wanted) {
   const existing = state.providers.map((item) => item.name);
   const catalog = desk.model.catalog.filter((item) => !existing.includes(item.id));
   const stored = document.createElement("optgroup");
   stored.label = "With test data";
-  stored.append(...existing.map((name) => new Option(name)));
+  stored.append(...existing.map((name) => new Option(desk.providerName(name), name)));
   const other = document.createElement("optgroup");
   other.label = "From the catalog, created on import";
-  other.append(...catalog.map((item) => new Option(`${item.id} (${item.name})`, item.id)));
+  other.append(...catalog.map((item) => new Option(item.name, item.id)));
   select.replaceChildren(...[stored, other].filter((group) => group.children.length !== 0));
   const selected = typeof wanted === "string" ? wanted : state.selected && state.selected.kind === state.kind ?
     state.selected.provider : "";
@@ -1980,13 +2000,44 @@ function fillImportProviders(select, wanted) {
 async function ensureDataProvider(name) {
   if (!state.providers.some((item) => item.name === name)) {
     await api("POST", `/api/${state.kind}/providers`, JSON.stringify({ name }));
-    log(`Provider ${name} created.`);
+    log(`Provider ${desk.providerName(name)} created.`);
     await loadProviders();
+  }
+}
+
+// NOTE: The provider of a file is known from its format, unless the user names another one.
+function detectedProvider() {
+  const match = detection.matches[detection.selected];
+  return match && match.info.providerId ? match.info.providerId : "";
+}
+
+function selectProviderOption(select, id) {
+  if (![...select.options].some((option) => option.value === id)) {
+    select.append(new Option(desk.providerName(id), id));
+  }
+  select.value = id;
+}
+
+function paintImportProvider() {
+  const auto = byId("import-provider-auto").checked;
+  const select = byId("import-provider");
+  const provider = detectedProvider();
+  select.querySelectorAll("option[data-auto]").forEach((option) => option.remove());
+  select.disabled = auto;
+  if (auto && provider) {
+    selectProviderOption(select, provider);
+  } else if (auto) {
+    const waiting = new Option("Detected from the file", "");
+    waiting.dataset.auto = "true";
+    select.prepend(waiting);
+    select.value = "";
   }
 }
 
 function openImportDialog(provider) {
   fillImportProviders(byId("import-provider"), provider);
+  byId("import-provider-auto").checked = !(typeof provider === "string" && provider !== "");
+  byId("import-separate").checked = false;
   byId("import-name").value = "";
   byId("import-file").value = "";
   byId("import-error").textContent = "";
@@ -1997,6 +2048,7 @@ function openImportDialog(provider) {
   detection.symbol = "";
   detection.guess = "";
   renderDetection();
+  paintImportProvider();
   resetImportDatabase("import-dialog");
   byId("import-dialog").showModal();
 }
@@ -2171,6 +2223,7 @@ function selectDetected(index) {
     detection.symbol = symbol;
   }
   renderDetection();
+  paintImportProvider();
 }
 
 async function detectImportFormat() {
@@ -2272,35 +2325,22 @@ async function openFormatsDialog() {
   }
 }
 
-async function submitProvider(event) {
-  if (event.submitter && event.submitter.value === "cancel") {
-    return;
-  }
-  event.preventDefault();
-  try {
-    const result = await api("POST", `/api/${state.kind}/providers`,
-      JSON.stringify({ name: byId("provider-name").value }));
-    byId("provider-dialog").close();
-    log(`Provider ${result.name || byId("provider-name").value} created.`);
-    await loadProviders();
-  } catch (error) {
-    byId("provider-error").textContent = error.message;
-  }
-}
-
 async function submitImport(event) {
   if (event.submitter && event.submitter.value === "cancel") {
     return;
   }
   event.preventDefault();
   const kind = state.kind;
-  const provider = byId("import-provider").value;
+  const provider = byId("import-provider-auto").checked ? detectedProvider() : byId("import-provider").value;
   const name = byId("import-name").value;
   const file = byId("import-file").files[0];
   const match = detection.matches[detection.selected];
   if (!match) {
     byId("import-error").textContent = detection.matches.length > 1 ? "Choose the file format." :
       "The file format is not recognized.";
+    return;
+  } else if (!provider) {
+    byId("import-error").textContent = "The provider of this format is not known: choose a provider.";
     return;
   }
   const button = event.submitter;
@@ -2314,11 +2354,14 @@ async function submitImport(event) {
     if (database) {
       query.set("database", JSON.stringify(database));
     }
+    if (byId("import-separate").checked) {
+      query.set("separate", "true");
+    }
     const result = await api("POST", `/api/${kind}/providers/${encodeURIComponent(provider)}/symbols?${query}`,
       file, "text/csv");
     byId("import-dialog").close();
     log(`Imported ${result.count} ${result.data === "candles" ? "candles" : "quotes"} into ` +
-      `${provider}/${result.name} (${match.info.title}).`);
+      `${desk.providerName(provider)} · ${symbolLabel(result.name)} (${match.info.title}).`);
     await loadProviders();
     openSymbol("chart", { kind, provider, symbol: result.name });
   } catch (error) {
@@ -2593,7 +2636,7 @@ const DISK_PATH_KEY = "metabox.import.path";
 const DISK_SOURCE_KEY = "metabox.import.source";
 const DISK_POLL = 500;
 const DISK_COMPLETE_DELAY = 150;
-const SYMBOL_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+const SYMBOL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const DISK_SOURCES = {
   file: { label: "File", icon: "file", text: "One CSV or text file, plain or compressed.",
     choose: "chooseFile", placeholder: "/home/user/quotes/EURUSD_Ticks.csv",
@@ -2644,8 +2687,8 @@ function showDiskStep(step) {
   byId("disk-back").hidden = step !== "plan";
   byId("disk-run").hidden = step !== "plan";
   byId("disk-stop").hidden = step !== "progress";
-  byId("disk-provider").disabled = step !== "browse";
-  byId("disk-provider-new").disabled = step !== "browse";
+  byId("disk-owner").hidden = step !== "browse";
+  byId("disk-merge").hidden = step !== "browse";
   byId("disk-error").textContent = "";
   disk.steps.set(DISK_STEPS.indexOf(step));
   if (typeof updateDiskDatabaseTab === "function") {
@@ -2653,11 +2696,32 @@ function showDiskStep(step) {
   }
 }
 
+// NOTE: "" asks the server to file every symbol under the provider of its file format.
+function diskProvider() {
+  return byId("disk-provider-auto").checked ? "" : byId("disk-provider").value;
+}
+
 function renderDiskProvider() {
-  const name = byId("disk-provider").value;
+  const auto = byId("disk-provider-auto").checked;
+  const select = byId("disk-provider");
+  select.querySelectorAll("option[data-auto]").forEach((option) => option.remove());
+  select.disabled = auto;
+  if (auto) {
+    const waiting = new Option("Detected from the files", "");
+    waiting.dataset.auto = "true";
+    select.prepend(waiting);
+    select.value = "";
+  } else if (select.value === "" && select.options.length !== 0) {
+    select.selectedIndex = 0;
+  }
+  const name = select.value;
   const known = desk.provider(name);
   const info = byId("disk-provider-info");
-  if (known) {
+  if (auto) {
+    info.replaceChildren(iconTile("wand"), element("strong", "", "Recognized during the import"),
+      element("span", "provider-about", "Files of Dukascopy go to Dukascopy, files of Binance to Binance and so " +
+        "on. A provider that has no test data yet is created by the import."));
+  } else if (known) {
     info.replaceChildren(...providerFacts(known));
   } else {
     info.replaceChildren(iconTile("organization"), element("strong", "", name), pill("Custom"),
@@ -2691,11 +2755,16 @@ function setDiskSource(source) {
 }
 
 function openDiskDialog(provider) {
+  const running = disk.job && disk.timer;
   fillImportProviders(byId("disk-provider"), provider);
+  if (!running) {
+    byId("disk-provider-auto").checked = !(typeof provider === "string" && provider !== "");
+    byId("disk-separate").checked = false;
+  }
   renderDiskProvider();
   resetImportDatabase("disk-dialog");
   byId("disk-dialog").showModal();
-  if (disk.job && disk.timer) {
+  if (running) {
     showDiskStep("progress");
     return;
   }
@@ -2757,14 +2826,18 @@ function diskSource() {
 
 async function startDiskAuto() {
   const path = diskSource();
+  const provider = diskProvider();
   if (path) {
     try {
-      await ensureDataProvider(byId("disk-provider").value);
+      if (provider) {
+        await ensureDataProvider(provider);
+      }
     } catch (error) {
       byId("disk-error").textContent = error.message;
       return;
     }
-    await runDiskJob({ kind: state.kind, provider: byId("disk-provider").value, root: path, auto: true }, path);
+    await runDiskJob({ kind: state.kind, provider, root: path, auto: true,
+      separate: byId("disk-separate").checked }, path);
   }
 }
 
@@ -2778,9 +2851,11 @@ async function scanDiskPath() {
   button.textContent = "Reading…";
   byId("disk-error").textContent = "";
   try {
-    await ensureDataProvider(byId("disk-provider").value);
-    disk.plan = await api("POST", "/api/import/scan", JSON.stringify({ kind: state.kind,
-      provider: byId("disk-provider").value, path }));
+    const provider = diskProvider();
+    if (provider) {
+      await ensureDataProvider(provider);
+    }
+    disk.plan = await api("POST", "/api/import/scan", JSON.stringify({ kind: state.kind, provider, path }));
     showDiskStep("plan");
     renderDiskPlan();
   } catch (error) {
@@ -2792,29 +2867,37 @@ async function scanDiskPath() {
 }
 
 function diskTarget(symbol, group) {
-  const target = String(symbol || "").trim().toLowerCase();
+  const target = String(symbol || "").trim();
   if (!SYMBOL_PATTERN.test(target)) {
     return { target: "", text: "enter a valid name", className: "error" };
   } else if (group && group.data === "candles" && !group.timeframe) {
     return { target: "", text: "timeframe is not detected", className: "error" };
   }
   const suffix = group && group.data === "candles" ? `.${group.timeframe}` : "";
-  const database = target.endsWith(suffix) ? target : target + suffix;
-  if (disk.plan.symbols.includes(database)) {
-    return { target, text: `${database} (existing, data is added)`, className: "disk-existing" };
+  const database = target.toLowerCase().endsWith(suffix.toLowerCase()) ? target : target + suffix;
+  const existing = (group && disk.plan.stored && disk.plan.stored[group.provider]) || disk.plan.symbols || [];
+  const stored = existing.find((name) => name.toLowerCase() === database.toLowerCase());
+  if (stored && byId("disk-separate").checked) {
+    return { target, text: `${symbolLabel(stored)} (exists: a separate database with the import date)`,
+      className: "disk-new" };
+  } else if (stored) {
+    return { target, text: `${symbolLabel(stored)} (existing, data is added)`, className: "disk-existing" };
   }
-  return { target, text: `${database} (new)`, className: "disk-new" };
+  return { target, text: `${symbolLabel(database)} (new)`, className: "disk-new" };
 }
 
 function renderDiskPlan() {
   const plan = disk.plan;
   const files = plan.groups.reduce((sum, group) => sum + group.files.length, 0);
   byId("disk-summary").textContent = `${plan.root}: ${plan.files} files, ${formatBytes(plan.size)}. ` +
-    `${files} files in ${plan.groups.length} groups, ${plan.skipped.length} skipped.`;
+    `${files} files in ${plan.groups.length} groups, ${plan.skipped.length} skipped. ` +
+    `Provider: ${plan.provider ? desk.providerName(plan.provider) : "by the format of every file"}. ` +
+    `A symbol that exists: ${byId("disk-separate").checked ? "a separate database with the import date" :
+      "the data is added to it"}.`;
   const table = byId("disk-groups");
   table.replaceChildren();
   const head = element("tr");
-  ["", "Symbol", "Database", "Category", "Format", "Files", "Size", "Score"].forEach((title) =>
+  ["", "Symbol", "Database", "Provider", "Category", "Format", "Files", "Size", "Score"].forEach((title) =>
     head.append(element("th", "", title)));
   table.append(element("thead"));
   table.firstChild.append(head);
@@ -2838,7 +2921,6 @@ function renderDiskPlan() {
     }
     const target = element("td", "disk-target");
     const update = () => {
-      symbol.value = symbol.value.toUpperCase();
       const result = diskTarget(symbol.value, group);
       target.textContent = result.text;
       target.className = `disk-target ${result.className}`;
@@ -2867,7 +2949,9 @@ function renderDiskPlan() {
       (group.files.length > 30 ? `\n… ${group.files.length - 30} more` : "");
     const format = group.data === "candles" ? `${group.title} · candles ${(group.timeframe || "?").toUpperCase()}` :
       `${group.title} · ticks`;
-    row.append(target, element("td", "", group.category || "?"), element("td", "", format), count,
+    const owner = element("td", "", desk.providerName(group.provider || plan.provider));
+    owner.title = group.provider || plan.provider;
+    row.append(target, owner, element("td", "", group.category || "?"), element("td", "", format), count,
       element("td", "", formatBytes(group.size)), element("td", "", String(group.score)));
     body.append(row);
     return { group, check, symbol };
@@ -2884,6 +2968,7 @@ function renderDiskPlan() {
 
 async function startDiskImport() {
   const groups = disk.rows.filter((row) => row.check.checked).map((row) => ({
+    provider: row.group.provider || disk.plan.provider,
     symbol: diskTarget(row.symbol.value, row.group).target,
     format: row.group.format,
     version: row.group.version,
@@ -2894,8 +2979,8 @@ async function startDiskImport() {
       "Every selected group needs a valid symbol name.";
     return;
   }
-  await runDiskJob({ kind: disk.plan.kind, provider: disk.plan.provider, root: disk.plan.root, groups },
-    disk.plan.root);
+  await runDiskJob({ kind: disk.plan.kind, provider: disk.plan.provider, root: disk.plan.root, groups,
+    separate: byId("disk-separate").checked }, disk.plan.root);
 }
 
 async function runDiskJob(request, root) {
@@ -2929,7 +3014,8 @@ async function pollDiskJob() {
     const text = `Import ${status.state}: ${status.done - status.skipped} files, ${status.skipped} skipped, ` +
       `${status.failed} failed, ${status.ticks.toLocaleString()} ticks, ` +
       `${status.candles.toLocaleString()} candles into ` +
-      `${status.symbols.join(", ") || "no symbols"}.`;
+      `${status.symbols.map(symbolLabel).join(", ") || "no symbols"}` +
+      `${(status.providers || []).length ? ` of ${status.providers.map(desk.providerName).join(", ")}` : ""}.`;
     log(text, status.state === "done" && status.failed === 0 ? undefined : "error");
     status.ignored.forEach((line) => log(`Skipped ${line}`));
     await loadProviders();
@@ -2951,7 +3037,7 @@ function renderDiskJob(status) {
   const counts = disk.auto ? `${status.done} files` : `${status.done} of ${status.files} files`;
   const skipped = status.skipped ? `, ${status.skipped} skipped` : "";
   const failed = status.failed ? `, ${status.failed} failed` : "";
-  const symbols = status.symbols.length ? ` Symbols: ${status.symbols.join(", ")}.` : "";
+  const symbols = status.symbols.length ? ` Symbols: ${status.symbols.map(symbolLabel).join(", ")}.` : "";
   const title = status.state.charAt(0).toUpperCase() + status.state.slice(1);
   byId("disk-status").textContent = `${title}: ${counts}${skipped}${failed}, ` +
     `${formatBytes(status.bytes)} read, ${status.ticks.toLocaleString()} ticks, ` +
@@ -3008,7 +3094,7 @@ const commands = [
   { id: "file.importSymbol", category: "Data", label: "Upload Quotes File…", shortcut: "Ctrl+Alt+I",
     run: openImportDialog },
   { id: "file.newProvider", category: "Data", label: "New Data Provider…", shortcut: "Ctrl+Alt+N",
-    run: openProviderDialog },
+    run: () => openProviderEditor("", { data: true }) },
   { id: "file.refresh", category: "Data", label: "Refresh Test Data", shortcut: "Ctrl+Alt+R",
     run: loadProviders },
   { id: "file.settings", category: "File", label: "Settings…", shortcut: "Ctrl+,", run: () => openSettings() },
@@ -3404,7 +3490,6 @@ function start() {
     desk.on(name, renderStatus);
   }
   renderStatus();
-  byId("provider-form").addEventListener("submit", submitProvider);
   byId("import-form").addEventListener("submit", submitImport);
   byId("import-file").addEventListener("change", detectImportFormat);
   for (const [source, info] of Object.entries(DISK_SOURCES)) {
@@ -3420,14 +3505,22 @@ function start() {
   disk.steps = stepList(["Source", "Preview", "Import"]);
   byId("disk-steps").replaceWith(disk.steps);
   byId("dictionary-body").append(splitPane(byId("dictionary-tabs"), byId("dictionary-main"), "dictionary"));
+  byId("import-provider-auto").addEventListener("change", paintImportProvider);
+  byId("import-provider-new").addEventListener("click", () => openProviderEditor("", { onSave: (record) => {
+    byId("import-provider-auto").checked = false;
+    fillImportProviders(byId("import-provider"), record.id);
+    paintImportProvider();
+  } }));
   byId("disk-provider").addEventListener("change", renderDiskProvider);
-  byId("disk-provider-new").addEventListener("click", () => {
-    byId("disk-dialog").close();
-    openSettings("providers");
-  });
+  byId("disk-provider-auto").addEventListener("change", renderDiskProvider);
+  byId("disk-provider-new").addEventListener("click", () => openProviderEditor("", { onSave: (record) => {
+    byId("disk-provider-auto").checked = false;
+    fillImportProviders(byId("disk-provider"), record.id);
+    renderDiskProvider();
+  } }));
   byId("disk-browse-button").addEventListener("click", browseDiskPath);
   byId("disk-upload").addEventListener("click", () => {
-    const provider = byId("disk-provider").value;
+    const provider = diskProvider();
     byId("disk-dialog").close();
     openImportDialog(provider);
   });

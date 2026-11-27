@@ -1,6 +1,7 @@
-package sequence
+package series
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -20,8 +21,10 @@ type journal struct {
 const (
 	DefaultJournalSize = 64 << 20
 	JournalBlockSize   = 3 * 4
-	JournalMagic       = uint32(0x6c6e726a) // NOTE: Bytes "jrnl" on little-endian.
-	JournalName        = "sequence.journal"
+	JournalFileMagic   = uint64(0x6c6e726a78626f6d) // NOTE: Bytes "mobxjrnl" on little-endian.
+	JournalHeaderSize  = KeySize + UUIDSize         // NOTE: File magic and database UUID.
+	JournalMagic       = uint32(0x6c6e726a)         // NOTE: Bytes "jrnl" on little-endian.
+	JournalName        = "series.journal"
 	JournalNone        = "none"
 	JournalSync        = "sync"
 )
@@ -74,7 +77,7 @@ func (self *database) checkpoint() error {
 		return nil
 	} else if err := self.sync(); err != nil {
 		return fmt.Errorf("failed to sync data files: %w", err)
-	} else if err = self.journal.handle.Truncate(0); err != nil {
+	} else if err = self.journal.handle.Truncate(int64(JournalHeaderSize)); err != nil {
 		return fmt.Errorf("failed to truncate journal: %w", err)
 	} else if err = syncFile(self.journal.handle); err != nil {
 		return fmt.Errorf("failed to sync journal: %w", err)
@@ -90,6 +93,20 @@ func (self *database) closeJournal() {
 	}
 }
 
+func (self *database) dropJournal(owner UUID) error {
+	if !self.writable() {
+		self.log.Warn("database '%v': journal belongs to database '%v', it is skipped", self.path,
+			owner)
+		return nil
+	}
+	self.log.Warn("database '%v': journal belongs to database '%v', it is removed", self.path,
+		owner)
+	if err := os.Remove(self.journalPath()); err != nil {
+		return fmt.Errorf("failed to remove foreign journal: %w", err)
+	}
+	return nil
+}
+
 func (self *database) journalPath() string {
 	return filepath.Join(self.path, JournalName)
 }
@@ -102,9 +119,14 @@ func (self *database) openJournal() error {
 		return nil
 	}
 	path := self.journalPath()
+	header := binary.NativeEndian.AppendUint64(make([]byte, 0, JournalHeaderSize),
+		JournalFileMagic)
 	handle, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND|os.O_TRUNC, 0o644)
 	if err != nil {
 		return fmt.Errorf("failed to open journal '%v': %w", path, err)
+	} else if _, err = handle.Write(append(header, self.uuid[:]...)); err != nil {
+		_ = handle.Close()
+		return fmt.Errorf("failed to write header of journal '%v': %w", path, err)
 	} else if err = syncFile(handle); err != nil {
 		_ = handle.Close()
 		return fmt.Errorf("failed to sync journal: %w", err)
@@ -122,8 +144,14 @@ func (self *database) pendingJournal() ([]byte, error) {
 		return nil, nil
 	} else if err != nil {
 		return nil, fmt.Errorf("failed to read journal: %w", err)
+	} else if len(data) < JournalHeaderSize {
+		// NOTE: A journal created right before a crash may have no header yet.
+		return nil, nil
+	} else if owner := data[KeySize:JournalHeaderSize]; binary.NativeEndian.Uint64(data) !=
+		JournalFileMagic || !bytes.Equal(owner, self.uuid[:]) {
+		return nil, self.dropJournal(UUID(owner))
 	}
-	return data, nil
+	return data[JournalHeaderSize:], nil
 }
 
 func (self *database) replayJournal(data []byte) (int, error) {
@@ -153,10 +181,15 @@ func (self *database) recoverJournal(data []byte) error {
 	if !self.writable() {
 		return nil
 	} else if len(data) != 0 {
-		if _, err := self.replayJournal(data); err != nil {
+		self.log.Warn("database '%v': journal holds %v bytes after a crash, it is replayed",
+			self.path, len(data))
+		if count, err := self.replayJournal(data); err != nil {
 			return fmt.Errorf("failed to replay journal: %w", err)
 		} else if err = self.sync(); err != nil {
 			return fmt.Errorf("failed to sync recovered data files: %w", err)
+		} else {
+			self.log.Warn("database '%v': %v records are restored from the journal", self.path,
+				count)
 		}
 	}
 	self.recovering = false

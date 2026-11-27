@@ -21,7 +21,8 @@ var (
 
 func (self krakenImporter) Info() imports.Info {
 	return imports.Info{Format: quote.FormatKraken, Version: quote.VersionV1,
-		Title: "Kraken Time and Sales", Provider: "Kraken (Payward, Inc.)",
+		ProviderID: "kraken",
+		Title:      "Kraken Time and Sales", Provider: "Kraken (Payward, Inc.)",
 		Website: "https://www.kraken.com", Markets: "crypto spot",
 		Kinds: []quote.Kind{quote.KindTrades}, Delimiter: ",", Header: true,
 		TimeFormat: "Unix epoch seconds with fraction", TimeZone: "UTC",

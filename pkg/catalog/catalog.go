@@ -9,9 +9,13 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"orion.io/tools/metabox/pkg/config"
-	"orion.io/tools/metabox/pkg/database/sequence"
+	"orion.io/tools/metabox/pkg/database/series"
+	"orion.io/tools/metabox/pkg/log"
+	"orion.io/tools/metabox/pkg/market/bars"
+	"orion.io/tools/metabox/pkg/market/import/symbols"
 	"orion.io/tools/metabox/pkg/market/quote"
 )
 
@@ -20,7 +24,9 @@ type Catalog struct {
 	running        sync.WaitGroup
 	root           string
 	directory      string
+	log            log.Logger
 	settings       config.Database
+	dictionary     *symbols.Database
 	databases      map[string]openDatabase
 	jobs           map[int]*Job
 	jobIndex       int
@@ -42,8 +48,8 @@ type SymbolInfo struct {
 }
 
 type openDatabase struct {
-	database sequence.Database
-	freeFunc sequence.FreeFunc
+	database series.Database
+	freeFunc series.FreeFunc
 }
 
 const (
@@ -51,12 +57,22 @@ const (
 	KindTest     = "test"
 )
 
+// NOTE: A database is named '<symbol>[@<import date>[-<number>]][.<timeframe>]'.
+const (
+	VariantSeparator = "@"
+	VariantFormat    = "20060102"
+	MaxVariants      = 999
+	symbolExpression = `[a-z0-9][a-z0-9._-]{0,63}(@[0-9]{8}(-[0-9]{1,3})?(\.[a-z0-9]{1,8})?)?`
+)
+
 var ErrInvalidName = errors.New("invalid name")
 
 var namePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+var storedPattern = regexp.MustCompile(`^` + symbolExpression + `$`)
+var symbolPattern = regexp.MustCompile(`(?i)^` + symbolExpression + `$`)
 
 func NewCatalog(root string) *Catalog {
-	return &Catalog{root: root, settings: config.DefaultDatabase(),
+	return &Catalog{root: root, log: log.NilLogger{}, settings: config.DefaultDatabase(),
 		databases: make(map[string]openDatabase), jobs: make(map[int]*Job)}
 }
 
@@ -68,6 +84,67 @@ func NormalizeName(name string) (string, error) {
 	return result, nil
 }
 
+// NOTE: A symbol keeps the letters the symbol dictionary spells it with. Only the path of its
+// database is written in lower case.
+func NormalizeSymbol(name string) (string, error) {
+	result := strings.TrimSpace(name)
+	if !symbolPattern.MatchString(result) {
+		return "", fmt.Errorf("%w '%v'", ErrInvalidName, name)
+	}
+	return result, nil
+}
+
+func MatchSymbol(names []string, name string) (string, bool) {
+	if slices.Contains(names, name) {
+		return name, true
+	}
+	for _, other := range names {
+		if strings.EqualFold(other, name) {
+			return other, true
+		}
+	}
+	return name, false
+}
+
+// NOTE: The import date ('EURUSD@20261127') and the timeframe of candles ('EURUSD.m1') are not
+// parts of the dictionary symbol. A symbol the dictionary does not know is written in upper
+// case, as tickers usually are.
+func SpellSymbol(dictionary *symbols.Database, name string) string {
+	if dictionary == nil {
+		return name
+	}
+	base, variant, timeframe := splitSymbol(name)
+	if spelled, ok := dictionary.Spell(base); ok {
+		return spelled + variant + strings.ToLower(timeframe)
+	} else {
+		return strings.ToUpper(base) + variant + strings.ToLower(timeframe)
+	}
+}
+
+// NOTE: A separate database of a symbol is marked by the date of its import; the second one of
+// the same day gets a number.
+func VariantName(name string, moment time.Time, number int) string {
+	base, _, timeframe := splitSymbol(name)
+	if result := base + VariantSeparator + moment.Format(VariantFormat); number > 1 {
+		return fmt.Sprintf("%v-%v%v", result, number, timeframe)
+	} else {
+		return result + timeframe
+	}
+}
+
+func splitSymbol(name string) (string, string, string) {
+	timeframe := ""
+	if index := strings.LastIndexByte(name, '.'); index > 0 {
+		if _, err := bars.Parse(strings.ToLower(name[index+1:])); err == nil {
+			name, timeframe = name[:index], name[index:]
+		}
+	}
+	if index := strings.Index(name, VariantSeparator); index > 0 {
+		return name[:index], name[index:], timeframe
+	}
+	return name, "", timeframe
+}
+
 func checkKind(kind string) error {
 	if kind != KindTest && kind != KindRealtime {
 		return fmt.Errorf("%w: unknown kind '%v'", ErrInvalidName, kind)
@@ -75,7 +152,7 @@ func checkKind(kind string) error {
 	return nil
 }
 
-func listDirectories(path string) ([]string, error) {
+func listDirectories(path string, pattern *regexp.Regexp) ([]string, error) {
 	entries, err := os.ReadDir(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return []string{}, nil
@@ -84,7 +161,7 @@ func listDirectories(path string) ([]string, error) {
 	}
 	result := make([]string, 0, len(entries))
 	for _, entry := range entries {
-		if entry.IsDir() && namePattern.MatchString(entry.Name()) {
+		if entry.IsDir() && pattern.MatchString(entry.Name()) {
 			result = append(result, entry.Name())
 		}
 	}
@@ -149,6 +226,31 @@ func (self *Catalog) internalSaveRoot(root string) error {
 	return nil
 }
 
+func (self *Catalog) SetDictionary(dictionary *symbols.Database) {
+	self.mutex.Lock()
+	defer self.mutex.Unlock()
+	self.dictionary = dictionary
+}
+
+// NOTE: A database lives in a lower case folder; its symbol is spelled by the dictionary.
+func (self *Catalog) SymbolName(name string) string {
+	self.mutex.Lock()
+	dictionary := self.dictionary
+	self.mutex.Unlock()
+	return SpellSymbol(dictionary, strings.ToLower(name))
+}
+
+func (self *Catalog) symbolNames(path string) ([]string, error) {
+	result, err := listDirectories(path, storedPattern)
+	if err != nil {
+		return nil, err
+	}
+	for index, name := range result {
+		result[index] = self.SymbolName(name)
+	}
+	return result, nil
+}
+
 func (self *Catalog) Database() config.Database {
 	self.mutex.Lock()
 	defer self.mutex.Unlock()
@@ -163,6 +265,13 @@ func (self *Catalog) SetDatabase(directory string, database config.Database) err
 	defer self.mutex.Unlock()
 	self.directory, self.settings = directory, database
 	return nil
+}
+
+func (self *Catalog) SetLog(logger log.Logger) {
+	// NOTE: Call it before the catalog is used: databases take the logger without the mutex.
+	if self.log = logger; logger == nil {
+		self.log = log.NilLogger{}
+	}
 }
 
 func (self *Catalog) SaveDatabase(database config.Database) error {
@@ -185,13 +294,13 @@ func (self *Catalog) Providers(kind string) ([]Provider, error) {
 		return nil, fmt.Errorf("catalog.Providers failed: %w", err)
 	}
 	root := self.Root()
-	names, err := listDirectories(filepath.Join(root, kind))
+	names, err := listDirectories(filepath.Join(root, kind), namePattern)
 	if err != nil {
 		return nil, fmt.Errorf("catalog.Providers failed to list providers: %w", err)
 	}
 	result := make([]Provider, 0, len(names))
 	for _, name := range names {
-		if symbols, err := listDirectories(filepath.Join(root, kind, name)); err != nil {
+		if symbols, err := self.symbolNames(filepath.Join(root, kind, name)); err != nil {
 			return nil, fmt.Errorf("catalog.Providers failed to list symbols of '%v': %w", name,
 				err)
 		} else {
@@ -219,7 +328,7 @@ func (self *Catalog) ReadQuotes(kind, provider, symbol string, from uint64,
 	if err != nil {
 		return 0, fmt.Errorf("catalog.ReadQuotes failed: %w", err)
 	}
-	count, err := database.Read(from, sequence.MakeSlice(target))
+	count, err := database.Read(from, series.MakeSlice(target))
 	if err != nil {
 		return count, fmt.Errorf("catalog.ReadQuotes failed to read '%v': %w", symbol, err)
 	}
@@ -232,7 +341,7 @@ func (self *Catalog) ReadRates(kind, provider, symbol string, from uint64,
 	if err != nil {
 		return 0, fmt.Errorf("catalog.ReadRates failed: %w", err)
 	}
-	count, err := database.Read(from, sequence.MakeSlice(target))
+	count, err := database.Read(from, series.MakeSlice(target))
 	if err != nil {
 		return count, fmt.Errorf("catalog.ReadRates failed to read '%v': %w", symbol, err)
 	}
@@ -245,14 +354,14 @@ func (self *Catalog) SymbolInfo(kind, provider, symbol string) (SymbolInfo, erro
 		return SymbolInfo{}, fmt.Errorf("catalog.SymbolInfo failed: %w", err)
 	}
 	_, name, _ := self.symbolPath(kind, provider, symbol)
-	if result, err := readInfo(database, name); err != nil {
+	if result, err := readInfo(database, self.SymbolName(name)); err != nil {
 		return SymbolInfo{}, fmt.Errorf("catalog.SymbolInfo failed: %w", err)
 	} else {
 		return result, nil
 	}
 }
 
-func (self *Catalog) open(kind, provider, symbol string) (sequence.Database, error) {
+func (self *Catalog) open(kind, provider, symbol string) (series.Database, error) {
 	path, _, err := self.symbolPath(kind, provider, symbol)
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve symbol path: %w", err)
@@ -262,13 +371,23 @@ func (self *Catalog) open(kind, provider, symbol string) (sequence.Database, err
 	if opened, ok := self.databases[path]; ok {
 		return opened.database, nil
 	}
-	database, freeFunc, err := openSequence(path, sequence.ModeReadOnly, self.settings.Open())
+	database, freeFunc, err := openSeries(path, series.ModeReadOnly,
+		self.describe(self.settings.Open(), provider, symbol))
 	if err != nil {
 		freeFunc()
 		return nil, fmt.Errorf("failed to open symbol '%v': %w", path, err)
 	}
 	self.databases[path] = openDatabase{database: database, freeFunc: freeFunc}
 	return database, nil
+}
+
+func (self *Catalog) describe(settings series.Config, provider, symbol string) series.Config {
+	if name, err := NormalizeName(provider); err == nil {
+		provider = name
+	}
+	// NOTE: The symbol keeps the letter case it was recognized with; only the folder is lowercase.
+	settings.Provider, settings.Symbol, settings.Log = provider, strings.TrimSpace(symbol), self.log
+	return settings
 }
 
 func (self *Catalog) providerPath(kind, provider string) (string, string, error) {
@@ -285,9 +404,31 @@ func (self *Catalog) symbolPath(kind, provider, symbol string) (string, string, 
 	path, _, err := self.providerPath(kind, provider)
 	if err != nil {
 		return "", "", err
-	} else if name, err := NormalizeName(symbol); err != nil {
+	} else if name, err := NormalizeSymbol(symbol); err != nil {
 		return "", "", err
 	} else {
+		name = strings.ToLower(name)
 		return filepath.Join(path, name), name, nil
 	}
+}
+
+// NOTE: Data of an existing symbol is merged into its database, unless the import asks for a
+// separate one.
+func (self *Catalog) targetName(kind, provider, name string, separate bool,
+	moment time.Time) (string, error) {
+	path, name, err := self.symbolPath(kind, provider, name)
+	if err != nil {
+		return "", err
+	} else if _, err = os.Stat(path); !separate || errors.Is(err, os.ErrNotExist) {
+		return name, nil
+	}
+	for index := range MaxVariants {
+		result := VariantName(name, moment, index+1)
+		if path, _, err = self.symbolPath(kind, provider, result); err != nil {
+			return "", err
+		} else if _, err = os.Stat(path); errors.Is(err, os.ErrNotExist) {
+			return result, nil
+		}
+	}
+	return "", fmt.Errorf("too many separate databases of '%v' (%v)", name, MaxVariants)
 }

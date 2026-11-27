@@ -12,6 +12,7 @@ type Info struct {
 	Version     quote.Version `json:"version"`
 	Title       string        `json:"title"`
 	Provider    string        `json:"provider"`
+	ProviderID  string        `json:"providerId"`
 	Website     string        `json:"website"`
 	Markets     string        `json:"markets"`
 	Kinds       []quote.Kind  `json:"kinds"`

@@ -395,7 +395,7 @@ function runRow(run) {
       run.status === "failed" ? "down" : ""),
     title: runTitle(run), value: done ? money(run.result.profit, true) : "",
     valueClass: done ? signClass(run.result.profit) : "",
-    sub: `${run.provider}/${run.symbol} · ${run.timeframe} · ${runPeriod(run)}`,
+    sub: `${desk.providerName(run.provider)} · ${run.symbol} · ${run.timeframe} · ${runPeriod(run)}`,
     note: run.status === "running" ? `${Math.round(run.progress * 100)}%` : title,
     progress: run.status === "running" ? run.progress : undefined,
     actions: [run.status === "running" ?
@@ -1020,7 +1020,7 @@ class HomeView {
       runs.body.append(listRow({ mark: icon(run.status === "failed" ? "error" : "beaker",
         run.status === "failed" ? "down" : ""), title: runTitle(run),
       value: done ? money(run.result.profit, true) : "", valueClass: done ? signClass(run.result.profit) : "",
-      sub: `${run.provider}/${run.symbol} · ${run.timeframe}`,
+      sub: `${desk.providerName(run.provider)} · ${run.symbol} · ${run.timeframe}`,
       note: run.status === "running" ? `${Math.round(run.progress * 100)}%` : RUN_STATUS[run.status][1],
       open: () => openRun(run.id) }));
     }
@@ -1239,8 +1239,8 @@ class RunView {
     const program = desk.robot(run.robot);
     const [kind, title] = RUN_STATUS[run.status];
     const { header, line, actions } = pageHeader("beaker", `Run #${run.id} · ${program.name}`,
-      `${run.provider}/${run.symbol} · ${run.timeframe} · ${runPeriod(run)} · ${run.model} · ` +
-      `deposit ${money(run.deposit)}`);
+      `${desk.providerName(run.provider)} · ${run.symbol} · ${run.timeframe} · ${runPeriod(run)} · ` +
+      `${run.model} · deposit ${money(run.deposit)}`);
     line.append(pill(title, kind));
     if (run.status === "running") {
       actions.append(actionButton("Stop", "debug-stop", () => desk.stopRun(run.id), "danger"));

@@ -1,21 +1,25 @@
-package sequence
+package series
 
 import (
 	"context"
 	"encoding/binary"
 	"flag"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
 	"time"
 	"unsafe"
 
+	"github.com/BurntSushi/toml"
 	"github.com/stretchr/testify/require"
+	"orion.io/tools/metabox/pkg/log"
 	"orion.io/tools/metabox/pkg/market/quote"
 )
 
@@ -25,12 +29,17 @@ const (
 )
 
 var (
-	benchCache    = flag.Int("bench.cache", 0, "sequence benchmark cache files (0 is default)")
-	benchPrefetch = flag.Int("bench.prefetch", 3, "sequence benchmark prefetch files (-1 is auto)")
+	benchCache    = flag.Int("bench.cache", 0, "series benchmark cache files (0 is default)")
+	benchPrefetch = flag.Int("bench.prefetch", 3, "series benchmark prefetch files (-1 is auto)")
 	packedConfig  = Config{Compression: CompressionZstd}
 )
 
 type foreignBatch struct{}
+
+type testLogger struct {
+	mutex    sync.Mutex
+	messages []string
+}
 
 type tickWalk struct {
 	state uint64
@@ -38,13 +47,52 @@ type tickWalk struct {
 	price int64
 }
 
-var _ Batch = foreignBatch{}
+var (
+	_ Batch      = foreignBatch{}
+	_ log.Logger = &testLogger{}
+)
 
 func (self foreignBatch) Flush() error {
 	return nil
 }
 
 func (self foreignBatch) Free() {
+}
+
+func (self *testLogger) Debug(format string, arguments ...any) {
+	self.add(log.LevelDebug, format, arguments)
+}
+
+func (self *testLogger) Enabled(level log.Level) bool {
+	return true
+}
+
+func (self *testLogger) Error(format string, arguments ...any) {
+	self.add(log.LevelError, format, arguments)
+}
+
+func (self *testLogger) Info(format string, arguments ...any) {
+	self.add(log.LevelInfo, format, arguments)
+}
+
+func (self *testLogger) Panic(format string, arguments ...any) {
+	self.add(log.LevelPanic, format, arguments)
+}
+
+func (self *testLogger) Warn(format string, arguments ...any) {
+	self.add(log.LevelWarn, format, arguments)
+}
+
+func (self *testLogger) add(level log.Level, format string, arguments []any) {
+	self.mutex.Lock()
+	defer self.mutex.Unlock()
+	self.messages = append(self.messages, level.String()+" "+fmt.Sprintf(format, arguments...))
+}
+
+func (self *testLogger) text() string {
+	self.mutex.Lock()
+	defer self.mutex.Unlock()
+	return strings.Join(self.messages, "\n")
 }
 
 func internalOf(instance Database) *database {
@@ -110,13 +158,23 @@ func readAll(t *testing.T, database Database) []quote.Tick {
 }
 
 func writeRaw(t *testing.T, path string, size, head int, keys ...uint64) {
-	data := make([]byte, HeaderSize+size)
+	data, uuid := make([]byte, HeaderSize+size), readUUID(t, path)
 	binary.NativeEndian.PutUint64(data, HeaderMagic)
+	copy(data[UUIDOffset:], uuid[:])
 	for index := range head {
 		binary.NativeEndian.PutUint64(data[HeaderSize+index*QuoteSize:], HeadKey)
 	}
 	copy(data[HeaderSize+head*QuoteSize:], MakeSlice(makeQuotes(keys...)).data)
 	require.NoError(t, os.WriteFile(filepath.Join(path, makeFileName(keys[0])), data, 0o644))
+}
+
+func readUUID(t *testing.T, path string) UUID {
+	var config Config
+	_, err := toml.DecodeFile(filepath.Join(path, ConfigName), &config)
+	require.NoError(t, err)
+	result, err := ParseUUID(config.UUID)
+	require.NoError(t, err)
+	return result
 }
 
 func quoteKeys(quotes []quote.Tick) []uint64 {
@@ -266,7 +324,7 @@ func benchmarkWrite(b *testing.B, batch int, config Config) {
 }
 
 func diskDir(tb testing.TB) string {
-	path, err := os.MkdirTemp(".", ".sequence-")
+	path, err := os.MkdirTemp(".", ".series-")
 	require.NoError(tb, err)
 	tb.Cleanup(func() { _ = os.RemoveAll(path) })
 	return path
@@ -1152,7 +1210,7 @@ func TestJournal_Crash(t *testing.T) {
 		journal := filepath.Join(path, JournalName)
 		info, err := os.Stat(journal)
 		require.NoError(t, err)
-		require.Zero(t, info.Size())
+		require.Equal(t, int64(JournalHeaderSize), info.Size())
 		write(102, 106, 110, 300, 301, 302)
 		write(1, 2, 3)
 		write(104, 108)
@@ -1185,7 +1243,7 @@ func TestJournal_Crash(t *testing.T) {
 		require.Equal(t, expected(), readAll(t, recovered))
 		info, err = os.Stat(journal)
 		require.NoError(t, err)
-		require.Zero(t, info.Size())
+		require.Equal(t, int64(JournalHeaderSize), info.Size())
 		database = recovered
 		write(5, 7000)
 		require.NoError(t, recovered.Compact())
@@ -1196,6 +1254,52 @@ func TestJournal_Crash(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, expected(), readAll(t, reader))
 		freeFunc()
+	}
+}
+
+func TestJournal_Foreign(t *testing.T) {
+	root := t.TempDir()
+	config := Config{RecordSize: QuoteSize, FileSize: 4 * QuoteSize, Journal: JournalSync}
+	foreign, own := filepath.Join(root, "foreign"), filepath.Join(root, "own")
+	database, freeFunc, err := New(foreign, modeNew, config)
+	defer freeFunc()
+	require.NoError(t, err)
+	require.NoError(t, database.Write(MakeSlice(makeQuotes(100, 101))))
+	crashDatabase(internalOf(database))
+	journal, err := os.ReadFile(filepath.Join(foreign, JournalName))
+	require.NoError(t, err)
+	require.Greater(t, len(journal), JournalHeaderSize)
+	database, freeFunc, err = New(own, modeNew, config)
+	defer freeFunc()
+	require.NoError(t, err)
+	require.NoError(t, database.Write(MakeSlice(makeQuotes(1, 2))))
+	freeFunc()
+	require.NoError(t, os.WriteFile(filepath.Join(own, JournalName), journal, 0o644))
+	{
+		logger := &testLogger{}
+		reader, freeFunc, err := New(own, ModeReadOnly, Config{Log: logger})
+		defer freeFunc()
+		require.NoError(t, err)
+		require.Equal(t, []uint64{1, 2}, quoteKeys(readAll(t, reader)))
+		require.Contains(t, logger.text(), "WARN database '"+own+"': journal belongs to database '"+
+			readUUID(t, foreign).String()+"', it is skipped")
+		freeFunc()
+		kept, err := os.ReadFile(filepath.Join(own, JournalName))
+		require.NoError(t, err)
+		require.Equal(t, journal, kept)
+	}
+	{
+		logger := &testLogger{}
+		writer, freeFunc, err := New(own, ModeReadWrite, Config{Log: logger})
+		defer freeFunc()
+		require.NoError(t, err)
+		require.Contains(t, logger.text(), "it is removed")
+		require.NotContains(t, logger.text(), "is replayed")
+		require.Equal(t, []uint64{1, 2}, quoteKeys(readAll(t, writer)))
+		data, err := os.ReadFile(filepath.Join(own, JournalName))
+		require.NoError(t, err)
+		uuid := readUUID(t, own)
+		require.Equal(t, uuid[:], data[KeySize:JournalHeaderSize])
 	}
 }
 
@@ -1241,7 +1345,7 @@ func TestJournal_Modes(t *testing.T) {
 		crashDatabase(internalOf(recovered))
 		data, err := os.ReadFile(journal)
 		require.NoError(t, err)
-		binary.LittleEndian.PutUint32(data[8:], 0)
+		binary.LittleEndian.PutUint32(data[JournalHeaderSize+8:], 0)
 		require.NoError(t, os.WriteFile(journal, data, 0o644))
 		reopened, freeFunc, err := New(path, ModeReadWrite|ModeTruncate, Config{RecordSize: QuoteSize})
 		defer freeFunc()
@@ -1313,11 +1417,12 @@ func TestNew_Config(t *testing.T) {
 		database, freeFunc, err := New(path, modeNew, Config{RecordSize: QuoteSize})
 		defer freeFunc()
 		require.NoError(t, err)
-		require.Equal(t, Config{Version: CurrentVersion, FileSize: DefaultFileSize,
-			RecordSize: QuoteSize, BatchSize: DefaultFileSize, BatchTimeout: DefaultTimeout,
-			Compression: CompressionS2, CompressionLevel: LevelFastest,
-			CompressionDelay: DefaultCompressionDelay, CacheFiles: DefaultCacheFiles,
-			Journal: JournalNone, JournalSize: DefaultJournalSize}, database.Config())
+		require.Equal(t, Config{Version: CurrentVersion, UUID: database.Config().UUID,
+			FileSize: DefaultFileSize, RecordSize: QuoteSize, BatchSize: DefaultFileSize,
+			BatchTimeout: DefaultTimeout, Compression: CompressionS2,
+			CompressionLevel: LevelFastest, CompressionDelay: DefaultCompressionDelay,
+			CacheFiles: DefaultCacheFiles, Journal: JournalNone,
+			JournalSize: DefaultJournalSize}, database.Config())
 		require.FileExists(t, filepath.Join(path, ConfigName))
 		_, freeFunc, err = New(path, modeNew, Config{RecordSize: QuoteSize})
 		defer freeFunc()
@@ -1346,6 +1451,102 @@ func TestNew_Config(t *testing.T) {
 		defer freeFunc()
 		require.Error(t, err)
 	}
+}
+
+func TestNew_Identity(t *testing.T) {
+	{
+		path := filepath.Join(t.TempDir(), "db")
+		config := Config{RecordSize: QuoteSize, FileSize: 4 * QuoteSize, Provider: "dukascopy",
+			Symbol: "EURUSD", Compression: CompressionNone, Journal: JournalSync}
+		database, freeFunc, err := New(path, modeNew, config)
+		defer freeFunc()
+		require.NoError(t, err)
+		uuid := readUUID(t, path)
+		require.Equal(t, uuid.String(), database.Config().UUID)
+		require.Equal(t, "dukascopy", database.Config().Provider)
+		require.Equal(t, "EURUSD", database.Config().Symbol)
+		require.NoError(t, database.Write(MakeSlice(makeQuotes(1, 2, 3, 4, 5, 6))))
+		lock, err := os.ReadFile(filepath.Join(path, LockName))
+		require.NoError(t, err)
+		require.Equal(t, uuid.String()+"\n", string(lock))
+		journal, err := os.ReadFile(filepath.Join(path, JournalName))
+		require.NoError(t, err)
+		require.Equal(t, JournalFileMagic, binary.NativeEndian.Uint64(journal))
+		require.Equal(t, uuid[:], journal[KeySize:JournalHeaderSize])
+		require.NoError(t, database.Sync())
+		freeFunc()
+		require.Len(t, dataNames(t, path), 2)
+		for _, name := range dataNames(t, path) {
+			data, err := os.ReadFile(filepath.Join(path, name))
+			require.NoError(t, err)
+			require.Equal(t, HeaderMagic, binary.NativeEndian.Uint64(data))
+			require.Equal(t, uuid[:], data[UUIDOffset:HeaderSize])
+		}
+		reader, freeFunc, err := New(path, ModeReadOnly, Config{})
+		defer freeFunc()
+		require.NoError(t, err)
+		require.Equal(t, uuid.String(), reader.Config().UUID)
+		require.Equal(t, "dukascopy", reader.Config().Provider)
+		require.Equal(t, "EURUSD", reader.Config().Symbol)
+		require.NoError(t, reader.Check())
+		require.Equal(t, []uint64{1, 2, 3, 4, 5, 6}, quoteKeys(readAll(t, reader)))
+		freeFunc()
+		other, err := NewUUID()
+		require.NoError(t, err)
+		require.NotEqual(t, uuid, other)
+		_, freeFunc, err = New(path, ModeReadOnly, Config{UUID: other.String()})
+		defer freeFunc()
+		require.ErrorContains(t, err, "config does not match")
+	}
+	{
+		path := filepath.Join(t.TempDir(), "db")
+		uuid, err := NewUUID()
+		require.NoError(t, err)
+		database, freeFunc, err := New(path, modeNew, Config{RecordSize: QuoteSize,
+			FileSize: 4 * QuoteSize, UUID: uuid.String(), Compression: CompressionZstd})
+		defer freeFunc()
+		require.NoError(t, err)
+		require.NoError(t, database.Write(MakeSlice(makeQuotes(1, 2, 3, 4, 5, 6))))
+		freeFunc()
+		require.Equal(t, uuid, readUUID(t, path))
+		require.Len(t, dataNames(t, path), 2)
+		for _, name := range dataNames(t, path) {
+			data, err := os.ReadFile(filepath.Join(path, name))
+			require.NoError(t, err)
+			require.Equal(t, PackedMagic, binary.NativeEndian.Uint64(data))
+			require.Equal(t, uuid[:], data[UUIDOffset:HeaderSize])
+		}
+	}
+	{
+		_, freeFunc, err := New(filepath.Join(t.TempDir(), "db"), modeNew,
+			Config{RecordSize: QuoteSize, UUID: "broken"})
+		defer freeFunc()
+		require.ErrorContains(t, err, "failed to parse database UUID")
+		_, err = ParseUUID("00000000-0000-0000-0000-000000000000")
+		require.ErrorContains(t, err, "UUID is zero")
+		_, err = ParseUUID("0190a1b2-c3d4-4e5f-8a6b-7c8d9e0f1a2z")
+		require.Error(t, err)
+		uuid, err := ParseUUID("0190a1b2-c3d4-4e5f-8a6b-7c8d9e0f1a2b")
+		require.NoError(t, err)
+		require.Equal(t, "0190a1b2-c3d4-4e5f-8a6b-7c8d9e0f1a2b", uuid.String())
+	}
+}
+
+func TestNew_Legacy(t *testing.T) {
+	path := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(path, LegacyName), []byte("version = 3\n"),
+		0o644))
+	logger := &testLogger{}
+	_, freeFunc, err := New(path, ModeReadWrite|ModeCreate, Config{RecordSize: QuoteSize,
+		Log: logger})
+	defer freeFunc()
+	require.ErrorContains(t, err, "has the old format")
+	require.NoFileExists(t, filepath.Join(path, ConfigName))
+	require.Contains(t, logger.text(), "ERROR database '"+path+"': database '"+path+
+		"' has the old format")
+	_, freeFunc, err = New(path, ModeReadOnly, Config{})
+	defer freeFunc()
+	require.ErrorContains(t, err, "has the old format")
 }
 
 func TestNew_Lock(t *testing.T) {
@@ -1380,6 +1581,49 @@ func TestNew_Lock(t *testing.T) {
 		_, freeFunc, err := New(path, ModeReadOnly, Config{RecordSize: QuoteSize})
 		defer freeFunc()
 		require.NoError(t, err)
+	}
+}
+
+func TestNew_Log(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "db")
+	{
+		logger := &testLogger{}
+		database, freeFunc, err := New(path, modeNew, Config{RecordSize: QuoteSize, Log: logger})
+		defer freeFunc()
+		require.NoError(t, err)
+		require.Contains(t, logger.text(), "DEBUG database '"+path+"': opened, UUID '"+
+			readUUID(t, path).String()+"', 0 data files")
+		require.NoError(t, database.Write(MakeSlice(makeQuotes(1, 2))))
+		require.NotContains(t, logger.text(), "ERROR")
+		require.Error(t, database.Write(MakeSlice(makeQuotes(4, 3))))
+		require.Contains(t, logger.text(), "ERROR database '"+path+
+			"': failed to check record order")
+		_, err = database.Read(0, MakeSlice(make([]quote.MqlRate, 1)))
+		require.Error(t, err)
+		require.Contains(t, logger.text(), "failed to check target slice")
+		freeFunc()
+	}
+	{
+		logger := &testLogger{}
+		reader, freeFunc, err := New(path, ModeReadOnly, Config{Log: logger})
+		defer freeFunc()
+		require.NoError(t, err)
+		require.Error(t, reader.Write(MakeSlice(makeQuotes(5))))
+		require.Error(t, reader.Sync())
+		require.Error(t, reader.Compact())
+		_, batchFree, err := reader.NewBatch()
+		defer batchFree()
+		require.Error(t, err)
+		require.Len(t, logger.messages, 5)
+		require.Equal(t, 4, strings.Count(logger.text(), "database is opened read-only"))
+		freeFunc()
+	}
+	{
+		reader, freeFunc, err := New(path, ModeReadOnly, Config{})
+		defer freeFunc()
+		require.NoError(t, err)
+		require.Error(t, reader.Write(MakeSlice(makeQuotes(5))))
+		require.Nil(t, reader.Config().Log)
 	}
 }
 
@@ -1589,9 +1833,16 @@ func TestNew_Version(t *testing.T) {
 		_, freeFunc, err := New(path, ModeReadWrite, Config{RecordSize: QuoteSize})
 		defer freeFunc()
 		require.ErrorContains(t, err, "unsupported version (2)")
-		require.ErrorContains(t, err, "expected (3)")
+		require.ErrorContains(t, err, "expected (4)")
 	}
-	config[len("version = ")] = '3'
+	config[len("version = ")] = '4'
+	require.NoError(t, os.WriteFile(filepath.Join(path, ConfigName), config, 0o644))
+	{
+		_, freeFunc, err := New(path, ModeReadOnly, Config{RecordSize: QuoteSize})
+		defer freeFunc()
+		require.ErrorContains(t, err, "failed to parse UUID")
+	}
+	config = append(config, "uuid = \"0190a1b2-c3d4-4e5f-8a6b-7c8d9e0f1a2b\"\n"...)
 	require.NoError(t, os.WriteFile(filepath.Join(path, ConfigName), config, 0o644))
 	{
 		reader, freeFunc, err := New(path, ModeReadOnly, Config{RecordSize: QuoteSize})
@@ -1620,6 +1871,82 @@ func TestRead_Allocations(t *testing.T) {
 		}
 	})
 	require.Zero(t, allocations)
+}
+
+func TestRead_Foreign(t *testing.T) {
+	testForeign(t, Config{Compression: CompressionNone}, HeaderMagic)
+}
+
+func TestRead_ForeignPacked(t *testing.T) {
+	testForeign(t, Config{Compression: CompressionS2}, S2Magic)
+}
+
+func testForeign(t *testing.T, config Config, magic uint64) {
+	root := t.TempDir()
+	config.RecordSize, config.FileSize = QuoteSize, 4*QuoteSize
+	foreign, own := filepath.Join(root, "foreign"), filepath.Join(root, "own")
+	{
+		database, freeFunc, err := New(foreign, modeNew, config)
+		defer freeFunc()
+		require.NoError(t, err)
+		require.NoError(t, database.Write(MakeSlice(makeQuotes(11, 12, 13, 14))))
+		freeFunc()
+		database, freeFunc, err = New(own, modeNew, config)
+		defer freeFunc()
+		require.NoError(t, err)
+		require.NoError(t, database.Write(MakeSlice(makeQuotes(1, 2, 3, 4, 21, 22, 23, 24))))
+		freeFunc()
+	}
+	name, keys := makeFileName(11), []uint64{1, 2, 3, 4, 21, 22, 23, 24}
+	data, err := os.ReadFile(filepath.Join(foreign, name))
+	require.NoError(t, err)
+	require.Equal(t, magic, binary.NativeEndian.Uint64(data))
+	require.NoError(t, os.WriteFile(filepath.Join(own, name), data, 0o644))
+	{
+		logger := &testLogger{}
+		reader, freeFunc, err := New(own, ModeReadOnly, Config{Log: logger})
+		defer freeFunc()
+		require.NoError(t, err)
+		require.Equal(t, keys, quoteKeys(readAll(t, reader)))
+		require.Contains(t, logger.text(), "WARN database '"+own+"': data file '"+
+			filepath.Join(own, name)+"' belongs to database '"+readUUID(t, foreign).String()+
+			"', it is skipped")
+		freeFunc()
+		kept, err := os.ReadFile(filepath.Join(own, name))
+		require.NoError(t, err)
+		require.Equal(t, data, kept)
+	}
+	{
+		logger := &testLogger{}
+		database, freeFunc, err := New(own, ModeReadWrite, Config{Log: logger})
+		defer freeFunc()
+		require.NoError(t, err)
+		require.Equal(t, keys, quoteKeys(readAll(t, database)))
+		require.Contains(t, logger.text(), "WARN database '"+own+"': data file '"+
+			filepath.Join(own, name)+"' belongs to database '"+readUUID(t, foreign).String()+
+			"', it is removed")
+		require.NoError(t, database.Check())
+		require.NoError(t, database.Write(MakeSlice(makeQuotes(12))))
+		require.NoError(t, database.Check())
+		require.NoError(t, database.Sync())
+		require.Equal(t, 1, strings.Count(logger.text(), "belongs to database"))
+		freeFunc()
+	}
+	{
+		logger := &testLogger{}
+		reader, freeFunc, err := New(own, ModeReadOnly, Config{Log: logger})
+		defer freeFunc()
+		require.NoError(t, err)
+		require.Equal(t, slices.Insert(keys, 4, 12), quoteKeys(readAll(t, reader)))
+		require.NoError(t, reader.Check())
+		require.NotContains(t, logger.text(), "belongs to database")
+		uuid := readUUID(t, own)
+		for _, name := range dataNames(t, own) {
+			data, err := os.ReadFile(filepath.Join(own, name))
+			require.NoError(t, err)
+			require.Equal(t, uuid[:], data[UUIDOffset:HeaderSize])
+		}
+	}
 }
 
 func TestRead_Prefetch(t *testing.T) {

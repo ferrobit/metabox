@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"orion.io/tools/metabox/pkg/catalog"
 	"orion.io/tools/metabox/pkg/market/providers/mt5/types"
 	"orion.io/tools/metabox/pkg/market/providers/mt5/virtual"
 	"orion.io/tools/metabox/pkg/market/quote"
@@ -85,23 +86,24 @@ func splitPair(name string) (string, string, bool) {
 }
 
 func terminalNames(symbol, provider string, data quote.Data, timeframe string) []string {
-	full := strings.ToUpper(symbol)
-	base := full
-	if suffix := "." + strings.ToUpper(timeframe); data == quote.DataCandles && timeframe != "" {
-		base = strings.TrimSuffix(full, suffix)
+	base := symbol
+	if suffix := "." + timeframe; data == quote.DataCandles && timeframe != "" &&
+		len(symbol) > len(suffix) && strings.EqualFold(symbol[len(symbol)-len(suffix):], suffix) {
+		base = symbol[:len(symbol)-len(suffix)]
 	}
 	result := []string{base}
-	if full != base {
-		result = append(result, full)
+	if symbol != base {
+		result = append(result, symbol)
 	}
-	return append(result, full+"."+strings.ToUpper(provider))
+	return append(result, symbol+"."+strings.ToUpper(provider))
 }
 
 func makeSpec(name string, digits int) virtual.Symbol {
 	result := virtual.DefaultSymbol(name)
 	result.Digits = types.Int(digits)
 	result.CurrencyBase, result.CurrencyProfit = "", ""
-	pair, _, _ := strings.Cut(name, ".")
+	pair, _, _ := strings.Cut(strings.ToUpper(name), ".")
+	pair, _, _ = strings.Cut(pair, catalog.VariantSeparator)
 	base, profit, ok := splitPair(pair)
 	if stable, found := stableCurrencies[profit]; found {
 		profit = stable

@@ -25,7 +25,8 @@ var (
 
 func (self metaTrader5Importer) Info() imports.Info {
 	return imports.Info{Format: quote.FormatMetaTrader5, Version: quote.VersionV1,
-		Title: "MetaTrader 5 tick export", Provider: "MetaQuotes Ltd.",
+		ProviderID: "metatrader5",
+		Title:      "MetaTrader 5 tick export", Provider: "MetaQuotes Ltd.",
 		Website: "https://www.metatrader5.com", Markets: "any broker symbol: FX, CFDs, exchanges",
 		Kinds: []quote.Kind{quote.KindQuotes, quote.KindTrades}, Delimiter: "TAB",
 		Header: true, TimeFormat: "yyyy.MM.dd + HH:mm:ss.SSS", TimeZone: "broker server time",

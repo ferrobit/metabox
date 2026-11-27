@@ -23,6 +23,7 @@ type PlanFile struct {
 }
 
 type PlanGroup struct {
+	Provider     string           `json:"provider"`
 	Symbol       string           `json:"symbol"`
 	Target       string           `json:"target"`
 	Exists       bool             `json:"exists"`
@@ -45,14 +46,15 @@ type SkippedFile struct {
 }
 
 type Plan struct {
-	Kind     string        `json:"kind"`
-	Provider string        `json:"provider"`
-	Root     string        `json:"root"`
-	Symbols  []string      `json:"symbols"`
-	Groups   []PlanGroup   `json:"groups"`
-	Skipped  []SkippedFile `json:"skipped"`
-	Files    int           `json:"files"`
-	Size     int64         `json:"size"`
+	Kind     string              `json:"kind"`
+	Provider string              `json:"provider"`
+	Root     string              `json:"root"`
+	Symbols  []string            `json:"symbols"`
+	Stored   map[string][]string `json:"stored"`
+	Groups   []PlanGroup         `json:"groups"`
+	Skipped  []SkippedFile       `json:"skipped"`
+	Files    int                 `json:"files"`
+	Size     int64               `json:"size"`
 }
 
 type symbolGuess struct {
@@ -63,6 +65,7 @@ type symbolGuess struct {
 }
 
 type planBuilder struct {
+	catalog *Catalog
 	plan    *Plan
 	groups  map[string]int
 	factory *imports.Factory
@@ -87,16 +90,19 @@ func (self *Catalog) Scan(ctx context.Context, kind, provider, root string,
 
 func (self *Catalog) internalScan(ctx context.Context, kind, provider, root string,
 	factory *imports.Factory, dictionary *symbols.Database) (Plan, error) {
-	existing, name, err := self.providerSymbols(kind, provider)
+	name, err := self.importProvider(kind, provider)
 	if err != nil {
 		return Plan{}, err
 	} else if !filepath.IsAbs(root) {
 		return Plan{}, fmt.Errorf("%w: path '%v' is not absolute", ErrInvalidName, root)
 	}
-	result := Plan{Kind: kind, Provider: name, Root: filepath.Clean(root), Symbols: existing,
-		Groups: []PlanGroup{}, Skipped: []SkippedFile{}}
-	builder := planBuilder{plan: &result, groups: make(map[string]int), factory: factory,
-		words: dictionary, head: make([]byte, imports.HeadSize)}
+	result := Plan{Kind: kind, Provider: name, Root: filepath.Clean(root), Symbols: []string{},
+		Stored: make(map[string][]string), Groups: []PlanGroup{}, Skipped: []SkippedFile{}}
+	builder := planBuilder{catalog: self, plan: &result, groups: make(map[string]int),
+		factory: factory, words: dictionary, head: make([]byte, imports.HeadSize)}
+	if name != "" {
+		result.Symbols = builder.stored(name)
+	}
 	if err = walker.Walk(result.Root, func(file *walker.File) error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -112,7 +118,7 @@ func guessSymbol(dictionary *symbols.Database, decoded, filePath string) symbolG
 	result := symbolGuess{}
 	candidates := dictionary.Classify(filePath)
 	if decoded != "" {
-		result.symbol, result.score = strings.ToUpper(decoded), DecoderScore
+		result.symbol, result.score = decoded, DecoderScore
 		if found := dictionary.Classify(decoded); len(found) != 0 {
 			result.symbol, result.category = found[0].Symbol, found[0].Category
 		}
@@ -135,7 +141,7 @@ func (self *Catalog) providerSymbols(kind, provider string) ([]string, string, e
 		return nil, "", err
 	} else if _, err = os.Stat(path); err != nil {
 		return nil, "", fmt.Errorf("failed to find provider '%v': %w", provider, err)
-	} else if symbols, err := listDirectories(path); err != nil {
+	} else if symbols, err := self.symbolNames(path); err != nil {
 		return nil, "", fmt.Errorf("failed to list symbols of '%v': %w", name, err)
 	} else {
 		return symbols, name, nil
@@ -156,17 +162,26 @@ func (self *planBuilder) add(file *walker.File) error {
 	}
 	guess := guessSymbol(self.words, matches[0].Symbol, file.Path)
 	info, data := matches[0].Importer.Info(), imports.DataOf(matches[0].Importer)
+	provider := self.plan.Provider
+	if provider == "" {
+		if provider, err = NormalizeName(info.ProviderID); err != nil {
+			self.skip(file.Path, size, "provider of the format is not known")
+			return nil
+		}
+	}
 	key := guess.symbol + "\x00" + string(info.Format) + "\x00" + string(info.Version) + "\x00" +
 		matches[0].Timeframe
 	index, ok := self.groups[key]
 	if !ok {
 		index = len(self.plan.Groups)
 		self.groups[key] = index
-		group := PlanGroup{Symbol: guess.symbol, Category: guess.category, Score: guess.score,
-			Format: info.Format, Version: info.Version, Title: info.Title, Data: data,
-			Timeframe: matches[0].Timeframe, Alternatives: guess.alternatives, Files: []PlanFile{}}
+		group := PlanGroup{Provider: provider, Symbol: guess.symbol, Category: guess.category,
+			Score: guess.score, Format: info.Format, Version: info.Version, Title: info.Title,
+			Data: data, Timeframe: matches[0].Timeframe, Alternatives: guess.alternatives,
+			Files: []PlanFile{}}
 		if target, err := self.target(guess.symbol, group); err == nil {
-			group.Target, group.Exists = target, slices.Contains(self.plan.Symbols, target)
+			group.Target, group.Exists = MatchSymbol(self.stored(provider),
+				SpellSymbol(self.words, strings.ToLower(target)))
 		}
 		self.plan.Groups = append(self.plan.Groups, group)
 	}
@@ -174,6 +189,19 @@ func (self *planBuilder) add(file *walker.File) error {
 	group.Files = append(group.Files, PlanFile{Path: file.Path, Size: size})
 	group.Size += size
 	return nil
+}
+
+// NOTE: A provider that is not on disk yet has no symbols: it is created by the import.
+func (self *planBuilder) stored(provider string) []string {
+	if result, ok := self.plan.Stored[provider]; ok {
+		return result
+	}
+	result, _, err := self.catalog.providerSymbols(self.plan.Kind, provider)
+	if err != nil {
+		result = []string{}
+	}
+	self.plan.Stored[provider] = result
+	return result
 }
 
 func (self *planBuilder) skip(name string, size int64, reason string) {
@@ -187,5 +215,5 @@ func (self *planBuilder) target(symbol string, group PlanGroup) (string, error) 
 	if group.Data == quote.DataCandles {
 		return RatesName(symbol, group.Timeframe)
 	}
-	return NormalizeName(symbol)
+	return NormalizeSymbol(symbol)
 }

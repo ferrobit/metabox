@@ -1,4 +1,4 @@
-package sequence
+package series
 
 import (
 	"runtime"
@@ -78,7 +78,7 @@ func (self *database) prefetchPacked(file *dataFile) {
 	self.loading = append(self.loading, file.name)
 	self.prefetchers.Go(func() {
 		// NOTE: Decoding runs without the cache lock so readers keep using loaded files.
-		err := self.unpackRecords(file, &packed, data)
+		err := self.report(self.unpackRecords(file, &packed, data))
 		self.cache.Lock()
 		defer self.cache.Unlock()
 		packer.prefetch = append(packer.prefetch, packed)
@@ -90,7 +90,7 @@ func (self *database) prefetchPacked(file *dataFile) {
 		} else {
 			packer.clock++
 			file.data, file.used = data, packer.clock
-			_ = self.trimCache()
+			_ = self.report(self.trimCache())
 		}
 		self.loaded.Broadcast()
 	})

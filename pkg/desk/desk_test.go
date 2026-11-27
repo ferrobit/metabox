@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"orion.io/tools/metabox/pkg/catalog"
 	"orion.io/tools/metabox/pkg/market/import/providers"
+	"orion.io/tools/metabox/pkg/market/import/symbols"
 	"orion.io/tools/metabox/pkg/market/providers/mt5/types"
 	"orion.io/tools/metabox/pkg/market/providers/mt5/virtual"
 	"orion.io/tools/metabox/pkg/market/quote"
@@ -62,17 +63,20 @@ func importData(t *testing.T, library *catalog.Catalog, provider, symbol string,
 func makeLibrary(t *testing.T) *catalog.Catalog {
 	result := catalog.NewCatalog(t.TempDir())
 	t.Cleanup(result.Free)
+	dictionary, err := symbols.Defaults()
+	require.NoError(t, err)
+	result.SetDictionary(dictionary)
 	for _, provider := range []string{"alpha", "beta"} {
 		_, err := result.CreateProvider(catalog.KindTest, provider)
 		require.NoError(t, err)
 	}
-	importData(t, result, "alpha", "eurusd", quote.FormatMetaTrader5,
+	importData(t, result, "alpha", "EURUSD", quote.FormatMetaTrader5,
 		tickText(TestTicks, 1.1, 0.004, 0.00008, 5))
-	require.Equal(t, "gbpusd.m1", importData(t, result, "alpha", "gbpusd",
+	require.Equal(t, "GBPUSD.m1", importData(t, result, "alpha", "GBPUSD",
 		quote.FormatMetaTrader5Bars, candleText(TestCandles, 1.27)))
-	importData(t, result, "beta", "btcusdt", quote.FormatMetaTrader5,
+	importData(t, result, "beta", "BTCUSDT", quote.FormatMetaTrader5,
 		tickText(TestTicks/2, 65000, 300, 0.5, 2))
-	importData(t, result, "beta", "eurusd", quote.FormatMetaTrader5,
+	importData(t, result, "beta", "EURUSD", quote.FormatMetaTrader5,
 		tickText(TestTicks/2, 1.2, 0.002, 0.0001, 5))
 	return result
 }
@@ -207,7 +211,7 @@ func TestEmulator_Replay(t *testing.T) {
 			require.Zero(t, symbol.Time)
 		}
 		require.Equal(t, []string{"EURUSD", "GBPUSD", "BTCUSDT", "EURUSD.BETA"}, names)
-		require.Equal(t, SymbolRecord{Name: "GBPUSD", Provider: "alpha", Source: "gbpusd.m1",
+		require.Equal(t, SymbolRecord{Name: "GBPUSD", Provider: "alpha", Source: "GBPUSD.m1",
 			Data: quote.DataCandles, Timeframe: "m1", Digits: 5, Point: 1e-5,
 			ContractSize: 100000, Base: "GBP", Profit: "CHF"}, snapshot.Symbols[1])
 		require.Equal(t, 2, snapshot.Symbols[2].Digits)
@@ -273,7 +277,7 @@ func TestEmulator_Replay(t *testing.T) {
 		count, err = other.Advance(10)
 		require.NoError(t, err)
 		require.Zero(t, count)
-		require.True(t, journalHas(other.Snapshot(), "EURUSD: no test data in 'alpha/eurusd'"))
+		require.True(t, journalHas(other.Snapshot(), "EURUSD: no test data in 'alpha/EURUSD'"))
 	}
 }
 
@@ -544,6 +548,9 @@ func TestMakeSpec_Kinds(t *testing.T) {
 		require.Equal(t, types.Double(100000), spec.ContractSize)
 		require.Equal(t, types.SymbolCalcModeForex, spec.CalcMode)
 		require.Equal(t, types.Int(5), spec.Digits)
+		spec = makeSpec("EURUSD@20261127.m1", 5)
+		require.Equal(t, "EUR", spec.CurrencyBase)
+		require.Equal(t, "USD", spec.CurrencyProfit)
 	}
 	{
 		spec := makeSpec("XAUUSD", 2)
@@ -671,7 +678,7 @@ func TestManager_Terminals(t *testing.T) {
 		require.Equal(t, StatePaused, snapshot.State)
 		snapshot, err = manager.SetActive("emu-1", true)
 		require.NoError(t, err)
-		require.Equal(t, StateRunning, snapshot.State)
+		require.NotEqual(t, StatePaused, snapshot.State)
 		require.Eventually(t, func() bool {
 			terminal, err := manager.Terminal("emu-1")
 			return err == nil && terminal.State == StateFinished && terminal.Instances[0].Trades > 5

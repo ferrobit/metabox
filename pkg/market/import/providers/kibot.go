@@ -20,7 +20,8 @@ var (
 
 func (self kibotImporter) Info() imports.Info {
 	return imports.Info{Format: quote.FormatKibot, Version: quote.VersionV1,
-		Title: "Kibot tick data", Provider: "Kibot", Website: "http://www.kibot.com",
+		ProviderID: "kibot",
+		Title:      "Kibot tick data", Provider: "Kibot", Website: "http://www.kibot.com",
 		Markets: "US stocks, ETFs, futures, FX",
 		Kinds:   []quote.Kind{quote.KindTrades, quote.KindQuotes}, Delimiter: ",",
 		Header: false, TimeFormat: "MM/dd/yyyy, HH:mm:ss[.SSS]", TimeZone: "US Eastern",

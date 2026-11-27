@@ -26,7 +26,8 @@ var (
 
 func (self finamImporter) Info() imports.Info {
 	return imports.Info{Format: quote.FormatFinam, Version: quote.VersionV1,
-		Title: "Finam quote export: ticks", Provider: "Finam (АО «Финам»)",
+		ProviderID: "finam",
+		Title:      "Finam quote export: ticks", Provider: "Finam (АО «Финам»)",
 		Website: "https://www.finam.ru", Markets: "MOEX stocks, futures, FX, indices",
 		Kinds: []quote.Kind{quote.KindTrades}, Delimiter: ", ; TAB or space", Header: true,
 		TimeFormat: "yyyyMMdd, HHmmss", TimeZone: "Europe/Moscow",

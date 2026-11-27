@@ -1,6 +1,7 @@
-package sequence
+package series
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -17,12 +18,16 @@ import (
 	"unsafe"
 
 	"github.com/BurntSushi/toml"
+	"orion.io/tools/metabox/pkg/log"
 )
 
 type FreeFunc func() // NOTE: Always call returned FreeFunc with defer.
 
 type Config struct {
 	Version          int           `toml:"version"`
+	UUID             string        `toml:"uuid"`
+	Provider         string        `toml:"provider"`
+	Symbol           string        `toml:"symbol"`
 	FileSize         int           `toml:"file_size"`
 	RecordSize       int           `toml:"record_size"`
 	BatchSize        int           `toml:"batch_size"`
@@ -35,6 +40,7 @@ type Config struct {
 	Journal          string        `toml:"journal"`
 	JournalSize      int           `toml:"journal_size"`
 	Prefetch         int           `toml:"-"` // NOTE: Runtime option, 0 is off, -1 is auto.
+	Log              log.Logger    `toml:"-"` // NOTE: Runtime option, <nil> discards messages.
 }
 
 type Mode int
@@ -56,6 +62,8 @@ type database struct {
 	packer      *packer
 	journal     *journal
 	path        string
+	uuid        UUID
+	log         log.Logger
 	mode        Mode
 	config      Config
 	files       []dataFile
@@ -88,19 +96,21 @@ type dataFile struct {
 
 const (
 	CompactDelay    = 5 * time.Second
-	ConfigName      = "sequence.toml"
-	CurrentVersion  = 3
+	ConfigName      = "series.toml"
+	CurrentVersion  = 4
 	DefaultTimeout  = time.Second
 	DefaultFileSize = 2 << 20
 	HeadKey         = ^uint64(0)                 // NOTE: Fills a file head before live records.
-	HeaderMagic     = uint64(0x3171657378626f6d) // NOTE: Bytes "mobxseq1" on little-endian.
-	HeaderSize      = 2 * KeySize                // NOTE: Codec magic and packed records size.
+	HeaderMagic     = uint64(0x3172657378626f6d) // NOTE: Bytes "mobxser1" on little-endian.
+	HeaderSize      = UUIDOffset + UUIDSize      // NOTE: Codec magic, packed size, database UUID.
 	KeySize         = int(unsafe.Sizeof(uint64(0)))
+	LegacyName      = "sequence.toml" // NOTE: Config of the format before version 4.
 	LockAttempts    = 3
-	LockName        = "sequence.lock"
+	LockName        = "series.lock"
 	NameLength      = 20
 	MergeSuffix     = ".merge" + TempSuffix
 	TempSuffix      = ".tmp"
+	UUIDOffset      = 2 * KeySize
 )
 
 var _ Database = &database{}
@@ -110,8 +120,8 @@ func NilFreeFunc() {
 
 func New(path string, mode Mode, config Config) (Database, FreeFunc, error) {
 	result := &database{}
-	if err := result.internalNew(path, mode, config); err != nil {
-		return nil, NilFreeFunc, fmt.Errorf("sequence.New failed: %w", err)
+	if err := result.report(result.internalNew(path, mode, config)); err != nil {
+		return nil, NilFreeFunc, fmt.Errorf("series.New failed: %w", err)
 	} else if result.writable() {
 		result.startCompactor(CompactDelay)
 	}
@@ -235,10 +245,10 @@ func (self *database) Free() {
 	self.lockWrite()
 	defer self.locker.Unlock()
 	if self.writable() && self.journal != nil {
-		// NOTE: Free cannot report errors; call Sync before Free to check them.
-		_ = self.checkpoint()
+		// NOTE: Free cannot return errors, it logs them; call Sync before Free to check them.
+		_ = self.report(self.checkpoint())
 	} else if self.writable() {
-		_ = self.flushFiles()
+		_ = self.report(self.flushFiles())
 	}
 	self.closeJournal()
 	for index := range self.files {
@@ -289,6 +299,17 @@ func (self *database) createConfig(configPath string, config Config) error {
 		return fmt.Errorf("failed to apply journal config: %w", err)
 	}
 	config.Prefetch = prefetchFiles(config.Prefetch, config)
+	if config.UUID == "" {
+		if uuid, err := NewUUID(); err != nil {
+			return fmt.Errorf("failed to make database UUID: %w", err)
+		} else {
+			config.UUID = uuid.String()
+		}
+	}
+	uuid, err := ParseUUID(config.UUID)
+	if err != nil {
+		return fmt.Errorf("failed to parse database UUID: %w", err)
+	}
 	file, err := os.OpenFile(configPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
 		return fmt.Errorf("failed to create config '%v': %w", configPath, err)
@@ -299,7 +320,7 @@ func (self *database) createConfig(configPath string, config Config) error {
 	} else if err = file.Close(); err != nil {
 		return fmt.Errorf("failed to close config '%v': %w", configPath, err)
 	}
-	self.config = config
+	self.config, self.uuid = config, uuid
 	return nil
 }
 
@@ -333,7 +354,10 @@ func (self *database) dropFile(file *dataFile) error {
 }
 
 func (self *database) internalNew(path string, mode Mode, config Config) error {
-	self.loaded = sync.NewCond(&self.cache)
+	self.loaded, self.path, self.log = sync.NewCond(&self.cache), path, config.Log
+	if self.log == nil {
+		self.log = log.NilLogger{}
+	}
 	// NOTE: Record size 0 on open takes the stored one; creation requires an explicit size.
 	if mode&^(ModeAccess|ModeCreate|ModeExclusive|ModeTruncate) != 0 {
 		return fmt.Errorf("unsupported mode (%#x)", mode)
@@ -353,6 +377,9 @@ func (self *database) internalNew(path string, mode Mode, config Config) error {
 	exists := err == nil
 	if exists && mode&ModeExclusive != 0 {
 		return fmt.Errorf("database '%v' already exists: %w", path, os.ErrExist)
+	} else if _, err = os.Stat(filepath.Join(path, LegacyName)); err == nil && !exists {
+		return fmt.Errorf("database '%v' has the old format ('%v'), remove it and import again",
+			path, LegacyName)
 	} else if !exists && mode&ModeCreate == 0 {
 		return fmt.Errorf("database '%v' does not exist: %w", path, os.ErrNotExist)
 	} else if err = os.MkdirAll(path, 0o755); err != nil {
@@ -374,6 +401,8 @@ func (self *database) internalNew(path string, mode Mode, config Config) error {
 	var pending []byte
 	if err != nil {
 		return fmt.Errorf("failed to prepare database '%v': %w", path, err)
+	} else if err = self.signLock(); err != nil {
+		return fmt.Errorf("failed to sign lock file: %w", err)
 	} else if pending, err = self.pendingJournal(); err != nil {
 		return fmt.Errorf("failed to check journal: %w", err)
 	} else if len(pending) != 0 && !self.writable() {
@@ -386,6 +415,10 @@ func (self *database) internalNew(path string, mode Mode, config Config) error {
 		return fmt.Errorf("failed to recover journal: %w", err)
 	}
 	dispose = false
+	if self.log.Enabled(log.LevelDebug) {
+		self.log.Debug("database '%v': opened, UUID '%v', %v data files", path, self.uuid,
+			len(self.files))
+	}
 	return nil
 }
 
@@ -454,6 +487,8 @@ func (self *database) openFile(file *dataFile) error {
 	recordSize := self.config.RecordSize
 	switch magic, size := binary.NativeEndian.Uint64(header[:]),
 		binary.NativeEndian.Uint64(header[KeySize:]); {
+	case magic != 0 && !bytes.Equal(header[UUIDOffset:], self.uuid[:]):
+		return self.replaceForeign(file, handle, UUID(header[UUIDOffset:]))
 	case packedMagic(magic):
 		if size%uint64(recordSize) != 0 || size > uint64(self.capacity()*recordSize) {
 			return fmt.Errorf("invalid packed size (%v) of data file '%v'", size, path)
@@ -519,9 +554,13 @@ func (self *database) readConfig(configPath string, config Config) error {
 	} else if self.config.RecordSize < KeySize || self.config.FileSize < self.config.RecordSize {
 		return fmt.Errorf("invalid config '%v'", configPath)
 	} else if (config.FileSize != 0 && config.FileSize != self.config.FileSize) ||
-		(config.RecordSize != 0 && config.RecordSize != self.config.RecordSize) {
+		(config.RecordSize != 0 && config.RecordSize != self.config.RecordSize) ||
+		(config.UUID != "" && config.UUID != self.config.UUID) {
 		return fmt.Errorf("config does not match '%v'", configPath)
+	} else if self.uuid, err = ParseUUID(self.config.UUID); err != nil {
+		return fmt.Errorf("failed to parse UUID of config '%v': %w", configPath, err)
 	}
+	self.config.Log = config.Log
 	if config.BatchSize > 0 {
 		self.config.BatchSize = config.BatchSize
 	} else if self.config.BatchSize <= 0 {
@@ -564,6 +603,31 @@ func (self *database) renameFile(file *dataFile, name uint64) error {
 	return nil
 }
 
+func (self *database) replaceForeign(file *dataFile, handle *os.File, owner UUID) error {
+	path := self.dataPath(file.name)
+	if !self.writable() {
+		self.log.Warn("database '%v': data file '%v' belongs to database '%v', it is skipped",
+			self.path, path, owner)
+		file.offset, file.count, file.data = 0, 0, nil
+		return nil
+	}
+	self.log.Warn("database '%v': data file '%v' belongs to database '%v', it is removed",
+		self.path, path, owner)
+	// NOTE: The records are dropped and an empty file keeps the name, so the list of files of
+	// a reader stays valid; compaction merges the empty file into a neighbour later.
+	if err := handle.Truncate(0); err != nil {
+		return fmt.Errorf("failed to remove foreign data file '%v': %w", path, err)
+	}
+	return self.initFile(file, handle)
+}
+
+func (self *database) report(err error) error {
+	if err != nil {
+		self.log.Error("database '%v': %v", self.path, err)
+	}
+	return err
+}
+
 func (self *database) room(index int) int {
 	if index < 0 {
 		return 0
@@ -580,6 +644,8 @@ func (self *database) scan() error {
 	// NOTE: ReadDir sorts by name, and zero-padded names sort as their keys.
 	for _, entry := range entries {
 		if name := entry.Name(); self.writable() && strings.HasSuffix(name, TempSuffix) {
+			self.log.Warn("database '%v': unfinished temporary file '%v' is removed", self.path,
+				name)
 			if err = os.Remove(filepath.Join(self.path, name)); err != nil {
 				return fmt.Errorf("failed to remove temporary file '%v': %w", name, err)
 			}
@@ -609,6 +675,13 @@ func (self *database) searchName(key uint64) int {
 		return self.files[index].name > key
 	})
 	return max(result-1, 0)
+}
+
+func (self *database) signLock() error {
+	if _, err := self.lock.WriteAt([]byte(self.config.UUID+"\n"), 0); err != nil {
+		return fmt.Errorf("failed to write lock file '%v': %w", self.lock.Name(), err)
+	}
+	return nil
 }
 
 func (self *database) truncate() error {
@@ -646,5 +719,6 @@ func (self *database) writable() bool {
 func (self *database) writeHeader(file *dataFile) {
 	file.dirty = true
 	binary.NativeEndian.PutUint64(file.data, HeaderMagic)
-	binary.NativeEndian.PutUint64(file.data[KeySize:HeaderSize], 0)
+	binary.NativeEndian.PutUint64(file.data[KeySize:UUIDOffset], 0)
+	copy(file.data[UUIDOffset:HeaderSize], self.uuid[:])
 }

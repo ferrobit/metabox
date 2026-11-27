@@ -5,14 +5,14 @@ import (
 	"fmt"
 	"sync/atomic"
 
-	"orion.io/tools/metabox/pkg/database/sequence"
+	"orion.io/tools/metabox/pkg/database/series"
 	"orion.io/tools/metabox/pkg/market/quote"
 )
 
 type importBuffer struct {
 	ticks []quote.Tick
 	rates []quote.MqlRate
-	slice sequence.Slice
+	slice series.Slice
 }
 
 type importRing struct {
@@ -22,8 +22,8 @@ type importRing struct {
 type importPipe struct {
 	ring     *importRing
 	name     string
-	database sequence.Database
-	freeFunc sequence.FreeFunc
+	database series.Database
+	freeFunc series.FreeFunc
 	full     chan *importBuffer
 	done     chan struct{}
 	failure  atomic.Pointer[error]
@@ -49,12 +49,12 @@ func (self *importRing) take(ctx context.Context) (*importBuffer, error) {
 }
 
 func (self *importRing) release(buffer *importBuffer) {
-	buffer.slice = sequence.Slice{}
+	buffer.slice = series.Slice{}
 	self.free <- buffer
 }
 
-func startImportPipe(ring *importRing, name string, database sequence.Database,
-	freeFunc sequence.FreeFunc) *importPipe {
+func startImportPipe(ring *importRing, name string, database series.Database,
+	freeFunc series.FreeFunc) *importPipe {
 	result := &importPipe{ring: ring, name: name, database: database, freeFunc: freeFunc,
 		full: make(chan *importBuffer, ImportBuffers), done: make(chan struct{})}
 	go result.run()
@@ -74,7 +74,7 @@ func (self *importPipe) run() {
 	}
 }
 
-func (self *importPipe) send(buffer *importBuffer, slice sequence.Slice) error {
+func (self *importPipe) send(buffer *importBuffer, slice series.Slice) error {
 	buffer.slice = slice
 	self.full <- buffer
 	return self.err()

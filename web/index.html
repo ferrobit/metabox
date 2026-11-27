@@ -40,21 +40,6 @@
   <input id="palette-input" type="text" placeholder="Type a command" autocomplete="off" spellcheck="false">
   <ul id="palette-list" class="palette-list" role="listbox"></ul>
 </div>
-<dialog id="provider-dialog" data-icon="new-folder">
-  <form method="dialog" id="provider-form">
-    <h2>New Data Provider</h2>
-    <div class="dialog-lead">
-      <span class="icon-tile"><span class="codicon codicon-database"></span></span>
-      <div class="dialog-lead-text"><div class="dialog-lead-title">A folder for test data</div><div class="dialog-lead-about">Quotes of one source are stored in the test database under the name of its provider.</div></div>
-    </div>
-    <div class="dialog-body">
-      <label class="field"><span class="field-label">Name</span><span class="input-icon"><span class="codicon codicon-folder"></span><input id="provider-name" required pattern="[A-Za-z0-9][A-Za-z0-9._\-]{0,63}" placeholder="dukascopy" list="provider-catalog" autocomplete="off" spellcheck="false"></span><span class="hint">Pick a provider of the catalog or type a new name: letters, digits, dot, dash and underscore, stored in lowercase.</span></label>
-      <datalist id="provider-catalog"></datalist>
-    </div>
-    <p id="provider-error" class="error"></p>
-    <menu><button value="cancel" formnovalidate>Cancel</button><button value="ok" class="primary"><span class="codicon codicon-add"></span>Create</button></menu>
-  </form>
-</dialog>
 <dialog id="import-dialog" class="wide" data-icon="cloud-upload">
   <form method="dialog" id="import-form">
     <h2>Upload Quotes File</h2>
@@ -68,10 +53,14 @@
         <div id="import-formats" class="format-list"></div>
       </section>
       <section class="group"><header class="group-head"><span class="codicon codicon-database"></span><span class="group-title">Destination</span><span class="group-line"></span></header>
+        <label class="check"><input id="import-provider-auto" type="checkbox" checked><span>Detect the provider automatically</span></label>
+        <p class="hint">The symbol is added to the provider that is recognized from the format of the file.</p>
         <div class="form-grid">
-          <label class="field"><span class="field-label">Provider</span><select id="import-provider" required></select></label>
+          <label class="field"><span class="field-label">Provider</span><span class="input-row"><select id="import-provider" required></select><button type="button" id="import-provider-new" class="button" title="Fill in the form of a new provider"><span class="codicon codicon-add"></span>New…</button></span></label>
           <label class="field"><span class="field-label">Symbol</span><input id="import-name" required pattern="[A-Za-z0-9][A-Za-z0-9._\-]{0,63}" placeholder="EURUSD"></label>
         </div>
+        <label class="check"><input id="import-separate" type="checkbox"><span>Do not merge symbols</span></label>
+        <p class="hint">If the imported symbol exists, a new database is created for it and marked with the import date. Without the mark the data is added to the existing symbol.</p>
       </section>
     </div>
     <p id="import-error" class="error"></p>
@@ -95,13 +84,19 @@
     <h2>Import Test Data</h2>
     <div class="dialog-lead">
       <span class="icon-tile"><span class="codicon codicon-cloud-download"></span></span>
-      <div class="dialog-lead-text"><div class="dialog-lead-title">Quotes for the tester</div><div class="dialog-lead-about">Files are read on the server and stored in the test database of one provider. Nothing is loaded into this window.</div></div>
+      <div class="dialog-lead-text"><div class="dialog-lead-title">Quotes for the tester</div><div class="dialog-lead-about">Files are read on the server and stored in the test databases of their providers. Nothing is loaded into this window.</div></div>
       <div class="dialog-lead-aside"><span id="disk-steps"></span></div>
     </div>
     <div class="dialog-body">
-      <section class="group"><header class="group-head"><span class="codicon codicon-organization"></span><span class="group-title">Provider</span><span class="group-line"></span><span class="group-note">whose quotes these are</span></header>
-        <span class="input-row"><select id="disk-provider" aria-label="Provider"></select><button type="button" id="disk-provider-new" class="button" title="Open the provider catalog in Settings"><span class="codicon codicon-library"></span>Catalog…</button></span>
+      <section id="disk-owner" class="group"><header class="group-head"><span class="codicon codicon-organization"></span><span class="group-title">Provider</span><span class="group-line"></span><span class="group-note">whose quotes these are</span></header>
+        <label class="check"><input id="disk-provider-auto" type="checkbox" checked><span>Detect automatically</span></label>
+        <p class="hint">Every symbol is added to the provider that is recognized during the import from the format of its file.</p>
+        <span class="input-row"><select id="disk-provider" aria-label="Provider"></select><button type="button" id="disk-provider-new" class="button" title="Fill in the form of a new provider"><span class="codicon codicon-add"></span>New Provider…</button></span>
         <div id="disk-provider-info" class="provider-info"></div>
+      </section>
+      <section id="disk-merge" class="group"><header class="group-head"><span class="codicon codicon-symbol-key"></span><span class="group-title">Symbols</span><span class="group-line"></span><span class="group-note">what happens to a symbol that exists</span></header>
+        <label class="check"><input id="disk-separate" type="checkbox"><span>Do not merge symbols</span></label>
+        <p class="hint">If the imported symbol exists, a new database is created for it and marked with the import date. Without the mark the data is added to the existing symbol.</p>
       </section>
       <section id="disk-browse" class="disk-step group"><header class="group-head"><span class="codicon codicon-folder-opened"></span><span class="group-title">Source</span><span class="group-line"></span></header>
         <div id="disk-sources" class="option-cards" role="radiogroup"></div>

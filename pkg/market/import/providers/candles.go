@@ -168,7 +168,8 @@ func trimZone(text string) (string, int, error) {
 
 func (self metaTrader5BarsImporter) Info() imports.Info {
 	return imports.Info{Format: quote.FormatMetaTrader5Bars, Version: quote.VersionV1,
-		Title: "MetaTrader 5 bar export", Provider: "MetaQuotes Ltd.",
+		ProviderID: "metatrader5",
+		Title:      "MetaTrader 5 bar export", Provider: "MetaQuotes Ltd.",
 		Website: "https://www.metatrader5.com", Markets: "any broker symbol: FX, CFDs, exchanges",
 		Kinds: []quote.Kind{quote.KindQuotes}, Delimiter: "TAB", Header: true,
 		TimeFormat: "yyyy.MM.dd + HH:mm[:ss]", TimeZone: "broker server time",
@@ -237,8 +238,9 @@ func (self *metaTrader5BarsDecoder) header(line string) error {
 
 func (self metaTrader4BarsImporter) Info() imports.Info {
 	return imports.Info{Format: quote.FormatMetaTrader4Bars, Version: quote.VersionV1,
-		Title:    "MetaTrader 4 history CSV (also HistData MetaTrader M1)",
-		Provider: "MetaQuotes Ltd., HistData.com", Website: "https://www.histdata.com",
+		ProviderID: "metatrader4",
+		Title:      "MetaTrader 4 history CSV (also HistData MetaTrader M1)",
+		Provider:   "MetaQuotes Ltd., HistData.com", Website: "https://www.histdata.com",
 		Markets: "FX, metals, CFDs", Kinds: []quote.Kind{quote.KindQuotes}, Delimiter: ",",
 		Header: false, TimeFormat: "yyyy.MM.dd, HH:mm",
 		TimeZone: "server time; HistData files: EST without DST (UTC-05:00)",
@@ -278,8 +280,9 @@ func (self *metaTrader4BarsDecoder) Decode(line string, target *quote.MqlRate) (
 
 func (self histDataBarsImporter) Info() imports.Info {
 	return imports.Info{Format: quote.FormatHistDataBars, Version: quote.VersionV1,
-		Title:    "HistData.com Generic ASCII M1 bars (also NinjaTrader minute bars)",
-		Provider: "HistData.com", Website: "https://www.histdata.com",
+		ProviderID: "histdata",
+		Title:      "HistData.com Generic ASCII M1 bars (also NinjaTrader minute bars)",
+		Provider:   "HistData.com", Website: "https://www.histdata.com",
 		Markets: "FX, metals, some indices", Kinds: []quote.Kind{quote.KindQuotes},
 		Delimiter: ";", Header: false, TimeFormat: "yyyyMMdd HHmmss",
 		TimeZone: "EST without DST (UTC-05:00)", Data: quote.DataCandles,
@@ -316,7 +319,8 @@ func (self *histDataBarsDecoder) Decode(line string, target *quote.MqlRate) (boo
 
 func (self finamBarsImporter) Info() imports.Info {
 	return imports.Info{Format: quote.FormatFinamBars, Version: quote.VersionV1,
-		Title: "Finam quote export: bars", Provider: "Finam (АО «Финам»)",
+		ProviderID: "finam",
+		Title:      "Finam quote export: bars", Provider: "Finam (АО «Финам»)",
 		Website: "https://www.finam.ru", Markets: "MOEX stocks, futures, FX, indices",
 		Kinds: []quote.Kind{quote.KindTrades}, Delimiter: ", ; TAB or space", Header: true,
 		TimeFormat: "yyyyMMdd, HHmmss", TimeZone: "Europe/Moscow", Data: quote.DataCandles,
@@ -383,7 +387,8 @@ func (self *finamBarsDecoder) header(line string) error {
 
 func (self dukascopyBarsImporter) Info() imports.Info {
 	return imports.Info{Format: quote.FormatDukascopyBars, Version: quote.VersionV1,
-		Title: "Dukascopy historical candles", Provider: "Dukascopy Bank SA",
+		ProviderID: "dukascopy",
+		Title:      "Dukascopy historical candles", Provider: "Dukascopy Bank SA",
 		Website: "https://www.dukascopy.com", Markets: "FX, metals, CFDs, crypto",
 		Kinds: []quote.Kind{quote.KindQuotes}, Delimiter: ",", Header: true,
 		TimeFormat: "dd.MM.yyyy HH:mm:ss.SSS[ GMT+hhmm]", TimeZone: "GMT or local with offset",
@@ -432,7 +437,8 @@ func (self *dukascopyBarsDecoder) Decode(line string, target *quote.MqlRate) (bo
 
 func (self binanceKlinesImporter) Info() imports.Info {
 	return imports.Info{Format: quote.FormatBinanceKlines, Version: quote.VersionV1,
-		Title: "Binance public data: klines", Provider: "Binance",
+		ProviderID: "binance",
+		Title:      "Binance public data: klines", Provider: "Binance",
 		Website: "https://data.binance.vision", Markets: "crypto spot, USD-M and COIN-M futures",
 		Kinds: []quote.Kind{quote.KindTrades}, Delimiter: ",", Header: false,
 		TimeFormat: "Unix epoch ms (spot from 2025-01-01: µs)", TimeZone: "UTC",
@@ -475,7 +481,8 @@ func (self *binanceKlinesDecoder) Decode(line string, target *quote.MqlRate) (bo
 
 func (self kibotBarsImporter) Info() imports.Info {
 	return imports.Info{Format: quote.FormatKibotBars, Version: quote.VersionV1,
-		Title: "Kibot intraday and daily bars", Provider: "Kibot",
+		ProviderID: "kibot",
+		Title:      "Kibot intraday and daily bars", Provider: "Kibot",
 		Website: "http://www.kibot.com", Markets: "US stocks, ETFs, futures, FX",
 		Kinds: []quote.Kind{quote.KindTrades}, Delimiter: ",", Header: false,
 		TimeFormat: "MM/dd/yyyy[, HH:mm]", TimeZone: "US Eastern", Data: quote.DataCandles,
@@ -517,7 +524,8 @@ func (self *kibotBarsDecoder) Decode(line string, target *quote.MqlRate) (bool, 
 
 func (self ohlcImporter) Info() imports.Info {
 	return imports.Info{Format: quote.FormatOHLC, Version: quote.VersionV1,
-		Title: "OHLC CSV with header (Yahoo Finance, Stooq and others)", Provider: "generic",
+		ProviderID: "generic",
+		Title:      "OHLC CSV with header (Yahoo Finance, Stooq and others)", Provider: "generic",
 		Website: "https://stooq.com", Markets: "any", Kinds: []quote.Kind{quote.KindTrades},
 		Delimiter: ", or ;", Header: true, TimeFormat: "ISO 8601, yyyy-MM-dd, epoch and others",
 		TimeZone: "UTC", Data: quote.DataCandles,

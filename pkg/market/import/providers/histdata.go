@@ -23,7 +23,8 @@ var (
 
 func (self histDataImporter) Info() imports.Info {
 	return imports.Info{Format: quote.FormatHistData, Version: quote.VersionV1,
-		Title: "HistData.com Generic ASCII ticks", Provider: "HistData.com",
+		ProviderID: "histdata",
+		Title:      "HistData.com Generic ASCII ticks", Provider: "HistData.com",
 		Website: "https://www.histdata.com", Markets: "FX, metals, some indices",
 		Kinds: []quote.Kind{quote.KindQuotes}, Delimiter: ",", Header: false,
 		TimeFormat: "yyyyMMdd HHmmssSSS", TimeZone: "EST without DST (UTC-05:00)",

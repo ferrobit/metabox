@@ -7,14 +7,20 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 	"unsafe"
 
 	"orion.io/tools/metabox/pkg/config"
-	"orion.io/tools/metabox/pkg/database/sequence"
+	"orion.io/tools/metabox/pkg/database/series"
 	imports "orion.io/tools/metabox/pkg/market/import"
 	"orion.io/tools/metabox/pkg/market/quote"
 	"orion.io/tools/metabox/pkg/utils"
 )
+
+type ImportOptions struct {
+	Database config.Database
+	Separate bool
+}
 
 const (
 	ImportBatch   = 4096
@@ -28,40 +34,44 @@ const (
 
 func (self *Catalog) ImportSymbol(kind, provider, symbol, file string, importer imports.Importer,
 	reader io.Reader) (string, int, error) {
-	return self.ImportSymbolWith(kind, provider, symbol, file, self.Database(), importer, reader)
+	return self.ImportSymbolWith(kind, provider, symbol, file,
+		ImportOptions{Database: self.Database()}, importer, reader)
 }
 
-func (self *Catalog) ImportSymbolWith(kind, provider, symbol, file string, database config.Database,
+func (self *Catalog) ImportSymbolWith(kind, provider, symbol, file string, options ImportOptions,
 	importer imports.Importer, reader io.Reader) (string, int, error) {
-	path, name, err := self.symbolPath(kind, provider, symbol)
+	name, count, err := self.internalImportSymbol(kind, provider, symbol, file, options, importer,
+		reader)
 	if err != nil {
 		return "", 0, fmt.Errorf("catalog.ImportSymbol failed: %w", err)
-	} else if err = database.Validate(); err != nil {
-		return "", 0, fmt.Errorf("catalog.ImportSymbol failed: %w: %w", ErrInvalidName, err)
+	}
+	return self.SymbolName(name), count, nil
+}
+
+func (self *Catalog) internalImportSymbol(kind, provider, symbol, file string,
+	options ImportOptions, importer imports.Importer, reader io.Reader) (string, int, error) {
+	_, name, err := self.symbolPath(kind, provider, symbol)
+	if err != nil {
+		return "", 0, err
+	} else if err = options.Database.Validate(); err != nil {
+		return "", 0, fmt.Errorf("%w: %w", ErrInvalidName, err)
 	}
 	providerPath, _, _ := self.providerPath(kind, provider)
 	if _, err = os.Stat(providerPath); err != nil {
-		return "", 0, fmt.Errorf("catalog.ImportSymbol failed to find provider '%v': %w",
-			provider, err)
+		return "", 0, fmt.Errorf("failed to find provider '%v': %w", provider, err)
 	}
 	stream, err := imports.Open(importer, imports.Source{Name: file, Symbol: symbol}, reader)
 	if err != nil {
-		return "", 0, fmt.Errorf("catalog.ImportSymbol failed to open '%v': %w", file, err)
+		return "", 0, fmt.Errorf("failed to open '%v': %w", file, err)
 	} else if stream.Data() == quote.DataCandles {
-		if name, count, err := self.importRates(kind, provider, name, stream,
-			database.Create(RateSize)); err != nil {
-			return "", 0, fmt.Errorf("catalog.ImportSymbol failed: %w", err)
-		} else {
-			return name, count, nil
-		}
-	} else if _, err = os.Stat(path); err == nil {
-		return "", 0, fmt.Errorf("catalog.ImportSymbol failed: symbol '%v' %w", name,
-			os.ErrExist)
+		return self.importRates(kind, provider, name, symbol, stream, options)
+	} else if name, err = self.targetName(kind, provider, name, options.Separate,
+		time.Now()); err != nil {
+		return "", 0, fmt.Errorf("failed to name database of '%v': %w", symbol, err)
 	}
-	count, err := importTicks(path, stream, database.Create(TickSize))
+	count, err := self.importTicks(kind, provider, name, symbol, stream, options.Database)
 	if err != nil {
-		_ = os.RemoveAll(path)
-		return "", 0, fmt.Errorf("catalog.ImportSymbol failed to import '%v': %w", name, err)
+		return "", 0, fmt.Errorf("failed to import '%v': %w", name, err)
 	}
 	return name, count, nil
 }
@@ -74,27 +84,51 @@ func RatesName(symbol, timeframe string) (string, error) {
 	if timeframe == "" {
 		return "", fmt.Errorf("%w: timeframe of '%v' is not detected", ErrInvalidName, symbol)
 	}
-	name, err := NormalizeName(symbol)
+	name, err := NormalizeSymbol(symbol)
 	if err != nil {
 		return "", err
-	} else if suffix := "." + timeframe; strings.HasSuffix(name, suffix) {
-		return name, nil
+	} else if suffix := "." + timeframe; len(name) > len(suffix) &&
+		strings.EqualFold(name[len(name)-len(suffix):], suffix) {
+		return name[:len(name)-len(suffix)] + suffix, nil
 	} else {
-		return NormalizeName(name + suffix)
+		return NormalizeSymbol(name + suffix)
 	}
 }
 
-func openSequence(path string, mode sequence.Mode, settings sequence.Config) (sequence.Database,
-	sequence.FreeFunc, error) {
-	return sequence.New(path, mode, settings)
+func openSeries(path string, mode series.Mode, settings series.Config) (series.Database,
+	series.FreeFunc, error) {
+	return series.New(path, mode, settings)
 }
 
-func importTicks(path string, stream *imports.Stream, settings sequence.Config) (int, error) {
-	database, freeFunc, err := openSequence(path,
-		sequence.ModeReadWrite|sequence.ModeCreate|sequence.ModeExclusive, settings)
+// NOTE: A failed import removes only the database it has created itself.
+func (self *Catalog) openTarget(kind, provider, name, instrument string, recordSize int,
+	database config.Database) (series.Database, series.FreeFunc, func(), error) {
+	path, _, err := self.symbolPath(kind, provider, name)
+	if err != nil {
+		return nil, series.NilFreeFunc, func() {}, err
+	}
+	discard := func() {}
+	if _, err = os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		discard = func() { _ = os.RemoveAll(path) }
+	}
+	result, freeFunc, err := self.openWriter(kind, provider, name, instrument, recordSize,
+		database)
+	return result, freeFunc, discard, err
+}
+
+func (self *Catalog) importTicks(kind, provider, name, instrument string,
+	stream *imports.Stream, settings config.Database) (int, error) {
+	database, freeFunc, discard, err := self.openTarget(kind, provider, name, instrument,
+		TickSize, settings)
+	dispose := true
+	defer func() {
+		if dispose {
+			discard()
+		}
+	}()
 	defer freeFunc()
 	if err != nil {
-		return 0, fmt.Errorf("failed to create database '%v': %w", path, err)
+		return 0, err
 	}
 	batch, result := make([]quote.Tick, ImportBatch), 0
 	for {
@@ -103,7 +137,7 @@ func importTicks(path string, stream *imports.Stream, settings sequence.Config) 
 			break
 		} else if err != nil {
 			return result, fmt.Errorf("failed to read ticks: %w", err)
-		} else if err = database.Write(sequence.MakeSlice(batch[:count])); err != nil {
+		} else if err = database.Write(series.MakeSlice(batch[:count])); err != nil {
 			return result, fmt.Errorf("failed to write ticks after %v: %w", result, err)
 		}
 		result += count
@@ -111,11 +145,12 @@ func importTicks(path string, stream *imports.Stream, settings sequence.Config) 
 	if result == 0 {
 		return 0, errors.New("file has no quotes")
 	}
+	dispose = false
 	return result, nil
 }
 
-func (self *Catalog) importRates(kind, provider, symbol string, stream *imports.Stream,
-	settings sequence.Config) (string, int, error) {
+func (self *Catalog) importRates(kind, provider, symbol, instrument string,
+	stream *imports.Stream, options ImportOptions) (string, int, error) {
 	batch := make([]quote.MqlRate, ImportBatch)
 	count, err := stream.ReadRates(batch)
 	if errors.Is(err, io.EOF) {
@@ -126,30 +161,34 @@ func (self *Catalog) importRates(kind, provider, symbol string, stream *imports.
 	name, err := RatesName(symbol, imports.Timeframe(batch[:count]))
 	if err != nil {
 		return "", 0, fmt.Errorf("failed to name candles of '%v': %w", symbol, err)
+	} else if name, err = self.targetName(kind, provider, name, options.Separate,
+		time.Now()); err != nil {
+		return "", 0, fmt.Errorf("failed to name database of '%v': %w", symbol, err)
 	}
-	path, name, err := self.symbolPath(kind, provider, name)
+	database, freeFunc, discard, err := self.openTarget(kind, provider, name, instrument,
+		RateSize, options.Database)
+	dispose := true
+	defer func() {
+		if dispose {
+			discard()
+		}
+	}()
+	defer freeFunc()
 	if err != nil {
-		return "", 0, fmt.Errorf("failed to resolve symbol path: %w", err)
-	} else if _, err = os.Stat(path); err == nil {
-		return "", 0, fmt.Errorf("symbol '%v' %w", name, os.ErrExist)
-	} else if count, err = writeRates(path, stream, batch, count, settings); err != nil {
-		_ = os.RemoveAll(path)
+		return "", 0, fmt.Errorf("failed to import '%v': %w", name, err)
+	} else if count, err = writeRates(database, stream, batch, count); err != nil {
 		return "", 0, fmt.Errorf("failed to import '%v': %w", name, err)
 	}
+	dispose = false
 	return name, count, nil
 }
 
-func writeRates(path string, stream *imports.Stream, batch []quote.MqlRate, count int,
-	settings sequence.Config) (int, error) {
-	database, freeFunc, err := openSequence(path,
-		sequence.ModeReadWrite|sequence.ModeCreate|sequence.ModeExclusive, settings)
-	defer freeFunc()
-	if err != nil {
-		return 0, fmt.Errorf("failed to create database '%v': %w", path, err)
-	}
+func writeRates(database series.Database, stream *imports.Stream, batch []quote.MqlRate,
+	count int) (int, error) {
 	result := 0
+	var err error
 	for {
-		if err = database.Write(sequence.MakeSlice(batch[:count])); err != nil {
+		if err = database.Write(series.MakeSlice(batch[:count])); err != nil {
 			return result, fmt.Errorf("failed to write candles after %v: %w", result, err)
 		}
 		result += count

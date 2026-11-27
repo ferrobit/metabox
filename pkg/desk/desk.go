@@ -305,7 +305,7 @@ func normalizeSettings(settings Settings) (Settings, error) {
 		}
 		symbols := make([]string, 0, len(source.Symbols))
 		for _, symbol := range source.Symbols {
-			if name, err := catalog.NormalizeName(symbol); err != nil {
+			if name, err := catalog.NormalizeSymbol(symbol); err != nil {
 				return Settings{}, fmt.Errorf("%w: invalid symbol '%v'", ErrInvalid, symbol)
 			} else if !slices.Contains(symbols, name) {
 				symbols = append(symbols, name)

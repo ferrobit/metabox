@@ -297,7 +297,8 @@ function openRunDialog(preset) {
     submitIcon: "play", lead: { icon: "beaker", aside: robotAside(aside) }, build: (context) => {
       Object.assign(context, aside);
       const picker = robotPicker(context, start.robot, start.inputs);
-      const provider = selectOf(providers.map((item) => item.name), start.provider);
+      const provider = selectOf(providers.map((item) => [item.name, desk.providerName(item.name)]),
+        start.provider);
       const symbol = selectOf([]);
       const timeframe = selectOf(TIMEFRAME_LABELS, start.timeframe || "M15");
       const from = inputOf("text", day(start.from || Date.UTC(2025, 0, 1)), { placeholder: "YYYY-MM-DD" });
@@ -308,7 +309,7 @@ function openRunDialog(preset) {
       model.classList.add("two");
       const fillSymbols = () => {
         const item = providers.find((entry) => entry.name === provider.value);
-        symbol.replaceChildren(...(item ? item.symbols : []).map((value) => new Option(value)));
+        symbol.replaceChildren(...(item ? item.symbols : []).map((value) => new Option(symbolLabel(value), value)));
         if (start.symbol && item && item.symbols.includes(start.symbol)) {
           symbol.value = start.symbol;
         }
@@ -369,7 +370,8 @@ function sourcePicker(sources, onChange) {
     check.checked = !!source;
     const head = element("label", "check source-head");
     const count = element("span", "source-count");
-    head.append(check, element("span", "source-name", provider.name), count);
+    head.append(check, element("span", "source-name", desk.providerName(provider.name)), count);
+    head.title = provider.name;
     const chips = element("div", "source-symbols");
     const paint = () => {
       const active = provider.symbols.filter((symbol) => chosen.has(symbol)).length;
@@ -378,7 +380,7 @@ function sourcePicker(sources, onChange) {
         active === provider.symbols.length ? "all symbols" : `${active} of ${provider.symbols.length}`;
     };
     for (const symbol of provider.symbols) {
-      const chip = element("button", "source-chip", symbol);
+      const chip = element("button", "source-chip", symbolLabel(symbol));
       chip.type = "button";
       chip.setAttribute("aria-pressed", String(chosen.has(symbol)));
       chip.addEventListener("click", () => {
@@ -584,14 +586,28 @@ function providerFacts(item) {
     providerSite(item), element("span", "provider-about", item.description)];
 }
 
-function openProviderEditor(id) {
+// NOTE: The identifier of a provider is its folder name: it is never used twice.
+function freeProviderId(base) {
+  const taken = (id) => !!desk.provider(id) || (state.providers || []).some((item) => item.name === id);
+  let result = `${base}-copy`.slice(0, 64);
+  for (let index = 2; taken(result); index++) {
+    result = `${base}-copy${index}`.slice(0, 64);
+  }
+  return result;
+}
+
+// NOTE: options.copy names the provider the form starts from, options.data also creates the folder of test
+// data on the server, options.onSave gets the saved record.
+function openProviderEditor(id, options = {}) {
   const existing = id ? desk.provider(id) : null;
-  const record = existing || { id: "", name: "", website: "https://", kind: "broker", markets: [], description: "" };
-  formDialog({ title: existing ? "Edit Provider" : "Add Provider", icon: "organization", className: "wide",
+  const blank = { id: "", name: "", website: "", kind: "broker", markets: [], description: "" };
+  const record = existing || blank;
+  formDialog({ title: existing ? "Edit Provider" : options.data ? "New Data Provider" : "Add Provider",
+    icon: "organization", className: "wide",
     submit: existing ? "Save" : "Add Provider", submitIcon: existing ? "save" : "add",
     lead: { icon: "organization", title: existing ? existing.name : "A new provider of the catalog",
       text: "A provider is a broker, an exchange, a trading platform or a data vendor. Test data and terminals " +
-        "refer to it by its folder name." }, build: (context) => {
+        "refer to it by its identifier; people read its name." }, build: (context) => {
       const name = inputOf("text", record.name, { required: true, placeholder: "My Broker" });
       const key = inputOf("text", record.id, { required: true, placeholder: "mybroker", disabled: !!existing,
         pattern: "[a-z0-9][a-z0-9._\\-]{0,63}" });
@@ -602,9 +618,23 @@ function openProviderEditor(id) {
       description.rows = 3;
       description.value = record.description;
       description.placeholder = "What it is and what is special about its data.";
+      const source = selectOf([["", "Empty form"], ...desk.model.catalog.map((item) => [item.id, item.name])], "");
       const paint = () => {
         context.lead.set({ icon: PROVIDER_ICONS[kind.value] || "organization" });
       };
+      const fill = () => {
+        const origin = desk.provider(source.value);
+        const from = origin || blank;
+        name.value = origin ? `${origin.name} copy` : "";
+        key.value = origin ? freeProviderId(origin.id) : "";
+        key.dataset.edited = origin ? "true" : "";
+        website.value = from.website;
+        kind.value = from.kind;
+        markets.value = from.markets.join(", ");
+        description.value = from.description;
+        paint();
+      };
+      source.addEventListener("change", fill);
       name.addEventListener("input", () => {
         if (!existing && !key.dataset.edited) {
           key.value = name.value.toLowerCase().replace(/[^a-z0-9]+/g, "");
@@ -614,13 +644,23 @@ function openProviderEditor(id) {
         key.dataset.edited = "true";
       });
       kind.addEventListener("change", paint);
+      if (!existing) {
+        context.body.append(group("copy", "Source", "optional", field("Copy of", source,
+          "Take an existing provider as the starting point and edit the copy.")));
+      }
       context.body.append(
-        group("tag", "Identity", fieldRow(field("Name", name), field("Folder name", inputWithIcon("folder", key),
-          "Lowercase letters, digits, dot, dash. Test data is stored under this name."))),
+        group("tag", "Identity", fieldRow(field("Name", name, "The readable name that is shown everywhere."),
+          field("Identifier", inputWithIcon("folder", key), "Lowercase letters, digits, dot, dash. The folder of " +
+            "the test data; it is not used by another provider."))),
         group("globe", "Business", fieldRow(field("Kind", kind), field("Website", inputWithIcon("globe", website))),
           field("Markets", markets, "What it trades or sells data for, comma separated.")),
         group("note", "Description", "optional", description));
-      context.side.append(menuNote("beaker", "Demo: kept in this browser until the server stores it."));
+      context.side.append(menuNote("beaker", options.data ? "The folder of test data is created on the server; " +
+        "the card is kept in this browser." : "Demo: kept in this browser until the server stores it."));
+      if (!existing && options.copy && desk.provider(options.copy)) {
+        source.value = options.copy;
+        fill();
+      }
       paint();
       context.read = () => ({ id: key.value.trim(), name: name.value.trim(), website: website.value.trim(),
         kind: kind.value, description: description.value.trim(),
@@ -628,10 +668,25 @@ function openProviderEditor(id) {
     }, onSubmit: (context) => {
       const data = context.read();
       if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(data.id)) {
-        throw new Error("Folder name: lowercase letters, digits, dot, dash and underscore.");
+        throw new Error("Identifier: lowercase letters, digits, dot, dash and underscore.");
       } else if (!existing && desk.provider(data.id)) {
-        throw new Error(`Provider “${data.id}” already exists.`);
+        throw new Error(`The identifier “${data.id}” belongs to ${desk.providerName(data.id)}. Choose another one.`);
       }
-      desk.saveProvider(data);
+      const saved = desk.saveProvider(data);
+      const done = () => {
+        if (options.onSave) {
+          options.onSave(saved);
+        }
+      };
+      if (!options.data) {
+        return done();
+      }
+      // NOTE: The card of a provider whose folder the server refused is not kept.
+      return ensureDataProvider(saved.id).then(done, (reason) => {
+        if (!existing) {
+          desk.removeProvider(saved.id);
+        }
+        throw reason;
+      });
     } });
 }

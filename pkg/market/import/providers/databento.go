@@ -28,7 +28,8 @@ var (
 
 func (self databentoImporter) Info() imports.Info {
 	return imports.Info{Format: quote.FormatDatabento, Version: quote.VersionV1,
-		Title: "Databento trades schema (CSV)", Provider: "Databento, Inc.",
+		ProviderID: "databento",
+		Title:      "Databento trades schema (CSV)", Provider: "Databento, Inc.",
 		Website: "https://databento.com", Markets: "CME Globex, US equities, OPRA, ICE, Eurex",
 		Kinds: []quote.Kind{quote.KindTrades}, Delimiter: ",", Header: true,
 		TimeFormat: "Unix epoch nanoseconds or ISO 8601", TimeZone: "UTC",

@@ -21,7 +21,8 @@ var (
 
 func (self bybitImporter) Info() imports.Info {
 	return imports.Info{Format: quote.FormatBybit, Version: quote.VersionV1,
-		Title: "Bybit public trading history", Provider: "Bybit",
+		ProviderID: "bybit",
+		Title:      "Bybit public trading history", Provider: "Bybit",
 		Website: "https://public.bybit.com", Markets: "crypto derivatives",
 		Kinds: []quote.Kind{quote.KindTrades}, Delimiter: ",", Header: true,
 		TimeFormat: "Unix epoch seconds with µs fraction", TimeZone: "UTC",

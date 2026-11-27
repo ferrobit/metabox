@@ -1,6 +1,7 @@
-package sequence
+package series
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -181,6 +182,9 @@ func (self *database) unpackRecords(file *dataFile, packed *[]byte, data []byte)
 		return fmt.Errorf("invalid header magic (%#x) of packed data file '%v'", magic, path)
 	} else if length := int(binary.NativeEndian.Uint64(source[KeySize:])); length != size {
 		return fmt.Errorf("packed data file '%v' has changed (%v bytes)", path, length)
+	} else if !bytes.Equal(source[UUIDOffset:HeaderSize], self.uuid[:]) {
+		return fmt.Errorf("packed data file '%v' has changed (UUID '%v')", path,
+			UUID(source[UUIDOffset:HeaderSize]))
 	} else if records, err := self.decodeRecords(magic, source[HeaderSize:],
 		data[HeaderSize:]); err != nil {
 		return fmt.Errorf("failed to decompress data file '%v': %w", path, err)
@@ -222,6 +226,7 @@ func (self *database) storeFile(file *dataFile, path string) error {
 	header := packer.packed[:0]
 	header = binary.NativeEndian.AppendUint64(header, magic)
 	header = binary.NativeEndian.AppendUint64(header, uint64(len(records)))
+	header = append(header, self.uuid[:]...)
 	packer.packed = self.encodeRecords(magic, header, records)
 	if err := writeFile(path, self.journal != nil, packer.packed); err != nil {
 		return fmt.Errorf("failed to write packed data file '%v': %w", path, err)

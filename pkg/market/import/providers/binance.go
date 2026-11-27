@@ -20,7 +20,8 @@ var (
 
 func (self binanceImporter) Info() imports.Info {
 	return imports.Info{Format: quote.FormatBinance, Version: quote.VersionV1,
-		Title: "Binance public data: trades", Provider: "Binance",
+		ProviderID: "binance",
+		Title:      "Binance public data: trades", Provider: "Binance",
 		Website: "https://data.binance.vision", Markets: "crypto spot, USD-M and COIN-M futures",
 		Kinds: []quote.Kind{quote.KindTrades}, Delimiter: ",", Header: false,
 		TimeFormat: "Unix epoch ms (spot from 2025-01-01: µs)", TimeZone: "UTC",

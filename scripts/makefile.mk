@@ -15,13 +15,20 @@ PORT := 8800
 URL := http://localhost:$(PORT)/
 
 COMMIT_FILE := scripts/commit.txt
+COMMIT_RUN := scripts/commit.run
 
-all: metabox metabox.exe commit
+all: prepare metabox metabox.exe commit
 
-metabox:
+prepare:
+	@if [ -f $(COMMIT_RUN) ]; then \
+		echo "running $(COMMIT_RUN)"; \
+		bash -ex $(COMMIT_RUN) && $(RM) $(COMMIT_RUN); \
+	fi
+
+metabox: prepare
 	$(GO) build -ldflags "$(LDFLAGS)" -o $@ ./cmd/metabox
 
-metabox.exe:
+metabox.exe: prepare
 	$(WINDRES) -I ports/windows -O coff -o $(WINDOWS_RESOURCES) ports/windows/metabox.rc
 	CGO_ENABLED=1 GOOS=windows GOARCH=amd64 CC=$(WINCC) \
 		$(GO) build -ldflags "$(LDFLAGS) -H windowsgui" -o $@ ./cmd/metabox
@@ -73,7 +80,7 @@ mt5expert:
 	CGO_ENABLED=1 GOOS=windows GOARCH=amd64 CC=$(MT5CC) \
 		$(GO) build -buildmode=c-shared -ldflags "$(LDFLAGS)" -o metabox.dll ./cmd/mt5expert
 
-test:
+test: prepare
 	$(GO) test -cover ./...
 
 NODE := node
@@ -89,7 +96,7 @@ STRESS_DURATION := 24h
 STRESS_DIR := /dev/shm
 
 stress:
-	$(GO) test -race -v -timeout 0 -run TestStress ./pkg/database/sequence \
+	$(GO) test -race -v -timeout 0 -run TestStress ./pkg/database/series \
 		-args -stress.duration=$(STRESS_DURATION) -stress.dir=$(STRESS_DIR)
 
 PROFILE_BENCH := Packed_Huge
@@ -97,10 +104,10 @@ PROFILE_DIR := profile
 
 profile:
 	install -d $(PROFILE_DIR)
-	$(GO) test -run '^$$' -bench '$(PROFILE_BENCH)' -benchtime 3s -benchmem ./pkg/database/sequence \
-		-o $(PROFILE_DIR)/sequence.test -cpuprofile $(PROFILE_DIR)/cpu.prof \
+	$(GO) test -run '^$$' -bench '$(PROFILE_BENCH)' -benchtime 3s -benchmem ./pkg/database/series \
+		-o $(PROFILE_DIR)/series.test -cpuprofile $(PROFILE_DIR)/cpu.prof \
 		-memprofile $(PROFILE_DIR)/memory.prof
-	$(GO) tool pprof -top -nodecount 25 $(PROFILE_DIR)/sequence.test $(PROFILE_DIR)/cpu.prof
+	$(GO) tool pprof -top -nodecount 25 $(PROFILE_DIR)/series.test $(PROFILE_DIR)/cpu.prof
 
 clean:
 	find . -type d -empty -delete
@@ -116,5 +123,5 @@ tidy:
 vendor:
 	$(GO) mod vendor
 
-.PHONY: all metabox metabox.exe commit run serve mql5 format mt5expert test shots samples stress profile clean tidy \
-	vendor
+.PHONY: all prepare metabox metabox.exe commit run serve mql5 format mt5expert test shots samples \
+	stress profile clean tidy vendor

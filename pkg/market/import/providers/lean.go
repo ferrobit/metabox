@@ -28,7 +28,8 @@ var (
 
 func (self leanImporter) Info() imports.Info {
 	return imports.Info{Format: quote.FormatLean, Version: quote.VersionV1,
-		Title: "QuantConnect LEAN US equity trade ticks", Provider: "QuantConnect Corporation",
+		ProviderID: "lean",
+		Title:      "QuantConnect LEAN US equity trade ticks", Provider: "QuantConnect Corporation",
 		Website: "https://www.quantconnect.com", Markets: "US equities",
 		Kinds: []quote.Kind{quote.KindTrades}, Delimiter: ",", Header: false,
 		TimeFormat: "milliseconds since midnight, date in the file name",

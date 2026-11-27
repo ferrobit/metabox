@@ -1,6 +1,7 @@
-package sequence
+package series
 
 import (
+	"bytes"
 	"encoding/binary"
 	"fmt"
 	"os"
@@ -9,8 +10,8 @@ import (
 func (self *database) Check() error {
 	self.locker.RLock()
 	defer self.locker.RUnlock()
-	if err := self.check(); err != nil {
-		return fmt.Errorf("sequence.Check failed: %w", err)
+	if err := self.report(self.check()); err != nil {
+		return fmt.Errorf("series.Check failed: %w", err)
 	}
 	return nil
 }
@@ -70,6 +71,8 @@ func (self *database) checkFile(file *dataFile, previous uint64) (uint64, error)
 		return self.lastKey(file), nil
 	} else if magic := binary.NativeEndian.Uint64(file.data); magic != HeaderMagic {
 		return 0, fmt.Errorf("invalid header magic (%#x)", magic)
+	} else if owner := file.data[UUIDOffset:HeaderSize]; !bytes.Equal(owner, self.uuid[:]) {
+		return 0, fmt.Errorf("invalid header UUID '%v'", UUID(owner))
 	}
 	for offset := HeaderSize; offset < file.offset; offset += recordSize {
 		if key := binary.NativeEndian.Uint64(file.data[offset:]); key != HeadKey {

@@ -27,7 +27,8 @@ var (
 
 func (self moexOrderLogImporter) Info() imports.Info {
 	return imports.Info{Format: quote.FormatMoexOrderLog, Version: quote.VersionV1,
-		Title: "MOEX Full Orders Log (type A)", Provider: "Moscow Exchange (Московская биржа)",
+		ProviderID: "moex",
+		Title:      "MOEX Full Orders Log (type A)", Provider: "Moscow Exchange (Московская биржа)",
 		Website: "https://www.moex.com", Markets: "MOEX stocks, bonds, FX",
 		Kinds: []quote.Kind{quote.KindOrders, quote.KindTrades}, Delimiter: ",", Header: true,
 		TimeFormat: "HHMMSSZZZ[XXX], date in the file name", TimeZone: "Europe/Moscow",

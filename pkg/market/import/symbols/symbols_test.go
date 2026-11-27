@@ -154,6 +154,50 @@ func TestClassify_HistData(t *testing.T) {
 	}
 }
 
+func TestClassify_Spelling(t *testing.T) {
+	directory := t.TempDir()
+	user := "version = 1\n[rules]\nmonths = \"FGHJKMNQUVXZ\"\n[symbols]\n" +
+		"crypto = [{ symbol = \"wBTC\", name = \"Wrapped Bitcoin\" }]\n" +
+		"future = [{ symbol = \"Sx\", name = \"Mixed future\" }]\n" +
+		"stock = [{ symbol = \"Sber\", name = \"Mixed stock\" }]\n" +
+		"cfd = [{ symbol = \"Ger50\", name = \"Mixed index\" }]\n"
+	require.NoError(t, os.WriteFile(filepath.Join(directory, FileName), []byte(user), 0o644))
+	database, err := LoadFrom(directory)
+	require.NoError(t, err)
+	{
+		top := classifyTop(t, database, "wbtcusdt.csv")
+		require.Equal(t, "wBTCUSDT", top.Symbol)
+		require.Equal(t, "wBTC", top.Base)
+		require.Equal(t, "USDT", top.Quote)
+		require.Equal(t, "EURUSD", classifyTop(t, database, "eurusd.csv").Symbol)
+	}
+	{
+		top := classifyTop(t, database, "SXZ5.csv")
+		require.Equal(t, "SxZ5", top.Symbol)
+		require.Equal(t, "Sx", top.Base)
+		top = classifyTop(t, database, "Sx-12.25.txt")
+		require.Equal(t, "SxZ25", top.Symbol)
+		require.Equal(t, "Sx", top.Base)
+	}
+	{
+		require.Equal(t, "Sber", classifyTop(t, database, "SBER.csv").Symbol)
+		require.Equal(t, "Ger50", classifyTop(t, database, "ger50_ticks.csv").Symbol)
+	}
+	{
+		for name, spelled := range map[string]string{"WBTCUSDT": "wBTCUSDT", "eurusd": "EURUSD",
+			"sber": "Sber"} {
+			result, ok := database.Spell(name)
+			require.True(t, ok, name)
+			require.Equal(t, spelled, result)
+		}
+		for _, name := range []string{"nothing1", ""} {
+			result, ok := database.Spell(name)
+			require.False(t, ok, name)
+			require.Equal(t, name, result)
+		}
+	}
+}
+
 func TestDefaults_Content(t *testing.T) {
 	database, err := Defaults()
 	require.NoError(t, err)

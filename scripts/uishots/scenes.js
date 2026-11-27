@@ -7,9 +7,9 @@
 
 const mock = require('./mock');
 
-const EURUSD = { kind: 'test', provider: 'dukascopy', symbol: 'eurusd' };
-const GBPUSD = { kind: 'test', provider: 'dukascopy', symbol: 'gbpusd' };
-const NATIVE = { kind: 'test', provider: 'histdata', symbol: 'eurusd.m1' };
+const EURUSD = { kind: 'test', provider: 'dukascopy', symbol: 'EURUSD' };
+const GBPUSD = { kind: 'test', provider: 'dukascopy', symbol: 'GBPUSD' };
+const NATIVE = { kind: 'test', provider: 'histdata', symbol: 'EURUSD.m1' };
 const LIVE = { kind: 'live', provider: 'mt5-main', symbol: 'EURUSD' };
 const GOLD = { kind: 'live', provider: 'mt5-main', symbol: 'XAUUSD' };
 const THEMES = ['themeModernDark', 'themeModernLight', 'themeAbyss', 'themeDracula', 'themeNord', 'themeMonokai',
@@ -128,12 +128,18 @@ const chooseFile = (name) => async (page) => {
     buffer: Buffer.from('Time,Bid,Ask\n2024.01.02 00:00:00.123,1.08501,1.08507\n') });
 };
 
-const disk = (source, path) => async (page) => {
-  await page.evaluate(() => openDiskDialog('dukascopy'));
+// NOTE: Without a provider the dialog opens the way the menu opens it: the provider is detected automatically.
+const disk = (source, path, provider) => async (page) => {
+  await page.evaluate((name) => openDiskDialog(name), provider || '');
   await page.locator('#disk-sources .option-title', { hasText: source }).click();
   if (path) {
     await page.locator('#disk-path').fill(path);
   }
+};
+
+const scanDisk = async (page) => {
+  await page.locator('#disk-scan').click();
+  await page.locator('#disk-groups tbody tr').first().waitFor();
 };
 
 // NOTE: Drags an element by its middle like a user does: press, move in steps, release.
@@ -192,8 +198,8 @@ const scenes = [
     mock: { 'GET /api/test/providers$': [] }, run: side('data') },
   { group: 'Workbench', name: 'main-data-symbol', title: 'Test data: a symbol is opened, its row is hovered',
     run: steps(side('data'), async (page) => {
-      await page.locator('.tree-row.symbol', { hasText: 'xauusd' }).click();
-      await page.locator('.tree-row.symbol', { hasText: 'gbpusd' }).hover();
+      await page.locator('.tree-row.symbol', { hasText: 'XAUUSD' }).click();
+      await page.locator('.tree-row.symbol', { hasText: 'GBPUSD' }).hover();
     }) },
   { group: 'Workbench', name: 'main-data-filter', title: 'Test data: only candle series, filtered by name',
     run: steps(side('data'), async (page) => {
@@ -230,7 +236,7 @@ const scenes = [
   { group: 'Workbench', name: 'main-bare', title: 'Side bar and panel hidden', run: steps(desk, command('view.sidebar'),
     command('view.panel')) },
   { group: 'Workbench', name: 'main-error', title: 'Server error while opening a symbol',
-    mock: { 'GET /api/test/providers/dukascopy/symbols/eurusd$':
+    mock: { 'GET /api/test/providers/dukascopy/symbols/EURUSD$':
       { status: 500, json: { error: 'failed to open database: lock is held by another process' } } },
     run: open('chart', EURUSD) },
 
@@ -354,7 +360,7 @@ const scenes = [
   { group: 'Dialogs', name: 'dialog-attach', title: 'Attach a robot to a symbol', run: (page) =>
     page.evaluate(() => openAttachDialog({ robot: 'grid-master', terminal: 'mt5-main', symbol: 'XAUUSD' })) },
   { group: 'Dialogs', name: 'dialog-run', title: 'New test run', run: (page) =>
-    page.evaluate(() => openRunDialog({ robot: 'ma-cross', provider: 'dukascopy', symbol: 'eurusd' })) },
+    page.evaluate(() => openRunDialog({ robot: 'ma-cross', provider: 'dukascopy', symbol: 'EURUSD' })) },
   { group: 'Dialogs', name: 'dialog-terminal', title: 'Add a terminal', run: command('terminals.add') },
   { group: 'Dialogs', name: 'dialog-terminal-emulator', title: 'Add a terminal: emulator on test data', size: TALL,
     run: async (page) => {
@@ -363,7 +369,7 @@ const scenes = [
       await page.locator('dialog[open] input[required]').fill('Emulator');
       await page.locator('dialog[open] .source-row input').nth(0).check();
       await page.locator('dialog[open] .source-row input').nth(2).check();
-      await page.locator('dialog[open] .source-chip', { hasText: 'btcusdt.m1' }).click();
+      await page.locator('dialog[open] .source-chip', { hasText: 'BTCUSDT M1' }).click();
     } },
   { group: 'Dialogs', name: 'dialog-terminal-emulator-edit', title: 'Edit a terminal emulator', mock: EMULATOR,
     size: TALL, run: steps(emulated, call('openTerminalDialog', 'emu-1')) },
@@ -373,6 +379,14 @@ const scenes = [
     page.evaluate(() => openTerminalDialog('binance-futures')) },
   { group: 'Dialogs', name: 'dialog-provider-add', title: 'Add a provider to the catalog', run: (page) =>
     page.evaluate(() => openProviderEditor()) },
+  { group: 'Dialogs', name: 'dialog-provider-copy', title: 'Add a provider: a copy of an existing one',
+    run: (page) => page.evaluate(() => openProviderEditor('', { copy: 'dukascopy' })) },
+  { group: 'Dialogs', name: 'dialog-provider-taken', title: 'Add a provider: the identifier is taken',
+    run: async (page) => {
+      await page.evaluate(() => openProviderEditor('', { copy: 'dukascopy' }));
+      await page.locator('dialog[open] input[pattern]').fill('binance');
+      await page.locator('dialog[open] button.primary').click();
+    } },
   { group: 'Dialogs', name: 'dialog-close-all', title: 'Confirmation: close all positions',
     run: command('trade.closeAll') },
   { group: 'Dialogs', name: 'dialog-provider', title: 'New data provider', run: command('file.newProvider') },
@@ -380,8 +394,9 @@ const scenes = [
     mock: { 'POST /api/test/providers$': { status: 409, json: { error: 'provider "dukascopy" already exists' } } },
     run: async (page) => {
       await command('file.newProvider')(page);
-      await page.locator('#provider-name').fill('dukascopy');
-      await page.locator('#provider-form button.primary').click();
+      await page.locator('dialog[open] input[placeholder="My Broker"]').fill('My Broker');
+      await page.locator('dialog[open] button.primary').click();
+      await page.locator('dialog[open] p.error:not(:empty)').waitFor();
     } },
   { group: 'Dialogs', name: 'dialog-disk-folder', title: 'Import test data: a folder', run: disk('Folder',
     '/home/user/quotes') },
@@ -391,13 +406,20 @@ const scenes = [
     '/home/user/quotes/histdata_2002_2024.zip') },
   { group: 'Dialogs', name: 'dialog-disk-download', title: 'Import test data: download (not ready yet)',
     run: disk('Download') },
+  { group: 'Dialogs', name: 'dialog-disk-provider', title: 'Import test data: a provider chosen by hand',
+    run: disk('Folder', '/home/user/quotes', 'dukascopy') },
   { group: 'Dialogs', name: 'dialog-disk-catalog', title: 'Import test data: a provider from the catalog',
-    run: steps(disk('Folder', '/home/user/quotes'), (page) => page.locator('#disk-provider').selectOption('kibot')) },
-  { group: 'Dialogs', name: 'dialog-disk-plan', title: 'Import test data: preview', run: steps(disk('Folder',
-    '/home/user/quotes'), async (page) => {
-    await page.locator('#disk-scan').click();
-    await page.locator('#disk-groups tbody tr').first().waitFor();
-  }) },
+    run: steps(disk('Folder', '/home/user/quotes', 'dukascopy'), (page) =>
+      page.locator('#disk-provider').selectOption('kibot')) },
+  { group: 'Dialogs', name: 'dialog-disk-provider-new', title: 'Import test data: the form of a new provider',
+    run: steps(disk('Folder', '/home/user/quotes'), (page) => page.locator('#disk-provider-new').click()) },
+  { group: 'Dialogs', name: 'dialog-disk-plan', title: 'Import test data: preview, providers by file format',
+    run: steps(disk('Folder', '/home/user/quotes'), scanDisk) },
+  { group: 'Dialogs', name: 'dialog-disk-plan-provider', title: 'Import test data: preview for one provider',
+    mock: { 'POST /api/import/scan$': mock.planFor('dukascopy') },
+    run: steps(disk('Folder', '/home/user/quotes', 'dukascopy'), scanDisk) },
+  { group: 'Dialogs', name: 'dialog-disk-plan-separate', title: 'Import test data: preview without merging',
+    run: steps(disk('Folder', '/home/user/quotes'), (page) => page.locator('#disk-separate').check(), scanDisk) },
   { group: 'Dialogs', name: 'dialog-disk-progress', title: 'Import test data: running', run: steps(disk('Folder',
     '/home/user/quotes'), async (page) => {
     await page.locator('#disk-scan').click();
@@ -418,6 +440,12 @@ const scenes = [
     run: chooseFile('GBPUSD_M1_2024.csv') },
   { group: 'Dialogs', name: 'dialog-import-unknown', title: 'Upload a quotes file: unknown format',
     run: chooseFile('unknown.csv') },
+  { group: 'Dialogs', name: 'dialog-import-provider', title: 'Upload a quotes file: a provider chosen by hand',
+    run: steps(chooseFile('EURUSD_ticks_2024.csv'), async (page) => {
+      await page.locator('#import-provider-auto').uncheck();
+      await page.locator('#import-provider').selectOption('histdata');
+      await page.locator('#import-separate').check();
+    }) },
   { group: 'Dialogs', name: 'dialog-formats', title: 'Supported import formats', run: command('help.formats') },
   { group: 'Dialogs', name: 'dialog-formats-tabs', title: 'Import formats: example of a tab separated file',
     run: steps(command('help.formats'), (page) =>
@@ -516,14 +544,14 @@ const scenes = [
   ]),
   { group: 'Themes', name: 'theme-modernlight-data', title: 'Theme ModernLight: test data with an opened symbol',
     theme: 'themeModernLight', run: steps(side('data'), (page) =>
-      page.locator('.tree-row.symbol', { hasText: 'btcusdt' }).last().click()) },
+      page.locator('.tree-row.symbol', { hasText: 'BTCUSDT' }).last().click()) },
   { group: 'Themes', name: 'theme-modernlight-disk', title: 'Theme ModernLight: import test data',
     theme: 'themeModernLight', run: disk('Folder', '/home/user/quotes') },
 
   { group: 'Sizes', name: 'size-small-workbench', title: '1000×640: workbench', size: [1000, 640], run: workspace },
   { group: 'Sizes', name: 'size-small-home', title: '1000×640: home page', size: [1000, 640] },
   { group: 'Sizes', name: 'size-small-data', title: '1000×640: test data with an opened symbol', size: [1000, 640],
-    run: steps(side('data'), (page) => page.locator('.tree-row.symbol', { hasText: 'eurusd' }).first().click()) },
+    run: steps(side('data'), (page) => page.locator('.tree-row.symbol', { hasText: 'EURUSD' }).first().click()) },
   { group: 'Sizes', name: 'size-small-settings', title: '1000×640: settings', size: [1000, 640],
     run: settings('providers') },
   { group: 'Sizes', name: 'size-small-disk', title: '1000×640: import test data', size: [1000, 640],

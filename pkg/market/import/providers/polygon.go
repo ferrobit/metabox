@@ -28,7 +28,8 @@ var (
 
 func (self polygonTradesImporter) Info() imports.Info {
 	return imports.Info{Format: quote.FormatPolygonTrades, Version: quote.VersionV1,
-		Title: "Polygon.io / Massive flat files: stocks trades", Provider: "Massive (Polygon.io)",
+		ProviderID: "polygon",
+		Title:      "Polygon.io / Massive flat files: stocks trades", Provider: "Massive (Polygon.io)",
 		Website: "https://massive.com", Markets: "US stocks (all exchanges and the SIP)",
 		Kinds: []quote.Kind{quote.KindTrades}, Delimiter: ",", Header: true,
 		TimeFormat: "Unix epoch nanoseconds", TimeZone: "UTC",
@@ -47,7 +48,8 @@ func (self polygonTradesImporter) NewDecoder(source imports.Source) imports.Deco
 
 func (self polygonQuotesImporter) Info() imports.Info {
 	return imports.Info{Format: quote.FormatPolygonQuotes, Version: quote.VersionV1,
-		Title: "Polygon.io / Massive flat files: stocks quotes", Provider: "Massive (Polygon.io)",
+		ProviderID: "polygon",
+		Title:      "Polygon.io / Massive flat files: stocks quotes", Provider: "Massive (Polygon.io)",
 		Website: "https://massive.com", Markets: "US stocks, NBBO quotes",
 		Kinds: []quote.Kind{quote.KindQuotes}, Delimiter: ",", Header: true,
 		TimeFormat: "Unix epoch nanoseconds", TimeZone: "UTC",

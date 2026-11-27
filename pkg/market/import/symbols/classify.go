@@ -60,6 +60,17 @@ func (self *Database) Classify(path string) []Candidate {
 	return self.index.classify(path)
 }
 
+// NOTE: Spell returns the dictionary spelling of a symbol that is written in any case; false
+// means that the dictionary does not know the symbol.
+func (self *Database) Spell(name string) (string, bool) {
+	for _, candidate := range self.Classify(name) {
+		if strings.EqualFold(candidate.Symbol, name) {
+			return candidate.Symbol, true
+		}
+	}
+	return name, false
+}
+
 func partWeight(depth int) int {
 	if depth == 0 {
 		return FileWeight
@@ -102,7 +113,7 @@ func isYear(text string) bool {
 }
 
 func entryCandidate(entry *Entry, category Category) Candidate {
-	return Candidate{Symbol: strings.ToUpper(entry.Symbol), Category: category, Name: entry.Name,
+	return Candidate{Symbol: entry.Symbol, Category: category, Name: entry.Name,
 		Exchange: entry.Exchange}
 }
 
@@ -128,11 +139,11 @@ func makeLookup(file *File) lookup {
 	}
 	for key, entry := range result.tables[CategoryCrypto] {
 		if entry.Quote {
-			result.quotes = append(result.quotes, quoteName{key: key, symbol: normalize(entry.Symbol)})
+			result.quotes = append(result.quotes, quoteName{key: key, symbol: entry.Symbol})
 		}
 	}
 	for key, entry := range result.tables[CategoryCurrency] {
-		result.quotes = append(result.quotes, quoteName{key: key, symbol: normalize(entry.Symbol)})
+		result.quotes = append(result.quotes, quoteName{key: key, symbol: entry.Symbol})
 	}
 	slices.SortFunc(result.quotes, func(left, right quoteName) int {
 		if order := cmp.Compare(len(right.key), len(left.key)); order != 0 {
@@ -281,7 +292,7 @@ func (self *lookup) matchPair(result []Candidate, text string) []Candidate {
 			if baseMetal || quoteMetal {
 				category = CategoryMetal
 			}
-			baseSymbol, quoteSymbol := normalize(base.Symbol), normalize(quote.Symbol)
+			baseSymbol, quoteSymbol := base.Symbol, quote.Symbol
 			return append(result, Candidate{Symbol: baseSymbol + quoteSymbol, Category: category,
 				Name: base.Name + " / " + quote.Name, Base: baseSymbol, Quote: quoteSymbol})
 		}
@@ -290,7 +301,7 @@ func (self *lookup) matchPair(result []Candidate, text string) []Candidate {
 		if len(text)-len(quote.key) < MinBase || !strings.HasSuffix(text, quote.key) {
 			continue
 		} else if base := self.tables[CategoryCrypto][text[:len(text)-len(quote.key)]]; base != nil {
-			baseSymbol := normalize(base.Symbol)
+			baseSymbol := base.Symbol
 			return append(result, Candidate{Symbol: baseSymbol + quote.symbol,
 				Category: CategoryCrypto, Name: base.Name, Base: baseSymbol, Quote: quote.symbol})
 		}
@@ -305,7 +316,7 @@ func (self *lookup) matchFuture(result []Candidate, text string) []Candidate {
 			continue
 		} else if entry := self.tables[CategoryFuture][text[:length]]; entry != nil {
 			candidate := entryCandidate(entry, CategoryFuture)
-			candidate.Base, candidate.Symbol = candidate.Symbol, text
+			candidate.Base, candidate.Symbol = candidate.Symbol, candidate.Symbol+text[length:]
 			result = append(result, candidate)
 		}
 	}

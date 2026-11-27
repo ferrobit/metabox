@@ -449,7 +449,8 @@ func (self *Emulator) open(from int64) ([]stream, error) {
 			symbols = providers[index].Symbols
 		}
 		for _, symbol := range symbols {
-			if !slices.Contains(providers[index].Symbols, symbol) {
+			symbol, ok := catalog.MatchSymbol(providers[index].Symbols, symbol)
+			if !ok {
 				return nil, fmt.Errorf("%w: provider '%v' has no symbol '%v'", ErrInvalid,
 					source.Provider, symbol)
 			}

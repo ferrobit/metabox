@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/BurntSushi/toml"
-	"orion.io/tools/metabox/pkg/database/sequence"
+	"orion.io/tools/metabox/pkg/database/series"
 )
 
 type Database struct {
@@ -42,19 +42,19 @@ const (
 
 func Options() DatabaseOptions {
 	return DatabaseOptions{
-		Compressions: []string{sequence.CompressionNone, sequence.CompressionS2,
-			sequence.CompressionZstd},
-		Levels: []string{sequence.LevelFastest, sequence.LevelDefault, sequence.LevelBetter,
-			sequence.LevelBest},
-		Journals: []string{sequence.JournalNone, sequence.JournalSync}}
+		Compressions: []string{series.CompressionNone, series.CompressionS2,
+			series.CompressionZstd},
+		Levels: []string{series.LevelFastest, series.LevelDefault, series.LevelBetter,
+			series.LevelBest},
+		Journals: []string{series.JournalNone, series.JournalSync}}
 }
 
 func DefaultDatabase() Database {
-	return Database{PageSize: sequence.DefaultFileSize, CachePages: sequence.DefaultCacheFiles,
-		Prefetch: sequence.PrefetchAuto, Compression: sequence.CompressionS2,
-		CompressionLevel: sequence.LevelFastest,
-		CompressionDelay: int(sequence.DefaultCompressionDelay / time.Millisecond),
-		Journal:          sequence.JournalNone, JournalSize: sequence.DefaultJournalSize}
+	return Database{PageSize: series.DefaultFileSize, CachePages: series.DefaultCacheFiles,
+		Prefetch: series.PrefetchAuto, Compression: series.CompressionS2,
+		CompressionLevel: series.LevelFastest,
+		CompressionDelay: int(series.DefaultCompressionDelay / time.Millisecond),
+		Journal:          series.JournalNone, JournalSize: series.DefaultJournalSize}
 }
 
 func LoadDatabase(directory string) (Database, error) {
@@ -115,7 +115,7 @@ func (self Database) Validate() error {
 		return fmt.Errorf("page size (%v) is out of range", self.PageSize)
 	case self.CachePages < 1 || self.CachePages > MaxCachePages:
 		return fmt.Errorf("cache size (%v) is out of range", self.CachePages)
-	case self.Prefetch < sequence.PrefetchAuto || self.Prefetch > MaxPrefetch:
+	case self.Prefetch < series.PrefetchAuto || self.Prefetch > MaxPrefetch:
 		return fmt.Errorf("prefetch (%v) is out of range", self.Prefetch)
 	case !slices.Contains(options.Compressions, self.Compression):
 		return fmt.Errorf("unsupported compression '%v'", self.Compression)
@@ -131,14 +131,14 @@ func (self Database) Validate() error {
 	return nil
 }
 
-func (self Database) Create(recordSize int) sequence.Config {
-	return sequence.Config{FileSize: self.PageSize, RecordSize: recordSize,
+func (self Database) Create(recordSize int) series.Config {
+	return series.Config{FileSize: self.PageSize, RecordSize: recordSize,
 		Compression: self.Compression, CompressionLevel: self.CompressionLevel,
 		CompressionDelay: time.Duration(self.CompressionDelay) * time.Millisecond,
 		CacheFiles:       self.CachePages, Journal: self.Journal, JournalSize: self.JournalSize,
 		Prefetch: self.Prefetch}
 }
 
-func (self Database) Open() sequence.Config {
-	return sequence.Config{CacheFiles: self.CachePages, Prefetch: self.Prefetch}
+func (self Database) Open() series.Config {
+	return series.Config{CacheFiles: self.CachePages, Prefetch: self.Prefetch}
 }

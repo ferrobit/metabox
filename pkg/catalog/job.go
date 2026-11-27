@@ -10,11 +10,12 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
 	"orion.io/tools/metabox/pkg/config"
-	"orion.io/tools/metabox/pkg/database/sequence"
+	"orion.io/tools/metabox/pkg/database/series"
 	imports "orion.io/tools/metabox/pkg/market/import"
 	"orion.io/tools/metabox/pkg/market/import/symbols"
 	"orion.io/tools/metabox/pkg/market/import/walker"
@@ -22,10 +23,11 @@ import (
 )
 
 type ImportGroup struct {
-	Symbol  string        `json:"symbol"`
-	Format  quote.Format  `json:"format"`
-	Version quote.Version `json:"version"`
-	Files   []string      `json:"files"`
+	Provider string        `json:"provider"`
+	Symbol   string        `json:"symbol"`
+	Format   quote.Format  `json:"format"`
+	Version  quote.Version `json:"version"`
+	Files    []string      `json:"files"`
 }
 
 type ImportRequest struct {
@@ -33,29 +35,31 @@ type ImportRequest struct {
 	Provider string           `json:"provider"`
 	Root     string           `json:"root"`
 	Auto     bool             `json:"auto"`
+	Separate bool             `json:"separate"`
 	Groups   []ImportGroup    `json:"groups"`
 	Database *config.Database `json:"database"`
 }
 
 type JobStatus struct {
-	ID       int       `json:"id"`
-	State    string    `json:"state"`
-	Kind     string    `json:"kind"`
-	Provider string    `json:"provider"`
-	Files    int       `json:"files"`
-	Done     int       `json:"done"`
-	Failed   int       `json:"failed"`
-	Skipped  int       `json:"skipped"`
-	Bytes    int64     `json:"bytes"`
-	Ticks    int64     `json:"ticks"`
-	Candles  int64     `json:"candles"`
-	Current  string    `json:"current"`
-	Symbols  []string  `json:"symbols"`
-	Errors   []string  `json:"errors"`
-	Ignored  []string  `json:"ignored"`
-	Error    string    `json:"error,omitempty"`
-	Started  time.Time `json:"started"`
-	Finished time.Time `json:"finished"`
+	ID        int       `json:"id"`
+	State     string    `json:"state"`
+	Kind      string    `json:"kind"`
+	Provider  string    `json:"provider"`
+	Files     int       `json:"files"`
+	Done      int       `json:"done"`
+	Failed    int       `json:"failed"`
+	Skipped   int       `json:"skipped"`
+	Bytes     int64     `json:"bytes"`
+	Ticks     int64     `json:"ticks"`
+	Candles   int64     `json:"candles"`
+	Current   string    `json:"current"`
+	Providers []string  `json:"providers"`
+	Symbols   []string  `json:"symbols"`
+	Errors    []string  `json:"errors"`
+	Ignored   []string  `json:"ignored"`
+	Error     string    `json:"error,omitempty"`
+	Started   time.Time `json:"started"`
+	Finished  time.Time `json:"finished"`
 }
 
 type Job struct {
@@ -65,8 +69,10 @@ type Job struct {
 }
 
 type importTask struct {
-	symbol   string
-	importer imports.Importer
+	provider   string
+	symbol     string
+	instrument string
+	importer   imports.Importer
 }
 
 type importRun struct {
@@ -75,6 +81,9 @@ type importRun struct {
 	kind       string
 	provider   string
 	auto       bool
+	separate   bool
+	started    time.Time
+	targets    map[string]string
 	factory    *imports.Factory
 	dictionary *symbols.Database
 	tasks      map[string]importTask
@@ -109,7 +118,7 @@ func (self *Catalog) StartImport(request ImportRequest, factory *imports.Factory
 
 func (self *Catalog) internalStartImport(request ImportRequest, factory *imports.Factory,
 	dictionary *symbols.Database) (JobStatus, error) {
-	_, provider, err := self.providerSymbols(request.Kind, request.Provider)
+	provider, err := self.importProvider(request.Kind, request.Provider)
 	if err != nil {
 		return JobStatus{}, err
 	} else if !filepath.IsAbs(request.Root) {
@@ -143,11 +152,13 @@ func (self *Catalog) internalStartImport(request ImportRequest, factory *imports
 	ctx, cancel := context.WithCancel(context.Background())
 	self.jobIndex++
 	job := &Job{cancel: cancel, status: JobStatus{ID: self.jobIndex, State: JobRunning,
-		Kind: request.Kind, Provider: provider, Files: len(tasks), Symbols: []string{},
-		Errors: []string{}, Ignored: []string{}, Started: time.Now().UTC()}}
+		Kind: request.Kind, Provider: provider, Files: len(tasks), Providers: []string{},
+		Symbols: []string{}, Errors: []string{}, Ignored: []string{},
+		Started: time.Now().UTC()}}
 	self.jobs[job.status.ID] = job
 	run := &importRun{catalog: self, job: job, kind: request.Kind, provider: provider,
-		auto: request.Auto, factory: factory, dictionary: dictionary, tasks: tasks,
+		auto: request.Auto, separate: request.Separate, started: time.Now(),
+		targets: make(map[string]string), factory: factory, dictionary: dictionary, tasks: tasks,
 		database: database, ring: makeImportRing()}
 	self.running.Add(1)
 	go func() {
@@ -190,11 +201,20 @@ func (self *Catalog) cancelJobs() {
 	self.running.Wait()
 }
 
-func (self *Catalog) openWriter(kind, provider, symbol string, recordSize int,
-	database config.Database) (sequence.Database, sequence.FreeFunc, error) {
+// NOTE: An import without a provider files every symbol under the provider of its file format.
+func (self *Catalog) importProvider(kind, provider string) (string, error) {
+	if provider == "" {
+		return "", checkKind(kind)
+	}
+	_, name, err := self.providerSymbols(kind, provider)
+	return name, err
+}
+
+func (self *Catalog) openWriter(kind, provider, symbol, instrument string, recordSize int,
+	database config.Database) (series.Database, series.FreeFunc, error) {
 	path, _, err := self.symbolPath(kind, provider, symbol)
 	if err != nil {
-		return nil, sequence.NilFreeFunc, fmt.Errorf("failed to resolve symbol path: %w", err)
+		return nil, series.NilFreeFunc, fmt.Errorf("failed to resolve symbol path: %w", err)
 	}
 	self.mutex.Lock()
 	if opened, ok := self.databases[path]; ok {
@@ -202,11 +222,15 @@ func (self *Catalog) openWriter(kind, provider, symbol string, recordSize int,
 		delete(self.databases, path)
 	}
 	self.mutex.Unlock()
-	mode, settings := sequence.ModeReadWrite, database.Open()
+	mode, settings := series.ModeReadWrite, database.Open()
 	if _, err = os.Stat(path); errors.Is(err, os.ErrNotExist) {
-		mode, settings = mode|sequence.ModeCreate|sequence.ModeExclusive, database.Create(recordSize)
+		mode, settings = mode|series.ModeCreate|series.ModeExclusive, database.Create(recordSize)
+		if err = os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return nil, series.NilFreeFunc, fmt.Errorf("failed to create provider of '%v': %w",
+				path, err)
+		}
 	}
-	result, freeFunc, err := openSequence(path, mode, settings)
+	result, freeFunc, err := openSeries(path, mode, self.describe(settings, provider, instrument))
 	if err != nil {
 		return nil, freeFunc, fmt.Errorf("failed to open symbol '%v': %w", path, err)
 	}
@@ -216,9 +240,15 @@ func (self *Catalog) openWriter(kind, provider, symbol string, recordSize int,
 func makeTasks(groups []ImportGroup, factory *imports.Factory) (map[string]importTask, error) {
 	result := make(map[string]importTask)
 	for index, group := range groups {
-		symbol, err := NormalizeName(group.Symbol)
+		symbol, err := NormalizeSymbol(group.Symbol)
 		if err != nil {
 			return nil, fmt.Errorf("failed to check group %v: %w", index+1, err)
+		}
+		provider := ""
+		if group.Provider != "" {
+			if provider, err = NormalizeName(group.Provider); err != nil {
+				return nil, fmt.Errorf("failed to check provider of group %v: %w", index+1, err)
+			}
 		}
 		importer, err := factory.Find(group.Format, group.Version)
 		if err != nil {
@@ -229,7 +259,8 @@ func makeTasks(groups []ImportGroup, factory *imports.Factory) (map[string]impor
 			if _, ok := result[file]; ok {
 				return nil, fmt.Errorf("%w: file '%v' is in several groups", ErrInvalidName, file)
 			}
-			result[file] = importTask{symbol: symbol, importer: importer}
+			result[file] = importTask{provider: provider, symbol: symbol,
+				instrument: group.Symbol, importer: importer}
 		}
 	}
 	if len(result) == 0 {
@@ -243,7 +274,7 @@ func (self *Job) Status() JobStatus {
 	defer self.mutex.Unlock()
 	result := self.status
 	result.Symbols, result.Errors = slices.Clone(result.Symbols), slices.Clone(result.Errors)
-	result.Ignored = slices.Clone(result.Ignored)
+	result.Ignored, result.Providers = slices.Clone(result.Ignored), slices.Clone(result.Providers)
 	return result
 }
 
@@ -270,7 +301,7 @@ func (self *Job) addBytes(count int) {
 	self.status.Bytes += int64(count)
 }
 
-func (self *Job) finish(name, symbol string, data quote.Data, count int, err error) {
+func (self *Job) finish(name, provider, symbol string, data quote.Data, count int, err error) {
 	self.mutex.Lock()
 	defer self.mutex.Unlock()
 	if self.status.Done++; data == quote.DataCandles {
@@ -280,6 +311,9 @@ func (self *Job) finish(name, symbol string, data quote.Data, count int, err err
 	}
 	if count != 0 && !slices.Contains(self.status.Symbols, symbol) {
 		self.status.Symbols = append(self.status.Symbols, symbol)
+	}
+	if count != 0 && !slices.Contains(self.status.Providers, provider) {
+		self.status.Providers = append(self.status.Providers, provider)
 	}
 	if err != nil {
 		if self.status.Failed++; len(self.status.Errors) < MaxJobErrors {
@@ -325,11 +359,18 @@ func (self *importRun) run(ctx context.Context, root string) {
 		} else {
 			self.job.begin(file.Path, false)
 		}
+		if provider, err := self.providerOf(task); err != nil {
+			self.job.skip(file.Path, err.Error())
+			return nil
+		} else {
+			task.provider = provider
+		}
 		symbol, count, err := self.importFile(ctx, task, file)
 		if errors.Is(err, context.Canceled) {
 			return err
 		}
-		self.job.finish(file.Path, symbol, imports.DataOf(task.importer), count, err)
+		self.job.finish(file.Path, task.provider, symbol, imports.DataOf(task.importer), count,
+			err)
 		return nil
 	})
 	self.closePipe()
@@ -348,55 +389,88 @@ func (self *importRun) detect(file *walker.File) (importTask, bool) {
 		return importTask{}, false
 	}
 	guess := guessSymbol(self.dictionary, matches[0].Symbol, file.Path)
-	if symbol, err := NormalizeName(guess.symbol); err != nil {
+	if symbol, err := NormalizeSymbol(guess.symbol); err != nil {
 		self.job.skip(file.Path, "symbol is not recognized")
 		return importTask{}, false
 	} else {
-		return importTask{symbol: symbol, importer: matches[0].Importer}, true
+		return importTask{symbol: symbol, instrument: guess.symbol,
+			importer: matches[0].Importer}, true
 	}
+}
+
+func (self *importRun) providerOf(task importTask) (string, error) {
+	if task.provider != "" {
+		return task.provider, nil
+	} else if self.provider != "" {
+		return self.provider, nil
+	} else if result, err := NormalizeName(task.importer.Info().ProviderID); err != nil {
+		return "", fmt.Errorf("provider of format '%v' is not known",
+			task.importer.Info().Format)
+	} else {
+		return result, nil
+	}
+}
+
+// NOTE: Every file of one import goes into the same database of its symbol.
+func (self *importRun) target(provider, name string) (string, error) {
+	key := provider + "/" + strings.ToLower(name)
+	if result, ok := self.targets[key]; ok {
+		return result, nil
+	}
+	result, err := self.catalog.targetName(self.kind, provider, name, self.separate,
+		self.started)
+	if err != nil {
+		return "", fmt.Errorf("failed to name database of '%v': %w", name, err)
+	}
+	result = self.catalog.SymbolName(result)
+	self.targets[key] = result
+	return result, nil
 }
 
 func (self *importRun) importFile(ctx context.Context, task importTask,
 	file *walker.File) (string, int, error) {
+	task.symbol = self.catalog.SymbolName(task.symbol)
 	stream, err := imports.Open(task.importer, imports.Source{Name: path.Base(file.Path),
 		Symbol: task.symbol}, &countingReader{reader: file.Reader, job: self.job})
 	if err != nil {
 		return task.symbol, 0, fmt.Errorf("failed to open stream: %w", err)
 	} else if stream.Data() == quote.DataCandles {
-		return self.importRates(ctx, task.symbol, stream)
+		return self.importRates(ctx, task, stream)
+	}
+	name, err := self.target(task.provider, task.symbol)
+	if err != nil {
+		return task.symbol, 0, err
 	}
 	result := 0
 	for {
 		if err := ctx.Err(); err != nil {
-			return task.symbol, result, err
+			return name, result, err
 		}
 		buffer, err := self.ring.take(ctx)
 		if err != nil {
-			return task.symbol, result, err
+			return name, result, err
 		}
 		count, err := stream.Read(buffer.ticks)
 		if err != nil {
 			self.ring.release(buffer)
 		}
 		if errors.Is(err, io.EOF) && result == 0 {
-			return task.symbol, 0, errors.New("file has no quotes")
+			return name, 0, errors.New("file has no quotes")
 		} else if errors.Is(err, io.EOF) {
-			return task.symbol, result, nil
+			return name, result, nil
 		} else if err != nil {
-			return task.symbol, result, fmt.Errorf("failed to read ticks after %v: %w", result,
-				err)
-		} else if err = self.send(task.symbol, TickSize, buffer,
-			sequence.MakeSlice(buffer.ticks[:count])); err != nil {
-			return task.symbol, result, fmt.Errorf("failed to write ticks after %v: %w", result,
-				err)
+			return name, result, fmt.Errorf("failed to read ticks after %v: %w", result, err)
+		} else if err = self.send(task.provider, name, task.instrument, TickSize, buffer,
+			series.MakeSlice(buffer.ticks[:count])); err != nil {
+			return name, result, fmt.Errorf("failed to write ticks after %v: %w", result, err)
 		}
 		result += count
 	}
 }
 
-func (self *importRun) importRates(ctx context.Context, symbol string,
+func (self *importRun) importRates(ctx context.Context, task importTask,
 	stream *imports.Stream) (string, int, error) {
-	name, result := symbol, 0
+	name, result := task.symbol, 0
 	for {
 		if err := ctx.Err(); err != nil {
 			return name, result, err
@@ -416,31 +490,40 @@ func (self *importRun) importRates(ctx context.Context, symbol string,
 		} else if err != nil {
 			return name, result, fmt.Errorf("failed to read candles after %v: %w", result, err)
 		} else if result == 0 {
-			if name, err = RatesName(symbol, imports.Timeframe(buffer.rates[:count])); err != nil {
+			if name, err = self.ratesTarget(task, buffer.rates[:count]); err != nil {
 				self.ring.release(buffer)
-				return symbol, 0, err
+				return task.symbol, 0, err
 			}
 		}
-		if err = self.send(name, RateSize, buffer,
-			sequence.MakeSlice(buffer.rates[:count])); err != nil {
+		if err = self.send(task.provider, name, task.instrument, RateSize, buffer,
+			series.MakeSlice(buffer.rates[:count])); err != nil {
 			return name, result, fmt.Errorf("failed to write candles after %v: %w", result, err)
 		}
 		result += count
 	}
 }
 
-func (self *importRun) send(name string, recordSize int, buffer *importBuffer,
-	slice sequence.Slice) error {
-	if self.pipe == nil || self.pipe.name != name || self.pipe.err() != nil {
+func (self *importRun) ratesTarget(task importTask, rates []quote.MqlRate) (string, error) {
+	name, err := RatesName(task.symbol, imports.Timeframe(rates))
+	if err != nil {
+		return "", err
+	}
+	return self.target(task.provider, name)
+}
+
+func (self *importRun) send(provider, name, symbol string, recordSize int, buffer *importBuffer,
+	slice series.Slice) error {
+	key := provider + "/" + name
+	if self.pipe == nil || self.pipe.name != key || self.pipe.err() != nil {
 		self.closePipe()
-		database, freeFunc, err := self.catalog.openWriter(self.kind, self.provider, name,
+		database, freeFunc, err := self.catalog.openWriter(self.kind, provider, name, symbol,
 			recordSize, self.database)
 		if err != nil {
 			freeFunc()
 			self.ring.release(buffer)
 			return err
 		}
-		self.pipe = startImportPipe(self.ring, name, database, freeFunc)
+		self.pipe = startImportPipe(self.ring, key, database, freeFunc)
 	}
 	if err := self.pipe.send(buffer, slice); err != nil {
 		self.pipe.reported = true

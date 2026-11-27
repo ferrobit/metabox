@@ -1,4 +1,4 @@
-package sequence
+package series
 
 import (
 	"fmt"

@@ -48,8 +48,8 @@ normalized to the symbol digits.
 
 - `positions.dat`: snapshot of open and pending positions and counters, written via a
   temporary file and rename;
-- `archive/`: `sequence` database of `Closing` records keyed by closing number;
-- `syncs/`: `sequence` database of `SyncEntry` records keyed by request number (intent, then
+- `archive/`: `series` database of `Closing` records keyed by closing number;
+- `syncs/`: `series` database of `SyncEntry` records keyed by request number (intent, then
   result with server tickets).
 
 Every deal carries `Magic` from the config and `Comment` `mb:<request number>`. Pending

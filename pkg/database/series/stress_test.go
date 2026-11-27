@@ -1,4 +1,4 @@
-package sequence
+package series
 
 import (
 	"flag"
@@ -64,9 +64,9 @@ var stressFlags = struct {
 	dir      *string
 	seed     *uint64
 }{
-	duration: flag.Duration("stress.duration", 2*time.Second, "sequence stress test duration"),
-	dir:      flag.String("stress.dir", "/dev/shm", "sequence stress test directory (tmpfs)"),
-	seed:     flag.Uint64("stress.seed", 0, "sequence stress test seed (0 is random)"),
+	duration: flag.Duration("stress.duration", 2*time.Second, "series stress test duration"),
+	dir:      flag.String("stress.dir", "/dev/shm", "series stress test directory (tmpfs)"),
+	seed:     flag.Uint64("stress.seed", 0, "series stress test seed (0 is random)"),
 }
 
 func makeStressRecord(key, generation uint64) stressRecord {
@@ -86,7 +86,7 @@ func TestStress_Random(t *testing.T) {
 	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
 		dir = t.TempDir()
 	}
-	path, err := os.MkdirTemp(dir, "sequence-stress-")
+	path, err := os.MkdirTemp(dir, "series-stress-")
 	require.NoError(t, err)
 	defer os.RemoveAll(path)
 	t.Logf("seed %v, directory '%v', duration %v", seed, path, *stressFlags.duration)
@@ -111,7 +111,7 @@ func TestStressMT_Random(t *testing.T) {
 	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
 		dir = t.TempDir()
 	}
-	path, err := os.MkdirTemp(dir, "sequence-stress-mt-")
+	path, err := os.MkdirTemp(dir, "series-stress-mt-")
 	require.NoError(t, err)
 	defer os.RemoveAll(path)
 	t.Logf("seed %v, directory '%v', duration %v, workers %v", seed, path,

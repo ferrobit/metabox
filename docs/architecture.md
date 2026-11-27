@@ -179,9 +179,11 @@ A step is: take the earliest tick, `Virtual.Tick`, `Dispatch` (trade events reac
 `OnTick` of the robots of that symbol, `Dispatch` again. One step allocates nothing
 (`TestEmulator_TickAllocations`).
 
-Symbol names of a terminal are the upper case names of the test data (`eurusd` becomes `EURUSD`,
-`eurusd.m1` too); a second symbol with the same name gets the timeframe or the provider as a
-suffix. Digits are detected from the prices. The contract is guessed from the name: a currency
+Symbol names of a terminal are the names of the test data as the symbol dictionary spells them
+(the folder `eurusd` is the symbol `EURUSD`, `eurusd.m1` too; a symbol the dictionary does not
+know is written in upper case); a second symbol with the same name gets the timeframe or the
+provider as a suffix. A database that was imported without merging keeps its mark
+(`EURUSD@20261127`). Digits are detected from the prices. The contract is guessed from the name: a currency
 pair is 100000 units with forex margin, gold and silver are CFDs of 100 and 5000 units, anything
 else is a CFD with the contract of 1. When no symbol converts the profit currency to the account
 currency, the profit is taken one to one and the journal gets a warning.
