@@ -126,6 +126,8 @@ func NewHandler(catalog *catalog.Catalog, dictionary *symbols.Database,
 	mux.HandleFunc("POST /api/{kind}/providers", api.createProvider)
 	mux.HandleFunc("POST /api/{kind}/providers/{provider}/symbols", api.importSymbol)
 	mux.HandleFunc("GET /api/{kind}/providers/{provider}/symbols/{symbol}", api.readSymbol)
+	mux.HandleFunc("POST /api/{kind}/providers/{provider}/symbols/{symbol}/folder",
+		api.openFolder)
 	mux.HandleFunc("GET /api/{kind}/providers/{provider}/symbols/{symbol}/quotes",
 		api.readQuotes)
 	mux.HandleFunc("GET /api/{kind}/providers/{provider}/symbols/{symbol}/candles",
@@ -421,6 +423,20 @@ func (self *apiHandler) readSymbol(writer http.ResponseWriter, request *http.Req
 		writeError(writer, err)
 	} else {
 		writeJSON(writer, http.StatusOK, info)
+	}
+}
+
+func (self *apiHandler) openFolder(writer http.ResponseWriter, request *http.Request) {
+	// NOTE: The folder opens on the computer of the server, so only its own window may ask.
+	if _, err := localAddress(request); err != nil {
+		writeJSON(writer, http.StatusForbidden, map[string]string{"error": err.Error()})
+	} else if path, err := self.catalog.SymbolFolder(request.PathValue("kind"),
+		request.PathValue("provider"), request.PathValue("symbol")); err != nil {
+		writeError(writer, err)
+	} else if err = startCommand(folderCommand(path)); err != nil {
+		writeJSON(writer, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+	} else {
+		writer.WriteHeader(http.StatusNoContent)
 	}
 }
 

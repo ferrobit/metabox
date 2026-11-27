@@ -558,9 +558,12 @@
   font-size: var(--font-size-small);
 }
 
+/* NOTE: A card is as tall as its content, so only a wide table scrolls, and only sideways. With
+   overflow: auto WebKit adds a vertical bar as soon as the horizontal one takes its height. */
 .card-body {
   min-width: 0;
-  overflow: auto;
+  overflow-x: auto;
+  overflow-y: hidden;
 }
 
 .card-body > .hint,

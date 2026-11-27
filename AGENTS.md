@@ -84,8 +84,13 @@
 - When a thread accepts a new task, the first thing it does is rename itself so that the title
   names this task (for example "Rename the database to series"). Only then it starts the work.
   The user finds a thread by its title and dictates the next message there: a thread that still
-  carries the name of its previous task gets messages meant for another one. If the rename is
-  refused, the thread asks the coordinator to rename it and says so to the user.
+  carries the name of its previous task gets messages meant for another one.
+- Who renames: a thread cannot always rename itself (`rename_thread` answers that the name cannot
+  be changed by its own session). Then the thread asks the coordinator at once, in the same turn
+  and before any work: one request with one title. The coordinator renames the thread right away
+  and the thread tells the user the new title in one line.
+- Never ask the user to rename a thread by hand, not even as a fallback. Renaming is the job of
+  the thread and of the coordinator.
 
 ## Mistakes
 

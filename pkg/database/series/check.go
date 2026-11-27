@@ -73,6 +73,9 @@ func (self *database) checkFile(file *dataFile, previous uint64) (uint64, error)
 		return 0, fmt.Errorf("invalid header magic (%#x)", magic)
 	} else if owner := file.data[UUIDOffset:HeaderSize]; !bytes.Equal(owner, self.uuid[:]) {
 		return 0, fmt.Errorf("invalid header UUID '%v'", UUID(owner))
+	} else if count := binary.NativeEndian.Uint64(file.data[CountOffset:]); self.writable() &&
+		count != uint64(file.count) {
+		return 0, fmt.Errorf("header record count (%v) does not match (%v)", count, file.count)
 	}
 	for offset := HeaderSize; offset < file.offset; offset += recordSize {
 		if key := binary.NativeEndian.Uint64(file.data[offset:]); key != HeadKey {

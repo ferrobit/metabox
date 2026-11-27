@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -127,8 +128,19 @@ func TestNewHandler_API(t *testing.T) {
 			`"data":"candles"}`, body)
 		status, body = doRequest(t, "GET", api+"/mt5/symbols/eurusd.m1", "")
 		require.Equal(t, http.StatusOK, status)
-		require.JSONEq(t, `{"name":"EURUSD.m1","data":"candles","timeframe":"m1",`+
-			`"first":1704146400,"intervals":["m1"]}`, body)
+		var info catalog.SymbolInfo
+		require.NoError(t, json.Unmarshal([]byte(body), &info))
+		require.Equal(t, filepath.Join(library.Root(), "test", "mt5", "eurusd.m1"),
+			info.Database.Path)
+		require.Equal(t, int64(2), info.Database.Records)
+		require.Equal(t, 1, info.Database.Files)
+		require.Len(t, info.Database.UUID, 36)
+		require.False(t, info.Database.Modified.IsZero())
+		info.Database = catalog.DatabaseInfo{}
+		require.Equal(t, catalog.SymbolInfo{Name: "EURUSD.m1", Data: quote.DataCandles,
+			Timeframe: "m1", First: 1704146400, Count: 2, Intervals: []string{"m1"}}, info)
+		require.Contains(t, body, `"count":2,`)
+		require.Contains(t, body, `"compressionLevel":"`)
 		status, body = doRequest(t, "GET", api+"/mt5/symbols/eurusd.m1/candles?from=1704146401"+
 			"&format=json", "")
 		require.Equal(t, http.StatusOK, status)
@@ -136,9 +148,11 @@ func TestNewHandler_API(t *testing.T) {
 			body)
 		status, body = doRequest(t, "GET", api+"/mt5/symbols/eurusd", "")
 		require.Equal(t, http.StatusOK, status)
-		require.JSONEq(t, `{"name":"EURUSD","data":"ticks","timeframe":"",`+
-			`"first":1704153600100000,"intervals":["m1","m5","m15","m30","h1","h4","d1","w1",`+
-			`"mn1"]}`, body)
+		require.NoError(t, json.Unmarshal([]byte(body), &info))
+		info.Database = catalog.DatabaseInfo{}
+		require.Equal(t, catalog.SymbolInfo{Name: "EURUSD", Data: quote.DataTicks,
+			First: 1704153600100000, Count: 2, Intervals: []string{"m1", "m5", "m15", "m30", "h1",
+				"h4", "d1", "w1", "mn1"}}, info)
 		status, body = doRequest(t, "GET", api+"/mt5/symbols/eurusd.m1/candles?index=7", "")
 		require.Equal(t, http.StatusOK, status)
 		require.Equal(t, []float64{1704146400000, 7, 1.1, 1.15, 1.0, 1.2, 1704146460000, 8, 1.15,
@@ -387,6 +401,40 @@ func TestNewHandler_Desk(t *testing.T) {
 			status, _ = doRequest(t, "POST", api+"/terminals/emu-1/"+action, "")
 			require.Equal(t, http.StatusNotFound, status)
 		}
+	}
+}
+
+func TestNewHandler_Folder(t *testing.T) {
+	library := catalog.NewCatalog(t.TempDir())
+	defer library.Free()
+	server := httptest.NewServer(NewHandler(library, makeDictionary(t), makeTerminals(t, library)))
+	defer server.Close()
+	api := server.URL + "/api/test/providers"
+	{
+		status, _ := doRequest(t, "POST", api, `{"name":"mt5"}`)
+		require.Equal(t, http.StatusCreated, status)
+		status, _ = doRequest(t, "POST", api+"/mt5/symbols/missing/folder", "")
+		require.Equal(t, http.StatusNotFound, status)
+		status, _ = doRequest(t, "POST", api+"/mt5/symbols/a%20b/folder", "")
+		require.Equal(t, http.StatusBadRequest, status)
+		status, _ = doRequest(t, "POST", server.URL+"/api/other/providers/mt5/symbols/eurusd/folder",
+			"")
+		require.Equal(t, http.StatusBadRequest, status)
+	}
+	{
+		request := httptest.NewRequest("POST", "/api/test/providers/mt5/symbols/eurusd/folder", nil)
+		recorder := httptest.NewRecorder()
+		NewHandler(library, makeDictionary(t), makeTerminals(t, library)).ServeHTTP(recorder,
+			request)
+		require.Equal(t, http.StatusForbidden, recorder.Code)
+	}
+	{
+		command := folderCommand("/data/test/mt5/eurusd")
+		require.Equal(t, "/data/test/mt5/eurusd", command.Args[len(command.Args)-1])
+		require.Len(t, command.Args, 2)
+		require.NoError(t, startCommand(exec.Command("true")))
+		require.Error(t, startCommand(exec.Command(filepath.Join(t.TempDir(), "missing"))))
+		require.Error(t, startBrowser("http://127.0.0.1:1/"+string(rune(0))))
 	}
 }
 

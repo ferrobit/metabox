@@ -307,6 +307,71 @@ function symbolLabel(symbol) {
   return symbolData(symbol) === "candles" ? `${symbolBase(symbol)} ${symbolTimeframe(symbol)}` : symbolBase(symbol);
 }
 
+function shortPath(path) {
+  const separator = path.includes("\\") ? "\\" : "/";
+  const parts = path.split(separator).filter((part) => part !== "");
+  return parts.length > 3 ? `…${separator}${parts.slice(-3).join(separator)}` : path;
+}
+
+// NOTE: A file time is shown in the time of this computer, unlike quotes, which are in UTC.
+function formatMoment(text) {
+  const date = new Date(text);
+  if (Number.isNaN(date.getTime()) || date.getFullYear() < 1970) {
+    return DASH;
+  }
+  const pad = (value) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ` +
+    `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+async function openSymbolFolder(params) {
+  try {
+    await api("POST", `${symbolPath(params)}/folder`);
+  } catch (error) {
+    log(`The folder of ${params.symbol} did not open: ${error.message}`, "error");
+  }
+}
+
+// NOTE: The server reads these numbers from the headers of the data files without locking the
+// database, so they are approximate while the database is written.
+function databaseFacts(params, database) {
+  const fact = (label, title, ...values) => {
+    const cell = element("dd", "");
+    cell.title = title;
+    cell.append(...values);
+    return [element("dt", "", label), cell];
+  };
+  const files = Number(database.files) || 0;
+  const packed = Number(database.packed) || 0;
+  const data = Number(database.dataSize) || 0;
+  const stored = Number(database.diskSize) || 0;
+  const folder = element("button", "link-button data-folder");
+  folder.type = "button";
+  folder.append(icon("folder-opened"), element("span", "", shortPath(database.path)));
+  folder.addEventListener("click", () => openSymbolFolder(params));
+  const compressing = database.compression !== "none";
+  const codec = compressing ? `${String(database.compression).toUpperCase()} · ${database.compressionLevel}` :
+    "none";
+  const mixed = files !== 0 && packed !== (compressing ? files : 0);
+  const ratio = data !== 0 && stored !== 0 ? data / stored : 0;
+  const saved = ratio > 1 ? ` · saves ${Math.round((1 - 1 / ratio) * 100)}%` : "";
+  return [
+    ...fact("Folder", `Open the folder ${database.path}`, folder),
+    ...fact("Compression", "New and changed files are stored with this codec; a file keeps its codec until it is " +
+      "written again.", codec + (mixed ? ` · ${packed} of ${files} files packed` : "")),
+    ...fact("Ratio", `${data.toLocaleString("en-US")} bytes of records take ${stored.toLocaleString("en-US")} ` +
+      "bytes on disk.", ratio === 0 ? DASH : `×${ratio.toFixed(2)}${saved}`),
+    ...fact("Size", `On disk. ${(Number(database.fileSize) || 0).toLocaleString("en-US")} bytes by file size: ` +
+      "a file that is not packed is sparse and takes less on disk.",
+    formatBytes(stored) + (ratio > 1 ? ` · ${formatBytes(data)} unpacked` : "")),
+    ...fact("Files", "Data files of the database.", String(files)),
+    ...fact("Changed", "The latest change of a data file, in the time of this computer.",
+      formatMoment(database.modified)),
+    ...fact("Format", `Database ${database.uuid}`,
+      `version ${database.version} · ${database.recordSize} bytes per record`),
+  ];
+}
+
 function resetSymbolInfos() {
   infoQueue.epoch++;
   infoQueue.waiting.length = 0;
@@ -604,6 +669,9 @@ class NavigatorView {
     element("dt", "", "Records"), element("dd", "number", known ? (Number(info.count) || 0).toLocaleString("en-US") :
       info ? "not available" : "…"),
     element("dt", "", "Timeframes"), frames);
+    if (known && info.database) {
+      facts.append(...databaseFacts(selected, info.database));
+    }
     const actions = element("div", "data-detail-actions");
     actions.append(
       actionButton("Test Run", "beaker", () => openRunDialog({ provider: selected.provider, symbol: selected.symbol }),

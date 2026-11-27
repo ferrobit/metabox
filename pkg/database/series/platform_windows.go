@@ -75,5 +75,9 @@ func syncData(data []byte) error {
 	return nil
 }
 
+func diskSize(info os.FileInfo) int64 {
+	return info.Size()
+}
+
 func adviseData(data []byte) {
 }

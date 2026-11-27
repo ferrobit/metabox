@@ -192,6 +192,31 @@
       program logs to stderr (`metabox.log`) from level `INFO`.
 - [ ] TODO: Show warnings and errors of the log in the UI.
 
+### Step 7: Record count and status
+
+- [x] Database version 5: the second field of a data file header is the
+      record count of the file (it was the packed size in bytes). A raw
+      file updates it on every write; a packed file gets it when it is
+      stored. The records stay the truth: when a file is opened for
+      writing, a stale count (after a crash) is corrected. Version 4
+      databases are refused: import the data again.
+- [x] `Database.Status()` returns `Status` (path, files, packed files,
+      skipped files, records, data size, file size, disk size, time of the
+      last change). A background pass reads the directory and the file
+      headers only and takes no lock of the database; callers that arrive
+      during a pass share its result. Files that vanish or belong to
+      another database are skipped; the numbers are approximate while the
+      database is written (a packed file is counted after it is stored).
+- [x] `Catalog.SymbolInfo` returns `count` and `database` (path, UUID,
+      version, compression and level, record size, files, records, sizes,
+      time of the last change). `POST
+      /api/{kind}/providers/{provider}/symbols/{symbol}/folder` opens the
+      folder of the database in the file manager (local server only).
+- [x] UI: the Symbol block of the Test Data view shows the folder (a link
+      that opens it), compression, ratio, size, files, time of the last
+      change and the format.
+- [ ] TODO: First and last key of a database in `Status`.
+
 ## Web interface (`web`, `pkg/server`)
 
 - [x] Serve the web interface from the `metabox` executable on HTTP port 8800.

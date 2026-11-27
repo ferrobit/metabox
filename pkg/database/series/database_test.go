@@ -160,12 +160,24 @@ func readAll(t *testing.T, database Database) []quote.Tick {
 func writeRaw(t *testing.T, path string, size, head int, keys ...uint64) {
 	data, uuid := make([]byte, HeaderSize+size), readUUID(t, path)
 	binary.NativeEndian.PutUint64(data, HeaderMagic)
+	binary.NativeEndian.PutUint64(data[CountOffset:], uint64(len(keys)))
 	copy(data[UUIDOffset:], uuid[:])
 	for index := range head {
 		binary.NativeEndian.PutUint64(data[HeaderSize+index*QuoteSize:], HeadKey)
 	}
 	copy(data[HeaderSize+head*QuoteSize:], MakeSlice(makeQuotes(keys...)).data)
 	require.NoError(t, os.WriteFile(filepath.Join(path, makeFileName(keys[0])), data, 0o644))
+}
+
+func headerCounts(t *testing.T, path string) []uint64 {
+	result := []uint64{}
+	for _, name := range dataNames(t, path) {
+		data, err := os.ReadFile(filepath.Join(path, name))
+		require.NoError(t, err)
+		require.GreaterOrEqual(t, len(data), HeaderSize)
+		result = append(result, binary.NativeEndian.Uint64(data[CountOffset:]))
+	}
+	return result
 }
 
 func readUUID(t *testing.T, path string) UUID {
@@ -1833,9 +1845,9 @@ func TestNew_Version(t *testing.T) {
 		_, freeFunc, err := New(path, ModeReadWrite, Config{RecordSize: QuoteSize})
 		defer freeFunc()
 		require.ErrorContains(t, err, "unsupported version (2)")
-		require.ErrorContains(t, err, "expected (4)")
+		require.ErrorContains(t, err, "expected (5)")
 	}
-	config[len("version = ")] = '4'
+	config[len("version = ")] = '5'
 	require.NoError(t, os.WriteFile(filepath.Join(path, ConfigName), config, 0o644))
 	{
 		_, freeFunc, err := New(path, ModeReadOnly, Config{RecordSize: QuoteSize})
@@ -2037,6 +2049,155 @@ func TestRead_Quotes(t *testing.T) {
 	}
 }
 
+func TestStatus_Closed(t *testing.T) {
+	path := t.TempDir()
+	instance, freeFunc, err := New(path, modeNew, Config{RecordSize: QuoteSize,
+		FileSize: 4 * QuoteSize, Compression: CompressionNone})
+	defer freeFunc()
+	require.NoError(t, err)
+	require.NoError(t, instance.Write(MakeSlice(makeQuotes(1, 2, 3, 4, 5, 6))))
+	engine := instance.(*database)
+	{
+		halt := make(chan struct{})
+		close(halt)
+		_, err := engine.collectStatus(halt)
+		require.ErrorContains(t, err, "database is closed")
+	}
+	{
+		var group sync.WaitGroup
+		results := make([]Status, 8)
+		for index := range results {
+			group.Go(func() {
+				status, err := instance.Status()
+				require.NoError(t, err)
+				results[index] = status
+			})
+		}
+		group.Wait()
+		for _, status := range results {
+			require.Equal(t, 2, status.Files)
+			require.Equal(t, int64(6), status.Records)
+		}
+	}
+	{
+		logger := &testLogger{}
+		engine.log = logger
+		freeFunc()
+		_, err := instance.Status()
+		require.ErrorContains(t, err, "series.Status failed: database is closed")
+		require.Contains(t, logger.text(), "ERROR database '"+path+"': database is closed")
+		freeFunc()
+	}
+	{
+		broken := &database{path: filepath.Join(path, "missing"), log: log.NilLogger{}}
+		broken.statusHalt = make(chan struct{})
+		_, err := broken.Status()
+		require.ErrorContains(t, err, "failed to read directory")
+		broken.stopStatus()
+	}
+}
+
+func TestStatus_Files(t *testing.T) {
+	{
+		path := t.TempDir()
+		instance, freeFunc, err := New(path, modeNew, Config{RecordSize: QuoteSize,
+			FileSize: 4 * QuoteSize, Compression: CompressionNone})
+		defer freeFunc()
+		require.NoError(t, err)
+		status, err := instance.Status()
+		require.NoError(t, err)
+		require.Equal(t, Status{Path: path, Modified: status.Modified}, status)
+		require.False(t, status.Modified.IsZero())
+		require.NoError(t, instance.Write(MakeSlice(makeQuotes(1, 2, 3, 4, 5, 6, 7, 8, 9, 10))))
+		status, err = instance.Status()
+		require.NoError(t, err)
+		require.Equal(t, path, status.Path)
+		require.Equal(t, 3, status.Files)
+		require.Equal(t, 0, status.Packed)
+		require.Equal(t, 0, status.Skipped)
+		require.Equal(t, int64(10), status.Records)
+		require.Equal(t, int64(10*QuoteSize), status.DataSize)
+		require.Equal(t, int64(3*(HeaderSize+4*QuoteSize)), status.FileSize)
+		require.Positive(t, status.DiskSize)
+		require.WithinDuration(t, time.Now(), status.Modified, time.Minute)
+		require.NoError(t, instance.Write(MakeSlice(makeQuotes(11, 12))))
+		status, err = instance.Status()
+		require.NoError(t, err)
+		require.Equal(t, int64(12), status.Records)
+		freeFunc()
+		reader, freeFunc, err := New(path, ModeReadOnly, Config{})
+		defer freeFunc()
+		require.NoError(t, err)
+		status, err = reader.Status()
+		require.NoError(t, err)
+		require.Equal(t, 3, status.Files)
+		require.Equal(t, int64(12), status.Records)
+		require.Empty(t, internalOf(reader).files[0].data)
+	}
+	{
+		path := t.TempDir()
+		instance, freeFunc, err := New(path, modeNew, Config{RecordSize: QuoteSize,
+			FileSize: 4 * QuoteSize, Compression: CompressionS2})
+		defer freeFunc()
+		require.NoError(t, err)
+		require.NoError(t, instance.Write(MakeSlice(makeQuotes(1, 2, 3, 4, 5, 6, 7, 8, 9, 10))))
+		status, err := instance.Status()
+		require.NoError(t, err)
+		require.Equal(t, 3, status.Files)
+		require.Equal(t, int64(0), status.Records)
+		require.NoError(t, instance.Sync())
+		status, err = instance.Status()
+		require.NoError(t, err)
+		require.Equal(t, 3, status.Files)
+		require.Equal(t, 3, status.Packed)
+		require.Equal(t, int64(10), status.Records)
+		require.Equal(t, int64(10*QuoteSize), status.DataSize)
+		require.Greater(t, status.FileSize, int64(3*HeaderSize))
+		require.Equal(t, []uint64{4, 4, 2}, headerCounts(t, path))
+	}
+}
+
+func TestStatus_Skipped(t *testing.T) {
+	path := t.TempDir()
+	instance, freeFunc, err := New(path, modeNew, Config{RecordSize: QuoteSize,
+		FileSize: 4 * QuoteSize, Compression: CompressionNone})
+	defer freeFunc()
+	require.NoError(t, err)
+	require.NoError(t, instance.Write(MakeSlice(makeQuotes(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
+		13, 14))))
+	freeFunc()
+	names := dataNames(t, path)
+	require.Len(t, names, 4)
+	patch := func(name string, offset int, value uint64) {
+		data, err := os.ReadFile(filepath.Join(path, name))
+		require.NoError(t, err)
+		binary.NativeEndian.PutUint64(data[offset:], value)
+		require.NoError(t, os.WriteFile(filepath.Join(path, name), data, 0o644))
+	}
+	patch(names[0], UUIDOffset, 1)
+	patch(names[1], 0, 0x1122334455667788)
+	patch(names[2], CountOffset, 5)
+	require.NoError(t, os.WriteFile(filepath.Join(path, makeFileName(100)), []byte{1}, 0o644))
+	require.NoError(t, os.Mkdir(filepath.Join(path, makeFileName(200)), 0o755))
+	reader, freeFunc, err := New(path, ModeReadOnly, Config{})
+	defer freeFunc()
+	require.NoError(t, err)
+	status, err := reader.Status()
+	require.NoError(t, err)
+	require.Equal(t, 2, status.Files)
+	require.Equal(t, 3, status.Skipped)
+	require.Equal(t, int64(2), status.Records)
+	require.Equal(t, int64(HeaderSize+4*QuoteSize+1), status.FileSize)
+	{
+		var result Status
+		engine := internalOf(reader)
+		engine.countFile(filepath.Join(path, "missing"), make([]byte, HeaderSize), &result)
+		require.Equal(t, Status{Skipped: 1}, result)
+		engine.countFile(path, make([]byte, HeaderSize), &result)
+		require.Equal(t, Status{Skipped: 2}, result)
+	}
+}
+
 func TestSync_Files(t *testing.T) {
 	path := t.TempDir()
 	instance, freeFunc, err := New(path, modeNew, Config{RecordSize: QuoteSize,
@@ -2139,6 +2300,52 @@ func TestWrite_Failures(t *testing.T) {
 		require.NoError(t, database.Compact())
 		require.Equal(t, []uint64{10, 20, 25, 30, 40, 50}, quoteKeys(readAll(t, database)))
 		require.Equal(t, []string{makeFileName(10), makeFileName(40)}, dataNames(t, path))
+	}
+}
+
+func TestWrite_HeaderCount(t *testing.T) {
+	path := t.TempDir()
+	config := Config{RecordSize: QuoteSize, FileSize: 4 * QuoteSize, Compression: CompressionNone}
+	instance, freeFunc, err := New(path, modeNew, config)
+	defer freeFunc()
+	require.NoError(t, err)
+	{
+		require.NoError(t, instance.Write(MakeSlice(makeQuotes(10, 20, 30))))
+		require.Equal(t, []uint64{3}, headerCounts(t, path))
+		require.NoError(t, instance.Write(MakeSlice(makeQuotes(40, 50, 60))))
+		require.Equal(t, []uint64{4, 2}, headerCounts(t, path))
+		require.NoError(t, instance.Write(MakeSlice(makeQuotes(15, 25))))
+		require.Equal(t, []uint64{4, 2, 2}, headerCounts(t, path))
+		require.NoError(t, instance.Write(MakeSlice(makeQuotes(20, 25))))
+		require.Equal(t, []uint64{4, 2, 2}, headerCounts(t, path))
+		require.NoError(t, instance.Check())
+		require.NoError(t, instance.Compact())
+		require.Equal(t, []uint64{4, 4}, headerCounts(t, path))
+		require.NoError(t, instance.Write(MakeSlice(makeQuotes(70))))
+		require.Equal(t, []uint64{4, 4, 1}, headerCounts(t, path))
+		require.NoError(t, instance.Check())
+	}
+	{
+		engine := instance.(*database)
+		binary.NativeEndian.PutUint64(engine.files[0].data[CountOffset:], 3)
+		require.ErrorContains(t, instance.Check(), "header record count (3) does not match (4)")
+		freeFunc()
+		require.Equal(t, []uint64{3, 4, 1}, headerCounts(t, path))
+		reader, freeFunc, err := New(path, ModeReadOnly, Config{})
+		defer freeFunc()
+		require.NoError(t, err)
+		require.Equal(t, []uint64{10, 15, 20, 25, 30, 40, 50, 60, 70}, quoteKeys(readAll(t, reader)))
+		freeFunc()
+		require.Equal(t, []uint64{3, 4, 1}, headerCounts(t, path))
+	}
+	{
+		instance, freeFunc, err := New(path, ModeReadWrite, Config{})
+		defer freeFunc()
+		require.NoError(t, err)
+		require.Equal(t, []uint64{10, 15, 20, 25, 30, 40, 50, 60, 70}, quoteKeys(readAll(t, instance)))
+		require.Equal(t, []uint64{4, 4, 1}, headerCounts(t, path))
+		freeFunc()
+		require.Equal(t, []uint64{4, 4, 1}, headerCounts(t, path))
 	}
 }
 

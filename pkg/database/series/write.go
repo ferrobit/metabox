@@ -85,6 +85,7 @@ func (self *database) appendFile(file *dataFile, data []byte) {
 	copy(file.data[file.offset+file.count*self.config.RecordSize:], data)
 	file.count += len(data) / self.config.RecordSize
 	file.dirty, file.touched = true, true
+	self.writeCount(file)
 }
 
 func (self *database) appendRecords(index int, data []byte) error {

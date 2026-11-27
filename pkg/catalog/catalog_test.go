@@ -297,8 +297,10 @@ func TestImportSymbol_Candles(t *testing.T) {
 	require.Error(t, err)
 	info, err := catalog.SymbolInfo(KindTest, "mt5", "EURUSD.M5")
 	require.NoError(t, err)
+	require.Equal(t, int64(3), info.Database.Records)
+	info.Database = DatabaseInfo{}
 	require.Equal(t, SymbolInfo{Name: "eurusd.m5", Data: quote.DataCandles, Timeframe: "m5",
-		First: 1704153600, Intervals: []string{"m5"}}, info)
+		First: 1704153600, Count: 3, Intervals: []string{"m5"}}, info)
 	rates := make([]quote.MqlRate, 10)
 	count, err = catalog.ReadRates(KindTest, "mt5", "eurusd.m5", 1704153900, rates)
 	require.NoError(t, err)
@@ -312,8 +314,9 @@ func TestImportSymbol_Candles(t *testing.T) {
 	require.NoError(t, err)
 	info, err = catalog.SymbolInfo(KindTest, "mt5", "eurusd")
 	require.NoError(t, err)
+	info.Database = DatabaseInfo{}
 	require.Equal(t, SymbolInfo{Name: "eurusd", Data: quote.DataTicks,
-		First: micro("2024.01.02 00:00:00.100"), Intervals: bars.Standard}, info)
+		First: micro("2024.01.02 00:00:00.100"), Count: 4, Intervals: bars.Standard}, info)
 	_, err = catalog.ReadRates(KindTest, "mt5", "eurusd", 0, rates)
 	require.Error(t, err)
 	_, err = catalog.ReadRates(KindTest, "mt5", "missing", 0, rates)
@@ -1097,6 +1100,56 @@ func TestStartImport_Groups(t *testing.T) {
 			series.MakeSlice(buffer.ticks[:1]))
 		require.ErrorIs(t, err, ErrInvalidName)
 		require.Len(t, run.ring.free, ImportBuffers)
+	}
+}
+
+func TestSymbolInfo_Database(t *testing.T) {
+	root := t.TempDir()
+	catalog := NewCatalog(root)
+	defer catalog.Free()
+	_, err := catalog.CreateProvider(KindTest, "mt5")
+	require.NoError(t, err)
+	_, _, err = catalog.ImportSymbol(KindTest, "mt5", "EURUSD", "ticks.csv", metaTrader5(t),
+		strings.NewReader(ticks))
+	require.NoError(t, err)
+	path := filepath.Join(root, KindTest, "mt5", "eurusd")
+	{
+		info, err := catalog.SymbolInfo(KindTest, "mt5", "EURUSD")
+		require.NoError(t, err)
+		require.Equal(t, int64(4), info.Count)
+		database := info.Database
+		require.Equal(t, path, database.Path)
+		require.Len(t, database.UUID, series.UUIDLength)
+		require.Equal(t, series.CurrentVersion, database.Version)
+		require.Equal(t, series.CompressionS2, database.Compression)
+		require.Equal(t, series.LevelFastest, database.CompressionLevel)
+		require.Equal(t, TickSize, database.RecordSize)
+		require.Equal(t, 1, database.Files)
+		require.Equal(t, 1, database.Packed)
+		require.Equal(t, int64(4), database.Records)
+		require.Equal(t, int64(4*TickSize), database.DataSize)
+		require.Positive(t, database.FileSize)
+		require.Positive(t, database.DiskSize)
+		require.WithinDuration(t, time.Now(), database.Modified, time.Minute)
+	}
+	{
+		folder, err := catalog.SymbolFolder(KindTest, "mt5", "EURUSD")
+		require.NoError(t, err)
+		require.Equal(t, path, folder)
+		_, err = catalog.SymbolFolder(KindTest, "mt5", "gbpusd")
+		require.ErrorIs(t, err, os.ErrNotExist)
+		_, err = catalog.SymbolFolder(KindTest, "mt5", "a/b")
+		require.ErrorIs(t, err, ErrInvalidName)
+		require.NoError(t, os.WriteFile(filepath.Join(root, KindTest, "mt5", "gbpusd"), nil, 0o644))
+		_, err = catalog.SymbolFolder(KindTest, "mt5", "gbpusd")
+		require.ErrorIs(t, err, ErrInvalidName)
+	}
+	{
+		catalog.Free()
+		require.NoError(t, os.RemoveAll(path))
+		require.NoError(t, os.WriteFile(path, nil, 0o644))
+		_, err := catalog.SymbolInfo(KindTest, "mt5", "EURUSD")
+		require.Error(t, err)
 	}
 }
 

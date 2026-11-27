@@ -732,6 +732,13 @@ html[data-window-edge="ne"] *, html[data-window-edge="sw"] * { cursor: nesw-resi
   border-radius: var(--radius-control);
 }
 
+/* NOTE: A view of the dock is sized by script and never scrolls itself. With the library default
+   (overflow: auto) WebKit keeps both scroll bars once the content was larger than the view for a
+   moment: each bar takes its size from the view and so keeps the other one needed. */
+.dv-split-view-container .dv-view-container .dv-view.dv-view {
+  overflow: hidden;
+}
+
 .dv-tabs-overflow-container,
 .dv-tabs-overflow-dropdown-default {
   border-radius: var(--radius-inner);

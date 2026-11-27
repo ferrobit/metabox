@@ -510,6 +510,19 @@ button.data-stat.active {
   margin: 0;
 }
 
+.data-facts dd > .data-folder {
+  min-width: 0;
+  max-width: 100%;
+  padding: 0;
+  font-size: inherit;
+}
+
+.data-folder > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .data-detail-actions {
   display: flex;
   gap: var(--space-6);

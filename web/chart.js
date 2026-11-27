@@ -42,6 +42,10 @@ const SCALE_HOLD = 600;
 const SCALE_FRAME = 16;
 const SCALE_STEP = 64;
 const ZOOM_THROTTLE = 16;
+const WHEEL_ZOOM = [1.1, 1.2, 1.4];
+const CANDLES_LEAST = 10;
+const TICKS_LEAST = 1;
+const APPEND_NEAR = 0.005;
 const PAN_START = 4;
 const PANE_HEIGHT = 104;
 const PANE_MIN = 48;
@@ -678,6 +682,9 @@ class ChartStudy {
     this.driven = 0;
     this.touched = 0;
     this.settleFrame = 0;
+    this.margin = [0, 0];
+    this.target = null;
+    this.wheelFrame = 0;
     this.plot = element("div", "chart-plot");
     this.overlay = element("div", "chart-overlay");
     this.trade = element("div", "chart-trade");
@@ -773,14 +780,7 @@ class ChartStudy {
   create() {
     this.chart = echarts.init(this.plot, null, { renderer: "canvas", devicePixelRatio: window.devicePixelRatio || 1 });
     this.view.chart = this.chart;
-    this.chart.on("datazoom", () => {
-      popover.close();
-      this.updateValues();
-      const zoom = this.range();
-      if (zoom && zoom.end >= 99.5) {
-        this.view.append();
-      }
-    });
+    this.chart.on("datazoom", () => this.zoomed());
     this.chart.on("updateAxisPointer", (event) => {
       const axis = (event.axesInfo || []).find((item) => item.axisDim === "x");
       this.setHover(axis ? this.indexAt(axis.value) : -1);
@@ -792,7 +792,14 @@ class ChartStudy {
       this.touch(true);
     });
     zr.on("mouseup", () => this.touch(false));
-    zr.on("mousewheel", () => this.touch(false));
+    zr.on("mousewheel", (event) => {
+      this.touch(false);
+      this.wheel(event);
+    });
+    zr.on("pinch", (event) => {
+      this.touched = performance.now();
+      this.pinch(event);
+    });
     zr.on("rendered", () => {
       this.unpainted = false;
     });
@@ -827,6 +834,7 @@ class ChartStudy {
 
   dispose() {
     cancelAnimationFrame(this.settleFrame);
+    cancelAnimationFrame(this.wheelFrame);
     this.settleFrame = 0;
     if (this.chart) {
       this.chart.dispose();
@@ -1135,8 +1143,9 @@ class ChartStudy {
     const final = count > 0 ? source.x[count - 1] : 1;
     const xAxis = info.grids.map((grid, index) => ({
       id: `x${index}`, gridIndex: index, type: candles ? "value" : "time", scale: true,
-      min: candles ? first - 0.5 : count > 0 ? first : undefined,
-      max: candles ? final + 0.5 : count > 0 ? final : undefined, minInterval: candles ? 1 : undefined,
+      min: candles ? first - 0.5 - this.margin[0] : count > 0 ? first - this.margin[0] : undefined,
+      max: candles ? final + 0.5 + this.margin[1] : count > 0 ? final + this.margin[1] : undefined,
+      minInterval: candles ? 1 : undefined,
       axisLine, axisTick: { show: index === last },
       axisLabel: { show: index === last, color: colors.text, hideOverlap: true, alignMinLabel: "left",
         alignMaxLabel: "right", formatter: candles ? (value) => view.candleLabel(value) : undefined },
@@ -1241,9 +1250,9 @@ class ChartStudy {
       xAxis,
       yAxis,
       dataZoom: [
-        { id: "inside", type: "inside", xAxisIndex: all, filterMode: "filter", zoomOnMouseWheel: true,
-          moveOnMouseMove: true, preventDefaultMouseMove: true, minValueSpan: candles ? 10 : undefined,
-          throttle: ZOOM_THROTTLE },
+        { id: "inside", type: "inside", xAxisIndex: all, filterMode: "filter", zoomLock: true,
+          moveOnMouseMove: true, preventDefaultMouseMove: true,
+          minValueSpan: candles ? CANDLES_LEAST : undefined, throttle: ZOOM_THROTTLE },
         { id: "slider", type: "slider", show: chartOptions.slider, xAxisIndex: all, height: 16, bottom: 6,
           left: info.left, right: info.right,
           showDetail: false, brushSelect: false, throttle: ZOOM_THROTTLE, borderColor: colors.grid,
@@ -1362,6 +1371,97 @@ class ChartStudy {
     return { start, end, startValue, endValue };
   }
 
+  // NOTE: The time axis covers the records and the empty margins a zoom has asked for.
+  bounds() {
+    const source = this.source;
+    if (!source || source.count === 0) {
+      return null;
+    }
+    const first = source.x[0];
+    const final = source.x[source.count - 1];
+    return source.candles ? { min: first - 0.5, max: final + 0.5, least: CANDLES_LEAST } :
+      { min: first, max: final, least: TICKS_LEAST };
+  }
+
+  zoomed() {
+    popover.close();
+    this.updateValues();
+    const zoom = this.range();
+    const bounds = this.bounds();
+    if (zoom && bounds && zoom.endValue >= bounds.max - (bounds.max - bounds.min) * APPEND_NEAR) {
+      this.view.append();
+    }
+  }
+
+  // NOTE: The wheel zooms around the pointer: the record under it stays under it. The zoom of ECharts
+  // slides the window instead, as soon as the window is at an edge of the records or as narrow as it
+  // may be. Here the window keeps its place: at an edge the axis gets an empty margin, at a limit the
+  // wheel does nothing. A pointer over the empty margin holds the nearest edge of the records in its
+  // place, so the records never leave the window. Several turns within one frame make one repaint.
+  wheel(event) {
+    const turn = Math.abs(event.wheelDelta || 0);
+    const step = WHEEL_ZOOM[turn > 3 ? 2 : turn > 1 ? 1 : 0];
+    if (turn !== 0) {
+      this.zoomAround(event, event.offsetX, event.offsetY, event.wheelDelta > 0 ? 1 / step : step);
+    }
+  }
+
+  pinch(event) {
+    if (event.pinchScale > 0 && event.pinchScale !== 1) {
+      this.zoomAround(event, event.pinchX, event.pinchY, 1 / event.pinchScale);
+    }
+  }
+
+  zoomAround(event, x, y, factor) {
+    const bounds = this.bounds();
+    const zoom = this.range();
+    if (!bounds || !zoom || !Number.isFinite(zoom.startValue) || !Number.isFinite(zoom.endValue)) {
+      return;
+    }
+    const model = this.chart.getModel();
+    const rect = this.info.grids.map((grid, index) => model.getComponent("grid", index))
+      .filter(Boolean).map((grid) => grid.coordinateSystem.getRect()).find((item) => item.contain(x, y));
+    if (!rect) {
+      return;
+    }
+    event.event.preventDefault();
+    event.event.stopPropagation();
+    const [start, end] = this.target || [zoom.startValue, zoom.endValue];
+    const most = bounds.max - bounds.min;
+    const span = Math.min(Math.max((end - start) * factor, Math.min(bounds.least, most)), most);
+    const anchor = Math.min(Math.max(start + (end - start) * (x - rect.x) / rect.width, bounds.min),
+      bounds.max);
+    const origin = anchor - (anchor - start) * span / (end - start);
+    this.target = [origin, origin + span];
+    if (!this.wheelFrame) {
+      this.wheelFrame = requestAnimationFrame(() => this.zoomTo());
+    }
+  }
+
+  // NOTE: The window is set in percent of the axis, as the zoom of ECharts sets it: a window at the
+  // right end stays there when new records come ("Follow the Latest Price").
+  zoomTo() {
+    const bounds = this.bounds();
+    const target = this.target;
+    this.wheelFrame = 0;
+    this.target = null;
+    if (!this.chart || !bounds || !target) {
+      return;
+    }
+    const margin = [Math.max(0, bounds.min - target[0]), Math.max(0, target[1] - bounds.max)];
+    const low = bounds.min - margin[0];
+    const whole = bounds.max + margin[1] - low;
+    const share = { start: (target[0] - low) / whole * 100, end: (target[1] - low) / whole * 100 };
+    if (margin[0] === this.margin[0] && margin[1] === this.margin[1]) {
+      this.chart.dispatchAction({ type: "dataZoom", ...share });
+      return;
+    }
+    this.margin = margin;
+    this.chart.setOption({ xAxis: this.info.grids.map((grid, index) => ({ id: `x${index}`, min: low,
+      max: low + whole })), dataZoom: [{ id: "inside", ...share }] });
+    this.zoomed();
+  }
+
   // NOTE: An empty zoom action repaints the chart without its update animation and without an event.
   // It waits while the drag itself repaints the chart: every frame belongs to the shift of the window.
   // A chart that is not painted any more (a hidden tab) ends the wait.
@@ -1417,6 +1517,8 @@ class ChartStudy {
     if (reset) {
       this.scales.clear();
       this.moving.clear();
+      this.margin = [0, 0];
+      this.target = null;
     }
     if (!this.chart) {
       this.create();

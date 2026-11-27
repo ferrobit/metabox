@@ -40,11 +40,31 @@ type Provider struct {
 }
 
 type SymbolInfo struct {
-	Name      string     `json:"name"`
-	Data      quote.Data `json:"data"`
-	Timeframe string     `json:"timeframe"`
-	First     uint64     `json:"first"`
-	Intervals []string   `json:"intervals"`
+	Name      string       `json:"name"`
+	Data      quote.Data   `json:"data"`
+	Timeframe string       `json:"timeframe"`
+	First     uint64       `json:"first"`
+	Count     int64        `json:"count"`
+	Intervals []string     `json:"intervals"`
+	Database  DatabaseInfo `json:"database"`
+}
+
+// NOTE: The numbers come from the headers of the data files and are approximate while the
+// database is written.
+type DatabaseInfo struct {
+	Path             string    `json:"path"`
+	UUID             string    `json:"uuid"`
+	Version          int       `json:"version"`
+	Compression      string    `json:"compression"`
+	CompressionLevel string    `json:"compressionLevel"`
+	RecordSize       int       `json:"recordSize"`
+	Files            int       `json:"files"`
+	Packed           int       `json:"packed"`
+	Records          int64     `json:"records"`
+	DataSize         int64     `json:"dataSize"`
+	FileSize         int64     `json:"fileSize"`
+	DiskSize         int64     `json:"diskSize"`
+	Modified         time.Time `json:"modified"`
 }
 
 type openDatabase struct {
@@ -143,6 +163,14 @@ func splitSymbol(name string) (string, string, string) {
 		return name[:index], name[index:], timeframe
 	}
 	return name, "", timeframe
+}
+
+func makeDatabaseInfo(config series.Config, status series.Status) DatabaseInfo {
+	return DatabaseInfo{Path: status.Path, UUID: config.UUID, Version: config.Version,
+		Compression: config.Compression, CompressionLevel: config.CompressionLevel,
+		RecordSize: config.RecordSize, Files: status.Files, Packed: status.Packed,
+		Records: status.Records, DataSize: status.DataSize, FileSize: status.FileSize,
+		DiskSize: status.DiskSize, Modified: status.Modified}
 }
 
 func checkKind(kind string) error {
@@ -356,8 +384,25 @@ func (self *Catalog) SymbolInfo(kind, provider, symbol string) (SymbolInfo, erro
 	_, name, _ := self.symbolPath(kind, provider, symbol)
 	if result, err := readInfo(database, self.SymbolName(name)); err != nil {
 		return SymbolInfo{}, fmt.Errorf("catalog.SymbolInfo failed: %w", err)
+	} else if status, err := database.Status(); err != nil {
+		return SymbolInfo{}, fmt.Errorf("catalog.SymbolInfo failed to read status of '%v': %w",
+			name, err)
 	} else {
+		result.Count, result.Database = status.Records, makeDatabaseInfo(database.Config(), status)
 		return result, nil
+	}
+}
+
+func (self *Catalog) SymbolFolder(kind, provider, symbol string) (string, error) {
+	if path, _, err := self.symbolPath(kind, provider, symbol); err != nil {
+		return "", fmt.Errorf("catalog.SymbolFolder failed: %w", err)
+	} else if info, err := os.Stat(path); err != nil {
+		return "", fmt.Errorf("catalog.SymbolFolder failed to find '%v': %w", path, err)
+	} else if !info.IsDir() {
+		return "", fmt.Errorf("catalog.SymbolFolder failed: %w: path '%v' is not a directory",
+			ErrInvalidName, path)
+	} else {
+		return path, nil
 	}
 }
 

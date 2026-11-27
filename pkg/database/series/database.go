@@ -56,28 +56,32 @@ const (
 )
 
 type database struct {
-	locker      sync.RWMutex
-	compactor   sync.Mutex
-	cache       sync.Mutex
-	packer      *packer
-	journal     *journal
-	path        string
-	uuid        UUID
-	log         log.Logger
-	mode        Mode
-	config      Config
-	files       []dataFile
-	lock        *os.File
-	merged      []byte
-	changes     uint64
-	kick        chan struct{}
-	done        chan struct{}
-	group       sync.WaitGroup
-	recovering  bool
-	prefetched  atomic.Uint64
-	prefetchers sync.WaitGroup
-	loading     []uint64
-	loaded      *sync.Cond
+	locker       sync.RWMutex
+	compactor    sync.Mutex
+	cache        sync.Mutex
+	packer       *packer
+	journal      *journal
+	path         string
+	uuid         UUID
+	log          log.Logger
+	mode         Mode
+	config       Config
+	files        []dataFile
+	lock         *os.File
+	merged       []byte
+	changes      uint64
+	kick         chan struct{}
+	done         chan struct{}
+	group        sync.WaitGroup
+	recovering   bool
+	prefetched   atomic.Uint64
+	prefetchers  sync.WaitGroup
+	loading      []uint64
+	loaded       *sync.Cond
+	statusLocker sync.Mutex
+	statusTask   *statusTask
+	statusHalt   chan struct{}
+	statusGroup  sync.WaitGroup
 }
 
 type dataFile struct {
@@ -97,12 +101,13 @@ type dataFile struct {
 const (
 	CompactDelay    = 5 * time.Second
 	ConfigName      = "series.toml"
-	CurrentVersion  = 4
+	CountOffset     = KeySize
+	CurrentVersion  = 5
 	DefaultTimeout  = time.Second
 	DefaultFileSize = 2 << 20
 	HeadKey         = ^uint64(0)                 // NOTE: Fills a file head before live records.
 	HeaderMagic     = uint64(0x3172657378626f6d) // NOTE: Bytes "mobxser1" on little-endian.
-	HeaderSize      = UUIDOffset + UUIDSize      // NOTE: Codec magic, packed size, database UUID.
+	HeaderSize      = UUIDOffset + UUIDSize      // NOTE: Codec magic, record count, database UUID.
 	KeySize         = int(unsafe.Sizeof(uint64(0)))
 	LegacyName      = "sequence.toml" // NOTE: Config of the format before version 4.
 	LockAttempts    = 3
@@ -241,6 +246,7 @@ func (self *database) Config() Config {
 }
 
 func (self *database) Free() {
+	self.stopStatus()
 	self.stopCompactor()
 	self.lockWrite()
 	defer self.locker.Unlock()
@@ -336,6 +342,7 @@ func (self *database) cutFile(index int, limit uint64) error {
 	position := self.searchRecord(self.records(file), file.count, limit)
 	clear(file.data[file.offset+position*recordSize : file.offset+file.count*recordSize])
 	file.count, file.dirty, file.touched = position, true, true
+	self.writeCount(file)
 	return nil
 }
 
@@ -355,6 +362,7 @@ func (self *database) dropFile(file *dataFile) error {
 
 func (self *database) internalNew(path string, mode Mode, config Config) error {
 	self.loaded, self.path, self.log = sync.NewCond(&self.cache), path, config.Log
+	self.statusHalt = make(chan struct{})
 	if self.log == nil {
 		self.log = log.NilLogger{}
 	}
@@ -453,11 +461,13 @@ func (self *database) locateRecords(file *dataFile) {
 	file.offset = HeaderSize + first*recordSize
 	if !self.recovering {
 		file.count = self.searchEnd(file.data[file.offset:], capacity-first)
-		return
+	} else {
+		// NOTE: Pages written after the last checkpoint may be lost; the journal restores them.
+		file.count = self.scanEnd(file.data[file.offset:], capacity-first)
+		clear(file.data[file.offset+file.count*recordSize : HeaderSize+capacity*recordSize])
 	}
-	// NOTE: Pages written after the last checkpoint may be lost; the journal restores them.
-	file.count = self.scanEnd(file.data[file.offset:], capacity-first)
-	clear(file.data[file.offset+file.count*recordSize : HeaderSize+capacity*recordSize])
+	// NOTE: The records are the truth, a crash may leave a stale count in the header.
+	self.writeCount(file)
 }
 
 func (self *database) openFile(file *dataFile) error {
@@ -484,17 +494,16 @@ func (self *database) openFile(file *dataFile) error {
 	} else if _, err = handle.ReadAt(header[:], 0); err != nil {
 		return fmt.Errorf("failed to read header of data file '%v': %w", path, err)
 	}
-	recordSize := self.config.RecordSize
-	switch magic, size := binary.NativeEndian.Uint64(header[:]),
-		binary.NativeEndian.Uint64(header[KeySize:]); {
+	switch magic, count := binary.NativeEndian.Uint64(header[:]),
+		binary.NativeEndian.Uint64(header[CountOffset:]); {
 	case magic != 0 && !bytes.Equal(header[UUIDOffset:], self.uuid[:]):
 		return self.replaceForeign(file, handle, UUID(header[UUIDOffset:]))
 	case packedMagic(magic):
-		if size%uint64(recordSize) != 0 || size > uint64(self.capacity()*recordSize) {
-			return fmt.Errorf("invalid packed size (%v) of data file '%v'", size, path)
+		if count > uint64(self.capacity()) {
+			return fmt.Errorf("invalid record count (%v) of data file '%v'", count, path)
 		}
 		file.packed, file.magic, file.offset = true, magic, HeaderSize
-		file.count, file.data = int(size)/recordSize, nil
+		file.count, file.data = int(count), nil
 		return nil
 	case magic == HeaderMagic || magic == 0:
 		if err = self.mapRaw(file, handle, info.Size()); err != nil {
@@ -716,9 +725,20 @@ func (self *database) writable() bool {
 	return self.mode&ModeAccess != ModeReadOnly
 }
 
+func (self *database) writeCount(file *dataFile) {
+	// NOTE: A packed file gets its count when it is stored; a read-only mapping stays as is.
+	if file.packed || len(file.data) < HeaderSize || !self.writable() {
+		return
+	} else if count := uint64(file.count); binary.NativeEndian.Uint64(
+		file.data[CountOffset:]) != count {
+		binary.NativeEndian.PutUint64(file.data[CountOffset:], count)
+		file.dirty = true
+	}
+}
+
 func (self *database) writeHeader(file *dataFile) {
 	file.dirty = true
 	binary.NativeEndian.PutUint64(file.data, HeaderMagic)
-	binary.NativeEndian.PutUint64(file.data[KeySize:UUIDOffset], 0)
+	binary.NativeEndian.PutUint64(file.data[CountOffset:UUIDOffset], uint64(file.count))
 	copy(file.data[UUIDOffset:HeaderSize], self.uuid[:])
 }

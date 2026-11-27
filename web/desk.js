@@ -883,12 +883,12 @@ const desk = (() => {
     }
     model.deals.sort((left, right) => left.time - right.time);
     const runs = [
-      ["ma-cross", "dukascopy", "eurusd", "M15", "done", 1, 2024, 2025],
-      ["grid-master", "dukascopy", "xauusd", "M5", "done", 1, 2025, 2026],
-      ["breakout", "binance", "btcusdt", "H1", "running", 0.42, 2025, 2026],
-      ["mean-reversion", "histdata", "audjpy", "M30", "done", 1, 2023, 2025],
-      ["night-scalper", "dukascopy", "gbpusd", "M1", "failed", 0.17, 2025, 2026],
-      ["ma-cross", "dukascopy", "usdjpy", "H1", "queued", 0, 2024, 2026],
+      ["ma-cross", "dukascopy", "EURUSD", "M15", "done", 1, 2024, 2025],
+      ["grid-master", "dukascopy", "XAUUSD", "M5", "done", 1, 2025, 2026],
+      ["breakout", "binance", "BTCUSDT", "H1", "running", 0.42, 2025, 2026],
+      ["mean-reversion", "histdata", "AUDJPY", "M30", "done", 1, 2023, 2025],
+      ["night-scalper", "dukascopy", "GBPUSD", "M1", "failed", 0.17, 2025, 2026],
+      ["ma-cross", "dukascopy", "USDJPY", "H1", "queued", 0, 2024, 2026],
     ];
     model.runs = runs.map(([id, source, symbol, timeframe, status, progress, from, to], index) => {
       const run = { id: model.run - index, robot: id, provider: source, symbol, timeframe, status, progress,
@@ -909,7 +909,7 @@ const desk = (() => {
       [3100, "Grid Master · XAUUSD", "sell 0.05 XAUUSD, grid level 3"],
       [1900, "Pairs Arbitrage · SBER", "cannot send the order: the terminal is not connected", "error"],
       [840, "Night Scalper · EURJPY", "position closed in profit"],
-      [360, "Tester", "run #35 started: Breakout Hunter on binance/btcusdt"],
+      [360, "Tester", "run #35 started: Breakout Hunter on Binance · BTCUSDT"],
     ];
     model.journal = lines.map(([seconds, source, text, level]) =>
       ({ id: ++model.note, time: base - seconds * 1000, source, text, level: level || "info" }));

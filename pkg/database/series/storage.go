@@ -180,8 +180,9 @@ func (self *database) unpackRecords(file *dataFile, packed *[]byte, data []byte)
 		return fmt.Errorf("failed to read packed data file '%v': %w", path, err)
 	} else if magic := binary.NativeEndian.Uint64(source); !packedMagic(magic) {
 		return fmt.Errorf("invalid header magic (%#x) of packed data file '%v'", magic, path)
-	} else if length := int(binary.NativeEndian.Uint64(source[KeySize:])); length != size {
-		return fmt.Errorf("packed data file '%v' has changed (%v bytes)", path, length)
+	} else if count := binary.NativeEndian.Uint64(source[CountOffset:]); count !=
+		uint64(file.count) {
+		return fmt.Errorf("packed data file '%v' has changed (%v records)", path, count)
 	} else if !bytes.Equal(source[UUIDOffset:HeaderSize], self.uuid[:]) {
 		return fmt.Errorf("packed data file '%v' has changed (UUID '%v')", path,
 			UUID(source[UUIDOffset:HeaderSize]))
@@ -225,7 +226,7 @@ func (self *database) storeFile(file *dataFile, path string) error {
 	}
 	header := packer.packed[:0]
 	header = binary.NativeEndian.AppendUint64(header, magic)
-	header = binary.NativeEndian.AppendUint64(header, uint64(len(records)))
+	header = binary.NativeEndian.AppendUint64(header, uint64(file.count))
 	header = append(header, self.uuid[:]...)
 	packer.packed = self.encodeRecords(magic, header, records)
 	if err := writeFile(path, self.journal != nil, packer.packed); err != nil {

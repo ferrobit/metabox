@@ -29,6 +29,7 @@ const DEMO_TICKING_KEY = 'metabox.demo.ticking';
 const SCENE_TIMEOUT = 8000;
 const SETTLE_TIMEOUT = 4000;
 const WATCH_DELAY = 200;
+const OVERFLOW_LIMIT = 6;
 const SERVE_PORT = 8810;
 const USAGE = `usage: node scripts/uishots.js [options] [filter ...]
   --list          print scene names and exit
@@ -106,6 +107,27 @@ function pageBusy(frames) {
     };
     requestAnimationFrame(step);
   });
+}
+
+// NOTE: Runs in the page. A scroll container whose content is only a few pixels larger than its
+// box shows scroll bars for nothing: the content must either fit or really need scrolling.
+function pageOverflow(limit) {
+  const result = [];
+  const label = (element) => element.tagName.toLowerCase() + (element.id ? `#${element.id}` : '') +
+    [...element.classList].slice(0, 3).map((name) => `.${name}`).join('');
+  for (const element of document.querySelectorAll('*')) {
+    const style = getComputedStyle(element);
+    const root = element === document.documentElement;
+    const scrolls = (value) => value === 'auto' || value === 'scroll' || (root && value === 'visible');
+    const width = scrolls(style.overflowX) ? element.scrollWidth - element.clientWidth : 0;
+    const height = scrolls(style.overflowY) ? element.scrollHeight - element.clientHeight : 0;
+    if (element.clientWidth === 0 || element.clientHeight === 0) {
+      continue;
+    } else if ((width > 0 && width <= limit) || (height > 0 && height <= limit)) {
+      result.push(`${label(element)} scrolls by ${Math.max(width, 0)} x ${Math.max(height, 0)} px`);
+    }
+  }
+  return result;
 }
 
 // NOTE: The page is idle when two checks in a row see no requests in flight, no new requests
@@ -223,6 +245,7 @@ async function shoot(worker, scene, options) {
     if (!await settle(page, tracker, 2)) {
       record.errors.push('stand: the page did not become idle');
     }
+    (await page.evaluate(pageOverflow, OVERFLOW_LIMIT)).forEach((line) => record.errors.push(`overflow: ${line}`));
   } catch (error) {
     record.errors.push(`scene failed: ${error.message.split('\n')[0]}`);
   }

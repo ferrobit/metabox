@@ -32,14 +32,30 @@ func localAddress(request *http.Request) (string, error) {
 }
 
 func startBrowser(address string) error {
-	command := browserCommand(address)
-	if err := command.Start(); err != nil {
+	if err := startCommand(browserCommand(address)); err != nil {
 		return fmt.Errorf("failed to start browser for '%v': %w", address, err)
+	}
+	return nil
+}
+
+func startCommand(command *exec.Cmd) error {
+	if err := command.Start(); err != nil {
+		return fmt.Errorf("failed to start '%v': %w", command.Path, err)
 	}
 	go func() {
 		_ = command.Wait()
 	}()
 	return nil
+}
+
+func folderCommand(path string) *exec.Cmd {
+	if runtime.GOOS == "windows" {
+		return exec.Command("explorer", path)
+	} else if runtime.GOOS == "darwin" {
+		return exec.Command("open", path)
+	} else {
+		return exec.Command("xdg-open", path)
+	}
 }
 
 func browserCommand(address string) *exec.Cmd {

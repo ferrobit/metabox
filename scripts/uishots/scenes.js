@@ -372,7 +372,7 @@ const scenes = [
       await page.locator('dialog[open] .source-chip', { hasText: 'BTCUSDT M1' }).click();
     } },
   { group: 'Dialogs', name: 'dialog-terminal-emulator-edit', title: 'Edit a terminal emulator', mock: EMULATOR,
-    size: TALL, run: steps(emulated, call('openTerminalDialog', 'emu-1')) },
+    size: [TALL[0], TALL[1] + 40], run: steps(emulated, call('openTerminalDialog', 'emu-1')) },
   { group: 'Dialogs', name: 'dialog-order-emulator', title: 'New order on a terminal emulator', mock: EMULATOR,
     run: steps(emulated, (page) => page.evaluate(() => openOrderDialog({ terminal: 'emu-1', symbol: 'XAUUSD' }))) },
   { group: 'Dialogs', name: 'dialog-terminal-edit', title: 'Edit a terminal', run: (page) =>

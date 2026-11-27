@@ -206,6 +206,15 @@ Rules of the code:
   Measure a drag with a real mouse in WebKitGTK (`xdotool` under Xvfb). Read the zoom with
   `study.range()`; `chart.getOption()` copies the whole option and has no place in a handler of
   a move.
+- **The wheel zoom is ours.** `ChartStudy.zoomAround` keeps the record under the pointer under
+  the pointer: the zoom of ECharts slides the window as soon as it is at an edge of the records
+  or as narrow as `minValueSpan` (70 px per notch on candles), so the zoom of the `inside`
+  component is locked (`zoomLock`) and it only drags. At an edge of the records the time axis
+  gets an empty margin (`study.margin`, in `option()` and `bounds()`) instead of a shift; a
+  pointer over the margin holds the edge of the records; at a limit the wheel does nothing. The
+  window is set in percent, so "Follow the Latest Price" keeps working. A change of the zoom is
+  measured with real wheel events: the pixel of the value under the pointer before and after
+  (below half a pixel), in Chromium (`page.mouse.wheel`) and in WebKitGTK (`xdotool click 4/5`).
 - A new mark on the chart comes from `desk.chartMarks`: `{ type, time, price, level, title, text,
   source, facts }`. Its popover is built in `openMarkPopover`.
 - A popover: `popover.open({ anchor | x, y, icon, level, title, subtitle, build(body) })` with
@@ -288,7 +297,9 @@ node scripts/uiaudit.js                    heights, paddings, radii, font sizes 
   Helpers there: `command(id)`, `settings(section)`, `steps(...)`, `drag(selector, x, y)`,
   `chart(...)`, `clickMark(type, level)`. A scene may set `theme`, `size`, `storage`, `mock`.
 - The run must end with `0 with problems`: a problem is an error in the console, a failed
-  request or a scene that threw.
+  request, a scene that threw or a box that scrolls by a few pixels only (`overflow: ...` in the
+  report: the content is 1 to 6 px larger than its scroll container, so scroll bars are shown
+  for nothing).
 - Look at the dark and the light theme and at 1000×640. Then go through the review checklist of
   `docs/ui-guidelines.md`.
 
@@ -300,6 +311,8 @@ node scripts/uiaudit.js                    heights, paddings, radii, font sizes 
 - A chart or a canvas drawn before its host has a size: draw from a `ResizeObserver`.
 - A chart left to the defaults of ECharts while it is dragged: the window shifted 10 times a
   second and the price scale jumped to round numbers. See "The value scales are ours".
+- The wheel zoom left to ECharts: the chart slid sideways under the pointer at the right edge of
+  the records and at the closest zoom. See "The wheel zoom is ours".
 - An object returned from `page.evaluate` in a scene: return nothing or plain data.
 - A handler left on `desk` after the view is closed.
 - A color of the page used inside the status bar (`--up`, `--text-secondary`): unreadable when a
@@ -318,6 +331,15 @@ node scripts/uiaudit.js                    heights, paddings, radii, font sizes 
   menu "Draw" of a chart are built from that list; the default goes to `CHART_OPTION_DEFAULTS`.
 - A file added to `web/` and not to `web/web.go`: it works on the stand and is missing in the
   program.
+- `overflow: auto` on a box that is sized by script or by its own content. The views of the dock
+  (`.dv-view`, sized by dockview) had it from the library: once the content was larger for a
+  moment, WebKit kept both scroll bars forever, because each bar takes 10 px from the box and so
+  keeps the other one needed. The whole window could be scrolled by 10 px in both directions;
+  Chromium (the stand) drops such bars, so only the program showed it. A box sized by script is
+  `overflow: hidden`; a box as tall as its content (`.card-body`) scrolls sideways only
+  (`overflow-x: auto; overflow-y: hidden`). A layout change of the window frame is looked at in
+  WebKitGTK too: MiniBrowser of `libwebkit2gtk-4.1-0` under Xvfb with `node scripts/uishots.js
+  --serve`.
 - An example of a file typed by hand into the UI. The examples of Help → Supported Import Formats
   are the files of `docs/tick_samples` and `docs/candle_samples`, the same ones the importers are
   tested with. `make samples` (`node scripts/websamples.js`) packs them into `web/samples.js`

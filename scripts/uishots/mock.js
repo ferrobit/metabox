@@ -123,12 +123,25 @@ function withoutVariant(symbol) {
   return symbol.replace(/@\d{8}(-\d+)?/, '');
 }
 
-function symbolInfo(symbol) {
+// NOTE: What the server reads from the headers of the data files of a database.
+function databaseInfo(provider, symbol, count, recordSize) {
+  const dataSize = count * recordSize;
+  const diskSize = Math.round(dataSize / 2.84);
+  const files = Math.max(1, Math.ceil(dataSize / (2 << 20)));
+  return { path: `/home/user/.config/metabox/data/test/${provider}/${symbol.toLowerCase()}`,
+    uuid: '0190a1b2-c3d4-4e5f-8a6b-7c8d9e0f1a2b', version: 5, compression: 's2', compressionLevel: 'fastest',
+    recordSize, files, packed: files, records: count, dataSize, fileSize: diskSize, diskSize,
+    modified: '2026-11-27T09:41:00Z' };
+}
+
+function symbolInfo(provider, symbol) {
   const [name, timeframe] = withoutVariant(symbol).split('.');
   if (timeframe) {
-    return { name: symbol, symbol: name, data: 'candles', timeframe, intervals: [timeframe], count: CANDLE_COUNT };
+    return { name: symbol, symbol: name, data: 'candles', timeframe, intervals: [timeframe], count: CANDLE_COUNT,
+      database: databaseInfo(provider, symbol, CANDLE_COUNT, 60) };
   }
-  return { name: symbol, symbol: name, data: 'ticks', timeframe: '', intervals: INTERVALS, count: TICK_COUNT };
+  return { name: symbol, symbol: name, data: 'ticks', timeframe: '', intervals: INTERVALS, count: TICK_COUNT,
+    database: databaseInfo(provider, symbol, TICK_COUNT, 24) };
 }
 
 function readQuotes(symbol, query) {
@@ -460,7 +473,9 @@ const ROUTES = [
   ['POST', /^\/api\/desk\/terminals\/[^/]+\/robots\/[^/]+\/(start|stop)$/, () => emulator()],
   ['GET', /^\/api\/([^/]+)\/providers$/, (match) => PROVIDERS[match[1]] || []],
   ['POST', /^\/api\/([^/]+)\/providers$/, () => ({ name: 'created' })],
-  ['GET', /^\/api\/[^/]+\/providers\/[^/]+\/symbols\/([^/]+)$/, (match) => symbolInfo(decodeURIComponent(match[1]))],
+  ['GET', /^\/api\/[^/]+\/providers\/([^/]+)\/symbols\/([^/]+)$/, (match) =>
+    symbolInfo(decodeURIComponent(match[1]), decodeURIComponent(match[2]))],
+  ['POST', /^\/api\/[^/]+\/providers\/[^/]+\/symbols\/[^/]+\/folder$/, () => ({})],
   ['POST', /^\/api\/[^/]+\/providers\/[^/]+\/symbols$/, () =>
     ({ name: 'EURUSD', count: 125000, format: 'metatrader5-ticks', data: 'ticks' })],
   ['GET', /^\/api\/[^/]+\/providers\/[^/]+\/symbols\/([^/]+)\/quotes$/, (match, query) =>

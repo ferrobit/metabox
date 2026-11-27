@@ -199,6 +199,9 @@ footer      notes and secondary buttons on the left · Cancel · primary button
   secondary line under it. Actions appear on hover and are repeated in the context menu.
   A double click or Enter opens the page of the row.
 - An empty list tells what to do and gives the button for it (`emptyState`).
+- Only a list, a table or a page scrolls, and only along the axis where its content can really
+  be longer than the box. A box sized by script or by its content never gets `overflow: auto`:
+  scroll bars that move the content by a few pixels are a defect.
 - Tables use `.grid-table` / `.quotes-table`: sticky head, 24 px rows, numbers to the right,
   symbols in the strong color, no zebra. Totals live in a footer row under the table.
 - A page (`.page`) is at most 1180 px wide: a header with an icon, title, subtitle and actions;

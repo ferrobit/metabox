@@ -51,6 +51,14 @@ func syncData(data []byte) error {
 	return nil
 }
 
+func diskSize(info os.FileInfo) int64 {
+	// NOTE: Stat counts 512-byte blocks whatever the block size of the file system is.
+	if stat, ok := info.Sys().(*syscall.Stat_t); ok {
+		return int64(stat.Blocks) * 512
+	}
+	return info.Size()
+}
+
 func adviseData(data []byte) {
 	// NOTE: The hint is advisory; a failed madvise only loses the read-ahead.
 	_ = syscall.Madvise(data, syscall.MADV_WILLNEED)
