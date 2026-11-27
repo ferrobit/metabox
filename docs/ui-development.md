@@ -177,6 +177,20 @@ Rules of the code:
   events are collected and drawn at most once per `LIVE_REDRAW` (500 ms), without animation
   (`draw(false, true)`), and not at all while the window is hidden. Never call `draw` from a
   handler of `desk.on(...)` directly. A live table gets only the new rows (`appendRows`).
+- **The value scales are ours.** Every value axis takes `min` and `max` from
+  `ChartStudy.glide(axis, side, extent, rest)`: the exact extent of the visible data plus
+  `SCALE_PAD`. The round numbers of ECharts jump by 15–30% of the height when a high enters or
+  leaves the window. While the user moves the chart (`touch`, `SCALE_HOLD`) an edge follows its
+  target like a damped spring (`SCALE_TIME`); a new tick and a fresh chart are scaled at once.
+  `settle()` repaints only until the edges have arrived, once per painted frame, and waits while
+  the drag repaints the chart itself. A new value axis goes through `glide`; bars pass `rest`,
+  the value they stand on.
+- **A drag owns the frame.** `ZOOM_THROTTLE` lets the window shift on every frame (ECharts
+  allows 10 shifts a second by default). `pan()` turns the crosshair, the tooltip and the update
+  animation of the lines off while the chart is dragged: they cost more than the shift itself.
+  Measure a drag with a real mouse in WebKitGTK (`xdotool` under Xvfb). Read the zoom with
+  `study.range()`; `chart.getOption()` copies the whole option and has no place in a handler of
+  a move.
 - A new mark on the chart comes from `desk.chartMarks`: `{ type, time, price, level, title, text,
   source, facts }`. Its popover is built in `openMarkPopover`.
 - A popover: `popover.open({ anchor | x, y, icon, level, title, subtitle, build(body) })` with
@@ -269,6 +283,8 @@ node scripts/uiaudit.js                    heights, paddings, radii, font sizes 
   token to `:root` and to the guidelines, or use an existing one.
 - A grid cell with an input and no `minmax(0, 1fr)`: the input pushes the row out of the dialog.
 - A chart or a canvas drawn before its host has a size: draw from a `ResizeObserver`.
+- A chart left to the defaults of ECharts while it is dragged: the window shifted 10 times a
+  second and the price scale jumped to round numbers. See "The value scales are ours".
 - An object returned from `page.evaluate` in a scene: return nothing or plain data.
 - A handler left on `desk` after the view is closed.
 - A color of the page used inside the status bar (`--up`, `--text-secondary`): unreadable when a

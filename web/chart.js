@@ -14,6 +14,14 @@ const SMOOTHING_LABELS = ["No smoothing", "Light smoothing", "Strong smoothing"]
 const SMOOTHING_TICKS = [0, 6, 24];
 const DEFAULT_STUDY = [{ key: "sma", inputs: { period: 20 } }, { key: "rsi", inputs: { period: 14 } }];
 const STUDY_COLORS = ["#e2b93d", "#b388ff", "#4fc1ff", "#ff8a65", "#4dd0b1", "#f06292"];
+const SCALE_PAD = 0.06;
+const SCALE_TIME = 160;
+const SCALE_NEAR = 0.002;
+const SCALE_HOLD = 600;
+const SCALE_FRAME = 16;
+const SCALE_STEP = 64;
+const ZOOM_THROTTLE = 16;
+const PAN_START = 4;
 const PANE_HEIGHT = 104;
 const PANE_MIN = 48;
 const PANE_GAP = 8;
@@ -612,6 +620,18 @@ class ChartStudy {
     this.sequence = 0;
     this.legendKey = "";
     this.formats = [];
+    this.scales = new Map();
+    this.moving = new Set();
+    this.lively = [];
+    this.pressed = false;
+    this.panning = false;
+    this.settling = false;
+    this.unpainted = false;
+    this.origin = [0, 0];
+    this.stepped = 0;
+    this.driven = 0;
+    this.touched = 0;
+    this.settleFrame = 0;
     this.plot = element("div", "chart-plot");
     this.overlay = element("div", "chart-overlay");
     this.trade = element("div", "chart-trade");
@@ -710,8 +730,8 @@ class ChartStudy {
     this.chart.on("datazoom", () => {
       popover.close();
       this.updateValues();
-      const zoom = this.chart.getOption().dataZoom[0];
-      if (zoom.end >= 99.5) {
+      const zoom = this.range();
+      if (zoom && zoom.end >= 99.5) {
         this.view.append();
       }
     });
@@ -720,6 +740,23 @@ class ChartStudy {
       this.setHover(axis ? this.indexAt(axis.value) : -1);
     });
     this.chart.on("globalout", () => this.setHover(-1));
+    const zr = this.chart.getZr();
+    zr.on("mousedown", (event) => {
+      this.origin = [event.offsetX, event.offsetY];
+      this.touch(true);
+    });
+    zr.on("mouseup", () => this.touch(false));
+    zr.on("mousewheel", () => this.touch(false));
+    zr.on("rendered", () => {
+      this.unpainted = false;
+    });
+    zr.on("mousemove", (event) => {
+      if (this.pressed) {
+        this.touch(event.event.buttons !== 0);
+        this.pan(this.pressed && (this.panning ||
+          Math.hypot(event.offsetX - this.origin[0], event.offsetY - this.origin[1]) >= PAN_START));
+      }
+    });
     this.chart.on("click", (event) => {
       const native = event.event && event.event.event;
       const x = native ? native.clientX : 0;
@@ -743,6 +780,8 @@ class ChartStudy {
   }
 
   dispose() {
+    cancelAnimationFrame(this.settleFrame);
+    this.settleFrame = 0;
     if (this.chart) {
       this.chart.dispose();
       this.chart = null;
@@ -1060,16 +1099,13 @@ class ChartStudy {
       .filter(([value]) => value);
     const near = (extent) => prices.filter(([value, share]) => Math.abs(value - (extent.min + extent.max) / 2) <=
       (extent.max - extent.min) * share).map(([value]) => value);
+    const reach = (extent) => ({ min: Math.min(extent.min, ...near(extent)),
+      max: Math.max(extent.max, ...near(extent)) });
     const yAxis = [{ id: "y0", gridIndex: 0, type: "value", scale: true, position: "right",
-      min: (extent) => {
-        const low = Math.min(...near(extent));
-        return low < extent.min ? low - (extent.max - low) * 0.04 : null;
-      },
-      max: (extent) => {
-        const high = Math.max(...near(extent));
-        return high > extent.max ? high + (high - extent.min) * 0.04 : null;
-      },
-      axisLabel: { color: colors.text, fontFamily: colors.mono, formatter: (value) => value.toFixed(digits) },
+      min: (extent) => this.glide("y0", "min", reach(extent)),
+      max: (extent) => this.glide("y0", "max", reach(extent)),
+      axisLabel: { color: colors.text, fontFamily: colors.mono, showMinLabel: false, showMaxLabel: false,
+        formatter: (value) => value.toFixed(digits) },
       splitLine: { lineStyle: { color: colors.grid } } }];
     this.formats = [null];
     const series = [];
@@ -1094,6 +1130,7 @@ class ChartStudy {
       const indicator = indicatorOf(item.key);
       const result = this.results.get(item.id);
       const bars = result.parts.some((part) => part.kind === "bars");
+      const rest = bars ? 0 : undefined;
       const pane = info.grids.findIndex((grid) => grid.item === item);
       const own = pane > 0 || indicator.group === "pane";
       let axis = 0;
@@ -1102,8 +1139,8 @@ class ChartStudy {
         this.formats.push(item);
         yAxis.push({ id: `y/${item.id}`, gridIndex: Math.max(0, pane), type: "value", scale: true,
           position: pane > 0 ? "right" : "left", show: pane > 0, splitNumber: 2,
-          min: indicator.bounds ? indicator.bounds[0] : bars ? (extent) => Math.min(extent.min, 0) : undefined,
-          max: indicator.bounds ? indicator.bounds[1] : bars ? (extent) => Math.max(extent.max, 0) : undefined,
+          min: indicator.bounds ? indicator.bounds[0] : (extent) => this.glide(item.id, "min", extent, rest),
+          max: indicator.bounds ? indicator.bounds[1] : (extent) => this.glide(item.id, "max", extent, rest),
           axisLabel: { color: colors.text, fontFamily: colors.mono, showMinLabel: false, showMaxLabel: false,
             formatter: (value) => this.formatValue(item, value) },
           splitLine: { lineStyle: { color: colors.grid } } });
@@ -1121,9 +1158,10 @@ class ChartStudy {
       grid: info.grids.map((grid, index) => ({ id: `g${index}`, left: info.left, right: info.right, top: grid.top,
         height: grid.height, containLabel: false, outerBoundsMode: "none", show: index > 0, borderWidth: 0,
         backgroundColor: alphaColor(colors.text, 0.03) })),
-      axisPointer: { link: [{ xAxisIndex: "all" }] },
+      axisPointer: { link: [{ xAxisIndex: "all" }], triggerOn: this.trigger() },
       tooltip: {
-        trigger: "axis", showContent: chartOptions.tooltip, confine: true, transitionDuration: 0,
+        trigger: "axis", triggerOn: this.trigger(), showContent: chartOptions.tooltip, confine: true,
+        transitionDuration: 0,
         axisPointer: { type: "cross", animation: false, lineStyle: { color: colors.border },
           crossStyle: { color: colors.border }, label: { backgroundColor: colors.border, color: colors.strong,
             fontFamily: colors.mono, fontSize: 11,
@@ -1142,9 +1180,11 @@ class ChartStudy {
       yAxis,
       dataZoom: [
         { id: "inside", type: "inside", xAxisIndex: all, filterMode: "filter", zoomOnMouseWheel: true,
-          moveOnMouseMove: true, preventDefaultMouseMove: true, minValueSpan: candles ? 10 : undefined },
+          moveOnMouseMove: true, preventDefaultMouseMove: true, minValueSpan: candles ? 10 : undefined,
+          throttle: ZOOM_THROTTLE },
         { id: "slider", type: "slider", xAxisIndex: all, height: 16, bottom: 6, left: info.left, right: info.right,
-          showDetail: false, brushSelect: false, borderColor: colors.grid, backgroundColor: "transparent",
+          showDetail: false, brushSelect: false, throttle: ZOOM_THROTTLE, borderColor: colors.grid,
+          backgroundColor: "transparent",
           fillerColor: alphaColor(colors.accent, 0.14), moveHandleSize: 0,
           handleStyle: { color: colors.border, borderColor: colors.border },
           dataBackground: { lineStyle: { color: colors.text, opacity: 0.35 },
@@ -1164,10 +1204,136 @@ class ChartStudy {
     return option;
   }
 
+  // NOTE: The value axes are scaled here, not by ECharts: its own scale snaps to round numbers, so the
+  // plot jumps when a high or a low enters the window during a drag. An edge of an axis follows its
+  // target like a damped spring and moves by the time that has passed, so every repaint of a drag gets
+  // the next step for free; when the repaints stop before the edge has arrived, settle() asks for a few
+  // more, one per painted frame. Only a move by the user glides: a new tick or a fresh chart is scaled
+  // at once. Bars stand on `rest`, that side gets no margin.
+  glide(axis, side, extent, rest) {
+    if (!Number.isFinite(extent.min) || !Number.isFinite(extent.max)) {
+      return null;
+    }
+    const low = rest === undefined ? extent.min : Math.min(extent.min, rest);
+    const high = rest === undefined ? extent.max : Math.max(extent.max, rest);
+    const span = high - low || Math.abs(high) * 0.001 || 1;
+    const edge = side === "min" ? low : high;
+    const target = edge === rest ? edge : edge + (side === "min" ? -span : span) * SCALE_PAD;
+    const key = `${axis}/${side}`;
+    const now = performance.now();
+    const state = this.scales.get(key);
+    this.unpainted = true;
+    this.stepped = now;
+    if (!this.settling) {
+      this.driven = now;
+    }
+    if (!state || !chartOptions.animation || !(this.settling || now - this.touched < SCALE_HOLD)) {
+      this.scales.set(key, { value: target, speed: 0, time: now });
+      this.moving.delete(key);
+      return target;
+    }
+    const rate = 2 / SCALE_TIME;
+    const time = this.moving.has(key) ? Math.min(now - state.time, SCALE_STEP) : SCALE_FRAME;
+    const offset = state.value - target;
+    const push = (state.speed + rate * offset) * time;
+    const fade = Math.exp(-rate * time);
+    state.speed = (state.speed - rate * push) * fade;
+    state.value = target + (offset + push) * fade;
+    state.time = now;
+    if (Math.abs(state.value - target) < span * SCALE_NEAR && Math.abs(state.speed) * SCALE_TIME < span * SCALE_NEAR) {
+      state.value = target;
+      state.speed = 0;
+      this.moving.delete(key);
+      return target;
+    }
+    this.moving.add(key);
+    if (!this.settleFrame) {
+      this.settleFrame = requestAnimationFrame(() => this.settle());
+    }
+    return state.value;
+  }
+
+  touch(pressed) {
+    this.pressed = pressed;
+    this.touched = performance.now();
+    if (!pressed) {
+      this.pan(false);
+    }
+  }
+
+  trigger() {
+    return this.panning ? "none" : "mousemove|click";
+  }
+
+  // NOTE: The crosshair and the tooltip of every mouse move cost more than the shift of the window
+  // itself, so they rest while the chart is dragged and come back with the next move after it. So does
+  // the update animation of the lines: every step of a drag would start it again.
+  pan(active) {
+    if (this.panning === active || !this.chart) {
+      return;
+    }
+    this.panning = active;
+    const series = this.chart.getModel().getSeries();
+    if (active) {
+      this.lively = series.filter((model) => model.get("animation", true)).map((model) => model.id);
+    }
+    const known = new Set(series.map((model) => model.id));
+    const animation = this.animated();
+    this.chart.setOption({ axisPointer: { triggerOn: this.trigger() }, tooltip: { triggerOn: this.trigger() },
+      series: this.lively.filter((id) => known.has(id)).map((id) => ({ id, animation })) });
+    if (active) {
+      this.chart.dispatchAction({ type: "hideTip" });
+      this.chart.dispatchAction({ type: "updateAxisPointer", currTrigger: "leave" });
+      this.setHover(-1);
+    }
+  }
+
+  // NOTE: getOption() copies the whole option, the model of the zoom answers at once.
+  range() {
+    const zoom = this.chart ? this.chart.getModel().getComponent("dataZoom", 0) : null;
+    if (!zoom) {
+      return null;
+    }
+    const [start, end] = zoom.getPercentRange() || [];
+    const [startValue, endValue] = zoom.getValueRange() || [];
+    return { start, end, startValue, endValue };
+  }
+
+  // NOTE: An empty zoom action repaints the chart without its update animation and without an event.
+  // It waits while the drag itself repaints the chart: every frame belongs to the shift of the window.
+  // A chart that is not painted any more (a hidden tab) ends the wait.
+  settle() {
+    this.settleFrame = 0;
+    if (!this.chart || this.moving.size === 0) {
+      return;
+    }
+    const start = performance.now();
+    if (start - this.stepped > SCALE_HOLD) {
+      this.moving.clear();
+      return;
+    }
+    if (!this.unpainted && start - this.driven >= SCALE_STEP) {
+      this.settling = true;
+      try {
+        this.chart.dispatchAction({ type: "dataZoom", animation: { duration: 0 } }, { silent: true });
+      } finally {
+        this.settling = false;
+      }
+      for (const key of this.moving) {
+        if (this.scales.get(key).time < start) {
+          this.moving.delete(key);
+        }
+      }
+    }
+    if (this.moving.size !== 0) {
+      this.settleFrame = requestAnimationFrame(() => this.settle());
+    }
+  }
+
   // NOTE: A redraw that the user did not ask for (a new tick, a deal of a robot) is not animated:
   // an animation of 120 ms paints the whole canvas six times more per tick.
   animated() {
-    return chartOptions.animation && !this.still;
+    return chartOptions.animation && !this.still && !this.panning;
   }
 
   draw(reset, still) {
@@ -1185,6 +1351,10 @@ class ChartStudy {
     reset = reset || !!this.fresh || !this.chart;
     this.waiting = false;
     this.fresh = false;
+    if (reset) {
+      this.scales.clear();
+      this.moving.clear();
+    }
     if (!this.chart) {
       this.create();
     }
@@ -1229,7 +1399,7 @@ class ChartStudy {
   }
 
   lastVisible() {
-    const zoom = this.chart ? this.chart.getOption().dataZoom[0] : null;
+    const zoom = this.range();
     const index = zoom && zoom.endValue !== undefined ? this.indexAt(Math.floor(zoom.endValue)) : -1;
     return index >= 0 ? index : this.source.count - 1;
   }

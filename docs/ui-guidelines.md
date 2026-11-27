@@ -230,6 +230,11 @@ One chart is one price plot with linked panes below it. The code is `ChartStudy`
   oscillator. One switch turns them all off.
 - **Animation** is short (450 ms on load, 120 ms on update) and is one switch. Candles are never
   animated.
+- **The chart follows the hand.** While it is dragged the window shifts on every frame and the
+  scales glide to the new highs and lows in about a third of a second instead of jumping; the
+  scale ends where the data ends plus a small margin, not at a round number. The crosshair and
+  the tooltip rest until the button is released. A new tick rescales at once. The Animation
+  switch turns the glide off too.
 - **Marks.** A trade is a triangle at its price (entry) or a diamond (exit), joined by a dotted
   line in the color of the result. A signal is a small triangle under or over the bar. A robot
   note is a round icon over the bar in the tone of its level: info, warning, error, success.
