@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/BurntSushi/toml"
-	"orion.io/tools/metabox/pkg/database/series"
+	"github.com/ferrobit/go-series"
 )
 
 type Database struct {

@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ferrobit/go-series"
 	"github.com/stretchr/testify/require"
 	"orion.io/tools/metabox/pkg/config"
-	"orion.io/tools/metabox/pkg/database/series"
 	"orion.io/tools/metabox/pkg/log"
 	"orion.io/tools/metabox/pkg/market/bars"
 	imports "orion.io/tools/metabox/pkg/market/import"

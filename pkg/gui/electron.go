@@ -12,7 +12,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 )
 
@@ -74,27 +73,23 @@ func internalFindElectron() (string, error) {
 		}
 		return path, nil
 	}
+	if path, err := unpackRuntime(electronRuntime); err != nil {
+		return "", fmt.Errorf("failed to unpack embedded Electron: %w", err)
+	} else if path != "" {
+		return path, nil
+	}
 	executable, err := os.Executable()
 	if err != nil {
 		return "", fmt.Errorf("failed to find executable: %w", err)
 	}
-	directory, name := filepath.Dir(executable), "electron"
-	if runtime.GOOS == "windows" {
-		name = "electron.exe"
-	}
-	for _, path := range []string{
-		filepath.Join(directory, "electron", name),
-		filepath.Join(directory, "dist", "electron", runtime.GOOS+"-"+runtime.GOARCH, name),
-		filepath.Join(directory, "node_modules", "electron", "dist", name),
-	} {
-		if info, err := os.Stat(path); err == nil && !info.IsDir() {
-			return path, nil
-		}
-	}
-	if path, err := exec.LookPath("electron"); err == nil {
+	path := filepath.Join(filepath.Dir(executable), "node_modules", "electron", "dist",
+		electronName())
+	if info, err := os.Stat(path); err == nil && !info.IsDir() {
+		return path, nil
+	} else if path, err = exec.LookPath("electron"); err == nil {
 		return path, nil
 	}
-	return "", errors.New("Electron is not installed: run 'make electron' or set " +
+	return "", errors.New("Electron is not embedded: run 'make electron' before the build or set " +
 		ElectronVariable)
 }
 

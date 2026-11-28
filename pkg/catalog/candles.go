@@ -3,7 +3,7 @@ package catalog
 import (
 	"fmt"
 
-	"orion.io/tools/metabox/pkg/database/series"
+	"github.com/ferrobit/go-series"
 	"orion.io/tools/metabox/pkg/market/bars"
 	imports "orion.io/tools/metabox/pkg/market/import"
 	"orion.io/tools/metabox/pkg/market/quote"

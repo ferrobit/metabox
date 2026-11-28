@@ -5,6 +5,7 @@ go 1.27.4
 require (
 	github.com/BurntSushi/toml v1.4.0
 	github.com/bodgit/sevenzip v1.6.5
+	github.com/ferrobit/go-series v0.1.0
 	github.com/ferrobit/go-setjmp v0.2.0
 	github.com/klauspost/compress v1.19.0
 	github.com/stretchr/testify v1.12.1
@@ -23,5 +24,7 @@ require (
 	go4.org v0.0.0-20260112195520-a5071408f32f // indirect
 	golang.org/x/text v0.40.0 // indirect
 )
+
+replace github.com/ferrobit/go-series => ./lib/go-series
 
 replace github.com/ferrobit/go-setjmp => ./lib/go-setjmp

@@ -10,8 +10,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ferrobit/go-series"
 	"orion.io/tools/metabox/pkg/config"
-	"orion.io/tools/metabox/pkg/database/series"
 	"orion.io/tools/metabox/pkg/market/synthetic"
 )
 

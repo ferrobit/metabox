@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"sync/atomic"
 
-	"orion.io/tools/metabox/pkg/database/series"
+	"github.com/ferrobit/go-series"
 	"orion.io/tools/metabox/pkg/market/quote"
 )
 

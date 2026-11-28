@@ -8,7 +8,7 @@ import (
 	"slices"
 	"unsafe"
 
-	"orion.io/tools/metabox/pkg/database/series"
+	"github.com/ferrobit/go-series"
 )
 
 type FreeFunc func() // NOTE: Always call returned FreeFunc with defer.

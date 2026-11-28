@@ -3,8 +3,10 @@
 /metabox_debug
 /metabox.log
 /scripts/commit.txt
+/scripts/commit.*.txt
 /scripts/commit.run
 /cmd/metabox/*.syso
+/pkg/gui/runtime/*/electron-*
 
 /dist/
 /target/

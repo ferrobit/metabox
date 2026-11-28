@@ -10,8 +10,8 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/ferrobit/go-series"
 	"orion.io/tools/metabox/pkg/config"
-	"orion.io/tools/metabox/pkg/database/series"
 	imports "orion.io/tools/metabox/pkg/market/import"
 	"orion.io/tools/metabox/pkg/market/quote"
 	"orion.io/tools/metabox/pkg/utils"

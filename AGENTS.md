@@ -86,22 +86,28 @@
   WebKitGTK on Linux and WebView2 on Windows. If Electron is missing or fails to start, metabox
   falls back to the native window.
 - The Electron shell (`pkg/gui/electron`: `main.js`, `preload.js`, `package.json`) is embedded in
-  the binary and written to `<user cache>/metabox/electron/app` at start. Electron itself is
-  found in this order: `METABOX_ELECTRON`, `electron/` next to the binary,
-  `dist/electron/<goos>-<goarch>/`, `node_modules/electron/dist/`, `electron` on `PATH`.
-- `make electron` downloads `ELECTRON_VERSION` for Linux and Windows into `dist/electron`;
-  `make dist` puts each binary next to its Electron in `dist/metabox-<goos>-amd64` and packs the
-  Windows folder into a zip.
+  the binary and written to `<user cache>/metabox/electron/app` at start.
+- Electron itself is embedded too, so metabox is one file to copy. `make electron` (a dependency
+  of `metabox` and `metabox.exe`) downloads the archive of `ELECTRON_VERSION` into
+  `pkg/gui/runtime/<goos>-<goarch>/` (ignored by git) and removes other versions there;
+  `runtime_<goos>_<goarch>.go` embeds that folder. At the first start the archive is unpacked into
+  `<user cache>/metabox/electron/electron-v<version>-<platform>` (marker `metabox-unpacked`);
+  older versions there are removed. Order of the search: `METABOX_ELECTRON`, the embedded
+  archive, `node_modules/electron/dist/` next to the binary, `electron` on `PATH`.
 - `window.metaboxGui` (window buttons, maximized state, file dialogs) has one API in `gui.c` and
   `preload.js`; change them together. The WebView2 window has no bridge and keeps the system
   title bar.
 
 ## Database versions
 
-- `pkg/database/series` is a facade: callers import only it. `series.New` reads `version`
+- The database is the module `github.com/ferrobit/go-series` in `lib/go-series` (its own
+  repository, like `lib/go-setjmp`; `go.mod` replaces it with the folder). It must not import
+  anything from metabox. Its tests: `make -C lib/go-series test`, also run by `make test`.
+- `series` (module root) is a facade: callers import only it. `series.New` reads `version`
   from `series.toml` and hands the database to the engine of that format.
 - `series/types` holds what every format shares: `Database`, `Batch`, `Config`, `Mode`,
-  `Slice`, `Status`, `UUID`. Engines and the facade alias them in their `types.go`.
+  `Slice`, `Status`, `UUID`, `Logger` (Debug, Error, Info, Warn; `pkg/log` loggers fit it).
+  Engines and the facade alias them in their `types.go`.
 - `series/latest` is the current format (`CurrentVersion`). All format work goes there.
 - Freeze a format only when the user says so: copy `latest` to `series/v<N>` (package `v<N>`,
   N is the version being frozen), add `case N: return v<N>.New(...)` to `series.New`, then
@@ -142,6 +148,12 @@
   exists, overwrite it.
 - Format: a subject line of at most 65 characters, an empty line, then a
   body wrapped at 74 characters, in English.
+- A change inside a library of `lib/` (`lib/go-series`, `lib/go-setjmp`, each its own git
+  repository) gets its own message in `scripts/commit.<library>.txt`, for example
+  `scripts/commit.go-series.txt`, same format and same overwrite rule. `commit` commits each
+  library in its own repository first (`git -C lib/<library>`), then metabox with
+  `scripts/commit.txt`, which also picks up the new library commits. A change in metabox and in
+  a library gets two files. If `lib/<library>` is not a git repository yet, its file is kept.
 - Commands that you cannot run yourself (removing or moving files and
   folders, for example) go to `scripts/commit.run`, a bash script next to
   `scripts/commit.txt`. The target `prepare`, the first dependency of

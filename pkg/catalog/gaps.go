@@ -6,7 +6,7 @@ import (
 	"math"
 	"slices"
 
-	"orion.io/tools/metabox/pkg/database/series"
+	"github.com/ferrobit/go-series"
 	"orion.io/tools/metabox/pkg/market/quote"
 )
 

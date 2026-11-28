@@ -2,6 +2,7 @@ package gui
 
 import (
 	"context"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -41,6 +42,10 @@ func TestFindElectron_Variable(t *testing.T) {
 }
 
 func TestFindElectron_Missing(t *testing.T) {
+	if names, _ := fs.Glob(electronRuntime, RuntimePattern); len(names) != 0 {
+		t.Skip("Electron is embedded into this build")
+	}
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	t.Setenv(ElectronVariable, "")
 	t.Setenv("PATH", t.TempDir())
 	_, err := FindElectron()
