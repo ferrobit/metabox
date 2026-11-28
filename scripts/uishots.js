@@ -30,6 +30,7 @@ const SCENE_TIMEOUT = 8000;
 const SETTLE_TIMEOUT = 4000;
 const WATCH_DELAY = 200;
 const OVERFLOW_LIMIT = 6;
+const BAR_LIMIT = 0.5;
 const SERVE_PORT = 8810;
 const USAGE = `usage: node scripts/uishots.js [options] [filter ...]
   --list          print scene names and exit
@@ -125,6 +126,27 @@ function pageOverflow(limit) {
       continue;
     } else if ((width > 0 && width <= limit) || (height > 0 && height <= limit)) {
       result.push(`${label(element)} scrolls by ${Math.max(width, 0)} x ${Math.max(height, 0)} px`);
+    }
+  }
+  return result;
+}
+
+// NOTE: Runs in the page. The text of an item of the title bar or of the status bar must stay inside
+// its bar: a margin that a shared class brings along pushes it out, and the bar cuts it off.
+function pageBars(limit) {
+  const result = [];
+  for (const bar of document.querySelectorAll('.titlebar, .statusbar')) {
+    const frame = bar.getBoundingClientRect();
+    for (const item of bar.children) {
+      const range = document.createRange();
+      range.selectNodeContents(item);
+      const box = range.getBoundingClientRect();
+      const above = frame.top - box.top;
+      const below = box.bottom - frame.bottom;
+      if (box.width !== 0 && box.height !== 0 && Math.max(above, below) > limit) {
+        result.push(`${item.tagName.toLowerCase()}${item.id ? `#${item.id}` : ''} sticks out of ` +
+          `.${bar.classList[0]} by ${Math.max(above, below).toFixed(1)} px`);
+      }
     }
   }
   return result;
@@ -246,6 +268,7 @@ async function shoot(worker, scene, options) {
       record.errors.push('stand: the page did not become idle');
     }
     (await page.evaluate(pageOverflow, OVERFLOW_LIMIT)).forEach((line) => record.errors.push(`overflow: ${line}`));
+    (await page.evaluate(pageBars, BAR_LIMIT)).forEach((line) => record.errors.push(`bar: ${line}`));
   } catch (error) {
     record.errors.push(`scene failed: ${error.message.split('\n')[0]}`);
   }

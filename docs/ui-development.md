@@ -311,9 +311,10 @@ node scripts/uiaudit.js                    heights, paddings, radii, font sizes 
   Helpers there: `command(id)`, `settings(section)`, `steps(...)`, `drag(selector, x, y)`,
   `chart(...)`, `clickMark(type, level)`. A scene may set `theme`, `size`, `storage`, `mock`.
 - The run must end with `0 with problems`: a problem is an error in the console, a failed
-  request, a scene that threw or a box that scrolls by a few pixels only (`overflow: ...` in the
+  request, a scene that threw, a box that scrolls by a few pixels only (`overflow: ...` in the
   report: the content is 1 to 6 px larger than its scroll container, so scroll bars are shown
-  for nothing).
+  for nothing) or an item of the title bar or of the status bar whose text leaves its bar
+  (`bar: ...`).
 - Look at the dark and the light theme and at 1000×640. Then go through the review checklist of
   `docs/ui-guidelines.md`.
 
@@ -363,3 +364,10 @@ node scripts/uiaudit.js                    heights, paddings, radii, font sizes 
   (`FORMAT_SAMPLES`, file name → lines); an importer names its file in `Info.Sample`, and
   `sampleBlock` (web/app.js) colors the columns (`--csv-0` … `--csv-5`, one color per column, the
   header in bold). A new or changed sample: run `make samples` again, never edit `web/samples.js`.
+- A state class with a common name on an element that has a layout of its own. The message of the
+  status bar got the class `error`, and the shared rule `.error` (the red line under a form) gave
+  it 8 px of margin above: the red message hung below the other items and the bar cut it off. A
+  rule for such a state sets every property the shared class sets (`.status-main.error` sets the
+  whole `margin`). The text of a full-height item is centered with `align-content: center`, not
+  with a `line-height` equal to the height of the bar: the bar has a border, so its content is one
+  pixel shorter.

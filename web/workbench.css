@@ -627,7 +627,7 @@ button {
   min-width: 0;
   overflow: hidden;
   color: var(--status-muted);
-  line-height: var(--status-bar-height);
+  align-content: center;
   text-overflow: ellipsis;
 }
 
@@ -637,7 +637,7 @@ button {
 
 .status-main.error {
   flex: 0 1 auto;
-  margin-right: auto;
+  margin: 0 auto 0 0;
   background: var(--status-error);
   color: #ffffff;
 }
