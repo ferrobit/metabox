@@ -229,6 +229,10 @@
       `web/vendor`, no npm build): draggable and dockable panels, splitters,
       floating windows, menu bar, context menus with split commands,
       command palette (F1), panel colors, themes, saved layout.
+- [x] Demo mode switch (Settings → Miscellaneous, on by default): without
+      the demo the desk shows only what the server has (test data, charts,
+      terminal emulators and their robots); the generated terminals, robots,
+      test runs, trades and chart marks are gone and the tester is hidden.
 - [ ] Real-time tab: real-time quote sources.
 - [ ] Decide what else the web interface does.
 

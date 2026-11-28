@@ -411,7 +411,8 @@ class NavigatorView {
     this.scroll = element("div", "side-scroll data-scroll");
     this.summary = element("div", "data-summary");
     const toolbar = element("div", "data-toolbar");
-    toolbar.append(actionButton("New Test Run", "beaker", () => runCommand("tester.newRun"), "primary"),
+    this.testRun = actionButton("New Test Run", "beaker", () => runCommand("tester.newRun"), "primary");
+    toolbar.append(this.testRun,
       actionButton("Import Data", "desktop-download", () => runCommand("file.importDisk")));
     this.filter = element("input", "input compact");
     this.filter.type = "search";
@@ -454,7 +455,8 @@ class NavigatorView {
       }
     }, { root: this.scroll });
     this.element.addEventListener("contextmenu", (event) => menus.context(event, () => navigatorMenu()));
-    this.stop = [desk.on("runs", () => this.renderRuns()), desk.on("providers", () => this.render())];
+    this.stop = [desk.on("runs", () => this.renderRuns()), desk.on("providers", () => this.render()),
+      desk.on("demo", () => this.render())];
     this.render();
   }
 
@@ -466,6 +468,7 @@ class NavigatorView {
 
   render() {
     const blank = state.providers.length === 0;
+    this.testRun.hidden = !desk.demo;
     this.empty.hidden = !blank;
     this.scroll.hidden = blank;
     this.observer.disconnect();
@@ -501,8 +504,8 @@ class NavigatorView {
     const known = desk.provider(provider.name);
     const actions = element("span", "tree-actions");
     if (provider.symbols.length !== 0) {
-      actions.append(iconButton("beaker", "New Test Run on This Provider…", () =>
-        openRunDialog({ provider: provider.name })));
+      actions.append(...demoOnly(iconButton("beaker", "New Test Run on This Provider…", () =>
+        openRunDialog({ provider: provider.name }))));
     }
     actions.append(iconButton("import", "Import Test Data…", () => openDiskDialog(provider.name)));
     row.title = known ? `${known.name} · ${known.markets.join(", ")}` : provider.name;
@@ -531,8 +534,8 @@ class NavigatorView {
     const count = element("span", "tree-count number");
     const actions = element("span", "tree-actions");
     actions.append(
-      iconButton("beaker", "Test a Robot on This Symbol…", () =>
-        openRunDialog({ provider: params.provider, symbol: params.symbol })),
+      ...demoOnly(iconButton("beaker", "Test a Robot on This Symbol…", () =>
+        openRunDialog({ provider: params.provider, symbol: params.symbol }))),
       iconButton("table", "Open Quotes Table", () => openSymbol("quotes", params)),
       iconButton("split", "Open Chart to the Side", () => openSymbol("chart", params, { fresh: true, side: "right" })));
     const variant = symbolVariant(params.symbol);
@@ -674,14 +677,18 @@ class NavigatorView {
     }
     const actions = element("div", "data-detail-actions");
     actions.append(
-      actionButton("Test Run", "beaker", () => openRunDialog({ provider: selected.provider, symbol: selected.symbol }),
-        "compact primary"),
+      ...demoOnly(actionButton("Test Run", "beaker", () => openRunDialog({ provider: selected.provider,
+        symbol: selected.symbol }), "compact primary")),
       actionButton("Chart", "graph-line", () => openSymbol("chart", selected), "compact"),
       actionButton("Quotes", "table", () => openSymbol("quotes", selected), "compact"));
     body.append(top, facts, actions);
   }
 
   renderRuns() {
+    if (!desk.demo) {
+      this.runs.replaceChildren();
+      return;
+    }
     const body = element("div", "list");
     const head = sideSection("Last test runs", desk.model.runs.length, "data.runs", body);
     const demo = pill("demo");
@@ -739,7 +746,7 @@ function providerMenu(provider, key) {
   return [
     { label: "Import Test Data…", action: () => openDiskDialog(provider) },
     { label: "Upload Quotes File…", action: () => openImportDialog(provider) },
-    { label: "New Test Run…", action: () => openRunDialog({ provider }) },
+    ...demoOnly({ label: "New Test Run…", action: () => openRunDialog({ provider }) }),
     "-",
     { label: state.collapsed.has(key) ? "Expand" : "Collapse", action: () => toggleProvider(key) },
     { label: "Provider Details…", action: () => openSettings("providers") },
@@ -753,7 +760,8 @@ function symbolMenu(params) {
   return [
     { label: "Open Chart", action: () => openSymbol("chart", params) },
     { label: "Open Quotes Table", action: () => openSymbol("quotes", params) },
-    { label: "New Test Run…", action: () => openRunDialog({ provider: params.provider, symbol: params.symbol }) },
+    ...demoOnly({ label: "New Test Run…", action: () => openRunDialog({ provider: params.provider,
+      symbol: params.symbol }) }),
     "-",
     { label: "Open Chart to the Side", submenu: Object.entries(SIDES).map(([side, info]) => ({
       label: info.label.replace("Split ", ""),
@@ -1329,8 +1337,8 @@ class SymbolView {
       items.unshift({ label: "New Order…", shortcut: "F9", action: () => openOrderDialog(target) },
         { label: "Attach Robot…", action: () => openAttachDialog(target) }, "-");
     } else {
-      items.push({ label: "New Test Run…", action: () => openRunDialog({ provider: this.params.provider,
-        symbol: this.params.symbol }) });
+      items.push(...demoOnly({ label: "New Test Run…", action: () => openRunDialog({ provider: this.params.provider,
+        symbol: this.params.symbol }) }));
     }
     if (this.info && this.info.data === "ticks") {
       items.push({ label: this.candles ? "Show Ticks" : "Show Candles",
@@ -3181,7 +3189,7 @@ const commands = [
     run: () => openAttachDialog() },
   { id: "robots.startAll", category: "Robots", label: "Start All Robots", run: () => desk.setAllRobots("running") },
   { id: "robots.stopAll", category: "Robots", label: "Stop All Robots", run: () => desk.setAllRobots("stopped") },
-  { id: "tester.newRun", category: "Tester", label: "New Test Run…", shortcut: "Ctrl+Alt+T",
+  { id: "tester.newRun", category: "Tester", label: "New Test Run…", shortcut: "Ctrl+Alt+T", demo: true,
     run: () => openRunDialog() },
   { id: "terminals.add", category: "Terminals", label: "Add Terminal…", run: () => openTerminalDialog() },
   { id: "terminals.connectAll", category: "Terminals", label: "Connect All Terminals",
@@ -3199,6 +3207,7 @@ const commands = [
   { id: "file.refresh", category: "Data", label: "Refresh Test Data", shortcut: "Ctrl+Alt+R",
     run: loadProviders },
   { id: "file.settings", category: "File", label: "Settings…", shortcut: "Ctrl+,", run: () => openSettings() },
+  { id: "file.demo", category: "File", label: "Toggle Demo Mode", run: () => desk.setDemo(!desk.demo) },
   { id: "view.palette", category: "View", label: "Command Palette…", shortcut: "F1", run: openPalette },
   { id: "view.sidebar", category: "View", label: "Toggle Side Bar", shortcut: "Ctrl+B", run: () => toggleSide() },
   { id: "view.panel", category: "View", label: "Toggle Panel", shortcut: "Ctrl+J", run: toggleBottom },
@@ -3300,7 +3309,8 @@ function runCommand(id) {
 
 function commandItem(id, label) {
   const item = command(id);
-  return { label: label || item.label, shortcut: item.shortcut, action: item.run };
+  return { label: label || item.label, shortcut: item.shortcut, disabled: !!item.demo && !desk.demo,
+    action: item.run };
 }
 
 function menubarEntries() {
@@ -3463,7 +3473,8 @@ function closePalette() {
 
 function renderPalette() {
   const query = byId("palette-input").value.trim().toLowerCase();
-  palette.items = commands.filter((item) => `${item.category}: ${item.label}`.toLowerCase().includes(query));
+  palette.items = commands.filter((item) => (!item.demo || desk.demo) &&
+    `${item.category}: ${item.label}`.toLowerCase().includes(query));
   palette.active = Math.min(palette.active, Math.max(0, palette.items.length - 1));
   const list = byId("palette-list");
   list.replaceChildren(...palette.items.map((item, index) => {
@@ -3548,10 +3559,32 @@ function createDock() {
   dock.onDidActivePanelChange(() => refreshHeaders());
 }
 
+// NOTE: Without the demo its terminals, robots and test runs are gone: the panels that showed them are
+// closed, and the charts draw their marks again, because the demo invents signals and notes.
+function syncDemo() {
+  for (const panel of [...dock.panels]) {
+    const params = panelParams(panel);
+    const orphan = isSymbolPanel(panel) ? params.kind === "live" && !desk.terminal(params.provider) :
+      panel.id.startsWith("robot:") ? !desk.instance(params.instance) :
+        panel.id.startsWith("run:") && !desk.model.runs.some((run) => run.id === params.run);
+    if (orphan) {
+      panel.api.close();
+    }
+  }
+  eachView("chart", (view) => view.schedule());
+  renderStatus();
+  log(desk.demo ? "The demo mode is on: generated terminals, robots and test runs are shown." :
+    "The demo mode is off: only the data of the server is shown.");
+}
+
 function renderStatus() {
+  byId("status-demo").hidden = !desk.demo;
   const summary = desk.summary();
-  byId("status-remote-label").textContent = `${summary.connected} of ${summary.terminals} terminals`;
-  byId("status-robots-label").textContent = `${summary.running} of ${summary.robots} robots running`;
+  byId("status-remote-label").textContent = summary.terminals === 0 ? "No terminals" :
+    `${summary.connected} of ${summary.terminals} terminals`;
+  byId("status-robots-label").textContent = summary.robots === 0 ? "No robots" :
+    `${summary.running} of ${summary.robots} robots running`;
+  byId("status-account").hidden = summary.terminals === 0;
   byId("status-equity").textContent = `Equity ${money(summary.equity)}`;
   const profit = byId("status-profit");
   profit.textContent = money(summary.profit, true);
@@ -3587,9 +3620,11 @@ function start() {
   byId("status-remote").addEventListener("click", () => showSide("terminals"));
   byId("status-robots").addEventListener("click", () => showSide("robots"));
   byId("status-account").addEventListener("click", () => showBottom("positions"));
+  byId("status-demo").addEventListener("click", () => openSettings("misc"));
   for (const name of ["quotes", "trade", "robots", "terminals"]) {
     desk.on(name, renderStatus);
   }
+  desk.on("demo", syncDemo);
   renderStatus();
   byId("import-form").addEventListener("submit", submitImport);
   byId("import-file").addEventListener("change", detectImportFormat);
@@ -3651,7 +3686,8 @@ function start() {
       event.preventDefault();
     }
   });
-  log("metabox started. The trading desk shows demo data.");
+  log(desk.demo ? "metabox started. The trading desk shows demo data." :
+    "metabox started. The demo mode is off: the trading desk shows only the data of the server.");
   loadProviders();
 }
 

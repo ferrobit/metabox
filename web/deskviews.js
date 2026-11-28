@@ -136,6 +136,12 @@ function emptyState(text, buttons) {
   return box;
 }
 
+// NOTE: The tester exists in the demo only (see desk.setDemo): without the demo its buttons and menu
+// items are left out, so that what is on the screen is what the server can do.
+function demoOnly(...items) {
+  return desk.demo ? items : [];
+}
+
 function symbolMenuLive(terminal, symbol) {
   const params = { kind: "live", provider: terminal, symbol };
   return [
@@ -299,7 +305,8 @@ function robotMenu(worker) {
     "-",
     { label: "Open Chart", action: () => openSymbol("chart", { kind: "live", provider: worker.terminal,
       symbol: worker.symbol }) },
-    { label: "Run in Tester…", action: () => openRunDialog({ robot: worker.robot, inputs: worker.inputs }) },
+    ...demoOnly({ label: "Run in Tester…", action: () => openRunDialog({ robot: worker.robot,
+      inputs: worker.inputs }) }),
     "-",
     { label: "Remove Robot…", action: () => confirmRemoveRobot(worker.id) },
   ];
@@ -345,18 +352,22 @@ class RobotsSide {
         [["Attach Robot…", () => runCommand("robots.attach"), true]]));
     }
     const library = element("div", "list");
+    if (desk.robots.length === 0) {
+      library.append(emptyState("The server offers no robots. The demo mode shows a library of sample robots.",
+        [["Settings…", () => openSettings("misc")]]));
+    }
     for (const program of desk.robots) {
       library.append(listRow({
         mark: icon("robot"), title: program.name, pills: [pill(program.style)], value: "",
         sub: program.description, note: `v${program.version}`,
         actions: [
           iconButton("add", "Attach to a Symbol…", () => openAttachDialog({ robot: program.id })),
-          iconButton("beaker", "Run in Tester…", () => openRunDialog({ robot: program.id })),
+          ...demoOnly(iconButton("beaker", "Run in Tester…", () => openRunDialog({ robot: program.id }))),
         ],
         open: () => openAttachDialog({ robot: program.id }),
         menu: () => [
           { label: "Attach to a Symbol…", action: () => openAttachDialog({ robot: program.id }) },
-          { label: "Run in Tester…", action: () => openRunDialog({ robot: program.id }) },
+          ...demoOnly({ label: "Run in Tester…", action: () => openRunDialog({ robot: program.id }) }),
         ],
       }));
     }
@@ -427,7 +438,12 @@ class TesterSide {
     for (const run of desk.model.runs) {
       runs.append(runRow(run));
     }
-    if (desk.model.runs.length === 0) {
+    this.actions[0].hidden = !desk.demo;
+    if (!desk.demo) {
+      runs.append(emptyState("The tester is a part of the demo for now: the server cannot play a robot over test " +
+        "data yet. Switch the demo mode on to see how test runs and their reports will look.",
+      [["Settings…", () => openSettings("misc")]]));
+    } else if (desk.model.runs.length === 0) {
       runs.append(emptyState("No test runs yet. A run plays a robot over stored test data and builds a report.",
         [["New Test Run…", () => runCommand("tester.newRun"), true]]));
     }
@@ -476,7 +492,9 @@ class TerminalsSide {
       }));
     }
     if (desk.model.terminals.length === 0) {
-      terminals.append(emptyState("No terminals yet. A terminal is a live connection: a MetaTrader 5 instance, " +
+      terminals.append(emptyState(!desk.demo ? "No terminals yet. Without the demo a terminal is an emulator: a " +
+        "virtual trade server that replays test data." :
+        "No terminals yet. A terminal is a live connection: a MetaTrader 5 instance, " +
         "a broker or an exchange.", [["Add Terminal…", () => runCommand("terminals.add"), true]]));
     }
     const catalog = element("div", "list");
@@ -964,11 +982,13 @@ class HomeView {
   }
 
   render() {
-    const { header, actions } = pageHeader("home", "Trading desk",
-      "Robots, terminals and test runs in one place. Terminal emulators trade on test data, the rest is a demo.");
+    const { header, actions } = pageHeader("home", "Trading desk", desk.demo ?
+      "Robots, terminals and test runs in one place. Terminal emulators trade on test data, the rest is a demo." :
+      "Robots and terminals in one place. The demo mode is off: only terminal emulators, which trade on test " +
+      "data, and their robots are shown.");
     actions.append(actionButton("New Order", "arrow-swap", () => runCommand("trade.newOrder"), "primary"),
       actionButton("Attach Robot", "robot", () => runCommand("robots.attach")),
-      actionButton("New Test Run", "beaker", () => runCommand("tester.newRun")),
+      ...demoOnly(actionButton("New Test Run", "beaker", () => runCommand("tester.newRun"))),
       actionButton("Import Test Data", "desktop-download", () => runCommand("file.importDisk")));
     const state = desk.summary();
     this.tiles = {
@@ -977,7 +997,7 @@ class HomeView {
       day: tile("Today", "", "closed and floating"),
       robots: tile("Robots running", `${state.running} / ${state.robots}`,
         desk.model.instances.some((worker) => worker.status === "error") ? "one robot needs attention" :
-          "all robots are fine"),
+          state.robots === 0 ? "no robots attached" : "all robots are fine"),
       terminals: tile("Terminals online", `${state.connected} / ${state.terminals}`,
         `${state.orders} pending orders`),
     };
@@ -1002,7 +1022,7 @@ class HomeView {
           desk.setRobotStatus(worker.id, active ? "stopped" : "running")));
       robotTable.body.append(row);
     }
-    robots.body.append(robotTable.table);
+    robots.body.append(state.robots === 0 ? emptyState("No robots are attached.") : robotTable.table);
     const terminals = section("Terminals", ["Manage", () => showSide("terminals")]);
     for (const item of desk.model.terminals) {
       const [kind, title] = TERMINAL_STATUS[item.status];
@@ -1013,6 +1033,9 @@ class HomeView {
         value: connected ? `${money(account.equity)} ${item.currency}` : "",
         sub: `${item.server} · ${item.account}`, note: terminalNote(item),
         open: () => openTerminalDialog(item.id) }));
+    }
+    if (state.terminals === 0) {
+      terminals.body.append(emptyState("No terminals. A terminal emulator trades on test data."));
     }
     const runs = section("Recent test runs", ["Show all", () => showSide("tester")]);
     for (const run of desk.model.runs.slice(0, 4)) {
@@ -1026,8 +1049,8 @@ class HomeView {
     }
     const keys = section("Keyboard", ["All shortcuts", () => openSettings("keyboard")]);
     const table = element("table", "keys");
-    for (const id of ["view.palette", "trade.newOrder", "robots.attach", "tester.newRun", "file.importDisk",
-      "view.sidebar", "view.panel"]) {
+    for (const id of ["view.palette", "trade.newOrder", "robots.attach", ...demoOnly("tester.newRun"),
+      "file.importDisk", "view.sidebar", "view.panel"]) {
       const item = command(id);
       const row = element("tr");
       row.append(element("td", "", item.label.replace("…", "")), element("td", "", item.shortcut || ""));
@@ -1036,7 +1059,7 @@ class HomeView {
     keys.body.append(table);
     const columns = element("div", "page-columns");
     const side = element("div", "page-stack");
-    side.append(terminals, runs, keys);
+    side.append(terminals, ...demoOnly(runs), keys);
     columns.append(robots, side);
     this.box.replaceChildren(header, tiles, columns);
     this.update();
@@ -1102,7 +1125,8 @@ class RobotView {
         actionButton("Start", "play", () => desk.setRobotStatus(worker.id, "running"), "primary"),
       actionButton("Chart", "graph-line", () => openSymbol("chart", { kind: "live", provider: worker.terminal,
         symbol: worker.symbol })),
-      actionButton("Run in Tester", "beaker", () => openRunDialog({ robot: worker.robot, inputs: worker.inputs })),
+      ...demoOnly(actionButton("Run in Tester", "beaker", () => openRunDialog({ robot: worker.robot,
+        inputs: worker.inputs }))),
       actionButton("Remove", "trash", () => confirmRemoveRobot(worker.id), "ghost"));
     const parts = [header];
     if (worker.error) {
@@ -1123,8 +1147,8 @@ class RobotView {
     const curve = section("Closed profit");
     const host = element("div", "equity-chart");
     curve.body.append(host);
-    const inputs = section("Inputs", ["Run in Tester", () => openRunDialog({ robot: worker.robot,
-      inputs: worker.inputs })]);
+    const inputs = section("Inputs", desk.demo ? ["Run in Tester", () => openRunDialog({ robot: worker.robot,
+      inputs: worker.inputs })] : null);
     const facts = element("dl", "facts");
     for (const [key, label] of program.inputs) {
       facts.append(element("dt", "", label), element("dd", "number", String(worker.inputs[key])));

@@ -728,3 +728,18 @@ dialog.settings-dialog {
 .theme-about {
   font-size: var(--font-size-small);
 }
+
+.settings-facts {
+  display: grid;
+  gap: var(--space-6);
+  margin: 0 0 var(--space-8);
+  padding: 0;
+  list-style: none;
+  color: var(--text-secondary);
+}
+
+.settings-facts > li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+}

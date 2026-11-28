@@ -40,6 +40,8 @@ const steps = (...list) => async (page) => {
 // NOTE: A scene with a terminal emulator answers GET /api/desk/terminals with one emulator and
 // waits until the desk has mirrored it into its model.
 const EMULATOR = { 'GET /api/desk/terminals$': [mock.emulator()] };
+// NOTE: A scene without the demo starts like a window whose user has switched the demo off.
+const NO_DEMO = { 'metabox.demo': 'off' };
 const emulated = (page) => page.waitForFunction(() => desk.model.terminals.some((item) => item.remote) &&
   desk.model.instances.some((item) => item.remote));
 
@@ -227,6 +229,14 @@ const scenes = [
     mock: EMULATOR, run: steps(emulated, side('market'), bottom('journal')) },
   { group: 'Workbench', name: 'main-emulator-robot', title: 'Terminal emulator: page of a server robot',
     mock: EMULATOR, size: TALL, run: steps(emulated, side('robots'), call('openRobot', 'bot-5001')) },
+  { group: 'Workbench', name: 'main-no-demo', title: 'Demo mode off: the desk without a server terminal',
+    storage: NO_DEMO, run: steps(chart(EURUSD), side('terminals')) },
+  { group: 'Workbench', name: 'main-no-demo-tester', title: 'Demo mode off: the tester and the test data',
+    storage: NO_DEMO, run: steps(side('tester'), call('openPage', 'home', 'home', 'Home')) },
+  { group: 'Workbench', name: 'main-no-demo-emulator', title: 'Demo mode off: only the terminal emulator is left',
+    storage: NO_DEMO, mock: EMULATOR, size: TALL, run: steps(emulated, side('robots'), bottom('positions')) },
+  { group: 'Workbench', name: 'main-demo-switched', title: 'Demo mode switched off in a full window', run: steps(desk,
+    call('openRobot', 'robot-1001'), (page) => page.evaluate(() => desk.setDemo(false))) },
   { group: 'Workbench', name: 'main-orders', title: 'Panel: pending orders', run: steps(desk, bottom('orders')) },
   { group: 'Workbench', name: 'main-history', title: 'Panel: history of deals', run: steps(desk, bottom('history')) },
   { group: 'Workbench', name: 'main-journal', title: 'Panel: journal', run: steps(desk, bottom('journal')) },
@@ -385,6 +395,8 @@ const scenes = [
       await page.locator('dialog[open] .source-row input').nth(2).check();
       await page.locator('dialog[open] .source-chip', { hasText: 'BTCUSDT M1' }).click();
     } },
+  { group: 'Dialogs', name: 'dialog-terminal-no-demo', title: 'Add a terminal without the demo: only an emulator',
+    size: TALL, storage: NO_DEMO, run: command('terminals.add') },
   { group: 'Dialogs', name: 'dialog-terminal-emulator-edit', title: 'Edit a terminal emulator', mock: EMULATOR,
     size: [TALL[0], TALL[1] + 40], run: steps(emulated, call('openTerminalDialog', 'emu-1')) },
   { group: 'Dialogs', name: 'dialog-order-emulator', title: 'New order on a terminal emulator', mock: EMULATOR,
@@ -532,6 +544,10 @@ const scenes = [
       await page.evaluate(() => document.querySelector('.settings-page').scrollTo(0, 1e6));
     } },
   { group: 'Settings', name: 'settings-keyboard', title: 'Settings: keyboard', run: settings('keyboard') },
+  { group: 'Settings', name: 'settings-misc', title: 'Settings: miscellaneous, the demo mode is on',
+    run: settings('misc') },
+  { group: 'Settings', name: 'settings-misc-off', title: 'Settings: miscellaneous, the demo mode is off',
+    storage: NO_DEMO, run: settings('misc') },
 
   ...THEMES.map((theme) => ({ group: 'Themes', name: `theme-${theme.replace(/^theme/, '').toLowerCase()}`,
     title: `Theme ${theme.replace(/^theme/, '')}: workbench`, theme, run: workspace })),

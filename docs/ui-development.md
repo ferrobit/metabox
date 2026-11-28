@@ -160,13 +160,21 @@ Rules of the code:
   `desk.summary()`, `desk.chartMarks(params, source, digits)`.
 - Change: `desk.placeOrder`, `desk.attachRobot`, `desk.startRun`, `desk.saveTerminal`, … Every
   change ends with `emit(name)`; views repaint from the event, never from the return value.
-- Events: `quotes`, `trade`, `robots`, `terminals`, `runs`, `journal`, `providers`.
+- Events: `quotes`, `trade`, `robots`, `terminals`, `runs`, `journal`, `providers`, `demo`.
 - When the server gets the real API, the functions of `desk` keep their names and start to call
   it. A view must not notice.
 - Terminal emulators are the first real part. They live on the server (`pkg/desk`, `/api/desk`);
   `desk` asks for them once a second and mirrors them into the same model. A terminal, a quote, a
   position, an order, a deal and a robot of an emulator carry `remote: true`, a journal line
   carries its `terminal`. The demo generator never touches them.
+- The demo can be switched off: `desk.demo`, `desk.setDemo(value)` (kept in localStorage under
+  `metabox.demo`). Without it the model holds only the `remote` records, `desk.robots` gives only
+  the robots of the server and `desk.chartMarks` invents nothing. `setDemo` sends `demo` and then
+  the events of everything that changed; `syncDemo` (web/app.js) closes the panels whose terminal,
+  robot or test run is gone. What works in the demo only is left out without it: wrap a button
+  or a menu item in `...demoOnly(item)` (web/deskviews.js), give a command `demo: true` (it is
+  disabled in the menus and missing in the palette), guard the entry function (`openRunDialog`).
+  A new demo part gets a line in `DEMO_PARTS` (web/settings.js), a new real one in `REAL_PARTS`.
 - An action on a remote record is a request: `desk.saveTerminal`, `desk.attachRobot` and
   `desk.placeOrder` then return a promise (give it to `formDialog` or show its error), the
   actions of buttons (`closePosition`, `cancelOrder`, `setTerminalStatus`, `setRobotStatus`,

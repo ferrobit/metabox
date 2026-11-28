@@ -233,6 +233,10 @@ function openAttachDialog(preset) {
     log("Connect a terminal first: a robot is attached to a symbol of a connected terminal.", "error");
     showSide("terminals");
     return;
+  } else if (desk.robots.length === 0) {
+    log("The server offers no robots to attach.", "error");
+    showSide("robots");
+    return;
   }
   const start = preset || {};
   const aside = {};
@@ -290,6 +294,10 @@ function parseDay(input, label) {
 }
 
 function openRunDialog(preset) {
+  if (!desk.demo) {
+    log("The tester works in the demo mode only: switch it on in Settings → Miscellaneous.", "error");
+    return;
+  }
   const start = preset || {};
   const providers = (state.providers || []).filter((item) => item.symbols.length !== 0);
   const aside = {};
@@ -467,12 +475,16 @@ function openTerminalDialog(id, preset) {
   const existing = id ? desk.terminal(id) : null;
   const virtual = !!existing && !!existing.remote;
   const record = existing || { name: "", provider: (preset && preset.provider) || "metatrader5",
-    link: (preset && preset.link) || "direct", address: "", server: "", account: "", mode: "demo" };
+    link: (preset && preset.link) || (desk.demo ? "direct" : EMULATOR_LINK), address: "", server: "", account: "",
+    mode: "demo" };
   formDialog({ title: existing ? "Edit Terminal" : "Add Terminal", icon: "plug", className: "wide",
     submit: existing ? "Save" : "Add Terminal", submitIcon: existing ? "save" : "add",
     lead: { icon: "plug" }, build: (context) => {
       const name = inputOf("text", record.name, { required: true, placeholder: "MT5 Main", maxLength: 40 });
-      const provider = selectOf(desk.model.catalog.filter((item) => item.kind !== "vendor")
+      // NOTE: A connection to a real terminal or to an API is a part of the demo: without the demo only an
+      // emulator can be added, and an emulator needs a provider with a terminal bridge.
+      const provider = selectOf(desk.model.catalog.filter((item) => item.kind !== "vendor" &&
+        (desk.demo || item.live === "bridge"))
         .map((item) => [item.id, `${item.name} · ${desk.PROVIDER_KINDS[item.kind] || item.kind}`]), record.provider);
       const address = inputOf("text", record.address);
       const server = inputOf("text", record.server, { placeholder: "Broker-Server" });
@@ -484,7 +496,7 @@ function openTerminalDialog(id, preset) {
         "the replay." : "Runs inside metabox: prices come from test data.");
       // NOTE: An emulator stays an emulator and a live terminal stays live: the kind is chosen once.
       const allowed = (key, bridge) => virtual ? key === EMULATOR_LINK : key === EMULATOR_LINK ?
-        bridge && !existing : bridge ? key !== "api" : key === "api";
+        bridge && !existing : desk.demo && (bridge ? key !== "api" : key === "api");
       const paint = () => {
         const item = desk.provider(provider.value);
         const bridge = !!item && item.live === "bridge";
@@ -492,7 +504,7 @@ function openTerminalDialog(id, preset) {
           link.enable(option.key, allowed(option.key, bridge));
         }
         if (!allowed(link.value, bridge)) {
-          link.select(bridge ? "direct" : "api");
+          link.select(!desk.demo ? EMULATOR_LINK : bridge ? "direct" : "api");
         }
         const emulated = link.value === EMULATOR_LINK;
         address.placeholder = TERMINAL_LINKS.find((option) => option.key === link.value).placeholder;

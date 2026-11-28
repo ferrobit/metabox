@@ -265,6 +265,11 @@ One chart is one price plot with linked panes below it. The code is `ChartStudy`
   the download source.
 - Test data (providers, symbols, import, database settings) is real and comes from the server
   API. Never mix it with demo values in one list.
+- The demo can be switched off: Settings → Miscellaneous → Demo Mode (on by default; the
+  `Demo desk` mark of the status bar opens that page). Without the demo the window shows only
+  what the server does. So a new part that is a demo must go away with the switch: its records
+  leave the model, its buttons and menu items are left out, its view says why it is empty. The
+  page of the switch lists what is a demo and what is real: keep the two lists true.
 
 ## 9. How to check a change
 

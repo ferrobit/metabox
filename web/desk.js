@@ -4,8 +4,10 @@
 // positions and orders are generated in the browser, so that the interface can be designed before
 // the server gets these APIs. The provider catalog repeats the sources of docs/tick_samples/README.md.
 // Terminal emulators are real: they live on the server (pkg/desk, /api/desk) and are mirrored into
-// the same model, see the "Terminal emulators" part below.
+// the same model, see the "Terminal emulators" part below. The demo can be switched off (Settings →
+// Miscellaneous, see setDemo): then the model holds only what the server has.
 const desk = (() => {
+  const DEMO_KEY = "metabox.demo";
   const TICKING_KEY = "metabox.demo.ticking";
   const CUSTOM_PROVIDERS_KEY = "metabox.providers.custom";
   const TICK_MILLISECONDS = 500;
@@ -175,6 +177,7 @@ const desk = (() => {
   const history = new Map();
   const model = { catalog: [], terminals: [], instances: [], runs: [], positions: [], orders: [], deals: [],
     journal: [], flags: {}, note: 0, ticket: 100412, run: 37, magic: 1006 };
+  let demo = true;
   let ticking = true;
   let timer = 0;
   let base = DEMO_NOW;
@@ -1567,7 +1570,8 @@ const desk = (() => {
     let opened = null;
     // NOTE: Signals and notes below are an invention of the demo. A terminal emulator shows only what
     // really happened on it: its positions, orders, deals and the messages of its robots.
-    for (let index = 0; index < count && !real; index++) {
+    const invented = demo && !real;
+    for (let index = 0; index < count && invented; index++) {
       fastSum += source.close[index] - (index >= fast ? source.close[index - fast] : 0);
       slowSum += source.close[index] - (index >= slow ? source.close[index - slow] : 0);
       if (index < slow) {
@@ -1608,7 +1612,7 @@ const desk = (() => {
     }
     const bucketSize = source.candles ? Math.max(60000, source.time[1] - source.time[0]) : 60000;
     let bucket = Math.floor(first / bucketSize);
-    for (let index = slow; index < count && !real; index++) {
+    for (let index = slow; index < count && invented; index++) {
       const current = Math.floor(source.time[index] / bucketSize);
       if (current === bucket) {
         continue;
@@ -1680,14 +1684,66 @@ const desk = (() => {
     return { marks, lines, owner };
   }
 
+  // NOTE: The demo is seeded next to what the server has: the records of the terminal emulators stay
+  // in front of the generated ones, like after a start.
+  function seedDemo() {
+    const kept = { terminals: model.terminals, instances: model.instances, journal: model.journal };
+    started = Date.now();
+    base = ticking ? started : DEMO_NOW;
+    seedModel();
+    model.terminals.unshift(...kept.terminals);
+    model.instances.unshift(...kept.instances);
+    model.journal.push(...kept.journal);
+    if (ticking) {
+      timer = setInterval(tick, TICK_MILLISECONDS);
+    }
+  }
+
+  // NOTE: Without the demo the model keeps what the server has: the terminal emulators with their
+  // quotes, robots, trades and journal lines. Test runs exist in the demo only.
+  function clearDemo() {
+    clearInterval(timer);
+    timer = 0;
+    model.terminals = model.terminals.filter((item) => item.remote);
+    for (const [key, entry] of quotes) {
+      if (!isRemote(entry.terminal)) {
+        quotes.delete(key);
+      }
+    }
+    history.clear();
+    for (const name of ["instances", "positions", "orders", "deals"]) {
+      model[name] = model[name].filter((record) => record.remote);
+    }
+    model.runs = [];
+    model.journal = model.journal.filter((entry) => isRemote(entry.terminal));
+  }
+
+  function setDemo(value) {
+    if (demo === !!value) {
+      return;
+    }
+    demo = !!value;
+    store(DEMO_KEY, demo ? "on" : "off");
+    if (demo) {
+      seedDemo();
+    } else {
+      clearDemo();
+    }
+    journal("metabox", demo ? "demo mode switched on: generated terminals, robots and test runs are shown" :
+      "demo mode switched off: only the data of the server is shown");
+    for (const name of ["demo", "terminals", "robots", "trade", "runs"]) {
+      emit(name);
+    }
+  }
+
   function start() {
+    demo = stored(DEMO_KEY) !== "off";
     ticking = stored(TICKING_KEY) !== "off";
     started = Date.now();
     base = ticking ? started : DEMO_NOW;
     loadCatalog();
-    seedModel();
-    if (ticking) {
-      timer = setInterval(tick, TICK_MILLISECONDS);
+    if (demo) {
+      seedDemo();
     }
     if (typeof fetch === "function") {
       loadPrograms();
@@ -1697,12 +1753,18 @@ const desk = (() => {
 
   start();
   return {
-    TIMEFRAMES, PROVIDER_KINDS, SPEEDS, robots: ROBOTS, model, on, now, spec, quote, terminal, robot, instance,
+    TIMEFRAMES, PROVIDER_KINDS, SPEEDS, model, on, now, spec, quote, terminal, robot, instance,
     instanceTitle, provider, providerName, account, summary, positionProfit, placeOrder, closePosition, closeAll,
     cancelOrder, setTerminalStatus, saveTerminal, removeTerminal, restartTerminal, setRobotStatus, setAllRobots, attachRobot,
     removeRobot,
     startRun, stopRun, removeRun, runTrades, saveProvider, removeProvider, handles, request, series, tick,
-    pinJournal, flag, setFlag, chartMarks, refresh,
+    pinJournal, flag, setFlag, chartMarks, refresh, setDemo,
+    get demo() {
+      return demo;
+    },
+    get robots() {
+      return demo ? ROBOTS : ROBOTS.filter((item) => item.server);
+    },
     get ticking() {
       return ticking && timer !== 0;
     },
