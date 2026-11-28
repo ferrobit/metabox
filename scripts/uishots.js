@@ -171,7 +171,7 @@ function serve(options) {
       return;
     } else if (result.body) {
       response.writeHead(result.status, { 'Content-Type': 'application/octet-stream',
-        'X-Record-Fields': result.fields || '' });
+        'X-Record-Fields': result.fields || '', 'X-Source-Records': String(result.records || 0) });
       response.end(result.body);
     } else {
       response.writeHead(result.status, { 'Content-Type': 'application/json' });

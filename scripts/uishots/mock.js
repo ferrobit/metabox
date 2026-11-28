@@ -150,6 +150,42 @@ function readQuotes(symbol, query) {
   return page(data, 3, first, Math.min(Number(query.get('count') || 1000), 10000));
 }
 
+function readRange(symbol) {
+  const data = ticksOf(withoutVariant(symbol));
+  return { first: Math.round(data[0] * 1000), last: Math.round(data[data.length - 3] * 1000) };
+}
+
+// NOTE: The reduced ticks of the server (catalog.ReduceQuotes): every bucket of `step` microseconds
+// gives its first and last tick and the ticks with the lowest and the highest bid and ask.
+function reduceQuotes(symbol, query) {
+  const data = ticksOf(withoutVariant(symbol));
+  const [from, to, step] = ['from', 'to', 'step'].map((name) => Number(query.get(name)));
+  const first = lowerBound(data, 3, from / 1000);
+  const last = lowerBound(data, 3, to / 1000);
+  const kept = [];
+  let bucket = -1;
+  let marks = [];
+  const flush = () => kept.push(...new Set(marks.slice().sort((left, right) => left - right)));
+  for (let index = first; index < last; index++) {
+    const position = Math.floor(Math.round(data[index * 3] * 1000) / step);
+    if (position !== bucket) {
+      flush();
+      bucket = position;
+      marks = [index, index, index, index, index, index];
+      continue;
+    }
+    marks[1] = index;
+    marks[2] = data[index * 3 + 1] < data[marks[2] * 3 + 1] ? index : marks[2];
+    marks[3] = data[index * 3 + 1] > data[marks[3] * 3 + 1] ? index : marks[3];
+    marks[4] = data[index * 3 + 2] < data[marks[4] * 3 + 2] ? index : marks[4];
+    marks[5] = data[index * 3 + 2] > data[marks[5] * 3 + 2] ? index : marks[5];
+  }
+  flush();
+  const result = new Float64Array(kept.length * 3);
+  kept.forEach((index, offset) => result.set(data.subarray(index * 3, index * 3 + 3), offset * 3));
+  return { body: Buffer.from(result.buffer), fields: 'time,bid,ask', records: last - first, status: 200 };
+}
+
 function readCandles(symbol, query) {
   const [name, stored] = withoutVariant(symbol).split('.');
   const timeframe = stored || query.get('timeframe') || 'm1';
@@ -478,8 +514,11 @@ const ROUTES = [
   ['POST', /^\/api\/[^/]+\/providers\/[^/]+\/symbols\/[^/]+\/folder$/, () => ({})],
   ['POST', /^\/api\/[^/]+\/providers\/[^/]+\/symbols$/, () =>
     ({ name: 'EURUSD', count: 125000, format: 'metatrader5-ticks', data: 'ticks' })],
+  ['GET', /^\/api\/[^/]+\/providers\/[^/]+\/symbols\/([^/]+)\/range$/, (match) =>
+    readRange(decodeURIComponent(match[1]))],
   ['GET', /^\/api\/[^/]+\/providers\/[^/]+\/symbols\/([^/]+)\/quotes$/, (match, query) =>
-    ({ body: readQuotes(decodeURIComponent(match[1]), query), fields: 'time,bid,ask' })],
+    (query.get('step') ? reduceQuotes(decodeURIComponent(match[1]), query) :
+      { body: readQuotes(decodeURIComponent(match[1]), query), fields: 'time,bid,ask' })],
   ['GET', /^\/api\/[^/]+\/providers\/[^/]+\/symbols\/([^/]+)\/candles$/, (match, query) =>
     ({ body: readCandles(decodeURIComponent(match[1]), query), fields: 'time,index,open,close,low,high' })],
 ];

@@ -787,6 +787,7 @@ class SymbolView {
     this.loading = false;
     this.chart = null;
     this.pending = [];
+    this.detail = null;
     this.redrawn = 0;
     this.redrawTimer = 0;
     this.element = element("div", `view symbol-view ${name}`);
@@ -853,7 +854,10 @@ class SymbolView {
       this.study = new ChartStudy(this);
       this.observer = new ResizeObserver(() => {
         cancelAnimationFrame(this.resizeFrame);
-        this.resizeFrame = requestAnimationFrame(() => this.study.resize());
+        this.resizeFrame = requestAnimationFrame(() => {
+          this.study.resize();
+          this.refine(this.study.range());
+        });
       });
       this.observer.observe(this.host);
     } else {
@@ -1009,6 +1013,17 @@ class SymbolView {
     return this.data.length / this.stride;
   }
 
+  // NOTE: The whole history of a tick chart with a level of detail (web/series.js), else null.
+  get span() {
+    return this.detail ? this.detail.span : null;
+  }
+
+  refine(zoom) {
+    if (this.detail && zoom) {
+      this.detail.refine(zoom.startValue, zoom.endValue);
+    }
+  }
+
   get pageSize() {
     return this.name === "chart" ? CHART_PAGE_SIZE : PAGE_SIZE;
   }
@@ -1070,6 +1085,13 @@ class SymbolView {
   reload() {
     this.pending.length = 0;
     this.data = EMPTY_SERIES;
+    if (this.detail) {
+      this.detail.close();
+    }
+    // NOTE: A tick chart of a database asks for the ticks its window can show, see web/series.js. A
+    // table and a live chart read records page by page.
+    this.detail = this.name === "chart" && !this.candles && this.params.kind !== "live" && this.info &&
+      this.info.data === "ticks" ? new TickDetail(this) : null;
     this.updateControls();
     if (this.table) {
       this.table.innerHTML = this.candles ?
@@ -1092,6 +1114,9 @@ class SymbolView {
     this.badge.classList.toggle("live", !!this.info && this.params.kind === "live" && !this.candles);
     if (!this.info) {
       this.badge.textContent = "";
+    } else if (this.detail) {
+      this.badge.textContent = this.detail.label();
+      this.badge.title = this.detail.title();
     } else if (this.params.kind === "live") {
       this.badge.textContent = this.candles ? "candles from ticks" : "live ticks";
     } else if (stored === "candles") {
@@ -1118,7 +1143,9 @@ class SymbolView {
   }
 
   nextKey() {
-    if (this.count === 0) {
+    if (this.detail) {
+      return this.detail.nextKey();
+    } else if (this.count === 0) {
       return 0;
     }
     const last = this.timeAt(this.count - 1);
@@ -1139,7 +1166,7 @@ class SymbolView {
   async fetchPage(from, index) {
     const mode = this.mode;
     const timeframe = this.timeframe;
-    const page = await apiSeries(this.pagePath(from, index));
+    const page = await cachedSeries(this.pagePath(from, index), seriesVersion(this.params, this.info));
     if (page.length % this.stride !== 0) {
       throw new Error(`unexpected response size (${page.byteLength} bytes)`);
     }
@@ -1148,6 +1175,9 @@ class SymbolView {
 
   async load(from, index = 0) {
     if (!this.info) {
+      return;
+    } else if (this.detail) {
+      await this.detail.open(from);
       return;
     }
     this.loading = true;
@@ -1320,6 +1350,9 @@ class SymbolView {
   dispose() {
     this.disposed = true;
     clearTimeout(this.redrawTimer);
+    if (this.detail) {
+      this.detail.close();
+    }
     if (this.stopLive) {
       this.stopLive();
     }

@@ -84,6 +84,7 @@ const (
 const (
 	FormatJSON                 = "json"
 	FieldsHeader               = "X-Record-Fields"
+	RecordsHeader              = "X-Source-Records"
 	QuoteFields                = "time,bid,ask"
 	CandleFields               = "time,index,open,close,low,high"
 	QuoteRecordSize            = 3 * 8
@@ -128,6 +129,7 @@ func NewHandler(catalog *catalog.Catalog, dictionary *symbols.Database,
 	mux.HandleFunc("GET /api/{kind}/providers/{provider}/symbols/{symbol}", api.readSymbol)
 	mux.HandleFunc("POST /api/{kind}/providers/{provider}/symbols/{symbol}/folder",
 		api.openFolder)
+	mux.HandleFunc("GET /api/{kind}/providers/{provider}/symbols/{symbol}/range", api.readRange)
 	mux.HandleFunc("GET /api/{kind}/providers/{provider}/symbols/{symbol}/quotes",
 		api.readQuotes)
 	mux.HandleFunc("GET /api/{kind}/providers/{provider}/symbols/{symbol}/candles",
@@ -440,7 +442,20 @@ func (self *apiHandler) openFolder(writer http.ResponseWriter, request *http.Req
 	}
 }
 
+func (self *apiHandler) readRange(writer http.ResponseWriter, request *http.Request) {
+	if result, err := self.catalog.QuoteRange(request.PathValue("kind"),
+		request.PathValue("provider"), request.PathValue("symbol")); err != nil {
+		writeError(writer, err)
+	} else {
+		writeJSON(writer, http.StatusOK, result)
+	}
+}
+
 func (self *apiHandler) readQuotes(writer http.ResponseWriter, request *http.Request) {
+	if request.URL.Query().Get("step") != "" {
+		self.reduceQuotes(writer, request)
+		return
+	}
 	from, count, err := readPage(request)
 	if err != nil {
 		writeError(writer, err)
@@ -452,13 +467,43 @@ func (self *apiHandler) readQuotes(writer http.ResponseWriter, request *http.Req
 	if err != nil {
 		writeError(writer, err)
 		return
-	} else if request.URL.Query().Get("format") != FormatJSON {
-		writeBinary(writer, QuoteFields, encodeQuotes(target[:count]))
+	}
+	writeQuotes(writer, request, target[:count])
+}
+
+// NOTE: A chart asks for as many ticks as it can draw: `step` microseconds of the range from..to
+// give at most six ticks, see catalog.ReduceQuotes. The header tells how many ticks were read.
+func (self *apiHandler) reduceQuotes(writer http.ResponseWriter, request *http.Request) {
+	var span [3]uint64
+	query := request.URL.Query()
+	for index, name := range []string{"from", "to", "step"} {
+		if value, err := strconv.ParseUint(query.Get(name), 10, 64); err != nil {
+			writeError(writer, fmt.Errorf("%w: %v %q", catalog.ErrInvalidName, name,
+				query.Get(name)))
+			return
+		} else {
+			span[index] = value
+		}
+	}
+	target, scanned, err := self.catalog.ReduceQuotes(request.Context(),
+		request.PathValue("kind"), request.PathValue("provider"), request.PathValue("symbol"),
+		span[0], span[1], span[2], nil)
+	if err != nil {
+		writeError(writer, err)
 		return
 	}
-	result := make([]quoteRecord, count)
+	writer.Header().Set(RecordsHeader, strconv.FormatInt(scanned, 10))
+	writeQuotes(writer, request, target)
+}
+
+func writeQuotes(writer http.ResponseWriter, request *http.Request, source []quote.Tick) {
+	if request.URL.Query().Get("format") != FormatJSON {
+		writeBinary(writer, QuoteFields, encodeQuotes(source))
+		return
+	}
+	result := make([]quoteRecord, len(source))
 	for index := range result {
-		record := &target[index]
+		record := &source[index]
 		result[index] = quoteRecord{Time: catalog.QuoteKey(record),
 			Bid: float64(record.Price.Bid), Ask: float64(record.Price.Ask)}
 	}

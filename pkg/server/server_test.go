@@ -180,6 +180,41 @@ func TestNewHandler_API(t *testing.T) {
 		status, _ = doRequest(t, "GET", api+"/mt5/symbols/missing", "")
 		require.Equal(t, http.StatusNotFound, status)
 	}
+	{
+		status, body := doRequest(t, "GET", api+"/mt5/symbols/eurusd/range", "")
+		require.Equal(t, http.StatusOK, status)
+		require.JSONEq(t, `{"first":1704153600100000,"last":1704153600200000}`, body)
+		status, _ = doRequest(t, "GET", api+"/mt5/symbols/eurusd.m1/range", "")
+		require.Equal(t, http.StatusBadRequest, status)
+		status, _ = doRequest(t, "GET", api+"/mt5/symbols/missing/range", "")
+		require.Equal(t, http.StatusNotFound, status)
+	}
+	{
+		quotes := api + "/mt5/symbols/eurusd/quotes?from=1704153600000000"
+		response, err := http.Get(quotes + "&to=1704153601000000&step=1000000")
+		require.NoError(t, err)
+		body, err := io.ReadAll(response.Body)
+		require.NoError(t, err)
+		require.NoError(t, response.Body.Close())
+		require.Equal(t, http.StatusOK, response.StatusCode)
+		require.Equal(t, "2", response.Header.Get(RecordsHeader))
+		require.Equal(t, QuoteFields, response.Header.Get(FieldsHeader))
+		require.Equal(t, []float64{1704153600100, 1.10372, 1.10379, 1704153600200, 1.10373,
+			1.10380}, floats(t, string(body)))
+		status, text := doRequest(t, "GET", quotes+"&to=1704153600200000&step=50000&format=json", "")
+		require.Equal(t, http.StatusOK, status)
+		require.JSONEq(t, `[{"time":1704153600100000,"bid":1.10372,"ask":1.10379}]`, text)
+		for _, query := range []string{"&step=1000", "&to=x&step=1000", "&to=1704153601000000&step=0",
+			"&to=1704153601000000&step=x", "&to=1704153601000000&step=1",
+			"&to=1704153600000000&step=1000"} {
+			status, _ = doRequest(t, "GET", quotes+query, "")
+			require.Equal(t, http.StatusBadRequest, status, query)
+		}
+		status, _ = doRequest(t, "GET", api+"/mt5/symbols/eurusd.m1/quotes?from=0&to=9&step=1", "")
+		require.Equal(t, http.StatusBadRequest, status)
+		status, _ = doRequest(t, "GET", api+"/mt5/symbols/missing/quotes?from=0&to=9&step=1", "")
+		require.Equal(t, http.StatusNotFound, status)
+	}
 }
 
 func TestNewHandler_Database(t *testing.T) {

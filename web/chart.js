@@ -1139,12 +1139,15 @@ class ChartStudy {
     const axisLine = { lineStyle: { color: colors.grid } };
     const all = info.grids.map((grid, index) => index);
     const last = info.grids.length - 1;
-    const first = count > 0 ? source.x[0] : 0;
-    const final = count > 0 ? source.x[count - 1] : 1;
+    // NOTE: A tick chart with a level of detail holds only the ticks around its window, its time axis
+    // covers the whole history of the symbol (view.span).
+    const span = view.span;
+    const first = span ? span.min : count > 0 ? source.x[0] : 0;
+    const final = span ? span.max : count > 0 ? source.x[count - 1] : 1;
     const xAxis = info.grids.map((grid, index) => ({
       id: `x${index}`, gridIndex: index, type: candles ? "value" : "time", scale: true,
-      min: candles ? first - 0.5 - this.margin[0] : count > 0 ? first - this.margin[0] : undefined,
-      max: candles ? final + 0.5 + this.margin[1] : count > 0 ? final + this.margin[1] : undefined,
+      min: candles ? first - 0.5 - this.margin[0] : count > 0 || span ? first - this.margin[0] : undefined,
+      max: candles ? final + 0.5 + this.margin[1] : count > 0 || span ? final + this.margin[1] : undefined,
       minInterval: candles ? 1 : undefined,
       axisLine, axisTick: { show: index === last },
       axisLabel: { show: index === last, color: colors.text, hideOverlap: true, alignMinLabel: "left",
@@ -1265,13 +1268,15 @@ class ChartStudy {
             areaStyle: { color: colors.accent, opacity: 0.12 } } },
       ],
       series,
-      graphic: count === 0 ? [{ type: "text", left: 12, top: 40,
+      graphic: count === 0 && !span ? [{ type: "text", left: 12, top: 40,
         style: { text: view.info ? "No records" : "Symbol is not available", fill: colors.text } }] : [],
     };
     if (reset && candles && count > INITIAL_CANDLES) {
       const start = view.params.kind === "live" ? final - INITIAL_CANDLES + 1 : first;
       option.dataZoom[0].startValue = start;
       option.dataZoom[0].endValue = start + INITIAL_CANDLES - 1;
+    } else if (reset && span && view.detail.window) {
+      [option.dataZoom[0].startValue, option.dataZoom[0].endValue] = view.detail.window;
     }
     return option;
   }
@@ -1374,7 +1379,10 @@ class ChartStudy {
   // NOTE: The time axis covers the records and the empty margins a zoom has asked for.
   bounds() {
     const source = this.source;
-    if (!source || source.count === 0) {
+    const span = this.view.span;
+    if (span) {
+      return { min: span.min, max: span.max, least: TICKS_LEAST };
+    } else if (!source || source.count === 0) {
       return null;
     }
     const first = source.x[0];
@@ -1391,6 +1399,7 @@ class ChartStudy {
     if (zoom && bounds && zoom.endValue >= bounds.max - (bounds.max - bounds.min) * APPEND_NEAR) {
       this.view.append();
     }
+    this.view.refine(zoom);
   }
 
   // NOTE: The wheel zooms around the pointer: the record under it stays under it. The zoom of ECharts
@@ -1427,6 +1436,9 @@ class ChartStudy {
     event.event.preventDefault();
     event.event.stopPropagation();
     const [start, end] = this.target || [zoom.startValue, zoom.endValue];
+    if (!(end > start)) {
+      return;
+    }
     const most = bounds.max - bounds.min;
     const span = Math.min(Math.max((end - start) * factor, Math.min(bounds.least, most)), most);
     const anchor = Math.min(Math.max(start + (end - start) * (x - rect.x) / rect.width, bounds.min),

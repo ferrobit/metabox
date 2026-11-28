@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -540,6 +541,33 @@ func TestNormalizeSymbol_Names(t *testing.T) {
 	}
 }
 
+func TestQuoteRange_Ticks(t *testing.T) {
+	catalog := NewCatalog(t.TempDir())
+	defer catalog.Free()
+	_, err := catalog.CreateProvider(KindTest, "mt5")
+	require.NoError(t, err)
+	importText(t, catalog, "EURUSD", quote.FormatMetaTrader5, reduceTicksText(360))
+	importText(t, catalog, "GBPUSD", quote.FormatMetaTrader5, reduceTicksText(1))
+	importText(t, catalog, "EURUSD", quote.FormatMetaTrader5Bars, mt5Bars)
+	first := micro("2024.01.02 00:00:00")
+	{
+		result, err := catalog.QuoteRange(KindTest, "mt5", "eurusd")
+		require.NoError(t, err)
+		require.Equal(t, QuoteRange{First: first, Last: first + 359*20*MicrosecondUnit}, result)
+		result, err = catalog.QuoteRange(KindTest, "mt5", "gbpusd")
+		require.NoError(t, err)
+		require.Equal(t, QuoteRange{First: first, Last: first}, result)
+	}
+	{
+		_, err := catalog.QuoteRange(KindTest, "mt5", "eurusd.m5")
+		require.ErrorIs(t, err, ErrInvalidName)
+		_, err = catalog.QuoteRange("bad", "mt5", "eurusd")
+		require.ErrorIs(t, err, ErrInvalidName)
+		_, err = catalog.QuoteRange(KindTest, "mt5", "missing")
+		require.ErrorIs(t, err, os.ErrNotExist)
+	}
+}
+
 func TestReadCandles_Rates(t *testing.T) {
 	catalog := NewCatalog(t.TempDir())
 	defer catalog.Free()
@@ -624,6 +652,105 @@ func TestReadCandles_Ticks(t *testing.T) {
 		require.ErrorIs(t, err, ErrInvalidName)
 		_, err = catalog.ReadCandles("bad", "mt5", "eurusd", "m1", 0, target)
 		require.ErrorIs(t, err, ErrInvalidName)
+	}
+}
+
+func reduceTicksText(count int) string {
+	var builder strings.Builder
+	builder.WriteString("<DATE>\t<TIME>\t<BID>\t<ASK>\t<LAST>\t<VOLUME>\t<FLAGS>\n")
+	start := time.Date(2024, 1, 2, 0, 0, 0, 0, time.UTC)
+	for index := range count {
+		bid, spread := 1.1, 0.0002
+		switch index % 15 {
+		case 3:
+			bid = 1.09
+		case 7:
+			bid = 1.11
+		case 10:
+			spread = 0.02
+		}
+		stamp := start.Add(time.Duration(index) * 20 * time.Second)
+		fmt.Fprintf(&builder, "%v\t%.5f\t%.5f\t\t\t6\n", stamp.Format("2006.01.02\t15:04:05"),
+			bid, bid+spread)
+	}
+	return builder.String()
+}
+
+func reducedOffsets(source []quote.Tick, first uint64) []int {
+	result := make([]int, len(source))
+	for index := range source {
+		result[index] = int((QuoteKey(&source[index]) - first) / (20 * MicrosecondUnit))
+	}
+	return result
+}
+
+func TestReduceQuotes_Buckets(t *testing.T) {
+	catalog := NewCatalog(t.TempDir())
+	defer catalog.Free()
+	_, err := catalog.CreateProvider(KindTest, "mt5")
+	require.NoError(t, err)
+	importText(t, catalog, "EURUSD", quote.FormatMetaTrader5, reduceTicksText(360))
+	importText(t, catalog, "EURUSD", quote.FormatMetaTrader5Bars, mt5Bars)
+	ctx := context.Background()
+	first, tick := micro("2024.01.02 00:00:00"), uint64(20*MicrosecondUnit)
+	last := first + 359*tick
+	{
+		result, scanned, err := catalog.ReduceQuotes(ctx, KindTest, "mt5", "eurusd", first, last+1,
+			15*tick, nil)
+		require.NoError(t, err)
+		require.Equal(t, int64(360), scanned)
+		require.Len(t, result, 24*5)
+		offsets := reducedOffsets(result, first)
+		require.Equal(t, []int{0, 3, 7, 10, 14, 15, 18, 22, 25, 29}, offsets[:10])
+		require.True(t, slices.IsSorted(offsets))
+		require.InDelta(t, 1.09, float64(result[1].Price.Bid), 1e-9)
+		require.InDelta(t, 1.11, float64(result[2].Price.Bid), 1e-9)
+		require.InDelta(t, 1.12, float64(result[3].Price.Ask), 1e-9)
+	}
+	{
+		result, scanned, err := catalog.ReduceQuotes(ctx, KindTest, "mt5", "eurusd", 0, 1<<62,
+			1<<60, nil)
+		require.NoError(t, err)
+		require.Equal(t, int64(360), scanned)
+		require.Equal(t, []int{0, 3, 7, 10, 359}, reducedOffsets(result, first))
+	}
+	{
+		result, scanned, err := catalog.ReduceQuotes(ctx, KindTest, "mt5", "eurusd", first+1,
+			first+5*tick, tick, make([]quote.Tick, 1))
+		require.NoError(t, err)
+		require.Equal(t, int64(4), scanned)
+		require.Equal(t, []int{1, 2, 3, 4}, reducedOffsets(result[1:], first))
+		result, scanned, err = catalog.ReduceQuotes(ctx, KindTest, "mt5", "eurusd", last+1,
+			last+tick, tick, nil)
+		require.NoError(t, err)
+		require.Zero(t, scanned)
+		require.Empty(t, result)
+		result, scanned, err = catalog.ReduceQuotes(ctx, KindTest, "mt5", "eurusd", first+tick/2,
+			first+2*tick+1, tick, nil)
+		require.NoError(t, err)
+		require.Equal(t, int64(2), scanned)
+		require.Equal(t, []int{1, 2}, reducedOffsets(result, first))
+	}
+	{
+		_, _, err := catalog.ReduceQuotes(ctx, KindTest, "mt5", "eurusd", first, last, 0, nil)
+		require.ErrorIs(t, err, ErrInvalidName)
+		_, _, err = catalog.ReduceQuotes(ctx, KindTest, "mt5", "eurusd", last, last, tick, nil)
+		require.ErrorIs(t, err, ErrInvalidName)
+		_, _, err = catalog.ReduceQuotes(ctx, KindTest, "mt5", "eurusd", first,
+			first+MaxReduceBuckets+1, 1, nil)
+		require.ErrorIs(t, err, ErrInvalidName)
+		_, _, err = catalog.ReduceQuotes(ctx, KindTest, "mt5", "eurusd", first,
+			first+MaxReduceBuckets, 1, nil)
+		require.NoError(t, err)
+		_, _, err = catalog.ReduceQuotes(ctx, KindTest, "mt5", "eurusd.m5", first, last, tick, nil)
+		require.ErrorIs(t, err, ErrInvalidName)
+		_, _, err = catalog.ReduceQuotes(ctx, "bad", "mt5", "eurusd", first, last, tick, nil)
+		require.ErrorIs(t, err, ErrInvalidName)
+		stopped, cancel := context.WithCancel(ctx)
+		cancel()
+		_, _, err = catalog.ReduceQuotes(stopped, KindTest, "mt5", "eurusd", first, last, 15*tick,
+			nil)
+		require.ErrorIs(t, err, context.Canceled)
 	}
 }
 

@@ -76,6 +76,18 @@ const indicators = (...keys) => (page, id) => page.evaluate(([id, keys]) => {
   return id;
 }, [id, keys]);
 
+// NOTE: Shows the whole history of a tick chart and waits for the reduced ticks of the server.
+const wholeHistory = () => async (page, id) => {
+  await page.evaluate((id) => views.get(id).chart.dispatchAction({ type: 'dataZoom', start: 0, end: 100 }), id);
+  await page.waitForFunction((id) => {
+    const view = views.get(id);
+    const window = view.study.range();
+    return view.detail.step !== 0 && view.detail.level(window.startValue, window.endValue) === view.detail.step &&
+      view.badge.textContent.includes(' of ');
+  }, id);
+  return id;
+};
+
 // NOTE: Clicks a mark of the chart like a user does: the position of the mark is asked from the chart.
 const clickMark = (type, level) => async (page, id) => {
   await page.waitForTimeout(LAYOUT_PAUSE);
@@ -248,6 +260,8 @@ const scenes = [
   { group: 'Chart', name: 'chart-live-candles', title: 'Live candles: position lines, signals, notes',
     run: steps(chart(LIVE, 'm5'), command('view.panel')) },
   { group: 'Chart', name: 'chart-test-ticks', title: 'Test data: ticks', run: chart(EURUSD) },
+  { group: 'Chart', name: 'chart-test-ticks-history', title: 'Test data: the whole history of ticks, reduced by the server',
+    run: steps(chart(EURUSD), wholeHistory()) },
   { group: 'Chart', name: 'chart-test-candles', title: 'Test data: candles with the preview of a robot',
     run: steps(chart(EURUSD, 'm5'), command('view.panel')) },
   { group: 'Chart', name: 'chart-native', title: 'Candle database (M1)', run: chart(NATIVE) },

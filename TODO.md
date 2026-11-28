@@ -398,8 +398,21 @@
 - [ ] Benchmark progress by polling every 300 ms; move to server-sent events
       if more live views appear.
 - [ ] Tick chart is empty when the zoom window falls inside a weekend gap.
-- [ ] Load older data when dragging to the left edge.
-- [ ] Server-side thinning of ticks for wide windows (min and max per pixel).
+- [ ] Candle chart: load older candles when dragging to the left edge (a
+      tick chart covers the whole history, see below).
+- [x] Server-side thinning of ticks: `GET .../quotes?from&to&step` gives the
+      first, the last, the lowest and the highest tick (bid and ask) of
+      every bucket of `step` microseconds (`catalog.ReduceQuotes`, 148
+      million ticks a second on packed data); `GET .../range` gives the first
+      and the last key (`catalog.QuoteRange`). The tick chart asks for
+      buckets of about one pixel in tiles of 512 buckets, its time axis
+      covers the whole history (`TickDetail` in `web/series.js`).
+- [x] Cache of quotes in the browser (`seriesCache` in `web/series.js`,
+      64 MB, least recently used, keyed by the version of the database):
+      tiles of ticks, pages of the table and of candles are asked once.
+- [ ] Indicators of a tick chart are computed from the thinned ticks, so a
+      period counts points of the screen, not ticks.
+- [ ] Reduced candles for a wide window (the timeframe is chosen by hand).
 - [ ] Trade markers, text labels and clickable objects with pop-ups.
 - [ ] Several charts in one view with linked crosshairs.
 - [ ] Candle icon for candle databases in the navigator.

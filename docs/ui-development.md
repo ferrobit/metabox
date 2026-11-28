@@ -45,6 +45,7 @@ Scripts, in this order:
 | `dialogs.js` | the dialog kit: `dialogs`, `formDialog`, `confirmDialog`, `group`, `field`, `optionCards`, … |
 | `deskdialogs.js` | dialogs of the desk: order, robot, test run, terminal, provider |
 | `chart.js` | `ChartStudy`, indicators, popovers, `switchControl`, chart options |
+| `series.js` | `seriesCache` (answers of the server kept in the browser), `TickDetail`: the level of detail of a tick chart |
 | `app.js` | `element`, `api`, `state`, dock layout, `SymbolView`, commands, menus, import, dictionary |
 | `settings.js` | the Settings dialog and its pages |
 | `messages.js` | long poll of server messages |
@@ -215,6 +216,19 @@ Rules of the code:
   window is set in percent, so "Follow the Latest Price" keeps working. A change of the zoom is
   measured with real wheel events: the pixel of the value under the pointer before and after
   (below half a pixel), in Chromium (`page.mouse.wheel`) and in WebKitGTK (`xdotool click 4/5`).
+- **The server thins the ticks, the browser keeps what it got** (`web/series.js`). A tick chart
+  of a database never holds all ticks of its window. `TickDetail` asks for buckets of about one
+  pixel: `GET .../quotes?from&to&step` (microseconds, `step` is a power of two) answers with the
+  first, the last, the lowest and the highest tick of every bucket (`catalog.ReduceQuotes`), so
+  the line is the one all ticks would draw; an average would cut the spikes off. The time axis
+  covers the whole history (`GET .../range`, `view.span`), the ticks cover the window and one
+  more window on each side, in tiles of 512 buckets aligned to the clock. `study.zoomed()` calls
+  `view.refine()`; new tiles are asked for when the window rests (120 ms) and replace the data
+  without a change of the axis. Everything that is read from a database (tiles, pages of the
+  table, candles) goes through `seriesCache`: 64 MB, the least recently used entry leaves first,
+  the key holds the version of the database (`seriesVersion`: records, UUID, time of change). A
+  live series is never cached. A new reader of quotes uses `cachedSeries(path, version)`, not
+  `apiSeries`.
 - A new mark on the chart comes from `desk.chartMarks`: `{ type, time, price, level, title, text,
   source, facts }`. Its popover is built in `openMarkPopover`.
 - A popover: `popover.open({ anchor | x, y, icon, level, title, subtitle, build(body) })` with
@@ -313,6 +327,9 @@ node scripts/uiaudit.js                    heights, paddings, radii, font sizes 
   second and the price scale jumped to round numbers. See "The value scales are ours".
 - The wheel zoom left to ECharts: the chart slid sideways under the pointer at the right edge of
   the records and at the closest zoom. See "The wheel zoom is ours".
+- All ticks of a window sent to the browser and thinned there (`sampling` of ECharts), and the same
+  page asked for again with every change of the mode: a chart could show 200 000 ticks at most and
+  each of them travelled as 24 bytes. See "The server thins the ticks".
 - An object returned from `page.evaluate` in a scene: return nothing or plain data.
 - A handler left on `desk` after the view is closed.
 - A color of the page used inside the status bar (`--up`, `--text-secondary`): unreadable when a
