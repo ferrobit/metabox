@@ -219,8 +219,8 @@ the curve of the closed profit. The web interface asks for the snapshots once a 
 
 | Package | Role |
 |---|---|
-| `pkg/market/import/download` | `Source`: the symbols of a site, the archives of a symbol, the fetch of one archive. `HistData` is the source of HistData.com. |
-| `pkg/catalog` (`download.go`) | `StartDownload` runs one job: list, download, import, delete or keep. `DownloadSymbols` adds what the databases hold. |
+| `pkg/market/import/download` | `Source`: the symbols of a site, the archives of a symbol, the fetch of one archive. `HistData` is the source of HistData.com, `Dukascopy` the source of the Dukascopy feed. `CheckZip` checks a downloaded archive. |
+| `pkg/catalog` (`download.go`) | `StartDownload` runs one job: list, download, check, import, mark, delete or keep. `DownloadSymbols` adds what the databases hold. |
 | `pkg/server` (`download.go`) | `GET /api/import/web`, `GET /api/import/web/{source}/symbols`, `POST /api/import/web/{source}`; the job is read and cancelled like an import job. |
 
 HistData.com is a chain of pages: symbols, years of a symbol, months of a year, the page of one
@@ -228,17 +228,38 @@ archive. That page holds a form with a token; a `POST` of the form to `/get.php`
 as the referer returns the zip file. Ticks come in monthly archives, one-minute bars in yearly
 ones (the running year by months). A listed period without quotes has an empty token.
 
+Dukascopy has no archives. `datafeed.dukascopy.com/datafeed/<SYMBOL>/<yyyy>/<mm>/<dd>/` holds
+`<HH>h_ticks.bi5` (one hour of ticks) and `BID_candles_min_1.bi5` (one day of one-minute bars);
+the month in the path counts from 0. A file is LZMA data of big-endian records: a tick is the
+offset in milliseconds, ask, bid (integers in tenths of a pip) and two `float32` volumes (20
+bytes); a bar is the offset in seconds, open, close, low, high and a `float32` volume (24
+bytes). The list of instruments (`freeserv.dukascopy.com/2.0/?path=common/instruments`, JSONP,
+wants the site as the referer) gives the file name, the pip value and the start of the history.
+The source fetches the files of a month with several workers and packs them into one zip archive
+with a CSV file in the format of the Dukascopy export; bars without volume (closed market) are
+left out. A missing or empty file is a period without records; a failed file is asked for up to
+six times, with a growing pause.
+
 Rules of an update:
 
-- An archive is skipped when the database has a record of its period.
-- The archive the database ends in is always taken again, and so is a period that is not over:
-  such an archive grows on the site. Records are keyed by time, so nothing is doubled.
+- An archive that was downloaded after its period was over and imported without errors leaves a
+  mark in `downloads.toml` in the folder of its database: source, archive, period, time of the
+  download and the number of records. A marked archive is not downloaded again while the
+  database has records of its period. The series files and their format version stay as they
+  are.
+- An unmarked archive is skipped when the database has a record of its period and does not end
+  inside it. The archive the database ends in and a period that is not over are taken again.
+  Records are keyed by time, so nothing is doubled.
+- A download goes to `<name>.part` and gets its name only after `CheckZip` read every entry
+  with its checksum. A broken or cut download is deleted and not marked; a `.part` file left
+  by a crash is deleted when the next job starts. A kept file that fails the check is deleted
+  and downloaded again.
 - Archives go to `~/.cache/metabox/downloads/<provider>`. They are deleted after the import
   unless `Keep downloaded archives` is ticked. A kept archive is used again only when it was
   downloaded after its period was over.
 - Periods the site has no archive for are listed in `missing.txt` of that folder and are not
   asked for again; delete the file to ask again.
-- The requests go one by one with a pause; three failures in a row stop the job.
+- Three failed archives in a row stop the job.
 
 A new site is one more type that implements `download.Source`, added to the list in
 `server.NewHandler`.

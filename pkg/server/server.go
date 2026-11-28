@@ -108,7 +108,9 @@ func NewHandler(catalog *catalog.Catalog, dictionary *symbols.Database,
 	terminals *desk.Manager) http.Handler {
 	return makeHandler(catalog, dictionary, terminals, []download.Source{download.NewHistData(
 		&http.Client{Timeout: download.HistDataTimeout}, download.HistDataURL,
-		download.HistDataPause)})
+		download.HistDataPause), download.NewDukascopy(&http.Client{
+		Timeout: download.DukascopyTimeout}, download.DukascopyFeed, download.DukascopyList,
+		download.DukascopyWorkers, download.DukascopyRetry)})
 }
 
 func makeHandler(catalog *catalog.Catalog, dictionary *symbols.Database,

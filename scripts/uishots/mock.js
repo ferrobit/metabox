@@ -338,7 +338,11 @@ function jobStatus(state) {
 
 const WEB = { folder: '/home/user/.cache/metabox/downloads', sources: [{ id: 'histdata', title: 'HistData.com',
   website: 'https://www.histdata.com', providerId: 'histdata', data: ['ticks', 'candles'], timeframe: 'm1',
-  about: 'Free FX, metals and index quotes since 2000: ticks in monthly archives, one-minute bars in yearly ones.' }] };
+  about: 'Free FX, metals and index quotes since 2000: ticks in monthly archives, one-minute bars in yearly ones.' },
+{ id: 'dukascopy', title: 'Dukascopy', website: 'https://www.dukascopy.com', providerId: 'dukascopy',
+  data: ['ticks', 'candles'], timeframe: 'm1', about: 'Free feed of the Swiss bank: FX, metals, indices, stocks ' +
+  'and crypto with years of ticks. The site keeps one file per hour of ticks and per day of bars; a month of them is ' +
+  'packed into one archive.' }] };
 
 const WEB_SYMBOLS = [['AUDCAD', '2007/July'], ['AUDJPY', '2002/August'], ['AUDUSD', '2000/June'],
   ['BCOUSD', '2010/November'], ['ETXEUR', '2010/November', 1330552799], ['EURCHF', '2002/March'],

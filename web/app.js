@@ -3010,8 +3010,8 @@ function renderWebSource() {
     `${source.timeframe.toUpperCase()} candles` : "Ticks", name)));
   data.value = kinds.includes(wanted) ? wanted : kinds[0] || "";
   byId("web-about").textContent = source ? `${source.about} The symbols go to the provider ` +
-    `${desk.providerName(source.providerId)}. What a database holds already is not downloaded again; ` +
-    "its last archive and everything newer is." : "";
+    `${desk.providerName(source.providerId)}. Each archive is downloaded once: the database marks ` +
+    "every archive it took in full. A month that is not over yet is downloaded again." : "";
   renderWebFolder();
 }
 

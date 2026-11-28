@@ -200,6 +200,12 @@ Rules of the code:
   `compute(source, inputs, frame)`: `[first, last]` bar of the window. A zoom or a drag fits it
   again through `ChartStudy.scheduleRefit()` (at most once per `REFIT_GAP` ms plus once at the
   end) and changes only its own series. Example: `spectrum`, the Fourier series of the window.
+- An interactive indicator adds `click(point, state, inputs)` and `atop(source, inputs, frame,
+  state, result)`. A click in its own pane (not a drag) calls `click` with `{ index, value, time,
+  frame }` of the point; the returned state is stored with the indicator (plain JSON, `null` is
+  off). While the state is not `null`, the lines of `atop` are drawn over the prices and follow
+  the window. Example: a click on the `spectrum` pane draws the filtered price, the next click
+  takes it away.
 - **A redraw costs a whole canvas.** `ChartStudy.draw` builds every series again. A redraw that the
   user did not ask for (a new tick, a deal of a robot) goes through `SymbolView.schedule()`: the
   events are collected and drawn at most once per `LIVE_REDRAW` (500 ms), without animation

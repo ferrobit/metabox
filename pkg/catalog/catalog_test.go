@@ -376,6 +376,7 @@ type stubSource struct {
 	periods map[string][]int
 	fetched []string
 	absent  []string
+	damaged []string
 	broken  bool
 }
 
@@ -434,8 +435,12 @@ func (self *stubSource) Fetch(ctx context.Context, archive download.Archive, tar
 	if err := writer.Close(); err != nil {
 		return err
 	}
-	count, err := target.Write(buffer.Bytes())
-	progress(int64(count), int64(buffer.Len()))
+	data := buffer.Bytes()
+	if slices.Contains(self.damaged, archive.Name) {
+		data = data[:len(data)/2]
+	}
+	count, err := target.Write(data)
+	progress(int64(count), int64(len(data)))
 	return err
 }
 
@@ -1306,6 +1311,52 @@ func TestStartBenchmark_Run(t *testing.T) {
 	}
 }
 
+func TestStartDownload_Broken(t *testing.T) {
+	root, folder := t.TempDir(), t.TempDir()
+	catalog := NewCatalog(root)
+	defer catalog.Free()
+	source, downloads := makeStubSource(), filepath.Join(folder, "histdata")
+	request := DownloadRequest{Kind: KindTest, Data: quote.DataTicks,
+		Symbols: []string{"EURUSD"}, Folder: folder, Keep: true}
+	names := []string{"STUB_EURUSD_ticks_201201.zip", "STUB_EURUSD_ticks_201202.zip",
+		"STUB_EURUSD_ticks_201203.zip"}
+	{
+		require.NoError(t, os.MkdirAll(downloads, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(downloads, names[0]+PartSuffix),
+			[]byte("PK"), 0o644))
+		require.NoError(t, os.WriteFile(filepath.Join(downloads, names[1]),
+			[]byte("PK\x03\x04broken"), 0o644))
+		source.reset("EURUSD", 201201, 201202, 201203)
+		source.damaged = []string{names[2]}
+		status := runDownload(t, catalog, source, request)
+		require.Equal(t, JobDone, status.State)
+		require.Equal(t, 1, status.Failed)
+		require.Contains(t, status.Errors[0], names[2]+": downloaded archive is broken")
+		require.Equal(t, names, source.fetched)
+		require.Equal(t, 2, status.Download.Fetched)
+		require.Equal(t, names[:2], listArchives(t, folder))
+		marks := readMarks(filepath.Join(root, KindTest, "histdata", "eurusd"))
+		require.Len(t, marks.Archives, 2)
+		require.Equal(t, names[0], marks.Archives[0].Archive)
+		require.Equal(t, names[1], marks.Archives[1].Archive)
+	}
+	{
+		source.reset("EURUSD", 201201, 201202, 201203)
+		source.damaged = nil
+		status := runDownload(t, catalog, source, request)
+		require.Equal(t, JobDone, status.State)
+		require.Zero(t, status.Failed)
+		require.Equal(t, names[2:], source.fetched)
+		require.Equal(t, 2, status.Download.Present)
+		require.Equal(t, names, listArchives(t, folder))
+		marks := readMarks(filepath.Join(root, KindTest, "histdata", "eurusd"))
+		require.Len(t, marks.Archives, 3)
+		info, err := catalog.SymbolInfo(KindTest, "histdata", "EURUSD")
+		require.NoError(t, err)
+		require.Equal(t, int64(6), info.Count)
+	}
+}
+
 func TestStartDownload_Candles(t *testing.T) {
 	catalog := NewCatalog(t.TempDir())
 	defer catalog.Free()
@@ -1328,10 +1379,9 @@ func TestStartDownload_Candles(t *testing.T) {
 		source.reset("EURUSD", 201200, 201301, 201302, 201303)
 		status := runDownload(t, catalog, source, request)
 		require.Equal(t, JobDone, status.State)
-		require.Equal(t, []string{"STUB_EURUSD_candles_201302.zip",
-			"STUB_EURUSD_candles_201303.zip"}, source.fetched)
-		require.Equal(t, 2, status.Download.Archives)
-		require.Equal(t, 2, status.Download.Present)
+		require.Equal(t, []string{"STUB_EURUSD_candles_201303.zip"}, source.fetched)
+		require.Equal(t, 1, status.Download.Archives)
+		require.Equal(t, 3, status.Download.Present)
 		info, err := catalog.SymbolInfo(KindTest, "histdata", "EURUSD.m1")
 		require.NoError(t, err)
 		require.Equal(t, int64(8), info.Count)
@@ -1446,12 +1496,11 @@ func TestStartDownload_Ticks(t *testing.T) {
 		request.Keep = true
 		status := runDownload(t, catalog, source, request)
 		require.Equal(t, JobDone, status.State)
-		require.Equal(t, []string{"STUB_EURUSD_ticks_201203.zip", "STUB_EURUSD_ticks_201204.zip"},
-			source.fetched)
-		require.Equal(t, 2, status.Download.Archives)
-		require.Equal(t, 2, status.Download.Present)
+		require.Equal(t, []string{"STUB_EURUSD_ticks_201204.zip"}, source.fetched)
+		require.Equal(t, 1, status.Download.Archives)
+		require.Equal(t, 3, status.Download.Present)
 		require.True(t, status.Download.Keep)
-		require.Equal(t, int64(4), status.Ticks)
+		require.Equal(t, int64(2), status.Ticks)
 		require.Equal(t, int64(8), count())
 		require.Equal(t, source.fetched, listArchives(t, folder))
 	}
@@ -1459,9 +1508,18 @@ func TestStartDownload_Ticks(t *testing.T) {
 		source.reset("EURUSD", 201201, 201202, 201203, 201204)
 		status := runDownload(t, catalog, source, request)
 		require.Equal(t, JobDone, status.State)
-		require.Equal(t, []string{"STUB_EURUSD_ticks_201204.zip"}, source.fetched)
-		require.Equal(t, 3, status.Download.Present)
+		require.Empty(t, source.fetched)
+		require.Zero(t, status.Download.Archives)
+		require.Equal(t, 4, status.Download.Present)
 		require.Equal(t, int64(8), count())
+		marks := readMarks(filepath.Join(root, KindTest, "histdata", "eurusd"))
+		require.Len(t, marks.Archives, 4)
+		mark := marks.Archives[3]
+		require.Equal(t, "histdata", mark.Source)
+		require.Equal(t, "STUB_EURUSD_ticks_201204.zip", mark.Archive)
+		require.Equal(t, time.Date(2012, 4, 1, 5, 0, 0, 0, time.UTC), mark.From)
+		require.Equal(t, time.Date(2012, 5, 1, 5, 0, 0, 0, time.UTC), mark.To)
+		require.Equal(t, int64(2), mark.Records)
 	}
 	{
 		_, err := catalog.RemoveSymbol(KindTest, "histdata", "EURUSD", false)
@@ -1470,14 +1528,13 @@ func TestStartDownload_Ticks(t *testing.T) {
 		request.Keep = false
 		status := runDownload(t, catalog, source, request)
 		require.Equal(t, JobDone, status.State)
-		require.Equal(t, []string{"STUB_EURUSD_ticks_201201.zip", "STUB_EURUSD_ticks_201202.zip"},
-			source.fetched)
+		require.Equal(t, []string{"STUB_EURUSD_ticks_201201.zip", "STUB_EURUSD_ticks_201202.zip",
+			"STUB_EURUSD_ticks_201203.zip"}, source.fetched)
 		require.Equal(t, 4, status.Download.Archives)
-		require.Equal(t, 2, status.Download.Fetched)
-		require.Equal(t, 2, status.Download.Reused)
+		require.Equal(t, 3, status.Download.Fetched)
+		require.Equal(t, 1, status.Download.Reused)
 		require.Equal(t, int64(8), count())
-		require.Equal(t, []string{"STUB_EURUSD_ticks_201203.zip", "STUB_EURUSD_ticks_201204.zip"},
-			listArchives(t, folder))
+		require.Equal(t, []string{"STUB_EURUSD_ticks_201204.zip"}, listArchives(t, folder))
 	}
 	{
 		source.reset("EURUSD", 201201, 201202, 201203, 201204, 201301)
@@ -1497,18 +1554,19 @@ func TestStartDownload_Ticks(t *testing.T) {
 		status := runDownload(t, catalog, source, request)
 		require.Equal(t, JobDone, status.State)
 		require.Zero(t, status.Failed)
-		require.Equal(t, 3, status.Download.Archives)
-		require.Equal(t, 3, status.Download.Finished)
-		require.Equal(t, 1, status.Download.Fetched)
+		require.Equal(t, 2, status.Download.Archives)
+		require.Equal(t, 2, status.Download.Finished)
+		require.Zero(t, status.Download.Fetched)
+		require.Equal(t, 1, status.Download.Present)
 		require.Equal(t, 2, status.Download.Missing)
-		require.Len(t, source.fetched, 3)
+		require.Len(t, source.fetched, 2)
 		data, err := os.ReadFile(filepath.Join(folder, "histdata", MissingName))
 		require.NoError(t, err)
 		require.Equal(t, "STUB_EURUSD_ticks_201302.zip\nSTUB_EURUSD_ticks_201303.zip\n", string(data))
 		source.reset("EURUSD", 201301, 201302, 201303)
 		status = runDownload(t, catalog, source, request)
-		require.Equal(t, []string{"STUB_EURUSD_ticks_201301.zip"}, source.fetched)
-		require.Equal(t, 1, status.Download.Archives)
+		require.Empty(t, source.fetched)
+		require.Zero(t, status.Download.Archives)
 		require.Equal(t, 2, status.Download.Missing)
 		require.Equal(t, int64(10), count())
 		period := time.Now().Year()*100 + int(time.Now().Month())

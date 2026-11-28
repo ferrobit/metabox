@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/BurntSushi/toml"
 	"github.com/ferrobit/go-series"
 	imports "orion.io/tools/metabox/pkg/market/import"
 	"orion.io/tools/metabox/pkg/market/import/download"
@@ -56,10 +58,21 @@ type DownloadSymbol struct {
 	Last  int64 `json:"last"`
 }
 
-// NOTE: The database ends inside a `fresh` archive, so a kept copy of it is not enough.
-type downloadItem struct {
-	archive download.Archive
-	fresh   bool
+// NOTE: An archive that was downloaded and imported in full leaves a mark in the folder of its
+// database, in the file `DownloadsName` next to the files of the series. The marks tell which
+// archives and periods the database holds, so an update does not download them again. The series
+// itself and its format version stay as they are.
+type DownloadMark struct {
+	Source     string    `toml:"source" json:"source"`
+	Archive    string    `toml:"archive" json:"archive"`
+	From       time.Time `toml:"from" json:"from"`
+	To         time.Time `toml:"to" json:"to"`
+	Downloaded time.Time `toml:"downloaded" json:"downloaded"`
+	Records    int64     `toml:"records" json:"records"`
+}
+
+type downloadMarks struct {
+	Archives []DownloadMark `toml:"archives"`
 }
 
 // NOTE: `missing` holds the names of the archives the source did not have; the list is kept in
@@ -87,6 +100,7 @@ const (
 	StageImporting   = "importing"
 	PartSuffix       = ".part"
 	MissingName      = "missing.txt"
+	DownloadsName    = "downloads.toml"
 	MissingAge       = 45 * 24 * time.Hour
 	MaxDownloadFails = 3
 	MinDownloadYear  = 1970
@@ -285,6 +299,12 @@ func (self *Job) absent() {
 	self.status.Download.Missing++
 }
 
+func (self *Job) failures() (int, int64) {
+	self.mutex.Lock()
+	defer self.mutex.Unlock()
+	return self.status.Failed, self.status.Ticks + self.status.Candles
+}
+
 func (self *Job) loaded(received, size int64) {
 	self.mutex.Lock()
 	defer self.mutex.Unlock()
@@ -311,12 +331,10 @@ func (self *downloadRun) start(ctx context.Context) {
 func (self *downloadRun) internalStart(ctx context.Context) error {
 	if err := os.MkdirAll(self.folder, 0o755); err != nil {
 		return fmt.Errorf("failed to create folder '%v': %w", self.folder, err)
-	} else if data, err := os.ReadFile(filepath.Join(self.folder, MissingName)); err == nil {
-		for _, name := range strings.Fields(string(data)) {
-			self.missing[name] = true
-		}
+	} else if err = self.load(); err != nil {
+		return fmt.Errorf("failed to read folder '%v': %w", self.folder, err)
 	}
-	var items []downloadItem
+	var items []download.Archive
 	for _, symbol := range self.request.Symbols {
 		self.run.job.stage(StageListing, symbol, "")
 		listed, present, missing, err := self.plan(ctx, symbol)
@@ -334,8 +352,8 @@ func (self *downloadRun) internalStart(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		archive := item.archive
-		path, fetched, err := self.obtain(ctx, item)
+		archive := item
+		path, fetched, err := self.obtain(ctx, archive)
 		if ctx.Err() != nil {
 			return ctx.Err()
 		} else if errors.Is(err, download.ErrNoArchive) {
@@ -353,7 +371,13 @@ func (self *downloadRun) internalStart(ctx context.Context) error {
 		fails = 0
 		self.run.job.stage(StageImporting, archive.Symbol, archive.Name)
 		self.run.symbol = archive.Symbol
+		failures, records := self.run.job.failures()
 		err = self.run.walk(ctx, path)
+		self.run.closePipe()
+		moment := time.Now()
+		if info, err := os.Stat(path); err == nil && !fetched {
+			moment = info.ModTime()
+		}
 		if fetched && !self.request.Keep {
 			_ = os.Remove(path)
 		}
@@ -361,6 +385,10 @@ func (self *downloadRun) internalStart(ctx context.Context) error {
 			return err
 		} else if err != nil {
 			self.run.job.fail(archive.Name, err)
+		} else if failed, count := self.run.job.failures(); failed == failures {
+			if err = self.mark(archive, moment, count-records); err != nil {
+				self.run.job.fail(archive.Name, err)
+			}
 		}
 		if fetched {
 			self.run.job.archived(1, 0)
@@ -371,6 +399,100 @@ func (self *downloadRun) internalStart(ctx context.Context) error {
 	return nil
 }
 
+// NOTE: A `.part` file is a download that was cut off: it is never kept.
+func (self *downloadRun) load() error {
+	parts, err := filepath.Glob(filepath.Join(self.folder, "*"+PartSuffix))
+	if err != nil {
+		return fmt.Errorf("failed to list downloads: %w", err)
+	}
+	for _, part := range parts {
+		if err = os.Remove(part); err != nil {
+			return fmt.Errorf("failed to remove file '%v': %w", part, err)
+		}
+	}
+	if data, err := os.ReadFile(filepath.Join(self.folder, MissingName)); err == nil {
+		for _, name := range strings.Fields(string(data)) {
+			self.missing[name] = true
+		}
+	}
+	return nil
+}
+
+func (self *downloadRun) databasePath(symbol string) (string, error) {
+	name, err := downloadName(symbol, self.request.Data, self.source.Info().Timeframe)
+	if err != nil {
+		return "", err
+	}
+	path, _, err := self.run.catalog.symbolPath(self.run.kind, self.run.provider, name)
+	return path, err
+}
+
+// NOTE: The mark of an archive replaces an older one of the same archive. The file is written
+// next to the final one and renamed, so a crash leaves either the old marks or the new ones.
+func (self *downloadRun) mark(archive download.Archive, moment time.Time, records int64) error {
+	path, err := self.databasePath(archive.Symbol)
+	if err != nil {
+		return fmt.Errorf("failed to find database of '%v': %w", archive.Symbol, err)
+	} else if _, err = os.Stat(path); err != nil {
+		return fmt.Errorf("failed to find database of '%v': %w", archive.Symbol, err)
+	}
+	info := self.source.Info()
+	marks := readMarks(path)
+	marks.Archives = slices.DeleteFunc(marks.Archives, func(mark DownloadMark) bool {
+		return mark.Source == info.ID && mark.Archive == archive.Name
+	})
+	marks.Archives = append(marks.Archives, DownloadMark{Source: info.ID, Archive: archive.Name,
+		From: archive.From.UTC(), To: archive.To.UTC(), Downloaded: moment.UTC().Truncate(time.Second),
+		Records: records})
+	slices.SortFunc(marks.Archives, func(left, right DownloadMark) int {
+		if result := left.From.Compare(right.From); result != 0 {
+			return result
+		}
+		return strings.Compare(left.Source+left.Archive, right.Source+right.Archive)
+	})
+	var buffer bytes.Buffer
+	name := filepath.Join(path, DownloadsName)
+	if err = toml.NewEncoder(&buffer).Encode(marks); err != nil {
+		return fmt.Errorf("failed to encode marks of '%v': %w", path, err)
+	} else if err = os.WriteFile(name+PartSuffix, buffer.Bytes(), 0o644); err != nil {
+		return fmt.Errorf("failed to write marks '%v': %w", name+PartSuffix, err)
+	} else if err = os.Rename(name+PartSuffix, name); err != nil {
+		_ = os.Remove(name + PartSuffix)
+		return fmt.Errorf("failed to rename marks '%v': %w", name+PartSuffix, err)
+	}
+	return nil
+}
+
+// NOTE: Only an archive that was downloaded after its period was over is complete: the source
+// adds no records to it later.
+func completeMarks(marks downloadMarks, source string) map[string]bool {
+	result := make(map[string]bool)
+	for _, mark := range marks.Archives {
+		if mark.Source == source && !mark.Downloaded.Before(mark.To) {
+			result[mark.Archive] = true
+		}
+	}
+	return result
+}
+
+func readMarks(path string) downloadMarks {
+	var result downloadMarks
+	if _, err := toml.DecodeFile(filepath.Join(path, DownloadsName), &result); err != nil {
+		return downloadMarks{}
+	}
+	return result
+}
+
+func (self *downloadRun) append(name, line string) {
+	file, err := os.OpenFile(filepath.Join(self.folder, name),
+		os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return
+	}
+	defer file.Close()
+	_, _ = fmt.Fprintln(file, line)
+}
+
 // NOTE: A period that is over only for a short time may get its archive later, so it is asked
 // for again by the next update.
 func (self *downloadRun) remember(archive download.Archive) {
@@ -378,16 +500,12 @@ func (self *downloadRun) remember(archive download.Archive) {
 		return
 	}
 	self.missing[archive.Name] = true
-	file, err := os.OpenFile(filepath.Join(self.folder, MissingName),
-		os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
-	if err != nil {
-		return
-	}
-	defer file.Close()
-	_, _ = fmt.Fprintln(file, archive.Name)
+	self.append(MissingName, archive.Name)
 }
 
-func (self *downloadRun) plan(ctx context.Context, symbol string) ([]downloadItem, int, int,
+// NOTE: An archive that was downloaded in full is not taken again while the database holds its
+// records, even when the database ends inside it.
+func (self *downloadRun) plan(ctx context.Context, symbol string) ([]download.Archive, int, int,
 	error) {
 	info := self.source.Info()
 	name, err := downloadName(symbol, self.request.Data, info.Timeframe)
@@ -395,24 +513,28 @@ func (self *downloadRun) plan(ctx context.Context, symbol string) ([]downloadIte
 		return nil, 0, 0, err
 	}
 	state := self.run.catalog.coverage(self.run.kind, self.run.provider, name)
+	complete := map[string]bool{}
+	if path, err := self.databasePath(symbol); err == nil {
+		complete = completeMarks(readMarks(path), info.ID)
+	}
 	listed, err := self.source.Archives(ctx, self.request.Data, symbol, func(year int) bool {
 		return year >= self.request.From && self.needs(state, year)
 	})
 	if err != nil {
 		return nil, 0, 0, err
 	}
-	var result []downloadItem
+	var result []download.Archive
 	present, missing := 0, 0
 	for _, archive := range listed {
 		if archive.Year < self.request.From {
 			continue
 		} else if self.missing[archive.Name] {
 			missing++
-		} else if state.wants(archive.From, archive.To, self.started) {
-			result = append(result, downloadItem{archive: archive,
-				fresh: state.ends(archive.From, archive.To)})
-		} else {
+		} else if !state.wants(archive.From, archive.To, self.started) ||
+			complete[archive.Name] && state.has(archive.From, archive.To) {
 			present++
+		} else {
+			result = append(result, archive)
 		}
 	}
 	return result, present, missing, nil
@@ -428,29 +550,37 @@ func (self *downloadRun) needs(state coverage, year int) bool {
 }
 
 // NOTE: A kept archive is used again only when it was downloaded after its period was over and
-// the database does not end inside it. The second result tells that the file is a new download.
-func (self *downloadRun) obtain(ctx context.Context, item downloadItem) (string, bool, error) {
-	archive := item.archive
-	path := filepath.Join(self.folder, archive.Name)
-	if info, err := os.Stat(path); err == nil && info.Size() != 0 && !item.fresh &&
-		!info.ModTime().Before(archive.To) {
+// passes the check; any other file of that name is removed. A download goes to a `.part` file
+// that gets the name of the archive only after the check. The second result tells that the file
+// is a new download.
+func (self *downloadRun) obtain(ctx context.Context, archive download.Archive) (string, bool,
+	error) {
+	path, part := filepath.Join(self.folder, archive.Name), filepath.Join(self.folder,
+		archive.Name+PartSuffix)
+	if info, err := os.Stat(path); err != nil {
+	} else if !info.ModTime().Before(archive.To) && download.CheckZip(path) == nil {
 		return path, false, nil
+	} else if err = os.Remove(path); err != nil {
+		return "", false, fmt.Errorf("failed to remove file '%v': %w", path, err)
 	}
 	self.run.job.stage(StageDownloading, archive.Symbol, archive.Name)
-	file, err := os.Create(path + PartSuffix)
+	file, err := os.Create(part)
 	if err != nil {
-		return "", false, fmt.Errorf("failed to create file '%v': %w", path+PartSuffix, err)
+		return "", false, fmt.Errorf("failed to create file '%v': %w", part, err)
 	}
 	err = self.source.Fetch(ctx, archive, file, self.run.job.loaded)
 	if closeErr := file.Close(); err == nil && closeErr != nil {
-		err = fmt.Errorf("failed to close file '%v': %w", path+PartSuffix, closeErr)
+		err = fmt.Errorf("failed to close file '%v': %w", part, closeErr)
 	}
 	if err == nil {
-		if err = os.Rename(path+PartSuffix, path); err == nil {
+		if err = download.CheckZip(part); err != nil {
+			err = fmt.Errorf("downloaded archive is broken: %w", err)
+		} else if err = os.Rename(part, path); err == nil {
 			return path, true, nil
+		} else {
+			err = fmt.Errorf("failed to rename file '%v': %w", part, err)
 		}
-		err = fmt.Errorf("failed to rename file '%v': %w", path+PartSuffix, err)
 	}
-	_ = os.Remove(path + PartSuffix)
+	_ = os.Remove(part)
 	return "", false, err
 }

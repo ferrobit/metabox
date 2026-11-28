@@ -120,6 +120,19 @@ const narrow = (share) => async (page, id) => {
   return id;
 };
 
+// NOTE: Clicks a pane of the chart with the mouse, at a share of its width and at its middle.
+const clickPane = (pane, share) => async (page, id) => {
+  const point = await page.evaluate(([id, pane, share]) => {
+    const view = views.get(id);
+    const rect = view.chart.getModel().getComponent('grid', pane).coordinateSystem.getRect();
+    const box = view.chart.getDom().getBoundingClientRect();
+    return [box.left + rect.x + rect.width * share, box.top + rect.y + rect.height / 2];
+  }, [id, pane, share]);
+  await page.mouse.click(point[0], point[1]);
+  await page.waitForTimeout(LAYOUT_PAUSE);
+  return id;
+};
+
 // NOTE: Clicks a mark of the chart like a user does: the position of the mark is asked from the chart.
 const clickMark = (type, level) => async (page, id) => {
   await page.waitForTimeout(LAYOUT_PAUSE);
@@ -333,6 +346,11 @@ const scenes = [
     size: TALL, run: steps(chart(EURUSD, 'm15'), indicators('spectrum'), command('view.panel')) },
   { group: 'Chart', name: 'chart-fourier-zoomed', title: 'The same series fitted again after a zoom to a quarter',
     size: TALL, run: steps(chart(EURUSD, 'm15'), indicators('spectrum'), narrow(0.25), command('view.panel')) },
+  { group: 'Chart', name: 'chart-fourier-filter', title: 'A click on the Fourier pane draws the filtered price',
+    size: TALL, run: steps(chart(EURUSD, 'm15'), indicators('spectrum'), command('view.panel'), clickPane(1, 0.5)) },
+  { group: 'Chart', name: 'chart-fourier-filter-zoomed', title: 'The filtered price follows a zoom to a quarter',
+    size: TALL, run: steps(chart(EURUSD, 'm15'), indicators('spectrum'), command('view.panel'), clickPane(1, 0.5),
+      narrow(0.25)) },
   { group: 'Chart', name: 'chart-nested', title: 'An oscillator inside the price chart, an average in its own pane',
     run: steps(chart(LIVE, 'm5'), indicators('rsi@main', 'sma@pane', 'cycle@main'), command('view.panel')) },
   { group: 'Chart', name: 'chart-hover', title: 'Crosshair across all panes with the tooltip',
@@ -537,6 +555,11 @@ const scenes = [
       await page.locator('#web-filter').fill('usd');
       await page.locator('#web-keep').check();
       await page.locator('#web-data').selectOption('candles');
+      await page.locator('#web-symbols tbody tr').first().waitFor();
+    }) },
+  { group: 'Dialogs', name: 'dialog-web-dukascopy', title: 'Import from web: the second site, Dukascopy',
+    run: steps(webImport(), async (page) => {
+      await page.locator('#web-source').selectOption('dukascopy');
       await page.locator('#web-symbols tbody tr').first().waitFor();
     }) },
   { group: 'Dialogs', name: 'dialog-web-empty', title: 'Import from web: the site does not answer',

@@ -316,9 +316,10 @@ function fourierBlock(values, result, start, end, harmonics, mode) {
 function fourierWindow(values, first, last, harmonics) {
   const series = emptySeries(values.length);
   const rest = emptySeries(values.length);
+  const filtered = emptySeries(values.length);
   const size = last - first + 1;
   if (first < 0 || size < FOURIER_LEAST) {
-    return { series, rest };
+    return { series, rest, filtered };
   }
   // NOTE: The first and the last bar are one point of the period: both are zero after the line is taken away.
   const length = size - 1;
@@ -362,7 +363,10 @@ function fourierWindow(values, first, last, harmonics) {
       cos = next;
     }
   }
-  return { series, rest };
+  for (let index = 0; index < size; index++) {
+    filtered[first + index] = values[first] + slope * index + series[first + index];
+  }
+  return { series, rest, filtered };
 }
 
 function toneOf(values) {
@@ -461,14 +465,18 @@ const INDICATORS = [
     windowed: true,
     about: "The Fourier series of the bars the chart shows: the line from the first to the last price of the " +
       "window is taken away, the rest is summed up from its first N harmonics. The pale line is the rest " +
-      "itself. Every zoom and every drag fits the series again.",
+      "itself. Every zoom and every drag fits the series again. A click on the pane draws the filtered price " +
+      "(the line plus the series) over the chart, one more click takes it away.",
     inputs: [["harmonics", "Harmonics", 8, 1, 64, 1]], levels: [0],
     compute: (source, inputs, frame) => {
       const [first, last] = frame || [0, source.count - 1];
       const fit = fourierWindow(source.close, first, last, inputs.harmonics);
       return { parts: [line("Price", fit.rest, { color: 2, style: { width: 1, opacity: 0.45 } }),
-        line("Series", fit.series, { colored: true })] };
-    } },
+        line("Series", fit.series, { colored: true })], filtered: fit.filtered };
+    },
+    click: (point, state) => state ? null : { filter: true },
+    atop: (source, inputs, frame, state, result) => ({ parts: [line("Filter", result.filtered,
+      { style: { width: 2 } })] }) },
   { key: "atr", short: "ATR", title: "Average True Range", group: "pane", format: "price",
     about: "The average size of a bar with gaps: how far the price usually moves.",
     inputs: [["period", "Period", 14, 2, 500, 1]],
@@ -887,6 +895,7 @@ class ChartStudy {
     this.refitted = 0;
     this.fitted = "";
     this.placed = new Map();
+    this.atop = new Map();
     this.plot = element("div", "chart-plot");
     this.overlay = element("div", "chart-overlay");
     this.trade = element("div", "chart-trade");
@@ -930,12 +939,13 @@ class ChartStudy {
       placement: record && (record.placement === "main" || record.placement === "pane") ? record.placement :
         indicator.group === "price" ? "main" : "pane",
       height: record && record.height > 0 ? record.height : PANE_HEIGHT, hidden: !!(record && record.hidden),
-      direction: !(record && record.direction === false) };
+      direction: !(record && record.direction === false),
+      state: record && record.state !== undefined && indicator.click ? record.state : null };
   }
 
   persist() {
-    const saved = this.items.map(({ key, inputs, color, placement, height, hidden, direction }) =>
-      ({ key, inputs, color, placement, height, hidden, direction }));
+    const saved = this.items.map(({ key, inputs, color, placement, height, hidden, direction, state }) =>
+      ({ key, inputs, color, placement, height, hidden, direction, state }));
     this.view.params.indicators = saved;
     if (this.view.api && this.view.api.updateParameters) {
       this.view.api.updateParameters({ indicators: saved });
@@ -994,6 +1004,7 @@ class ChartStudy {
       this.touch(true);
     });
     zr.on("mouseup", () => this.touch(false));
+    zr.on("click", (event) => this.press(event));
     zr.on("mousewheel", (event) => {
       this.touch(false);
       this.wheel(event);
@@ -1117,6 +1128,10 @@ class ChartStudy {
     for (const item of this.items) {
       this.results.set(item.id, indicatorOf(item.key).compute(source, item.inputs, frame));
     }
+    this.atop.clear();
+    for (const item of this.items) {
+      this.fillAtop(item, frame);
+    }
     const pack = count > 0 ? desk.chartMarks(view.params, source, view.digits) : { marks: [], lines: [] };
     this.marks = pack.marks.filter((mark) => chartOptions[MARK_TYPES[mark.type]] &&
       !chartOptions.muted.includes(mark.source));
@@ -1176,6 +1191,9 @@ class ChartStudy {
       this.results.set(item.id, indicatorOf(item.key).compute(this.source, item.inputs, frame));
       if (place) {
         series.push(...this.seriesOf(item, place[0], place[1], this.colors));
+      }
+      if (this.fillAtop(item, frame)) {
+        series.push(...this.atopSeries(item, this.colors));
       }
     }
     if (series.length !== 0) {
@@ -1399,6 +1417,55 @@ class ChartStudy {
       return part.values[index] >= part.values[index - 1] ? colors.up : colors.down;
     }
     return this.partColor(item, part, index, colors);
+  }
+
+  // NOTE: An interactive indicator: click(point, state, inputs) gets the bar and the value under a click in
+  // its own pane and returns its new state (null turns it off; the state is stored with the indicator, so it
+  // must be plain JSON). atop(source, inputs, frame, state, result) returns lines drawn over the prices while
+  // the state is not null; result is what compute returned for the same frame.
+  fillAtop(item, frame) {
+    const indicator = indicatorOf(item.key);
+    if (item.hidden || item.state === null || !indicator.atop) {
+      this.atop.delete(item.id);
+      return false;
+    }
+    this.atop.set(item.id, indicator.atop(this.source, item.inputs, frame, item.state, this.results.get(item.id)));
+    return true;
+  }
+
+  // NOTE: The lines are not clipped: a clipped line of the price plot vanished after a refit merged its new
+  // data (ECharts 6 kept the old clip path). The values outside the window are NaN, so only the edge bars
+  // of the window may stick out a little.
+  atopSeries(item, colors) {
+    const source = this.source;
+    return this.atop.get(item.id).parts.map((part, index) => {
+      const color = this.partColor(item, part, index, colors);
+      return { id: `${item.id}/atop/${index}`, type: "line", xAxisIndex: 0, yAxisIndex: 0, silent: true,
+        showSymbol: false, animation: false, clip: false, z: 5, emphasis: { disabled: true }, dimensions: ["x", "value"],
+        encode: { x: "x", y: "value" }, data: packSeries(source.x, part.values),
+        lineStyle: { width: 1.5, color, ...part.style }, itemStyle: { color } };
+    });
+  }
+
+  press(event) {
+    const pixel = [event.offsetX, event.offsetY];
+    if (!this.chart || !this.source || !this.origin ||
+      Math.hypot(pixel[0] - this.origin[0], pixel[1] - this.origin[1]) >= PAN_START) {
+      return;
+    }
+    for (const item of this.items) {
+      const indicator = indicatorOf(item.key);
+      const place = this.placed.get(item.id);
+      if (!item.hidden && indicator.click && place && place[0] > 0 &&
+        this.chart.containPixel({ gridIndex: place[0] }, pixel)) {
+        const [x, value] = this.chart.convertFromPixel({ xAxisIndex: place[0], yAxisIndex: place[1] }, pixel);
+        const index = this.indexAt(x);
+        const state = indicator.click({ index, value, time: index >= 0 ? this.source.time[index] : NaN,
+          frame: this.frame() }, item.state, item.inputs);
+        this.change(item.id, { state: state === undefined ? null : state });
+        return;
+      }
+    }
   }
 
   seriesOf(item, grid, axis, colors) {
@@ -1635,6 +1702,9 @@ class ChartStudy {
       }
       this.placed.set(item.id, [Math.max(0, pane), axis]);
       series.push(...this.seriesOf(item, Math.max(0, pane), axis, colors));
+    }
+    for (const item of this.items.filter((entry) => this.atop.has(entry.id))) {
+      series.push(...this.atopSeries(item, colors));
     }
     series.push(this.markSeries(colors));
     if (this.pauses.length !== 0) {
