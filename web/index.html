@@ -109,11 +109,21 @@
         </div>
         <div id="disk-download" class="disk-source" hidden>
           <div class="form-grid three">
-            <label class="field"><span class="field-label">Symbols</span><input type="text" placeholder="EURUSD, GBPUSD" spellcheck="false" disabled></label>
-            <label class="field"><span class="field-label">From (UTC)</span><input type="text" placeholder="2025-01-01" disabled></label>
-            <label class="field"><span class="field-label">To (UTC)</span><input type="text" placeholder="2026-01-01" disabled></label>
+            <label class="field"><span class="field-label">Website</span><select id="web-source" aria-label="Website"></select></label>
+            <label class="field"><span class="field-label">Data</span><select id="web-data" aria-label="Data"></select></label>
+            <label class="field"><span class="field-label">From year</span><input id="web-from" type="number" min="1970" max="9999" step="1" placeholder="Whole history"></label>
           </div>
-          <div class="alert"><span class="codicon codicon-info"></span><span>Downloading from providers is not implemented yet. Download the files from the provider's site and import them as a file, an archive or a folder.</span></div>
+          <p id="web-about" class="hint"></p>
+          <div class="web-tools">
+            <span class="input-icon"><span class="codicon codicon-search"></span><input id="web-filter" type="search" placeholder="Filter symbols" spellcheck="false" autocomplete="off" aria-label="Filter symbols"></span>
+            <button type="button" id="web-pick-local" class="button" title="Select the symbols that have a database">In Database</button>
+            <button type="button" id="web-pick-all" class="button" title="Select every listed symbol">All</button>
+            <button type="button" id="web-pick-none" class="button" title="Clear the selection">None</button>
+            <span id="web-count" class="hint"></span>
+          </div>
+          <div class="dictionary-table-wrap web-symbols-wrap"><table id="web-symbols" class="dictionary-table web-symbols"></table></div>
+          <label class="check"><input id="web-keep" type="checkbox"><span>Keep downloaded archives</span></label>
+          <p id="web-folder" class="hint"></p>
         </div>
       </section>
       <section id="disk-plan" class="disk-step group" hidden><header class="group-head"><span class="codicon codicon-checklist"></span><span class="group-title">Preview</span><span class="group-line"></span><span class="group-note">what will be imported</span></header>

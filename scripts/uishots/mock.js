@@ -336,6 +336,46 @@ function jobStatus(state) {
     ignored: ['readme.txt: unknown file format'], error: '' };
 }
 
+const WEB = { folder: '/home/user/.cache/metabox/downloads', sources: [{ id: 'histdata', title: 'HistData.com',
+  website: 'https://www.histdata.com', providerId: 'histdata', data: ['ticks', 'candles'], timeframe: 'm1',
+  about: 'Free FX, metals and index quotes since 2000: ticks in monthly archives, one-minute bars in yearly ones.' }] };
+
+const WEB_SYMBOLS = [['AUDCAD', '2007/July'], ['AUDJPY', '2002/August'], ['AUDUSD', '2000/June'],
+  ['BCOUSD', '2010/November'], ['ETXEUR', '2010/November', 1330552799], ['EURCHF', '2002/March'],
+  ['EURGBP', '2002/March'], ['EURJPY', '2002/March'], ['EURUSD', '2000/May', 1794607080],
+  ['GBPJPY', '2002/May'], ['GBPUSD', '2000/May', 0], ['NZDUSD', '2005/August'], ['SPXUSD', '2010/November'],
+  ['USDCAD', '2000/June'], ['USDCHF', '2000/May'], ['USDJPY', '2000/May'], ['XAGUSD', '2009/May'],
+  ['XAUUSD', '2009/March']].map(([name, since, last]) => ({ name, title: `${name.slice(0, 3)}/${name.slice(3)}`,
+  since, local: last !== undefined, last: last || 0 }));
+
+// NOTE: A download job is an import job with the counters of the archives.
+function webStatus(state, stage) {
+  const running = state === 'running';
+  const status = jobStatus(state);
+  return Object.assign(status, { provider: 'histdata', files: running ? 7 : 24, done: running ? 7 : 24, skipped: 0,
+    failed: running ? 0 : 1, bytes: running ? 412345678 : 1423456789, ticks: running ? 6412345 : 22123456,
+    candles: 0, providers: ['histdata'], symbols: running ? ['EURUSD'] : ['EURUSD', 'ETXEUR'], current: '',
+    active: running && stage === 'importing' ? { provider: 'histdata', symbol: 'EURUSD', format: 'histdata-ticks',
+      title: 'HistData.com Generic ASCII ticks', data: 'ticks', files: 0, failed: 0, records: 412345 } :
+      { provider: '', symbol: '', format: '', title: '', data: '', files: 0, failed: 0, records: 0 },
+    entries: [{ provider: 'histdata', symbol: 'EURUSD', format: 'histdata-ticks',
+      title: 'HistData.com Generic ASCII ticks', data: 'ticks', files: running ? 7 : 12, failed: 0,
+      records: running ? 6412345 : 11234567 },
+    ...(running ? [] : [{ provider: 'histdata', symbol: 'ETXEUR', format: 'histdata-ticks',
+      title: 'HistData.com Generic ASCII ticks', data: 'ticks', files: 12, failed: 1, records: 10888889 }])],
+    errors: running ? [] : ['HISTDATA_COM_ASCII_ETXEUR_T_201203.zip: download.Fetch failed for ' +
+      "'HISTDATA_COM_ASCII_ETXEUR_T_201203.zip': site sent no zip archive"],
+    replaced: [], ignored: [],
+    download: { source: 'histdata', folder: '/home/user/.cache/metabox/downloads/histdata', keep: true,
+      stage: running ? stage : '', symbol: running ? 'EURUSD' : '',
+      archive: running && stage !== 'listing' ? 'HISTDATA_COM_ASCII_EURUSD_T_202608.zip' : '',
+      archives: stage === 'listing' ? 0 : 25, finished: running ? (stage === 'listing' ? 0 : 7) : 25,
+      fetched: running ? 7 : 20, reused: running ? 0 : 2, present: stage === 'listing' ? 0 : 296,
+      missing: running ? 0 : 2,
+      received: running ? 48234567 : 162345678, loaded: stage === 'downloading' ? 3145728 : 0,
+      size: stage === 'downloading' ? 8190605 : 0 } });
+}
+
 const DATABASE = { pageSize: 16777216, cachePages: 16, prefetch: -1, compression: 'zstd', compressionLevel: 'default',
   compressionDelayMs: 5000, journal: 'sync', journalSize: 67108864 };
 
@@ -537,6 +577,9 @@ const ROUTES = [
   }],
   ['POST', /^\/api\/import\/scan$/, () => PLAN],
   ['POST', /^\/api\/import\/run$/, () => jobStatus('running')],
+  ['GET', /^\/api\/import\/web$/, () => WEB],
+  ['GET', /^\/api\/import\/web\/[^/]+\/symbols$/, () => WEB_SYMBOLS],
+  ['POST', /^\/api\/import\/web\/[^/]+$/, () => ({ status: 202, json: webStatus('running', 'downloading') })],
   ['GET', /^\/api\/import\/jobs\/\d+$/, () => jobStatus('running')],
   ['POST', /^\/api\/import\/jobs\/\d+\/cancel$/, () => jobStatus('cancelled')],
   ['GET', /^\/api\/settings\/database$/, () => SETTINGS],
@@ -608,5 +651,5 @@ function respond(method, url, overrides, delivered) {
   return { status: UNKNOWN_STATUS, json: { error: `no mock for ${key}` } };
 }
 
-module.exports = { respond, UNKNOWN_STATUS, benchmarkStatus, jobStatus, emulator, planFor, MESSAGES, PROVIDERS,
-  PLAN, SETTINGS };
+module.exports = { respond, UNKNOWN_STATUS, benchmarkStatus, jobStatus, webStatus, emulator, planFor, MESSAGES,
+  PROVIDERS, PLAN, SETTINGS };

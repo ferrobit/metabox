@@ -56,28 +56,29 @@ type JobEntry struct {
 // NOTE: `Active` is the entry of the file that is read now: its records are those of this file so
 // far, its symbol is empty between two files.
 type JobStatus struct {
-	ID        int        `json:"id"`
-	State     string     `json:"state"`
-	Kind      string     `json:"kind"`
-	Provider  string     `json:"provider"`
-	Files     int        `json:"files"`
-	Done      int        `json:"done"`
-	Failed    int        `json:"failed"`
-	Skipped   int        `json:"skipped"`
-	Bytes     int64      `json:"bytes"`
-	Ticks     int64      `json:"ticks"`
-	Candles   int64      `json:"candles"`
-	Current   string     `json:"current"`
-	Active    JobEntry   `json:"active"`
-	Entries   []JobEntry `json:"entries"`
-	Providers []string   `json:"providers"`
-	Symbols   []string   `json:"symbols"`
-	Errors    []string   `json:"errors"`
-	Ignored   []string   `json:"ignored"`
-	Replaced  []string   `json:"replaced"`
-	Error     string     `json:"error,omitempty"`
-	Started   time.Time  `json:"started"`
-	Finished  time.Time  `json:"finished"`
+	ID        int             `json:"id"`
+	State     string          `json:"state"`
+	Kind      string          `json:"kind"`
+	Provider  string          `json:"provider"`
+	Files     int             `json:"files"`
+	Done      int             `json:"done"`
+	Failed    int             `json:"failed"`
+	Skipped   int             `json:"skipped"`
+	Bytes     int64           `json:"bytes"`
+	Ticks     int64           `json:"ticks"`
+	Candles   int64           `json:"candles"`
+	Current   string          `json:"current"`
+	Active    JobEntry        `json:"active"`
+	Entries   []JobEntry      `json:"entries"`
+	Providers []string        `json:"providers"`
+	Symbols   []string        `json:"symbols"`
+	Errors    []string        `json:"errors"`
+	Ignored   []string        `json:"ignored"`
+	Replaced  []string        `json:"replaced"`
+	Download  *DownloadStatus `json:"download,omitempty"`
+	Error     string          `json:"error,omitempty"`
+	Started   time.Time       `json:"started"`
+	Finished  time.Time       `json:"finished"`
 }
 
 type Job struct {
@@ -108,6 +109,8 @@ type importRun struct {
 	database   config.Database
 	ring       *importRing
 	pipe       *importPipe
+	acceptFunc func(path string) bool
+	symbol     string
 }
 
 type countingReader struct {
@@ -295,6 +298,10 @@ func (self *Job) Status() JobStatus {
 	result.Symbols, result.Errors = slices.Clone(result.Symbols), slices.Clone(result.Errors)
 	result.Ignored, result.Providers = slices.Clone(result.Ignored), slices.Clone(result.Providers)
 	result.Entries, result.Replaced = slices.Clone(result.Entries), slices.Clone(result.Replaced)
+	if result.Download != nil {
+		status := *result.Download
+		result.Download = &status
+	}
 	return result
 }
 
@@ -404,9 +411,17 @@ func (self *Job) end(err error) {
 }
 
 func (self *importRun) run(ctx context.Context, root string) {
-	err := walker.Walk(root, func(file *walker.File) error {
+	err := self.walk(ctx, root)
+	self.closePipe()
+	self.job.end(err)
+}
+
+func (self *importRun) walk(ctx context.Context, root string) error {
+	return walker.Walk(root, func(file *walker.File) error {
 		if err := ctx.Err(); err != nil {
 			return err
+		} else if self.acceptFunc != nil && !self.acceptFunc(file.Path) {
+			return nil
 		}
 		task, ok := self.tasks[file.Path]
 		if self.auto {
@@ -434,8 +449,6 @@ func (self *importRun) run(ctx context.Context, root string) {
 			err)
 		return nil
 	})
-	self.closePipe()
-	self.job.end(err)
 }
 
 func (self *importRun) detect(file *walker.File) (importTask, bool) {
@@ -450,6 +463,9 @@ func (self *importRun) detect(file *walker.File) (importTask, bool) {
 		return importTask{}, false
 	}
 	guess := guessSymbol(self.dictionary, matches[0].Symbol, file.Path)
+	if self.symbol != "" {
+		guess.symbol = self.symbol
+	}
 	if symbol, err := NormalizeSymbol(guess.symbol); err != nil {
 		self.job.skip(file.Path, "symbol is not recognized")
 		return importTask{}, false

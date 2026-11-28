@@ -211,3 +211,34 @@ A snapshot (`desk.Snapshot`) is the settings plus the state: clock, account, sym
 quote, positions, orders, the last 200 deals and journal lines, robots with their statistics and
 the curve of the closed profit. The web interface asks for the snapshots once a second
 (`web/desk.js`).
+
+## Import from the web
+
+`File → Import from Web…` downloads archives of a provider's site and imports them one by one
+(the card `Web` of the dialog `Import Test Data`).
+
+| Package | Role |
+|---|---|
+| `pkg/market/import/download` | `Source`: the symbols of a site, the archives of a symbol, the fetch of one archive. `HistData` is the source of HistData.com. |
+| `pkg/catalog` (`download.go`) | `StartDownload` runs one job: list, download, import, delete or keep. `DownloadSymbols` adds what the databases hold. |
+| `pkg/server` (`download.go`) | `GET /api/import/web`, `GET /api/import/web/{source}/symbols`, `POST /api/import/web/{source}`; the job is read and cancelled like an import job. |
+
+HistData.com is a chain of pages: symbols, years of a symbol, months of a year, the page of one
+archive. That page holds a form with a token; a `POST` of the form to `/get.php` with the page
+as the referer returns the zip file. Ticks come in monthly archives, one-minute bars in yearly
+ones (the running year by months). A listed period without quotes has an empty token.
+
+Rules of an update:
+
+- An archive is skipped when the database has a record of its period.
+- The archive the database ends in is always taken again, and so is a period that is not over:
+  such an archive grows on the site. Records are keyed by time, so nothing is doubled.
+- Archives go to `~/.cache/metabox/downloads/<provider>`. They are deleted after the import
+  unless `Keep downloaded archives` is ticked. A kept archive is used again only when it was
+  downloaded after its period was over.
+- Periods the site has no archive for are listed in `missing.txt` of that folder and are not
+  asked for again; delete the file to ask again.
+- The requests go one by one with a pause; three failures in a row stop the job.
+
+A new site is one more type that implements `download.Source`, added to the list in
+`server.NewHandler`.

@@ -19,6 +19,7 @@ const (
 	ConfigName    = "config.toml"
 	DataName      = "data"
 	DirectoryName = "metabox"
+	DownloadsName = "downloads"
 )
 
 func Load() (Config, error) {
@@ -31,6 +32,16 @@ func Load() (Config, error) {
 		return Config{}, fmt.Errorf("config.Load failed: %w", err)
 	}
 	return result, nil
+}
+
+// NOTE: Archives that are downloaded from the web lie in the cache of the user:
+// '~/.cache/metabox/downloads' on Linux.
+func Downloads() (string, error) {
+	directory, err := os.UserCacheDir()
+	if err != nil {
+		return "", fmt.Errorf("config.Downloads failed to find user cache directory: %w", err)
+	}
+	return filepath.Join(directory, DirectoryName, DownloadsName), nil
 }
 
 func LoadFrom(directory string) (Config, error) {

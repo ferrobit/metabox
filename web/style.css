@@ -1216,6 +1216,41 @@ dialog input[type="file"]::file-selector-button {
   max-height: 260px;
 }
 
+.web-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+.web-tools .input-icon {
+  flex: 1 1 180px;
+}
+
+.web-symbols-wrap {
+  flex: 1 1 220px;
+  min-height: 160px;
+  max-height: 340px;
+}
+
+.web-symbols tbody tr {
+  cursor: pointer;
+}
+
+.web-symbols .web-symbol-check {
+  width: var(--space-16);
+  padding-right: 0;
+}
+
+.web-symbols th {
+  position: sticky;
+  top: 0;
+}
+
+.web-symbols .web-local {
+  color: var(--success-color);
+}
+
 .disk-entries .disk-entry-state {
   width: var(--space-16);
   padding-right: 0;

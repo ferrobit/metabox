@@ -168,6 +168,18 @@ const disk = (source, path, provider) => async (page) => {
   }
 };
 
+const webImport = () => async (page) => {
+  await page.evaluate(() => runCommand('file.importWeb'));
+  await page.locator('#web-symbols tbody .column-symbol').first().waitFor();
+};
+
+const startWeb = (pattern) => async (page) => {
+  await webImport()(page);
+  await page.locator('#disk-auto').click();
+  await page.waitForFunction((source) => new RegExp(source, 'i').test(document.getElementById('disk-status')
+    .textContent), pattern.source);
+};
+
 const scanDisk = async (page) => {
   await page.locator('#disk-scan').click();
   await page.locator('#disk-groups tbody tr').first().waitFor();
@@ -475,8 +487,6 @@ const scenes = [
     '/home/user/quotes/EURUSD_ticks_2024.csv') },
   { group: 'Dialogs', name: 'dialog-disk-archive', title: 'Import test data: an archive', run: disk('Archive',
     '/home/user/quotes/histdata_2002_2024.zip') },
-  { group: 'Dialogs', name: 'dialog-disk-download', title: 'Import test data: download (not ready yet)',
-    run: disk('Download') },
   { group: 'Dialogs', name: 'dialog-disk-provider', title: 'Import test data: a provider chosen by hand',
     run: disk('Folder', '/home/user/quotes', 'dukascopy') },
   { group: 'Dialogs', name: 'dialog-disk-catalog', title: 'Import test data: a provider from the catalog',
@@ -504,6 +514,27 @@ const scenes = [
         await page.locator('#disk-run').click();
         await page.waitForFunction(() => /^done/i.test(document.getElementById('disk-status').textContent));
       }) },
+  { group: 'Dialogs', name: 'dialog-web', title: 'Import from web: symbols of the site', run: webImport() },
+  { group: 'Dialogs', name: 'dialog-web-filter', title: 'Import from web: filter, keep the archives',
+    run: steps(webImport(), async (page) => {
+      await page.locator('#web-filter').fill('usd');
+      await page.locator('#web-keep').check();
+      await page.locator('#web-data').selectOption('candles');
+      await page.locator('#web-symbols tbody tr').first().waitFor();
+    }) },
+  { group: 'Dialogs', name: 'dialog-web-empty', title: 'Import from web: the site does not answer',
+    mock: { 'GET /api/import/web/histdata/symbols': { status: 500, json: { error: 'catalog.DownloadSymbols failed: ' +
+      'download.Symbols failed to read the list of symbols: unexpected status \'503 Service Unavailable\'' } } },
+    run: command('file.importWeb') },
+  { group: 'Dialogs', name: 'dialog-web-listing', title: 'Import from web: reading the list of archives',
+    mock: { 'POST /api/import/web/histdata$': { status: 202, json: mock.webStatus('running', 'listing') },
+      'GET /api/import/jobs/1$': mock.webStatus('running', 'listing') }, run: startWeb(/^running/i) },
+  { group: 'Dialogs', name: 'dialog-web-progress', title: 'Import from web: downloading an archive',
+    mock: { 'GET /api/import/jobs/1$': mock.webStatus('running', 'downloading') }, run: startWeb(/^running/i) },
+  { group: 'Dialogs', name: 'dialog-web-importing', title: 'Import from web: importing an archive',
+    mock: { 'GET /api/import/jobs/1$': mock.webStatus('running', 'importing') }, run: startWeb(/^running/i) },
+  { group: 'Dialogs', name: 'dialog-web-done', title: 'Import from web: finished with an error',
+    mock: { 'GET /api/import/jobs/1$': mock.webStatus('done', '') }, run: startWeb(/^done/i) },
   { group: 'Dialogs', name: 'dialog-import', title: 'Upload a quotes file: empty', run: command('file.importSymbol') },
   { group: 'Dialogs', name: 'dialog-import-detected', title: 'Upload a quotes file: one format detected',
     run: chooseFile('EURUSD_ticks_2024.csv') },

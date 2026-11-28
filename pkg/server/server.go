@@ -20,6 +20,7 @@ import (
 	"orion.io/tools/metabox/pkg/config"
 	"orion.io/tools/metabox/pkg/desk"
 	imports "orion.io/tools/metabox/pkg/market/import"
+	"orion.io/tools/metabox/pkg/market/import/download"
 	"orion.io/tools/metabox/pkg/market/import/providers"
 	"orion.io/tools/metabox/pkg/market/import/symbols"
 	"orion.io/tools/metabox/pkg/market/quote"
@@ -31,6 +32,7 @@ type apiHandler struct {
 	factory    *imports.Factory
 	dictionary *symbols.Database
 	client     *http.Client
+	sources    []download.Source
 }
 
 type matchRecord struct {
@@ -104,8 +106,15 @@ const (
 
 func NewHandler(catalog *catalog.Catalog, dictionary *symbols.Database,
 	terminals *desk.Manager) http.Handler {
+	return makeHandler(catalog, dictionary, terminals, []download.Source{download.NewHistData(
+		&http.Client{Timeout: download.HistDataTimeout}, download.HistDataURL,
+		download.HistDataPause)})
+}
+
+func makeHandler(catalog *catalog.Catalog, dictionary *symbols.Database,
+	terminals *desk.Manager, sources []download.Source) http.Handler {
 	api := &apiHandler{catalog: catalog, factory: providers.NewFactory(), dictionary: dictionary,
-		client: &http.Client{Timeout: symbols.UpdateTimeout}}
+		client: &http.Client{Timeout: symbols.UpdateTimeout}, sources: sources}
 	catalog.SetDictionary(dictionary)
 	mux := http.NewServeMux()
 	addDeskRoutes(mux, terminals)
@@ -119,6 +128,9 @@ func NewHandler(catalog *catalog.Catalog, dictionary *symbols.Database,
 	mux.HandleFunc("GET /api/files", api.listFolder)
 	mux.HandleFunc("POST /api/import/scan", api.scanFolder)
 	mux.HandleFunc("POST /api/import/run", api.startImport)
+	mux.HandleFunc("GET /api/import/web", api.listWeb)
+	mux.HandleFunc("GET /api/import/web/{source}/symbols", api.listWebSymbols)
+	mux.HandleFunc("POST /api/import/web/{source}", api.startWeb)
 	mux.HandleFunc("GET /api/import/jobs/{id}", api.readJob)
 	mux.HandleFunc("POST /api/import/jobs/{id}/cancel", api.cancelJob)
 	mux.HandleFunc("GET /api/settings/database", api.readDatabase)

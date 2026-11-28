@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
@@ -23,6 +24,7 @@ import (
 	"orion.io/tools/metabox/pkg/config"
 	"orion.io/tools/metabox/pkg/desk"
 	imports "orion.io/tools/metabox/pkg/market/import"
+	"orion.io/tools/metabox/pkg/market/import/download"
 	"orion.io/tools/metabox/pkg/market/import/symbols"
 	"orion.io/tools/metabox/pkg/market/quote"
 )
@@ -30,6 +32,21 @@ import (
 const ticks = "<DATE>\t<TIME>\t<BID>\t<ASK>\n" +
 	"2024.01.02\t00:00:00.100\t1.10372\t1.10379\n" +
 	"2024.01.02\t00:00:00.200\t1.10373\t1.10380\n"
+
+type stubSource struct {
+	*download.HistData
+}
+
+var _ download.Source = stubSource{}
+
+func (self stubSource) Symbols(ctx context.Context, data quote.Data) ([]download.Symbol, error) {
+	return []download.Symbol{{Name: "EURUSD", Title: "EUR/USD", Since: "2000/May"}}, nil
+}
+
+func (self stubSource) Archives(ctx context.Context, data quote.Data, symbol string,
+	need func(year int) bool) ([]download.Archive, error) {
+	return nil, nil
+}
 
 func doRequest(t *testing.T, method, url, body string) (int, string) {
 	request, err := http.NewRequest(method, url, strings.NewReader(body))
@@ -828,6 +845,61 @@ func TestNewHandler_Symbols(t *testing.T) {
 		require.NoError(t, os.WriteFile(dictionary.Path(), []byte("bad = 1\n"), 0o644))
 		status, _ = doRequest(t, "POST", api+"/reload", "")
 		require.Equal(t, http.StatusInternalServerError, status)
+	}
+}
+
+func TestNewHandler_Web(t *testing.T) {
+	cache := t.TempDir()
+	t.Setenv("XDG_CACHE_HOME", cache)
+	library := catalog.NewCatalog(t.TempDir())
+	defer library.Free()
+	server := httptest.NewServer(makeHandler(library, makeDictionary(t), makeTerminals(t, library),
+		[]download.Source{stubSource{download.NewHistData(nil, "", 0)}}))
+	defer server.Close()
+	api := server.URL + "/api/import/web"
+	{
+		status, body := doRequest(t, "GET", api, "")
+		require.Equal(t, http.StatusOK, status)
+		var record webRecord
+		require.NoError(t, json.Unmarshal([]byte(body), &record))
+		require.Equal(t, filepath.Join(cache, "metabox", "downloads"), record.Folder)
+		require.Len(t, record.Sources, 1)
+		require.Equal(t, "histdata", record.Sources[0].ID)
+		require.Equal(t, "HistData.com", record.Sources[0].Title)
+	}
+	{
+		status, body := doRequest(t, "GET", api+"/histdata/symbols?kind=test&data=ticks", "")
+		require.Equal(t, http.StatusOK, status)
+		require.JSONEq(t, `[{"name":"EURUSD","title":"EUR/USD","since":"2000/May","local":false,`+
+			`"last":0}]`, body)
+		status, _ = doRequest(t, "GET", api+"/histdata/symbols?kind=other&data=ticks", "")
+		require.Equal(t, http.StatusBadRequest, status)
+		status, _ = doRequest(t, "GET", api+"/other/symbols?kind=test&data=ticks", "")
+		require.Equal(t, http.StatusNotFound, status)
+	}
+	{
+		status, body := doRequest(t, "POST", api+"/histdata",
+			`{"kind":"test","data":"ticks","symbols":["EURUSD"],"keep":true}`)
+		require.Equal(t, http.StatusAccepted, status)
+		var job catalog.JobStatus
+		require.NoError(t, json.Unmarshal([]byte(body), &job))
+		require.Equal(t, filepath.Join(cache, "metabox", "downloads", "histdata"),
+			job.Download.Folder)
+		require.True(t, job.Download.Keep)
+		require.Eventually(t, func() bool {
+			status, body := doRequest(t, "GET", fmt.Sprintf("%v/api/import/jobs/%v", server.URL,
+				job.ID), "")
+			require.Equal(t, http.StatusOK, status)
+			require.NoError(t, json.Unmarshal([]byte(body), &job))
+			return job.State == catalog.JobDone
+		}, 10*time.Second, 5*time.Millisecond)
+		require.Zero(t, job.Download.Archives)
+		status, _ = doRequest(t, "POST", api+"/histdata", "{")
+		require.Equal(t, http.StatusBadRequest, status)
+		status, _ = doRequest(t, "POST", api+"/histdata", `{"kind":"test","data":"ticks"}`)
+		require.Equal(t, http.StatusBadRequest, status)
+		status, _ = doRequest(t, "POST", api+"/other", `{"kind":"test"}`)
+		require.Equal(t, http.StatusNotFound, status)
 	}
 }
 

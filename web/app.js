@@ -792,6 +792,7 @@ function toggleProvider(key) {
 function navigatorMenu() {
   return [
     { label: "Import Test Data…", action: () => runCommand("file.importDisk") },
+    { label: "Import from Web…", action: () => runCommand("file.importWeb") },
     { label: "Upload Quotes File…", action: () => runCommand("file.importSymbol") },
     { label: "New Provider…", action: () => runCommand("file.newProvider") },
     "-",
@@ -2863,10 +2864,15 @@ const DISK_SOURCES = {
     choose: "chooseFolder", placeholder: "/home/user/quotes",
     hint: "A folder with files and archives of many symbols, read recursively on the server. Existing " +
       "symbols of the provider are extended, new ones are created." },
-  download: { label: "Download", icon: "cloud-download", text: "Straight from the provider. Not ready yet.",
+  download: { label: "Web", icon: "cloud-download", text: "Archives straight from the provider's site.",
     choose: "", placeholder: "",
-    hint: "Fetch history straight from the provider. Not implemented yet: this page only shows the plan." },
+    hint: "Archives are downloaded from the site of the provider and imported one by one." },
 };
+const WEB_KEEP_KEY = "metabox.web.keep";
+const WEB_DATA_KEY = "metabox.web.data";
+const WEB_FROM_KEY = "metabox.web.from";
+const WEB_STAGES = { listing: "Reading the list of archives of", downloading: "Downloading", importing: "Importing" };
+const web = { sources: [], folder: "", symbols: [], picked: new Set(), token: 0, loading: false };
 
 const DISK_STEPS = ["browse", "plan", "progress"];
 const disk = { source: "folder", plan: null, rows: [], job: 0, timer: 0, auto: false, completeTimer: 0,
@@ -2900,8 +2906,8 @@ function showDiskStep(step) {
   byId("disk-back").hidden = step !== "plan";
   byId("disk-run").hidden = step !== "plan";
   byId("disk-stop").hidden = step !== "progress";
-  byId("disk-owner").hidden = step !== "browse";
-  byId("disk-merge").hidden = step !== "browse";
+  byId("disk-owner").hidden = step !== "browse" || disk.source === "download";
+  byId("disk-merge").hidden = step !== "browse" || disk.source === "download";
   byId("disk-error").textContent = "";
   disk.steps.set(DISK_STEPS.indexOf(step));
   if (typeof updateDiskDatabaseTab === "function") {
@@ -2962,12 +2968,174 @@ function setDiskSource(source) {
   byId("disk-browse-button").hidden = !(gui && gui[info.choose]);
   byId("disk-upload").hidden = disk.source !== "file";
   byId("disk-typing").hidden = !!(gui && gui[info.choose]);
-  byId("disk-auto").replaceChildren(icon("cloud-download"), download ? "Download" : "Import");
+  byId("disk-auto").replaceChildren(icon("cloud-download"), download ? "Download and Import" : "Import");
   byId("disk-scan").hidden = download || byId("disk-browse").hidden;
+  byId("disk-owner").hidden = download || byId("disk-browse").hidden;
+  byId("disk-merge").hidden = download || byId("disk-browse").hidden;
   byId("disk-error").textContent = "";
+  if (download) {
+    loadWebSources();
+  }
 }
 
-function openDiskDialog(provider) {
+function webSource() {
+  return web.sources.find((item) => item.id === byId("web-source").value) || null;
+}
+
+// NOTE: The list of websites comes once, the list of symbols every time the page opens: it also
+// tells what the databases hold now.
+async function loadWebSources() {
+  try {
+    if (web.sources.length === 0) {
+      const record = await api("GET", "/api/import/web");
+      web.sources = record.sources;
+      web.folder = record.folder;
+      byId("web-source").replaceChildren(...web.sources.map((item) => new Option(item.title, item.id)));
+      byId("web-keep").checked = storageGet(WEB_KEEP_KEY) === "true";
+      byId("web-from").value = storageGet(WEB_FROM_KEY) || "";
+    }
+    renderWebSource();
+    await loadWebSymbols();
+  } catch (error) {
+    byId("disk-error").textContent = error.message;
+  }
+}
+
+function renderWebSource() {
+  const source = webSource();
+  const data = byId("web-data");
+  const wanted = data.value || storageGet(WEB_DATA_KEY) || "ticks";
+  const kinds = source ? source.data : [];
+  data.replaceChildren(...kinds.map((name) => new Option(name === "candles" ?
+    `${source.timeframe.toUpperCase()} candles` : "Ticks", name)));
+  data.value = kinds.includes(wanted) ? wanted : kinds[0] || "";
+  byId("web-about").textContent = source ? `${source.about} The symbols go to the provider ` +
+    `${desk.providerName(source.providerId)}. What a database holds already is not downloaded again; ` +
+    "its last archive and everything newer is." : "";
+  renderWebFolder();
+}
+
+function renderWebFolder() {
+  const source = webSource();
+  const folder = source ? joinPath(web.folder, source.providerId) : web.folder;
+  byId("web-folder").textContent = byId("web-keep").checked ? `The archives stay in ${folder}.` :
+    `Every archive is deleted right after its import. While it is read it lies in ${folder}.`;
+}
+
+async function loadWebSymbols() {
+  const source = webSource();
+  if (!source) {
+    return;
+  }
+  const token = ++web.token;
+  web.loading = true;
+  web.symbols = [];
+  renderWebSymbols();
+  try {
+    const symbols = await api("GET", `/api/import/web/${source.id}/symbols?kind=${state.kind}` +
+      `&data=${byId("web-data").value}`);
+    if (token !== web.token) {
+      return;
+    }
+    web.symbols = symbols;
+    web.picked = new Set(symbols.filter((item) => item.local).map((item) => item.name));
+  } catch (error) {
+    if (token !== web.token) {
+      return;
+    }
+    byId("disk-error").textContent = error.message;
+  }
+  web.loading = false;
+  renderWebSymbols();
+}
+
+function pickWebSymbols(filter) {
+  web.picked = new Set(web.symbols.filter(filter).map((item) => item.name));
+  renderWebSymbols();
+}
+
+function renderWebSymbols() {
+  const table = byId("web-symbols");
+  const head = element("tr");
+  ["", "Symbol", "Name", "On the site since", "In database"].forEach((title) => head.append(element("th", "", title)));
+  const top = element("thead");
+  const body = element("tbody");
+  const filter = byId("web-filter").value.trim().toUpperCase();
+  const shown = web.symbols.filter((item) => item.name.includes(filter) || item.title.toUpperCase().includes(filter));
+  for (const item of shown) {
+    const row = element("tr");
+    const check = document.createElement("input");
+    check.type = "checkbox";
+    check.checked = web.picked.has(item.name);
+    check.setAttribute("aria-label", item.name);
+    const toggle = () => {
+      if (check.checked) {
+        web.picked.add(item.name);
+      } else {
+        web.picked.delete(item.name);
+      }
+      renderWebCount();
+    };
+    check.addEventListener("change", toggle);
+    row.addEventListener("click", (event) => {
+      if (event.target !== check) {
+        check.checked = !check.checked;
+        toggle();
+      }
+    });
+    const cell = element("td", "web-symbol-check");
+    cell.append(check);
+    const local = element("td", item.local ? "web-local" : "muted", !item.local ? "—" :
+      item.last ? `up to ${new Date(item.last * 1000).toISOString().slice(0, 10)}` : "yes");
+    row.append(cell, element("td", "column-symbol", item.name), element("td", "", item.title),
+      element("td", "", item.since), local);
+    body.append(row);
+  }
+  if (shown.length === 0) {
+    const cell = element("td", "hint", web.loading ? "Reading the list of symbols from the site…" :
+      web.symbols.length === 0 ? "The site gave no symbols." : "No symbol matches the filter.");
+    cell.colSpan = 5;
+    const row = element("tr");
+    row.append(cell);
+    body.append(row);
+  }
+  top.append(head);
+  table.replaceChildren(top, body);
+  renderWebCount();
+}
+
+function renderWebCount() {
+  byId("web-count").textContent = web.symbols.length === 0 ? "" :
+    `${web.picked.size} of ${web.symbols.length} selected`;
+}
+
+async function startWebDownload() {
+  const source = webSource();
+  const symbols = web.symbols.filter((item) => web.picked.has(item.name)).map((item) => item.name);
+  const from = Number(byId("web-from").value) || 0;
+  if (!source || symbols.length === 0) {
+    byId("disk-error").textContent = "Select at least one symbol.";
+    return;
+  }
+  storageSet(WEB_KEEP_KEY, String(byId("web-keep").checked));
+  storageSet(WEB_DATA_KEY, byId("web-data").value);
+  storageSet(WEB_FROM_KEY, from ? String(from) : "");
+  try {
+    const status = await api("POST", `/api/import/web/${source.id}`, JSON.stringify({ kind: state.kind,
+      data: byId("web-data").value, symbols, from, keep: byId("web-keep").checked }));
+    disk.job = status.id;
+    disk.auto = true;
+    byId("disk-errors").replaceChildren();
+    showDiskStep("progress");
+    log(`Download of ${symbols.length} ${symbols.length === 1 ? "symbol" : "symbols"} from ${source.title} started.`);
+    renderDiskJob(status);
+    disk.timer = setTimeout(pollDiskJob, DISK_POLL);
+  } catch (error) {
+    byId("disk-error").textContent = error.message;
+  }
+}
+
+function openDiskDialog(provider, source) {
   const running = disk.job && disk.timer;
   fillImportProviders(byId("disk-provider"), provider);
   if (!running) {
@@ -2983,7 +3151,7 @@ function openDiskDialog(provider) {
   }
   byId("disk-path").value = storageGet(DISK_PATH_KEY) || "";
   showDiskStep("browse");
-  setDiskSource(storageGet(DISK_SOURCE_KEY) || "folder");
+  setDiskSource((typeof source === "string" && source) || storageGet(DISK_SOURCE_KEY) || "folder");
 }
 
 async function browseDiskPath() {
@@ -3025,10 +3193,7 @@ async function completeDiskPath() {
 
 function diskSource() {
   const path = byId("disk-path").value.trim();
-  if (disk.source === "download") {
-    byId("disk-error").textContent = "Downloading from providers is not implemented yet.";
-    return "";
-  } else if (!path) {
+  if (!path) {
     byId("disk-error").textContent = `Enter the path of the ${DISK_SOURCES[disk.source].label.toLowerCase()}.`;
     byId("disk-path").focus();
     return "";
@@ -3038,6 +3203,10 @@ function diskSource() {
 }
 
 async function startDiskAuto() {
+  if (disk.source === "download") {
+    await startWebDownload();
+    return;
+  }
   const path = diskSource();
   const provider = diskProvider();
   if (path) {
@@ -3224,7 +3393,8 @@ async function pollDiskJob() {
       return;
     }
     disk.timer = 0;
-    const text = `Import ${status.state}: ${status.done - status.skipped} files, ${status.skipped} skipped, ` +
+    const loaded = status.download ? `${status.download.fetched} archives downloaded, ` : "";
+    const text = `Import ${status.state}: ${loaded}${status.done - status.skipped} files, ${status.skipped} skipped, ` +
       `${status.failed} failed, ${status.ticks.toLocaleString()} ticks, ` +
       `${status.candles.toLocaleString()} candles into ` +
       `${status.symbols.map(symbolLabel).join(", ") || "no symbols"}` +
@@ -3310,10 +3480,38 @@ function renderDiskJob(status) {
     `${status.candles.toLocaleString()} candles.${symbols}`;
   renderDiskEntries(status);
   byId("disk-current").textContent = status.current || (status.error ? status.error : "");
+  if (status.download) {
+    renderWebJob(status, title);
+  }
   byId("disk-errors").replaceChildren(...status.errors.map((text) => element("li", "error", text)),
     ...(status.replaced || []).map((text) => element("li", "hint", `replaced ${text}`)),
     ...status.ignored.map((text) => element("li", "hint", `skipped ${text}`)));
   byId("disk-stop").hidden = status.state !== "running";
+}
+
+// NOTE: A download counts archives, not files: the bar waits until the site has listed them.
+function renderWebJob(status, title) {
+  const info = status.download;
+  const bar = byId("disk-bar");
+  const running = status.state === "running";
+  if (running && (info.archives === 0 || info.stage === "listing")) {
+    bar.removeAttribute("value");
+  } else {
+    bar.max = Math.max(info.archives, 1);
+    bar.value = running ? info.finished : bar.max;
+  }
+  const failed = status.failed ? `, ${status.failed} failed` : "";
+  const present = info.present ? ` ${info.present} more are in the database already.` : "";
+  const reused = info.reused ? ` ${info.reused} taken from the folder.` : "";
+  const missing = info.missing ? ` The site has no archive for ${info.missing} of the listed periods.` : "";
+  byId("disk-status").textContent = `${title}: ${info.finished} of ${info.archives} archives${failed}, ` +
+    `${formatBytes(info.received)} downloaded, ${status.ticks.toLocaleString()} ticks, ` +
+    `${status.candles.toLocaleString()} candles.${present}${reused}${missing}`;
+  const size = info.stage === "downloading" ? `: ${formatBytes(info.loaded)}` +
+    `${info.size > 0 ? ` of ${formatBytes(info.size)}` : ""}` : "";
+  const stage = WEB_STAGES[info.stage];
+  byId("disk-current").textContent = stage ? `${stage} ${info.archive || info.symbol}${size}` :
+    status.error || (running ? "" : info.keep ? `The archives are in ${info.folder}.` : "");
 }
 
 async function stopDiskImport() {
@@ -3359,6 +3557,8 @@ const commands = [
     run: () => openSettings("providers") },
   { id: "file.importDisk", category: "Data", label: "Import Test Data…", shortcut: "Ctrl+Alt+F",
     run: openDiskDialog },
+  { id: "file.importWeb", category: "Data", label: "Import from Web…", shortcut: "Ctrl+Alt+E",
+    run: () => openDiskDialog("", "download") },
   { id: "file.importSymbol", category: "Data", label: "Upload Quotes File…", shortcut: "Ctrl+Alt+I",
     run: openImportDialog },
   { id: "file.newProvider", category: "Data", label: "New Data Provider…", shortcut: "Ctrl+Alt+N",
@@ -3482,6 +3682,7 @@ function menubarEntries() {
       commandItem("tester.newRun"),
       "-",
       commandItem("file.importDisk"),
+      commandItem("file.importWeb"),
       commandItem("file.importSymbol"),
       commandItem("file.newProvider"),
       "-",
@@ -3827,6 +4028,16 @@ function start() {
     }
   });
   byId("disk-scan").addEventListener("click", scanDiskPath);
+  byId("web-source").addEventListener("change", () => {
+    renderWebSource();
+    loadWebSymbols();
+  });
+  byId("web-data").addEventListener("change", loadWebSymbols);
+  byId("web-keep").addEventListener("change", renderWebFolder);
+  byId("web-filter").addEventListener("input", renderWebSymbols);
+  byId("web-pick-local").addEventListener("click", () => pickWebSymbols((item) => item.local));
+  byId("web-pick-all").addEventListener("click", () => pickWebSymbols(() => true));
+  byId("web-pick-none").addEventListener("click", () => pickWebSymbols(() => false));
   byId("disk-auto").addEventListener("click", startDiskAuto);
   byId("disk-back").addEventListener("click", () => showDiskStep("browse"));
   byId("disk-run").addEventListener("click", startDiskImport);

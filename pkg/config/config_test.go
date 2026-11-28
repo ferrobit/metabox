@@ -3,11 +3,26 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 )
+
+func TestDownloads_UserCacheDir(t *testing.T) {
+	cache := t.TempDir()
+	t.Setenv("XDG_CACHE_HOME", cache)
+	path, err := Downloads()
+	require.NoError(t, err)
+	require.Equal(t, filepath.Join(cache, "metabox", "downloads"), path)
+	if runtime.GOOS == "linux" {
+		t.Setenv("XDG_CACHE_HOME", "")
+		t.Setenv("HOME", "")
+		_, err = Downloads()
+		require.ErrorContains(t, err, "config.Downloads failed to find user cache directory")
+	}
+}
 
 func TestLoad_UserConfigDir(t *testing.T) {
 	home := t.TempDir()
