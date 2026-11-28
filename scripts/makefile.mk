@@ -128,7 +128,7 @@ STRESS_DURATION := 24h
 STRESS_DIR := /dev/shm
 
 stress:
-	$(GO) test -race -v -timeout 0 -run TestStress ./pkg/database/series \
+	$(GO) test -race -v -timeout 0 -run TestStress ./pkg/database/series/latest \
 		-args -stress.duration=$(STRESS_DURATION) -stress.dir=$(STRESS_DIR)
 
 PROFILE_BENCH := Packed_Huge
@@ -136,7 +136,7 @@ PROFILE_DIR := profile
 
 profile:
 	install -d $(PROFILE_DIR)
-	$(GO) test -run '^$$' -bench '$(PROFILE_BENCH)' -benchtime 3s -benchmem ./pkg/database/series \
+	$(GO) test -run '^$$' -bench '$(PROFILE_BENCH)' -benchtime 3s -benchmem ./pkg/database/series/latest \
 		-o $(PROFILE_DIR)/series.test -cpuprofile $(PROFILE_DIR)/cpu.prof \
 		-memprofile $(PROFILE_DIR)/memory.prof
 	$(GO) tool pprof -top -nodecount 25 $(PROFILE_DIR)/series.test $(PROFILE_DIR)/cpu.prof

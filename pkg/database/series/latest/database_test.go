@@ -1,4 +1,4 @@
-package series
+package latest
 
 import (
 	"context"
@@ -139,7 +139,7 @@ func countRecords(tb testing.TB, database Database) int {
 	recordSize, result := database.Config().RecordSize, 0
 	buffer := make([]byte, 4096*recordSize)
 	for key := uint64(0); ; {
-		count, err := database.Read(key, Slice{data: buffer, size: recordSize, count: 4096})
+		count, err := database.Read(key, MakeRawSlice(buffer, recordSize))
 		require.NoError(tb, err)
 		if result += count; count < 4096 {
 			return result
@@ -165,7 +165,7 @@ func writeRaw(t *testing.T, path string, size, head int, keys ...uint64) {
 	for index := range head {
 		binary.NativeEndian.PutUint64(data[HeaderSize+index*QuoteSize:], HeadKey)
 	}
-	copy(data[HeaderSize+head*QuoteSize:], MakeSlice(makeQuotes(keys...)).data)
+	copy(data[HeaderSize+head*QuoteSize:], MakeSlice(makeQuotes(keys...)).Data())
 	require.NoError(t, os.WriteFile(filepath.Join(path, makeFileName(keys[0])), data, 0o644))
 }
 
@@ -1151,20 +1151,6 @@ func TestCompression_S2(t *testing.T) {
 	}
 }
 
-func TestConfig_Validate(t *testing.T) {
-	require.NoError(t, DefaultConfig().Validate())
-	require.NoError(t, Config{}.Validate())
-	require.Equal(t, CompressionS2, DefaultConfig().Compression)
-	require.Equal(t, PrefetchAuto, DefaultConfig().Prefetch)
-	require.Error(t, Config{FileSize: -1}.Validate())
-	require.Error(t, Config{Prefetch: -2}.Validate())
-	require.Error(t, Config{RecordSize: 24, FileSize: 8}.Validate())
-	require.Error(t, Config{Compression: "lz4"}.Validate())
-	require.Error(t, Config{CompressionLevel: "slow"}.Validate())
-	require.Error(t, Config{Journal: "async"}.Validate())
-	require.NoError(t, Config{Compression: CompressionDefault, Journal: JournalSync}.Validate())
-}
-
 func TestDatabase_Concurrent(t *testing.T) {
 	database, freeFunc, err := New(t.TempDir(), modeNew, Config{RecordSize: QuoteSize,
 		FileSize: 4 * QuoteSize})
@@ -1393,33 +1379,6 @@ func TestJournal_Overlap(t *testing.T) {
 		require.Equal(t, []uint64{10, 20, 30, 40}, quoteKeys(readAll(t, recovered)))
 		require.Equal(t, []string{makeFileName(10), makeFileName(30)}, dataNames(t, path))
 		freeFunc()
-	}
-}
-
-func TestMakeSlice_Types(t *testing.T) {
-	{
-		slice := MakeSlice(makeQuotes(1, 2))
-		require.NoError(t, slice.err)
-		require.Equal(t, QuoteSize, slice.size)
-		require.Equal(t, 2, slice.count)
-		require.Len(t, slice.data, 2*QuoteSize)
-	}
-	{
-		slice := MakeSlice(make([]quote.MqlRate, 3))
-		require.NoError(t, slice.err)
-		require.Equal(t, int(unsafe.Sizeof(quote.MqlRate{})), slice.size)
-		require.Len(t, slice.data, 3*slice.size)
-	}
-	{
-		slice := MakeSlice[quote.Tick](nil)
-		require.NoError(t, slice.err)
-		require.Zero(t, slice.count)
-		require.Empty(t, slice.data)
-	}
-	{
-		slice := MakeSlice(make([]struct{}, 3))
-		require.Error(t, slice.err)
-		require.Equal(t, 3, slice.count)
 	}
 }
 
@@ -2224,6 +2183,20 @@ func TestSync_Files(t *testing.T) {
 	defer freeFunc()
 	require.NoError(t, err)
 	require.Error(t, reader.Sync())
+}
+
+func TestValidateConfig_Values(t *testing.T) {
+	require.NoError(t, ValidateConfig(DefaultConfig()))
+	require.NoError(t, ValidateConfig(Config{}))
+	require.Equal(t, CompressionS2, DefaultConfig().Compression)
+	require.Equal(t, PrefetchAuto, DefaultConfig().Prefetch)
+	require.Error(t, ValidateConfig(Config{FileSize: -1}))
+	require.Error(t, ValidateConfig(Config{Prefetch: -2}))
+	require.Error(t, ValidateConfig(Config{RecordSize: 24, FileSize: 8}))
+	require.Error(t, ValidateConfig(Config{Compression: "lz4"}))
+	require.Error(t, ValidateConfig(Config{CompressionLevel: "slow"}))
+	require.Error(t, ValidateConfig(Config{Journal: "async"}))
+	require.NoError(t, ValidateConfig(Config{Compression: CompressionDefault, Journal: JournalSync}))
 }
 
 func TestWrite_Allocations(t *testing.T) {

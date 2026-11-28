@@ -1,4 +1,4 @@
-package series
+package latest
 
 import (
 	"errors"
@@ -49,7 +49,7 @@ func (self *database) writeRecords(source Slice) error {
 }
 
 func (self *database) write(source Slice) error {
-	recordSize, data := self.config.RecordSize, source.data
+	recordSize, data := self.config.RecordSize, source.Data()
 	if err := self.checkAccess(ModeReadOnly); err != nil {
 		return fmt.Errorf("failed to check access: %w", err)
 	} else if err := self.checkSlice(source); err != nil {

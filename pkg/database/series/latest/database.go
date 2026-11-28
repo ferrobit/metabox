@@ -1,4 +1,4 @@
-package series
+package latest
 
 import (
 	"bytes"
@@ -13,46 +13,11 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 	"unsafe"
 
 	"github.com/BurntSushi/toml"
 	"orion.io/tools/metabox/pkg/log"
-)
-
-type FreeFunc func() // NOTE: Always call returned FreeFunc with defer.
-
-type Config struct {
-	Version          int           `toml:"version"`
-	UUID             string        `toml:"uuid"`
-	Provider         string        `toml:"provider"`
-	Symbol           string        `toml:"symbol"`
-	FileSize         int           `toml:"file_size"`
-	RecordSize       int           `toml:"record_size"`
-	BatchSize        int           `toml:"batch_size"`
-	BatchCount       int           `toml:"batch_count"`
-	BatchTimeout     time.Duration `toml:"batch_timeout"`
-	Compression      string        `toml:"compression"`
-	CompressionLevel string        `toml:"compression_level"`
-	CompressionDelay time.Duration `toml:"compression_delay"`
-	CacheFiles       int           `toml:"cache_files"`
-	Journal          string        `toml:"journal"`
-	JournalSize      int           `toml:"journal_size"`
-	Prefetch         int           `toml:"-"` // NOTE: Runtime option, 0 is off, -1 is auto.
-	Log              log.Logger    `toml:"-"` // NOTE: Runtime option, <nil> discards messages.
-}
-
-type Mode int
-
-const (
-	ModeReadOnly  Mode = syscall.O_RDONLY
-	ModeWriteOnly Mode = syscall.O_WRONLY
-	ModeReadWrite Mode = syscall.O_RDWR
-	ModeCreate    Mode = syscall.O_CREAT
-	ModeExclusive Mode = syscall.O_EXCL
-	ModeTruncate  Mode = syscall.O_TRUNC
-	ModeAccess    Mode = ModeReadOnly | ModeWriteOnly | ModeReadWrite
 )
 
 type database struct {
@@ -100,7 +65,6 @@ type dataFile struct {
 
 const (
 	CompactDelay    = 5 * time.Second
-	ConfigName      = "series.toml"
 	CountOffset     = KeySize
 	CurrentVersion  = 5
 	DefaultTimeout  = time.Second
@@ -119,9 +83,6 @@ const (
 )
 
 var _ Database = &database{}
-
-func NilFreeFunc() {
-}
 
 func New(path string, mode Mode, config Config) (Database, FreeFunc, error) {
 	result := &database{}

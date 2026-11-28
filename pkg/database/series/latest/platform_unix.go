@@ -1,6 +1,6 @@
 //go:build unix
 
-package series
+package latest
 
 import (
 	"fmt"

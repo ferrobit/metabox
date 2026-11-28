@@ -1,4 +1,4 @@
-package series
+package latest
 
 import (
 	"errors"
@@ -85,11 +85,10 @@ func (self *recordBatch) flush() error {
 	}
 	self.timer.Stop()
 	recordSize := self.database.config.RecordSize
-	source := Slice{data: self.buffer[:self.length], size: recordSize,
-		count: self.length / recordSize}
+	source := MakeRawSlice(self.buffer[:self.length], recordSize)
 	self.length = 0
 	if err := self.database.writeRecords(source); err != nil {
-		return fmt.Errorf("failed to write %v records: %w", source.count, err)
+		return fmt.Errorf("failed to write %v records: %w", source.Count(), err)
 	}
 	return nil
 }
@@ -113,7 +112,7 @@ func (self *recordBatch) start() {
 
 func (self *recordBatch) write(source Slice) error {
 	database := self.database
-	recordSize, data := database.config.RecordSize, source.data
+	recordSize, data := database.config.RecordSize, source.Data()
 	if err := database.checkSlice(source); err != nil {
 		return fmt.Errorf("failed to check source slice: %w", err)
 	} else if err := database.checkOrder(data); err != nil {

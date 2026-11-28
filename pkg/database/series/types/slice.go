@@ -1,4 +1,4 @@
-package series
+package types
 
 import (
 	"errors"
@@ -23,12 +23,26 @@ func MakeSlice[T any](items []T) Slice {
 	return Slice{data: data, size: size, count: count}
 }
 
-func (self *database) checkSlice(slice Slice) error {
-	if slice.err != nil {
-		return fmt.Errorf("invalid slice: %w", slice.err)
-	} else if slice.size != self.config.RecordSize {
-		return fmt.Errorf("element size (%v) does not match record size (%v)",
-			slice.size, self.config.RecordSize)
+func MakeRawSlice(data []byte, size int) Slice {
+	if size <= 0 {
+		return Slice{err: fmt.Errorf("invalid element size (%v)", size)}
 	}
-	return nil
+	count := len(data) / size
+	return Slice{data: data[:size*count], size: size, count: count}
+}
+
+func (self Slice) Count() int {
+	return self.count
+}
+
+func (self Slice) Data() []byte {
+	return self.data
+}
+
+func (self Slice) Err() error {
+	return self.err
+}
+
+func (self Slice) Size() int {
+	return self.size
 }

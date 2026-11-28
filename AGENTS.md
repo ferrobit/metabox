@@ -96,6 +96,20 @@
   `preload.js`; change them together. The WebView2 window has no bridge and keeps the system
   title bar.
 
+## Database versions
+
+- `pkg/database/series` is a facade: callers import only it. `series.New` reads `version`
+  from `series.toml` and hands the database to the engine of that format.
+- `series/types` holds what every format shares: `Database`, `Batch`, `Config`, `Mode`,
+  `Slice`, `Status`, `UUID`. Engines and the facade alias them in their `types.go`.
+- `series/latest` is the current format (`CurrentVersion`). All format work goes there.
+- Freeze a format only when the user says so: copy `latest` to `series/v<N>` (package `v<N>`,
+  N is the version being frozen), add `case N: return v<N>.New(...)` to `series.New`, then
+  change the format in `latest` and raise `CurrentVersion`. A frozen folder is never edited
+  again except for bug fixes.
+- Without a frozen folder an old version is refused: the database is removed and imported
+  again.
+
 ## Threads
 
 - When a thread accepts a new task, the first thing it does is rename itself so that the title

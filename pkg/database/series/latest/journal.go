@@ -1,4 +1,4 @@
-package series
+package latest
 
 import (
 	"bytes"
@@ -167,8 +167,7 @@ func (self *database) replayJournal(data []byte) (int, error) {
 		block := data[offset+JournalBlockSize : end]
 		if crc32.Checksum(block, journalTable) != binary.LittleEndian.Uint32(header[8:]) {
 			break
-		} else if err := self.write(Slice{data: block, size: recordSize,
-			count: length / recordSize}); err != nil {
+		} else if err := self.write(MakeRawSlice(block, recordSize)); err != nil {
 			return result, fmt.Errorf("failed to replay journal block at %v: %w", offset, err)
 		}
 		result += length / recordSize

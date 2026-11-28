@@ -1,4 +1,4 @@
-package series
+package latest
 
 import (
 	"context"
@@ -79,10 +79,27 @@ func DefaultConfig() Config {
 		Journal: JournalNone, JournalSize: DefaultJournalSize, Prefetch: PrefetchAuto}
 }
 
+func ValidateConfig(config Config) error {
+	if config.FileSize < 0 || config.RecordSize < 0 || config.BatchSize < 0 ||
+		config.BatchCount < 0 || config.BatchTimeout < 0 || config.CompressionDelay < 0 ||
+		config.CacheFiles < 0 || config.JournalSize < 0 {
+		return errors.New("negative config value")
+	} else if config.Prefetch < PrefetchAuto {
+		return fmt.Errorf("invalid prefetch (%v)", config.Prefetch)
+	} else if config.RecordSize > 0 && config.FileSize > 0 && config.FileSize < config.RecordSize {
+		return fmt.Errorf("file size is less than record size (%v)", config.FileSize)
+	} else if err := applyCompression(&config, Config{}); err != nil {
+		return fmt.Errorf("failed to check compression config: %w", err)
+	} else if err = applyJournal(&config, Config{}); err != nil {
+		return fmt.Errorf("failed to check journal config: %w", err)
+	}
+	return nil
+}
+
 func internalBenchmark(ctx context.Context, path string, options BenchmarkOptions,
 	progressFunc ProgressFunc) (Config, error) {
 	state := makeBenchmarkState(ctx, options, progressFunc)
-	if err := state.options.Config.Validate(); err != nil {
+	if err := ValidateConfig(state.options.Config); err != nil {
 		return Config{}, fmt.Errorf("failed to validate config: %w", err)
 	} else if state.options.Config.RecordSize < KeySize {
 		return Config{}, fmt.Errorf("record size is less than key size (%v)",
@@ -194,24 +211,6 @@ func syncDirectory(path string) error {
 	return nil
 }
 
-func (self Config) Validate() error {
-	config := self
-	if config.FileSize < 0 || config.RecordSize < 0 || config.BatchSize < 0 ||
-		config.BatchCount < 0 || config.BatchTimeout < 0 || config.CompressionDelay < 0 ||
-		config.CacheFiles < 0 || config.JournalSize < 0 {
-		return errors.New("negative config value")
-	} else if config.Prefetch < PrefetchAuto {
-		return fmt.Errorf("invalid prefetch (%v)", config.Prefetch)
-	} else if config.RecordSize > 0 && config.FileSize > 0 && config.FileSize < config.RecordSize {
-		return fmt.Errorf("file size is less than record size (%v)", config.FileSize)
-	} else if err := applyCompression(&config, Config{}); err != nil {
-		return fmt.Errorf("failed to check compression config: %w", err)
-	} else if err = applyJournal(&config, Config{}); err != nil {
-		return fmt.Errorf("failed to check journal config: %w", err)
-	}
-	return nil
-}
-
 func makeBenchmarkState(ctx context.Context, options BenchmarkOptions,
 	progressFunc ProgressFunc) *benchmarkState {
 	if options.DataSize <= 0 {
@@ -289,8 +288,7 @@ func (self *benchmarkState) fill(path string, fileSize int) (float64, error) {
 		}
 		if err = self.ctx.Err(); err != nil {
 			return 0, fmt.Errorf("failed to fill records: %w", err)
-		} else if err = database.Write(Slice{data: data, size: recordSize,
-			count: length}); err != nil {
+		} else if err = database.Write(MakeRawSlice(data, recordSize)); err != nil {
 			return 0, fmt.Errorf("failed to write records at %v: %w", index, err)
 		}
 	}
@@ -344,7 +342,7 @@ func (self *benchmarkState) pass(path string, step *BenchmarkStep) (int, time.Du
 	}
 	recordSize := self.options.Config.RecordSize
 	count := len(self.buffer) / recordSize
-	target := Slice{data: self.buffer[:count*recordSize], size: recordSize, count: count}
+	target := MakeRawSlice(self.buffer[:count*recordSize], recordSize)
 	result := 0
 	for key := uint64(0); ; {
 		read, err := database.Read(key, target)
@@ -355,7 +353,7 @@ func (self *benchmarkState) pass(path string, step *BenchmarkStep) (int, time.Du
 		if read < count {
 			break
 		}
-		key = binary.NativeEndian.Uint64(target.data[(read-1)*recordSize:]) + 1
+		key = binary.NativeEndian.Uint64(target.Data()[(read-1)*recordSize:]) + 1
 	}
 	freeFunc()
 	return result, time.Since(start), nil

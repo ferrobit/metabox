@@ -1,4 +1,4 @@
-package series
+package latest
 
 import (
 	"bytes"
@@ -8,20 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"time"
 )
-
-type Status struct {
-	Path     string
-	Files    int
-	Packed   int
-	Skipped  int
-	Records  int64
-	DataSize int64 // NOTE: Size of the records before compression.
-	FileSize int64 // NOTE: Sum of file sizes; raw files are sparse, DiskSize is the real one.
-	DiskSize int64
-	Modified time.Time
-}
 
 type statusTask struct {
 	done   chan struct{}

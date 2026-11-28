@@ -1,4 +1,4 @@
-package series
+package latest
 
 import (
 	"fmt"
@@ -38,8 +38,8 @@ func (self *database) read(key uint64, target Slice) (int, error) {
 	} else if err := self.checkSlice(target); err != nil {
 		return 0, fmt.Errorf("failed to check target slice: %w", err)
 	}
-	recordSize, buffer := self.config.RecordSize, target.data
-	limit, result := target.count, 0
+	recordSize, buffer := self.config.RecordSize, target.Data()
+	limit, result := target.Count(), 0
 	fileIdx := self.searchName(key)
 	for ; fileIdx < len(self.files) && result < limit; fileIdx++ {
 		file := &self.files[fileIdx]
