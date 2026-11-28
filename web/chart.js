@@ -92,6 +92,8 @@ const CHART_LEFT = 8;
 const AXIS_MIN = 56;
 const FOURIER_SCAN = 48;
 const FOURIER_SKIP = 2;
+const FOURIER_LEAST = 8;
+const REFIT_GAP = 60;
 const MARK_ICONS = { info: "info", warning: "warning", error: "error", success: "pass" };
 const MARK_GLYPHS = { info: "", warning: "", error: "", success: "" };
 const MARK_TYPES = { trade: "trades", signal: "signals", note: "notes" };
@@ -307,6 +309,62 @@ function fourierBlock(values, result, start, end, harmonics, mode) {
   }
 }
 
+// NOTE: The Fourier series of the window that the chart shows. The line through the first and the last
+// price of the window is taken away first, so the rest starts and ends at zero and its periodic repeat
+// has no jump. "Series" is the sum of the first harmonics of the rest, "Price" is the rest itself.
+// cos and sin of a harmonic are turned step by step instead of being called for every bar.
+function fourierWindow(values, first, last, harmonics) {
+  const series = emptySeries(values.length);
+  const rest = emptySeries(values.length);
+  const size = last - first + 1;
+  if (first < 0 || size < FOURIER_LEAST) {
+    return { series, rest };
+  }
+  // NOTE: The first and the last bar are one point of the period: both are zero after the line is taken away.
+  const length = size - 1;
+  const slope = (values[last] - values[first]) / length;
+  const residual = new Float64Array(size);
+  let mean = 0;
+  for (let index = 1; index < length; index++) {
+    residual[index] = values[first + index] - values[first] - slope * index;
+    mean += residual[index];
+  }
+  mean /= length;
+  for (let index = 0; index < size; index++) {
+    rest[first + index] = residual[index];
+    series[first + index] = mean;
+  }
+  const limit = Math.min(harmonics, Math.floor(length / 2));
+  for (let wave = 1; wave <= limit; wave++) {
+    const step = 2 * Math.PI * wave / length;
+    const turnCos = Math.cos(step);
+    const turnSin = Math.sin(step);
+    let cos = 1;
+    let sin = 0;
+    let real = 0;
+    let imaginary = 0;
+    for (let index = 0; index < length; index++) {
+      real += residual[index] * cos;
+      imaginary += residual[index] * sin;
+      const next = cos * turnCos - sin * turnSin;
+      sin = sin * turnCos + cos * turnSin;
+      cos = next;
+    }
+    const scale = wave * 2 === length ? 1 / length : 2 / length;
+    real *= scale;
+    imaginary *= scale;
+    cos = 1;
+    sin = 0;
+    for (let index = 0; index < size; index++) {
+      series[first + index] += real * cos + imaginary * sin;
+      const next = cos * turnCos - sin * turnSin;
+      sin = sin * turnCos + cos * turnSin;
+      cos = next;
+    }
+  }
+  return { series, rest };
+}
+
 function toneOf(values) {
   const result = new Float64Array(values.length);
   for (let index = 0; index < values.length; index++) {
@@ -399,6 +457,18 @@ const INDICATORS = [
     inputs: [["harmonics", "Harmonics", 8, 1, 40, 1], ["window", "Bars", 512, 64, 8192, 64]], levels: [0],
     compute: (source, inputs) => ({ parts: [line("Cycle", fourierOf(source.close, inputs.harmonics, inputs.window,
       "cycle"), { colored: true })] }) },
+  { key: "spectrum", short: "FW", title: "Fourier Series of the Window", group: "pane", format: "price",
+    windowed: true,
+    about: "The Fourier series of the bars the chart shows: the line from the first to the last price of the " +
+      "window is taken away, the rest is summed up from its first N harmonics. The pale line is the rest " +
+      "itself. Every zoom and every drag fits the series again.",
+    inputs: [["harmonics", "Harmonics", 8, 1, 64, 1]], levels: [0],
+    compute: (source, inputs, frame) => {
+      const [first, last] = frame || [0, source.count - 1];
+      const fit = fourierWindow(source.close, first, last, inputs.harmonics);
+      return { parts: [line("Price", fit.rest, { color: 2, style: { width: 1, opacity: 0.45 } }),
+        line("Series", fit.series, { colored: true })] };
+    } },
   { key: "atr", short: "ATR", title: "Average True Range", group: "pane", format: "price",
     about: "The average size of a bar with gaps: how far the price usually moves.",
     inputs: [["period", "Period", 14, 2, 500, 1]],
@@ -812,6 +882,11 @@ class ChartStudy {
     this.pauses = EMPTY_SERIES;
     this.ticks = null;
     this.tickFrame = 0;
+    this.refitFrame = 0;
+    this.refitTimer = 0;
+    this.refitted = 0;
+    this.fitted = "";
+    this.placed = new Map();
     this.plot = element("div", "chart-plot");
     this.overlay = element("div", "chart-overlay");
     this.trade = element("div", "chart-trade");
@@ -963,7 +1038,11 @@ class ChartStudy {
     cancelAnimationFrame(this.settleFrame);
     cancelAnimationFrame(this.wheelFrame);
     cancelAnimationFrame(this.tickFrame);
+    cancelAnimationFrame(this.refitFrame);
+    clearTimeout(this.refitTimer);
     this.settleFrame = 0;
+    this.refitFrame = 0;
+    this.refitTimer = 0;
     if (this.chart) {
       this.chart.dispose();
       this.chart = null;
@@ -1033,13 +1112,76 @@ class ChartStudy {
     this.source = source;
     this.pauses = chartOptions.pauseMarks ? this.pauseMarks(source) : EMPTY_SERIES;
     this.results.clear();
+    const frame = this.frame();
+    this.fitted = frame ? frame.join(":") : "";
     for (const item of this.items) {
-      this.results.set(item.id, indicatorOf(item.key).compute(source, item.inputs));
+      this.results.set(item.id, indicatorOf(item.key).compute(source, item.inputs, frame));
     }
     const pack = count > 0 ? desk.chartMarks(view.params, source, view.digits) : { marks: [], lines: [] };
     this.marks = pack.marks.filter((mark) => chartOptions[MARK_TYPES[mark.type]] &&
       !chartOptions.muted.includes(mark.source));
     this.lines = chartOptions.lines ? pack.lines : [];
+  }
+
+  // NOTE: The first and the last bar of the window, [0, count - 1] before the chart exists. A tick chart with
+  // a level of detail knows its window before the first paint.
+  frame() {
+    const source = this.source;
+    if (!source || source.count === 0) {
+      return null;
+    }
+    const zoom = this.chart && this.chart.getModel() ? this.range() : null;
+    const window = zoom && zoom.endValue > zoom.startValue ? [zoom.startValue, zoom.endValue] :
+      this.view.detail && this.view.detail.window ? this.view.detail.window : null;
+    if (!window) {
+      return [0, source.count - 1];
+    }
+    const first = Math.min(TimeGaps.below(source.x, window[0]), source.count - 1);
+    let last = TimeGaps.below(source.x, window[1]);
+    if (last < source.count && source.x[last] === window[1]) {
+      last++;
+    }
+    return [first, Math.max(first, Math.min(last - 1, source.count - 1))];
+  }
+
+  // NOTE: An indicator of the window (Fourier series) is fitted again when the window moves. A drag moves
+  // it every frame: the fit runs at most once per REFIT_GAP ms, and once more when the drag stops.
+  scheduleRefit() {
+    if (this.refitFrame || !this.items.some((item) => !item.hidden && indicatorOf(item.key).windowed)) {
+      return;
+    }
+    const wait = this.refitted + REFIT_GAP - performance.now();
+    clearTimeout(this.refitTimer);
+    if (wait > 0) {
+      this.refitTimer = setTimeout(() => this.scheduleRefit(), wait);
+      return;
+    }
+    this.refitFrame = requestAnimationFrame(() => {
+      this.refitFrame = 0;
+      this.refitted = performance.now();
+      this.refit();
+    });
+  }
+
+  refit() {
+    const frame = this.frame();
+    const key = frame ? frame.join(":") : "";
+    if (!this.chart || !this.colors || key === this.fitted) {
+      return;
+    }
+    this.fitted = key;
+    const series = [];
+    for (const item of this.items.filter((entry) => !entry.hidden && indicatorOf(entry.key).windowed)) {
+      const place = this.placed.get(item.id);
+      this.results.set(item.id, indicatorOf(item.key).compute(this.source, item.inputs, frame));
+      if (place) {
+        series.push(...this.seriesOf(item, place[0], place[1], this.colors));
+      }
+    }
+    if (series.length !== 0) {
+      this.chart.setOption({ series }, { lazyUpdate: true });
+    }
+    this.renderOverlay(this.colors);
   }
 
   // NOTE: The marks of the pauses: the place, the length and the distance to the nearest other pause.
@@ -1292,7 +1434,7 @@ class ChartStudy {
         const split = splitDirection(source.x, part.values);
         list.push(lineOf(`${id}/up`, split.up, colors.up), lineOf(`${id}/down`, split.down, colors.down));
       } else {
-        list.push(lineOf(id, packSeries(source.x, part.values), color));
+        list.push(lineOf(id, packSeries(source.x, part.values), color, part.style));
       }
     });
     const levels = indicator.levels || [];
@@ -1441,6 +1583,7 @@ class ChartStudy {
     // prices. The axis is always there: an axis that comes and goes shifts the indexes of the others.
     { id: "y/pauses", gridIndex: 0, type: "value", show: false, min: 0, max: 1, axisPointer: { show: false } }];
     this.formats = [null, null];
+    this.placed.clear();
     const series = [];
     const lines = this.priceLines(colors);
     const smooth = chartOptions.smoothing > 0 ? 0.35 : 0;
@@ -1490,6 +1633,7 @@ class ChartStudy {
             formatter: (value) => this.formatValue(item, value) },
           splitLine: { show: chartOptions.grid, lineStyle: { color: colors.grid } } });
       }
+      this.placed.set(item.id, [Math.max(0, pane), axis]);
       series.push(...this.seriesOf(item, Math.max(0, pane), axis, colors));
     }
     series.push(this.markSeries(colors));
@@ -1673,6 +1817,7 @@ class ChartStudy {
     popover.close();
     this.updateValues();
     this.retick();
+    this.scheduleRefit();
     const zoom = this.range();
     const bounds = this.bounds();
     if (zoom && bounds && zoom.endValue >= bounds.max - (bounds.max - bounds.min) * APPEND_NEAR) {
@@ -1821,6 +1966,7 @@ class ChartStudy {
     this.chart.setOption(this.option(colors, this.info, reset), reset ? { notMerge: true } :
       { replaceMerge: ["series", "grid", "xAxis", "yAxis", "graphic"] });
     this.renderOverlay(colors);
+    this.scheduleRefit();
   }
 
   tooltip(items, colors) {

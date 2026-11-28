@@ -196,6 +196,10 @@ Rules of the code:
   step]`) and `compute(source, inputs)` that returns `{ parts }`. A part is a `line`, `bars` or
   a `band`; `colored: true` paints it by direction. Nothing else has to change: the picker, the
   legend chip, the settings popover and the storage read the registry.
+- An indicator of the visible window sets `windowed: true` and gets the third argument of
+  `compute(source, inputs, frame)`: `[first, last]` bar of the window. A zoom or a drag fits it
+  again through `ChartStudy.scheduleRefit()` (at most once per `REFIT_GAP` ms plus once at the
+  end) and changes only its own series. Example: `spectrum`, the Fourier series of the window.
 - **A redraw costs a whole canvas.** `ChartStudy.draw` builds every series again. A redraw that the
   user did not ask for (a new tick, a deal of a robot) goes through `SymbolView.schedule()`: the
   events are collected and drawn at most once per `LIVE_REDRAW` (500 ms), without animation

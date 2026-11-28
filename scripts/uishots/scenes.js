@@ -107,6 +107,19 @@ const showMark = (type, level) => async (page, id) => {
   return id;
 };
 
+// NOTE: Narrows the window of the chart to its latest part, as a wheel zoom does, and waits for the refit.
+const narrow = (share) => async (page, id) => {
+  await page.evaluate(([id, share]) => {
+    const view = views.get(id);
+    const window = view.study.range();
+    const width = (window.endValue - window.startValue) * share;
+    view.chart.dispatchAction({ type: 'dataZoom', startValue: window.endValue - width,
+      endValue: window.endValue });
+  }, [id, share]);
+  await page.waitForTimeout(LAYOUT_PAUSE);
+  return id;
+};
+
 // NOTE: Clicks a mark of the chart like a user does: the position of the mark is asked from the chart.
 const clickMark = (type, level) => async (page, id) => {
   await page.waitForTimeout(LAYOUT_PAUSE);
@@ -316,6 +329,10 @@ const scenes = [
   { group: 'Chart', name: 'chart-panes-more', title: 'Fourier trend, channel, momentum, range and ATR', size: TALL,
     run: steps(chart(EURUSD, 'm15'), indicators('fourier', 'channel', 'momentum', 'range', 'atr'),
       command('view.panel')) },
+  { group: 'Chart', name: 'chart-fourier-window', title: 'Fourier series of the visible window in its own pane',
+    size: TALL, run: steps(chart(EURUSD, 'm15'), indicators('spectrum'), command('view.panel')) },
+  { group: 'Chart', name: 'chart-fourier-zoomed', title: 'The same series fitted again after a zoom to a quarter',
+    size: TALL, run: steps(chart(EURUSD, 'm15'), indicators('spectrum'), narrow(0.25), command('view.panel')) },
   { group: 'Chart', name: 'chart-nested', title: 'An oscillator inside the price chart, an average in its own pane',
     run: steps(chart(LIVE, 'm5'), indicators('rsi@main', 'sma@pane', 'cycle@main'), command('view.panel')) },
   { group: 'Chart', name: 'chart-hover', title: 'Crosshair across all panes with the tooltip',
