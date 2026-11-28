@@ -1,6 +1,6 @@
 "use strict";
 
-const { app, BrowserWindow, dialog, ipcMain, shell } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } = require("electron");
 const fs = require("node:fs");
 const path = require("node:path");
 
@@ -40,6 +40,8 @@ if (profile) {
   app.setPath("userData", profile);
 }
 app.setName("metabox");
+// NOTE: The UI is dark; a light system theme draws a light window border on Windows.
+nativeTheme.themeSource = "dark";
 
 function sameOrigin(target) {
   try {

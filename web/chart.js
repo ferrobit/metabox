@@ -96,6 +96,9 @@ const SPECTRUM_POINTS = 600;
 const SPECTRUM_TICKS = 6;
 const SPECTRUM_SAME = 0.04;
 const SPECTRUM_FLOOR = -60;
+const FILTER_FAMILIES = ["Bessel", "Butterworth", "Chebyshev"];
+const CHEBYSHEV_RIPPLE = 0.5;
+const FILTER_PAD = 3;
 const REFIT_GAP = 60;
 const MARK_ICONS = { info: "info", warning: "warning", error: "error", success: "pass" };
 const MARK_GLYPHS = { info: "", warning: "", error: "", success: "" };
@@ -316,42 +319,153 @@ function spectrumOf(values, first, last, harmonics, points) {
   return result;
 }
 
-// NOTE: The price filtered by one frequency: the line of the window plus the wave of this frequency (f waves
-// per window) that fits the rest best, found by least squares.
-function waveFilter(values, spectrum, frequency) {
-  const result = emptySeries(values.length);
-  const { first, size, length, slope } = spectrum;
-  if (spectrum.amplitude.length === 0) {
+// NOTE: Low-pass filters of the price. The poles of an analog prototype with the cut-off at 1 rad/s (-3 dB)
+// are moved to the cut-off of the picked period and turned into digital sections by the bilinear transform.
+// The price runs through the sections forward and backward: the line has no lag (and the cut-off falls to
+// -6 dB). The ends are padded with the price mirrored around its first and last value.
+function besselPoles(order) {
+  const coefficients = [];
+  for (let power = 0; power <= order; power++) {
+    coefficients.push(factorial(2 * order - power) / (2 ** (order - power) * factorial(power) *
+      factorial(order - power)));
+  }
+  const roots = [];
+  for (let index = 0; index < order; index++) {
+    roots.push([0.4 * Math.cos(2.1 * index + 0.3) - 0.9, 0.9 * Math.sin(2.1 * index + 0.3)]);
+  }
+  for (let round = 0; round < 500; round++) {
+    for (let index = 0; index < order; index++) {
+      let value = [coefficients[order], 0];
+      for (let power = order - 1; power >= 0; power--) {
+        value = complexAdd(complexMultiply(value, roots[index]), [coefficients[power], 0]);
+      }
+      let divisor = [coefficients[order], 0];
+      for (let other = 0; other < order; other++) {
+        if (other !== index) {
+          divisor = complexMultiply(divisor, complexAdd(roots[index], [-roots[other][0], -roots[other][1]]));
+        }
+      }
+      const step = complexDivide(value, divisor);
+      roots[index] = [roots[index][0] - step[0], roots[index][1] - step[1]];
+    }
+  }
+  const gain = (frequency) => {
+    let result = 1;
+    for (const root of roots) {
+      result *= Math.hypot(root[0], root[1]) / Math.hypot(root[0], frequency - root[1]);
+    }
+    return result;
+  };
+  let low = 0;
+  let high = 10;
+  for (let round = 0; round < 100; round++) {
+    const middle = (low + high) / 2;
+    if (gain(middle) > Math.SQRT1_2) {
+      low = middle;
+    } else {
+      high = middle;
+    }
+  }
+  return roots.map((root) => [root[0] / low, root[1] / low]);
+}
+
+function butterworthPoles(order) {
+  const result = [];
+  for (let index = 0; index < order; index++) {
+    const angle = Math.PI * (2 * index + order + 1) / (2 * order);
+    result.push([Math.cos(angle), Math.sin(angle)]);
+  }
+  return result;
+}
+
+function chebyshevPoles(order) {
+  const epsilon = Math.sqrt(10 ** (CHEBYSHEV_RIPPLE / 10) - 1);
+  const spread = Math.asinh(1 / epsilon) / order;
+  const scale = Math.cosh(Math.acosh(1 / epsilon) / order);
+  const result = [];
+  for (let index = 0; index < order; index++) {
+    const angle = Math.PI * (2 * index + 1) / (2 * order);
+    result.push([-Math.sinh(spread) * Math.sin(angle) / scale, Math.cosh(spread) * Math.cos(angle) / scale]);
+  }
+  return result;
+}
+
+function factorial(count) {
+  let result = 1;
+  for (let index = 2; index <= count; index++) {
+    result *= index;
+  }
+  return result;
+}
+
+function complexAdd(left, right) {
+  return [left[0] + right[0], left[1] + right[1]];
+}
+
+function complexMultiply(left, right) {
+  return [left[0] * right[0] - left[1] * right[1], left[0] * right[1] + left[1] * right[0]];
+}
+
+function complexDivide(left, right) {
+  const size = right[0] * right[0] + right[1] * right[1];
+  return [(left[0] * right[0] + left[1] * right[1]) / size, (left[1] * right[0] - left[0] * right[1]) / size];
+}
+
+// NOTE: Sections [b0, b1, b2, a1, a2] with the gain of 1 at zero frequency; a real pole gives a section of
+// the first order (b2 = a2 = 0).
+function lowPassSections(family, order, period) {
+  const poles = FILTER_POLES[family](order);
+  const warped = 2 * Math.tan(Math.PI / period);
+  const result = [];
+  for (const pole of poles) {
+    if (pole[1] < -1e-9) {
+      continue;
+    }
+    const real = pole[0] * warped;
+    if (Math.abs(pole[1]) <= 1e-9) {
+      const base = 2 - real;
+      result.push([-real / base, -real / base, 0, (-real - 2) / base, 0]);
+    } else {
+      const imaginary = pole[1] * warped;
+      const square = real * real + imaginary * imaginary;
+      const base = 4 - 4 * real + square;
+      result.push([square / base, 2 * square / base, square / base, (2 * square - 8) / base,
+        (4 + 4 * real + square) / base]);
+    }
+  }
+  return result;
+}
+
+function lowPass(values, family, order, period) {
+  const count = values.length;
+  const result = emptySeries(count);
+  if (count < 2 || !(period > 2)) {
     return result;
   }
-  const step = 2 * Math.PI * frequency / length;
-  let mean = 0;
-  for (let index = 0; index < size; index++) {
-    mean += values[first + index] - values[first] - slope * index;
+  const sections = lowPassSections(family, order, period);
+  const pad = Math.min(count - 1, Math.ceil(period * FILTER_PAD));
+  const signal = new Float64Array(count + 2 * pad);
+  for (let index = 0; index < pad; index++) {
+    signal[index] = 2 * values[0] - values[pad - index];
+    signal[pad + count + index] = 2 * values[count - 1] - values[count - 2 - index];
   }
-  mean /= size;
-  let cosCos = 0;
-  let sinSin = 0;
-  let cosSin = 0;
-  let restCos = 0;
-  let restSin = 0;
-  for (let index = 0; index < size; index++) {
-    const rest = values[first + index] - values[first] - slope * index - mean;
-    const cos = Math.cos(step * index);
-    const sin = Math.sin(step * index);
-    cosCos += cos * cos;
-    sinSin += sin * sin;
-    cosSin += cos * sin;
-    restCos += rest * cos;
-    restSin += rest * sin;
+  signal.set(values, pad);
+  for (const backward of [false, true]) {
+    for (const [b0, b1, b2, a1, a2] of sections) {
+      const start = signal[backward ? signal.length - 1 : 0];
+      let first = start * (1 - b0);
+      let second = start * (b2 - a2);
+      for (let step = 0; step < signal.length; step++) {
+        const index = backward ? signal.length - 1 - step : step;
+        const input = signal[index];
+        const output = b0 * input + first;
+        first = b1 * input - a1 * output + second;
+        second = b2 * input - a2 * output;
+        signal[index] = output;
+      }
+    }
   }
-  const determinant = cosCos * sinSin - cosSin * cosSin;
-  const real = determinant ? (restCos * sinSin - restSin * cosSin) / determinant : 0;
-  const imaginary = determinant ? (restSin * cosCos - restCos * cosSin) / determinant : 0;
-  for (let index = 0; index < size; index++) {
-    result[first + index] = values[first] + slope * index + mean + real * Math.cos(step * index) +
-      imaginary * Math.sin(step * index);
-  }
+  result.set(signal.subarray(pad, pad + count));
   return result;
 }
 
@@ -368,6 +482,8 @@ function toneOf(values) {
 function line(name, values, extra) {
   return { kind: "line", name, values, ...extra };
 }
+
+const FILTER_POLES = [besselPoles, butterworthPoles, chebyshevPoles];
 
 const INDICATORS = [
   { key: "sma", short: "SMA", title: "Simple Moving Average", group: "price", format: "price",
@@ -437,13 +553,13 @@ const INDICATORS = [
     } },
   { key: "spectrum", short: "FT", title: "Fourier Spectrum of the Window", group: "pane", format: "decibel",
     windowed: true, bounds: [SPECTRUM_FLOOR, 0],
-    about: "Frequency analysis of the bars the chart shows: the amplitude spectrum of the window, from the " +
-      "longest wave on the left (one wave per window) to the shortest on the right (N waves per window), on a " +
-      "log scale; the periods are written under the curve. The amplitude is in decibels below the strongest " +
-      "wave. The line from the first to the last price is taken away first. " +
-      "A click on a frequency filters the price by it: the line over the chart is the line of the window plus " +
-      "the wave of this frequency. One more click on the same frequency takes the line away.",
-    inputs: [["harmonics", "Waves", 64, 4, 512, 1]],
+    about: "Frequency analysis of the bars on the screen: the amplitude spectrum of the window in dB, long " +
+      "waves on the left, short ones on the right, periods in bars at the bottom. A click on a frequency puts a " +
+      "low-pass filter on the price: the line over the chart keeps only the waves slower than the clicked one. " +
+      "The filter (Bessel, Butterworth or Chebyshev with 0.5 dB ripple) runs forward and backward, so it has " +
+      "no lag. One more click on the same frequency takes the line away.",
+    inputs: [["harmonics", "Waves", 64, 4, 512, 1], ["family", "Filter", 0, 0, FILTER_FAMILIES.length - 1, 1,
+      FILTER_FAMILIES], ["order", "Order", 2, 1, 8, 1]],
     compute: (source, inputs, frame, state) => {
       const [first, last] = frame || [0, source.count - 1];
       const size = last - first + 1;
@@ -489,9 +605,8 @@ const INDICATORS = [
       const period = result.spectrum.length / result.frequencyAt(point.index);
       return state && Math.abs(state.period - period) <= period * SPECTRUM_SAME ? null : { period };
     },
-    atop: (source, inputs, frame, state, result) => ({ parts: result.spectrum.amplitude.length === 0 ? [] :
-      [line("Filter", waveFilter(source.close, result.spectrum, result.spectrum.length / state.period),
-        { style: { width: 2 } })] }) },
+    atop: (source, inputs, frame, state) => ({ parts: [line("Filter", lowPass(source.close, inputs.family,
+      inputs.order, state.period), { style: { width: 2 } })] }) },
   { key: "atr", short: "ATR", title: "Average True Range", group: "pane", format: "price",
     about: "The average size of a bar with gaps: how far the price usually moves.",
     inputs: [["period", "Period", 14, 2, 500, 1]],
@@ -1019,7 +1134,8 @@ class ChartStudy {
 
   label(item) {
     const indicator = indicatorOf(item.key);
-    const values = indicator.inputs.map(([name]) => item.inputs[name]).join(", ");
+    const values = indicator.inputs.map(([name, , , , , , options]) => options ? options[item.inputs[name]] :
+      item.inputs[name]).join(", ");
     return values ? `${indicator.short} ${values}` : indicator.short;
   }
 
@@ -2298,12 +2414,20 @@ function openIndicatorPopover(study, id, anchor) {
     build: (body) => {
       if (indicator.inputs.length) {
         const grid = element("div", "popover-inputs");
-        for (const [name, label, , low, high, step] of indicator.inputs) {
-          const input = element("input", "input compact");
-          input.type = "number";
-          input.min = low;
-          input.max = high;
-          input.step = step;
+        for (const [name, label, , low, high, step, options] of indicator.inputs) {
+          const input = element(options ? "select" : "input", options ? "select compact" : "input compact");
+          if (options) {
+            input.append(...options.map((option, index) => {
+              const entry = element("option", "", option);
+              entry.value = index;
+              return entry;
+            }));
+          } else {
+            input.type = "number";
+            input.min = low;
+            input.max = high;
+            input.step = step;
+          }
           input.value = item.inputs[name];
           input.addEventListener("change", () => {
             const value = Math.min(high, Math.max(low, Number(input.value) || low));

@@ -207,7 +207,10 @@ Rules of the code:
   of `atop` are drawn over the prices and follow the window. A result may also carry `labels`
   (`[x, 0, text, marked]`, drawn at the bottom of the pane) and `note(index)` (text after the
   values in the legend). Example: `spectrum` draws the amplitude spectrum of the window in dB over
-  a log scale of frequencies; a click on a frequency draws the price filtered by it.
+  a log scale of frequencies; a click on a frequency puts a low-pass filter (`lowPass`: Bessel,
+  Butterworth or Chebyshev, order 1-8, forward and backward) on the price.
+- An input with a seventh element, a list of names, is a choice: the settings show a select and
+  the legend shows the name (`["family", "Filter", 0, 0, 2, 1, FILTER_FAMILIES]`).
 - **A redraw costs a whole canvas.** `ChartStudy.draw` builds every series again. A redraw that the
   user did not ask for (a new tick, a deal of a robot) goes through `SymbolView.schedule()`: the
   events are collected and drawn at most once per `LIVE_REDRAW` (500 ms), without animation
