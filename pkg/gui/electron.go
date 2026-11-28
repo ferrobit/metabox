@@ -103,14 +103,20 @@ func internalRunElectron(ctx context.Context, electron, title, url string,
 	if geometry.Maximized {
 		maximized = 1
 	}
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		return geometry, fmt.Errorf("failed to create pipe for '%v': %w", electron, err)
+	}
+	defer reader.Close()
+	defer writer.Close()
 	var output bytes.Buffer
 	command := exec.CommandContext(ctx, electron, filepath.Join(directory, "app"),
-		"--metabox-url="+url, "--metabox-title="+title,
+		"--metabox-url="+url, "--metabox-title="+title, "--metabox-watch=stdin",
 		"--metabox-icon="+filepath.Join(directory, "app", "icon.png"),
 		"--metabox-profile="+filepath.Join(directory, "profile"),
 		fmt.Sprintf("--metabox-geometry=%v,%v,%v,%v,%v", geometry.X, geometry.Y, geometry.Width,
 			geometry.Height, maximized))
-	command.Stdout, command.Stderr = &output, quietWriter{os.Stderr}
+	command.Stdin, command.Stdout, command.Stderr = reader, &output, quietWriter{os.Stderr}
 	if err = command.Run(); err != nil {
 		return geometry, fmt.Errorf("failed to run '%v': %w", electron, err)
 	}

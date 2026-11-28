@@ -97,7 +97,8 @@ func TestRunElectron_Fake(t *testing.T) {
 	require.NoError(t, err)
 	directory := filepath.Join(cache, ElectronCache, "electron")
 	require.Equal(t, []string{filepath.Join(directory, "app"), "--metabox-url=http://127.0.0.1:1/",
-		"--metabox-title=metabox", "--metabox-icon=" + filepath.Join(directory, "app", "icon.png"),
+		"--metabox-title=metabox", "--metabox-watch=stdin",
+		"--metabox-icon=" + filepath.Join(directory, "app", "icon.png"),
 		"--metabox-profile=" + filepath.Join(directory, "profile"),
 		"--metabox-geometry=-1,-1,1280,800,1"}, strings.Fields(string(data)))
 	for _, name := range []string{"main.js", "preload.js", "package.json", "icon.png"} {

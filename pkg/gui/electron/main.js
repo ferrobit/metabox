@@ -1,6 +1,7 @@
 "use strict";
 
 const { app, BrowserWindow, dialog, ipcMain, shell } = require("electron");
+const fs = require("node:fs");
 const path = require("node:path");
 
 const GEOMETRY_MARKER = "metabox-geometry";
@@ -133,12 +134,31 @@ ipcMain.handle("metabox:choose", async (event, kind, start) => {
   return result.canceled || result.filePaths.length === 0 ? null : result.filePaths[0];
 });
 
+function report(text) {
+  try {
+    fs.writeSync(1, text);
+  } catch {
+    // NOTE: metabox is gone (killed or restarted), nobody reads the geometry any more.
+  }
+}
+
+function watchParent() {
+  process.stdin.on("end", () => app.quit());
+  process.stdin.on("error", () => app.quit());
+  process.stdin.resume();
+}
+
 app.on("window-all-closed", () => {
   if (closed) {
-    process.stdout.write(`${GEOMETRY_MARKER} ${closed.x} ${closed.y} ${closed.width} ${closed.height} ` +
+    report(`${GEOMETRY_MARKER} ${closed.x} ${closed.y} ${closed.width} ${closed.height} ` +
       `${closed.maximized ? 1 : 0}\n`);
   }
   app.quit();
 });
+
+process.stdout.on("error", () => {});
+if (option("watch", "") === "stdin") {
+  watchParent();
+}
 
 app.whenReady().then(createWindow);
