@@ -199,13 +199,15 @@ Rules of the code:
 - An indicator of the visible window sets `windowed: true` and gets the third argument of
   `compute(source, inputs, frame)`: `[first, last]` bar of the window. A zoom or a drag fits it
   again through `ChartStudy.scheduleRefit()` (at most once per `REFIT_GAP` ms plus once at the
-  end) and changes only its own series. Example: `spectrum`, the Fourier series of the window.
-- An interactive indicator adds `click(point, state, inputs)` and `atop(source, inputs, frame,
-  state, result)`. A click in its own pane (not a drag) calls `click` with `{ index, value, time,
-  frame }` of the point; the returned state is stored with the indicator (plain JSON, `null` is
-  off). While the state is not `null`, the lines of `atop` are drawn over the prices and follow
-  the window. Example: a click on the `spectrum` pane draws the filtered price, the next click
-  takes it away.
+  end) and changes only its own series. Example: `spectrum`, the Fourier spectrum of the window.
+- An interactive indicator adds `click(point, state, inputs, result)` and `atop(source, inputs,
+  frame, state, result)`. A click in its own pane (not a drag) calls `click` with `{ index, value,
+  time, frame }` of the point; the returned state is stored with the indicator (plain JSON, `null`
+  is off) and reaches `compute` as its fourth argument. While the state is not `null`, the lines
+  of `atop` are drawn over the prices and follow the window. A result may also carry `labels`
+  (`[x, 0, text, marked]`, drawn at the bottom of the pane) and `note(index)` (text after the
+  values in the legend). Example: `spectrum` draws the amplitude spectrum of the window in dB over
+  a log scale of frequencies; a click on a frequency draws the price filtered by it.
 - **A redraw costs a whole canvas.** `ChartStudy.draw` builds every series again. A redraw that the
   user did not ask for (a new tick, a deal of a robot) goes through `SymbolView.schedule()`: the
   events are collected and drawn at most once per `LIVE_REDRAW` (500 ms), without animation

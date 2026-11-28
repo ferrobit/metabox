@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -25,6 +26,7 @@ const (
 	ElectronVariable = "METABOX_ELECTRON"
 	ElectronCache    = "metabox"
 	GeometryMarker   = "metabox-geometry"
+	ElectronLog      = "electron.log"
 )
 
 var _ io.Writer = quietWriter{}
@@ -109,14 +111,26 @@ func internalRunElectron(ctx context.Context, electron, title, url string,
 	}
 	defer reader.Close()
 	defer writer.Close()
+	logFile, err := os.Create(filepath.Join(directory, ElectronLog))
+	if err != nil {
+		return geometry, fmt.Errorf("failed to create log for '%v': %w", electron, err)
+	}
+	defer logFile.Close()
+	watch, input := "--metabox-watch=stdin", io.Reader(reader)
+	if runtime.GOOS == "windows" {
+		// NOTE: Electron on Windows does not read a pipe as stdin and quits at once, so it
+		// watches the process id instead.
+		watch, input = fmt.Sprintf("--metabox-watch=pid:%v", os.Getpid()), nil
+	}
 	var output bytes.Buffer
 	command := exec.CommandContext(ctx, electron, filepath.Join(directory, "app"),
-		"--metabox-url="+url, "--metabox-title="+title, "--metabox-watch=stdin",
+		"--metabox-url="+url, "--metabox-title="+title, watch,
 		"--metabox-icon="+filepath.Join(directory, "app", "icon.png"),
 		"--metabox-profile="+filepath.Join(directory, "profile"),
 		fmt.Sprintf("--metabox-geometry=%v,%v,%v,%v,%v", geometry.X, geometry.Y, geometry.Width,
 			geometry.Height, maximized))
-	command.Stdin, command.Stdout, command.Stderr = reader, &output, quietWriter{os.Stderr}
+	command.Stdin, command.Stdout = input, &output
+	command.Stderr = io.MultiWriter(quietWriter{os.Stderr}, quietWriter{logFile})
 	if err = command.Run(); err != nil {
 		return geometry, fmt.Errorf("failed to run '%v': %w", electron, err)
 	}

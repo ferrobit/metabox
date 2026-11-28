@@ -122,6 +122,7 @@ const narrow = (share) => async (page, id) => {
 
 // NOTE: Clicks a pane of the chart with the mouse, at a share of its width and at its middle.
 const clickPane = (pane, share) => async (page, id) => {
+  await page.waitForTimeout(LAYOUT_PAUSE);
   const point = await page.evaluate(([id, pane, share]) => {
     const view = views.get(id);
     const rect = view.chart.getModel().getComponent('grid', pane).coordinateSystem.getRect();
@@ -130,6 +131,7 @@ const clickPane = (pane, share) => async (page, id) => {
   }, [id, pane, share]);
   await page.mouse.click(point[0], point[1]);
   await page.waitForTimeout(LAYOUT_PAUSE);
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   return id;
 };
 
@@ -338,21 +340,21 @@ const scenes = [
     run: steps(chart(EURUSD, 'm5'), command('view.panel')) },
   { group: 'Chart', name: 'chart-native', title: 'Candle database (M1)', run: chart(NATIVE) },
   { group: 'Chart', name: 'chart-panes', title: 'Indicators on the price and in linked panes', size: TALL,
-    run: steps(chart(LIVE, 'm5'), indicators('ema', 'bands', 'macd', 'rsi', 'cycle'), command('view.panel')) },
-  { group: 'Chart', name: 'chart-panes-more', title: 'Fourier trend, channel, momentum, range and ATR', size: TALL,
-    run: steps(chart(EURUSD, 'm15'), indicators('fourier', 'channel', 'momentum', 'range', 'atr'),
+    run: steps(chart(LIVE, 'm5'), indicators('ema', 'bands', 'macd', 'rsi', 'spectrum'), command('view.panel')) },
+  { group: 'Chart', name: 'chart-panes-more', title: 'Channel, momentum, range and ATR', size: TALL,
+    run: steps(chart(EURUSD, 'm15'), indicators('channel', 'momentum', 'range', 'atr'),
       command('view.panel')) },
-  { group: 'Chart', name: 'chart-fourier-window', title: 'Fourier series of the visible window in its own pane',
+  { group: 'Chart', name: 'chart-fourier-window', title: 'Fourier spectrum of the visible window in its own pane',
     size: TALL, run: steps(chart(EURUSD, 'm15'), indicators('spectrum'), command('view.panel')) },
-  { group: 'Chart', name: 'chart-fourier-zoomed', title: 'The same series fitted again after a zoom to a quarter',
+  { group: 'Chart', name: 'chart-fourier-zoomed', title: 'The spectrum of the window after a zoom to a quarter',
     size: TALL, run: steps(chart(EURUSD, 'm15'), indicators('spectrum'), narrow(0.25), command('view.panel')) },
-  { group: 'Chart', name: 'chart-fourier-filter', title: 'A click on the Fourier pane draws the filtered price',
-    size: TALL, run: steps(chart(EURUSD, 'm15'), indicators('spectrum'), command('view.panel'), clickPane(1, 0.5)) },
+  { group: 'Chart', name: 'chart-fourier-filter', title: 'A click on a frequency of the spectrum draws the price filtered by it',
+    size: TALL, run: steps(chart(EURUSD, 'm15'), indicators('spectrum'), command('view.panel'), clickPane(1, 0.12)) },
   { group: 'Chart', name: 'chart-fourier-filter-zoomed', title: 'The filtered price follows a zoom to a quarter',
-    size: TALL, run: steps(chart(EURUSD, 'm15'), indicators('spectrum'), command('view.panel'), clickPane(1, 0.5),
+    size: TALL, run: steps(chart(EURUSD, 'm15'), indicators('spectrum'), command('view.panel'), clickPane(1, 0.12),
       narrow(0.25)) },
   { group: 'Chart', name: 'chart-nested', title: 'An oscillator inside the price chart, an average in its own pane',
-    run: steps(chart(LIVE, 'm5'), indicators('rsi@main', 'sma@pane', 'cycle@main'), command('view.panel')) },
+    run: steps(chart(LIVE, 'm5'), indicators('rsi@main', 'sma@pane', 'momentum@main'), command('view.panel')) },
   { group: 'Chart', name: 'chart-hover', title: 'Crosshair across all panes with the tooltip',
     run: steps(chart(LIVE, 'm5'), indicators('sma', 'bands', 'macd'), command('view.panel'), hover(0.55, 0.4)) },
   { group: 'Chart', name: 'chart-heikin', title: 'Strong smoothing: Heikin-Ashi candles',

@@ -142,10 +142,36 @@ function report(text) {
   }
 }
 
-function watchParent() {
-  process.stdin.on("end", () => app.quit());
-  process.stdin.on("error", () => app.quit());
-  process.stdin.resume();
+function quit(reason) {
+  process.stderr.write(`metabox: ${reason}, quitting\n`);
+  app.quit();
+}
+
+function alive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === "EPERM";
+  }
+}
+
+function watchParent(watch) {
+  if (watch === "stdin") {
+    process.stdin.on("end", () => quit("stdin closed"));
+    process.stdin.on("error", (error) => quit(`stdin failed: ${error.message}`));
+    process.stdin.resume();
+  } else if (watch.startsWith("pid:")) {
+    // NOTE: Windows gives Electron no usable stdin pipe, so the parent process is polled.
+    const pid = Number.parseInt(watch.slice(4), 10);
+    if (Number.isInteger(pid) && pid > 0) {
+      setInterval(() => {
+        if (!alive(pid)) {
+          quit(`process ${pid} exited`);
+        }
+      }, 1000);
+    }
+  }
 }
 
 app.on("window-all-closed", () => {
@@ -157,8 +183,7 @@ app.on("window-all-closed", () => {
 });
 
 process.stdout.on("error", () => {});
-if (option("watch", "") === "stdin") {
-  watchParent();
-}
+process.stderr.on("error", () => {});
+watchParent(option("watch", ""));
 
 app.whenReady().then(createWindow);

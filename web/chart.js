@@ -90,9 +90,12 @@ const CHART_BOTTOM = 50;
 const CHART_BOTTOM_BARE = 28;
 const CHART_LEFT = 8;
 const AXIS_MIN = 56;
-const FOURIER_SCAN = 48;
-const FOURIER_SKIP = 2;
 const FOURIER_LEAST = 8;
+const SPECTRUM_SAMPLES = 4096;
+const SPECTRUM_POINTS = 600;
+const SPECTRUM_TICKS = 6;
+const SPECTRUM_SAME = 0.04;
+const SPECTRUM_FLOOR = -60;
 const REFIT_GAP = 60;
 const MARK_ICONS = { info: "info", warning: "warning", error: "error", success: "pass" };
 const MARK_GLYPHS = { info: "", warning: "", error: "", success: "" };
@@ -260,113 +263,96 @@ function atrOf(source, period) {
   return result;
 }
 
-// NOTE: The price is split into a straight trend line and harmonics, block by block of `window` bars
-// counted from the newest bar. "trend" keeps the line and the slowest harmonics, "cycle" keeps only
-// the strongest harmonics. The newest block is refitted when new data arrives, so its tail can change.
-function fourierOf(values, harmonics, window, mode) {
-  const result = emptySeries(values.length);
-  for (let end = values.length; end >= 32; end -= window) {
-    fourierBlock(values, result, Math.max(0, end - window), end, harmonics, mode);
-  }
-  return result;
+function formatPeriod(period) {
+  return period < 10 ? period.toFixed(1) : String(Math.round(period));
 }
 
-function fourierBlock(values, result, start, end, harmonics, mode) {
-  const size = end - start;
-  let sumIndex = 0;
-  let sumValue = 0;
-  let sumCross = 0;
-  let sumSquare = 0;
-  for (let index = 0; index < size; index++) {
-    sumIndex += index;
-    sumValue += values[start + index];
-    sumCross += index * values[start + index];
-    sumSquare += index * index;
-  }
-  const slope = (size * sumCross - sumIndex * sumValue) / (size * sumSquare - sumIndex * sumIndex);
-  const level = (sumValue - slope * sumIndex) / size;
-  const limit = Math.min(mode === "trend" ? harmonics : FOURIER_SCAN, Math.floor(size / 4));
-  const waves = [];
-  for (let wave = mode === "trend" ? 1 : 1 + FOURIER_SKIP; wave <= limit; wave++) {
-    const step = 2 * Math.PI * wave / size;
-    let real = 0;
-    let imaginary = 0;
-    for (let index = 0; index < size; index++) {
-      const rest = values[start + index] - level - slope * index;
-      real += rest * Math.cos(step * index);
-      imaginary += rest * Math.sin(step * index);
-    }
-    waves.push({ step, real: 2 * real / size, imaginary: 2 * imaginary / size });
-  }
-  const chosen = mode === "trend" ? waves : waves.sort((left, right) =>
-    Math.hypot(right.real, right.imaginary) - Math.hypot(left.real, left.imaginary)).slice(0, harmonics);
-  for (let index = 0; index < size; index++) {
-    let value = mode === "trend" ? level + slope * index : 0;
-    for (const wave of chosen) {
-      value += wave.real * Math.cos(wave.step * index) + wave.imaginary * Math.sin(wave.step * index);
-    }
-    result[start + index] = value;
-  }
-}
-
-// NOTE: The Fourier series of the window that the chart shows. The line through the first and the last
-// price of the window is taken away first, so the rest starts and ends at zero and its periodic repeat
-// has no jump. "Series" is the sum of the first harmonics of the rest, "Price" is the rest itself.
-// cos and sin of a harmonic are turned step by step instead of being called for every bar.
-function fourierWindow(values, first, last, harmonics) {
-  const series = emptySeries(values.length);
-  const rest = emptySeries(values.length);
-  const filtered = emptySeries(values.length);
+// NOTE: The amplitude spectrum of the window. The line through the first and the last price is taken away
+// first, so the trend does not cover the spectrum. A long window is averaged down to SPECTRUM_SAMPLES points,
+// a Hann window keeps the waves between whole harmonics from leaking. The spectrum is sampled at `points`
+// frequencies from 1 to `top` waves per window: the period of the frequency f is length / f bars.
+function spectrumOf(values, first, last, harmonics, points) {
   const size = last - first + 1;
-  if (first < 0 || size < FOURIER_LEAST) {
-    return { series, rest, filtered };
-  }
-  // NOTE: The first and the last bar are one point of the period: both are zero after the line is taken away.
   const length = size - 1;
-  const slope = (values[last] - values[first]) / length;
-  const residual = new Float64Array(size);
-  let mean = 0;
-  for (let index = 1; index < length; index++) {
-    residual[index] = values[first + index] - values[first] - slope * index;
-    mean += residual[index];
+  const samples = Math.min(length, SPECTRUM_SAMPLES);
+  const top = Math.min(harmonics, Math.floor(samples / 2));
+  const result = { first, last, size, length, top, slope: 0, amplitude: new Float64Array(0) };
+  if (first < 0 || size < FOURIER_LEAST || top < 2) {
+    return result;
   }
-  mean /= length;
-  for (let index = 0; index < size; index++) {
-    rest[first + index] = residual[index];
-    series[first + index] = mean;
+  result.slope = (values[last] - values[first]) / length;
+  const residual = new Float64Array(samples);
+  const counts = new Float64Array(samples);
+  for (let index = 0; index < length; index++) {
+    const bin = Math.floor(index * samples / length);
+    residual[bin] += values[first + index] - values[first] - result.slope * index;
+    counts[bin]++;
   }
-  const limit = Math.min(harmonics, Math.floor(length / 2));
-  for (let wave = 1; wave <= limit; wave++) {
-    const step = 2 * Math.PI * wave / length;
+  let weights = 0;
+  for (let index = 0; index < samples; index++) {
+    const weight = 0.5 - 0.5 * Math.cos(2 * Math.PI * index / samples);
+    residual[index] = residual[index] / counts[index] * weight;
+    weights += weight;
+  }
+  result.amplitude = new Float64Array(points);
+  for (let point = 0; point < points; point++) {
+    const frequency = top ** (point / (points - 1));
+    const step = 2 * Math.PI * frequency / samples;
     const turnCos = Math.cos(step);
     const turnSin = Math.sin(step);
     let cos = 1;
     let sin = 0;
     let real = 0;
     let imaginary = 0;
-    for (let index = 0; index < length; index++) {
+    for (let index = 0; index < samples; index++) {
       real += residual[index] * cos;
       imaginary += residual[index] * sin;
       const next = cos * turnCos - sin * turnSin;
       sin = sin * turnCos + cos * turnSin;
       cos = next;
     }
-    const scale = wave * 2 === length ? 1 / length : 2 / length;
-    real *= scale;
-    imaginary *= scale;
-    cos = 1;
-    sin = 0;
-    for (let index = 0; index < size; index++) {
-      series[first + index] += real * cos + imaginary * sin;
-      const next = cos * turnCos - sin * turnSin;
-      sin = sin * turnCos + cos * turnSin;
-      cos = next;
-    }
+    result.amplitude[point] = 2 * Math.hypot(real, imaginary) / weights;
   }
+  return result;
+}
+
+// NOTE: The price filtered by one frequency: the line of the window plus the wave of this frequency (f waves
+// per window) that fits the rest best, found by least squares.
+function waveFilter(values, spectrum, frequency) {
+  const result = emptySeries(values.length);
+  const { first, size, length, slope } = spectrum;
+  if (spectrum.amplitude.length === 0) {
+    return result;
+  }
+  const step = 2 * Math.PI * frequency / length;
+  let mean = 0;
   for (let index = 0; index < size; index++) {
-    filtered[first + index] = values[first] + slope * index + series[first + index];
+    mean += values[first + index] - values[first] - slope * index;
   }
-  return { series, rest, filtered };
+  mean /= size;
+  let cosCos = 0;
+  let sinSin = 0;
+  let cosSin = 0;
+  let restCos = 0;
+  let restSin = 0;
+  for (let index = 0; index < size; index++) {
+    const rest = values[first + index] - values[first] - slope * index - mean;
+    const cos = Math.cos(step * index);
+    const sin = Math.sin(step * index);
+    cosCos += cos * cos;
+    sinSin += sin * sin;
+    cosSin += cos * sin;
+    restCos += rest * cos;
+    restSin += rest * sin;
+  }
+  const determinant = cosCos * sinSin - cosSin * cosSin;
+  const real = determinant ? (restCos * sinSin - restSin * cosSin) / determinant : 0;
+  const imaginary = determinant ? (restSin * cosCos - restCos * cosSin) / determinant : 0;
+  for (let index = 0; index < size; index++) {
+    result[first + index] = values[first] + slope * index + mean + real * Math.cos(step * index) +
+      imaginary * Math.sin(step * index);
+  }
+  return result;
 }
 
 function toneOf(values) {
@@ -408,12 +394,6 @@ const INDICATORS = [
     compute: (source, inputs) => ({ parts: [{ kind: "band", name: "Channel",
       values: extremeOf(source.low, inputs.period, Math.min),
       upper: extremeOf(source.high, inputs.period, Math.max) }] }) },
-  { key: "fourier", short: "FT", title: "Fourier Trend", group: "price", format: "price",
-    about: "A smooth curve: the trend line plus the slowest harmonics, fitted to blocks of N bars. The newest " +
-      "block is refitted when new data arrives.",
-    inputs: [["harmonics", "Harmonics", 8, 1, 40, 1], ["window", "Bars", 512, 64, 8192, 64]],
-    compute: (source, inputs) => ({ parts: [line("Trend", fourierOf(source.close, inputs.harmonics, inputs.window,
-      "trend"), { colored: true })] }) },
   { key: "rsi", short: "RSI", title: "Relative Strength Index", group: "pane", format: "number",
     about: "The strength of rises against falls, from 0 to 100. Above 70 is overbought, below 30 is oversold.",
     inputs: [["period", "Period", 14, 2, 500, 1]], levels: [30, 70], bounds: [0, 100], zone: [30, 70],
@@ -455,28 +435,63 @@ const INDICATORS = [
       }
       return { parts: [{ kind: "bars", name: "Range", values, tone }] };
     } },
-  { key: "cycle", short: "FC", title: "Fourier Cycle", group: "pane", format: "price",
-    about: "The strongest harmonics without the trend, fitted to blocks of N bars: a wave that shows the rhythm " +
-      "of the market. The newest block is refitted when new data arrives.",
-    inputs: [["harmonics", "Harmonics", 8, 1, 40, 1], ["window", "Bars", 512, 64, 8192, 64]], levels: [0],
-    compute: (source, inputs) => ({ parts: [line("Cycle", fourierOf(source.close, inputs.harmonics, inputs.window,
-      "cycle"), { colored: true })] }) },
-  { key: "spectrum", short: "FW", title: "Fourier Series of the Window", group: "pane", format: "price",
-    windowed: true,
-    about: "The Fourier series of the bars the chart shows: the line from the first to the last price of the " +
-      "window is taken away, the rest is summed up from its first N harmonics. The pale line is the rest " +
-      "itself. Every zoom and every drag fits the series again. A click on the pane draws the filtered price " +
-      "(the line plus the series) over the chart, one more click takes it away.",
-    inputs: [["harmonics", "Harmonics", 8, 1, 64, 1]], levels: [0],
-    compute: (source, inputs, frame) => {
+  { key: "spectrum", short: "FT", title: "Fourier Spectrum of the Window", group: "pane", format: "decibel",
+    windowed: true, bounds: [SPECTRUM_FLOOR, 0],
+    about: "Frequency analysis of the bars the chart shows: the amplitude spectrum of the window, from the " +
+      "longest wave on the left (one wave per window) to the shortest on the right (N waves per window), on a " +
+      "log scale; the periods are written under the curve. The amplitude is in decibels below the strongest " +
+      "wave. The line from the first to the last price is taken away first. " +
+      "A click on a frequency filters the price by it: the line over the chart is the line of the window plus " +
+      "the wave of this frequency. One more click on the same frequency takes the line away.",
+    inputs: [["harmonics", "Waves", 64, 4, 512, 1]],
+    compute: (source, inputs, frame, state) => {
       const [first, last] = frame || [0, source.count - 1];
-      const fit = fourierWindow(source.close, first, last, inputs.harmonics);
-      return { parts: [line("Price", fit.rest, { color: 2, style: { width: 1, opacity: 0.45 } }),
-        line("Series", fit.series, { colored: true })], filtered: fit.filtered };
+      const size = last - first + 1;
+      const spectrum = spectrumOf(source.close, first, last, inputs.harmonics, Math.max(2, Math.min(size,
+        SPECTRUM_POINTS)));
+      const values = emptySeries(source.count);
+      const points = spectrum.amplitude.length;
+      const frequencyAt = (index) => spectrum.top ** ((index - first) / (size - 1));
+      let loudest = 0;
+      for (const amplitude of spectrum.amplitude) {
+        loudest = Math.max(loudest, amplitude);
+      }
+      for (let index = first; points > 0 && index <= last; index++) {
+        const place = (index - first) / (size - 1) * (points - 1);
+        const below = Math.floor(place);
+        const above = Math.min(points - 1, below + 1);
+        const amplitude = spectrum.amplitude[below] + (spectrum.amplitude[above] - spectrum.amplitude[below]) *
+          (place - below);
+        values[index] = Math.max(SPECTRUM_FLOOR, 20 * Math.log10(amplitude / loudest));
+      }
+      const unit = source.candles ? "bars" : "ticks";
+      const labels = [];
+      for (let tick = 0; points > 0 && tick < SPECTRUM_TICKS; tick++) {
+        const index = first + Math.round(tick * (size - 1) / (SPECTRUM_TICKS - 1));
+        labels.push([source.x[index], 0, formatPeriod(spectrum.length / frequencyAt(index)), 0]);
+      }
+      if (points > 0 && state && state.period > 0) {
+        const frequency = spectrum.length / state.period;
+        const index = first + Math.round(Math.log(frequency) / Math.log(spectrum.top) * (size - 1));
+        if (index >= first && index <= last) {
+          labels.push([source.x[index], 0, formatPeriod(state.period), 1]);
+        }
+      }
+      return { parts: [line("Amplitude", values, { area: true })], labels, spectrum, frequencyAt,
+        note: (index) => index >= first && index <= last && points > 0 ?
+          `period ${formatPeriod(spectrum.length / frequencyAt(index))} ${unit}` : "" };
     },
-    click: (point, state) => state ? null : { filter: true },
-    atop: (source, inputs, frame, state, result) => ({ parts: [line("Filter", result.filtered,
-      { style: { width: 2 } })] }) },
+    click: (point, state, inputs, result) => {
+      if (point.index < result.spectrum.first || point.index > result.spectrum.last ||
+        result.spectrum.amplitude.length === 0) {
+        return state;
+      }
+      const period = result.spectrum.length / result.frequencyAt(point.index);
+      return state && Math.abs(state.period - period) <= period * SPECTRUM_SAME ? null : { period };
+    },
+    atop: (source, inputs, frame, state, result) => ({ parts: result.spectrum.amplitude.length === 0 ? [] :
+      [line("Filter", waveFilter(source.close, result.spectrum, result.spectrum.length / state.period),
+        { style: { width: 2 } })] }) },
   { key: "atr", short: "ATR", title: "Average True Range", group: "pane", format: "price",
     about: "The average size of a bar with gaps: how far the price usually moves.",
     inputs: [["period", "Period", 14, 2, 500, 1]],
@@ -517,6 +532,25 @@ function splitDirection(x, values) {
     down[index * 2 + 1] = falls || fallsNext ? values[index] : NaN;
   }
   return { up, down };
+}
+
+// NOTE: The labels of a pane that has an axis of its own (the periods of a spectrum) stand at its bottom; a
+// marked one gets a line across the pane in the color of the indicator.
+function labelsRenderer(colors, color) {
+  return (params, api) => {
+    const area = params.coordSys;
+    const place = api.coord([api.value(0), 0])[0];
+    const marked = api.value(3) > 0;
+    const align = place < area.x + 24 ? "left" : place > area.x + area.width - 24 ? "right" : "center";
+    const children = [{ type: "text", silent: true, x: place, y: area.y + area.height - 2,
+      style: { text: String(api.value(2)), fill: marked ? color : colors.text, fontSize: 10, fontFamily: colors.mono,
+        align, verticalAlign: "bottom", opacity: marked ? 1 : 0.7 } }];
+    if (marked) {
+      children.push({ type: "line", silent: true, shape: { x1: place, y1: area.y, x2: place, y2: area.y + area.height },
+        style: { stroke: color, lineWidth: 1, lineDash: [3, 3] } });
+    }
+    return { type: "group", children };
+  };
 }
 
 function barsRenderer(colors, candles) {
@@ -1126,7 +1160,7 @@ class ChartStudy {
     const frame = this.frame();
     this.fitted = frame ? frame.join(":") : "";
     for (const item of this.items) {
-      this.results.set(item.id, indicatorOf(item.key).compute(source, item.inputs, frame));
+      this.results.set(item.id, indicatorOf(item.key).compute(source, item.inputs, frame, item.state));
     }
     this.atop.clear();
     for (const item of this.items) {
@@ -1188,7 +1222,7 @@ class ChartStudy {
     const series = [];
     for (const item of this.items.filter((entry) => !entry.hidden && indicatorOf(entry.key).windowed)) {
       const place = this.placed.get(item.id);
-      this.results.set(item.id, indicatorOf(item.key).compute(this.source, item.inputs, frame));
+      this.results.set(item.id, indicatorOf(item.key).compute(this.source, item.inputs, frame, item.state));
       if (place) {
         series.push(...this.seriesOf(item, place[0], place[1], this.colors));
       }
@@ -1403,7 +1437,7 @@ class ChartStudy {
       return "–";
     }
     return format === "price" ? value.toFixed(this.view.digits) : format === "points" ? value.toFixed(0) :
-      value.toFixed(1);
+      format === "decibel" ? `${value.toFixed(0)} dB` : value.toFixed(1);
   }
 
   partColor(item, part, index, colors) {
@@ -1461,7 +1495,7 @@ class ChartStudy {
         const [x, value] = this.chart.convertFromPixel({ xAxisIndex: place[0], yAxisIndex: place[1] }, pixel);
         const index = this.indexAt(x);
         const state = indicator.click({ index, value, time: index >= 0 ? this.source.time[index] : NaN,
-          frame: this.frame() }, item.state, item.inputs);
+          frame: this.frame() }, item.state, item.inputs, this.results.get(item.id));
         this.change(item.id, { state: state === undefined ? null : state });
         return;
       }
@@ -1501,9 +1535,15 @@ class ChartStudy {
         const split = splitDirection(source.x, part.values);
         list.push(lineOf(`${id}/up`, split.up, colors.up), lineOf(`${id}/down`, split.down, colors.down));
       } else {
-        list.push(lineOf(id, packSeries(source.x, part.values), color, part.style));
+        list.push({ ...lineOf(id, packSeries(source.x, part.values), color, part.style),
+          ...(part.area ? { areaStyle: { color: alphaColor(color, 0.18), origin: "start" } } : {}) });
       }
     });
+    if (result.labels) {
+      list.push({ ...base, id: `${item.id}/labels`, type: "custom", dimensions: ["x", "zero",
+        { name: "text", type: "ordinal" }, "marked"], encode: { x: "x", y: "zero" }, data: result.labels, renderItem: labelsRenderer(colors, STUDY_COLORS[item.color %
+        STUDY_COLORS.length]), clip: false, animation: false, z: 4 });
+    }
     const levels = indicator.levels || [];
     if (levels.length || indicator.zone) {
       list.push({ ...base, id: `${item.id}/levels`, type: "line", data: [], animation: false,
@@ -1684,7 +1724,7 @@ class ChartStudy {
     for (const item of this.items.filter((entry) => !entry.hidden)) {
       const indicator = indicatorOf(item.key);
       const result = this.results.get(item.id);
-      const bars = result.parts.some((part) => part.kind === "bars");
+      const bars = result.parts.some((part) => part.kind === "bars" || part.area);
       const rest = bars ? 0 : undefined;
       const pane = info.grids.findIndex((grid) => grid.item === item);
       const own = pane > 0 || indicator.group === "pane";
@@ -2184,6 +2224,9 @@ class ChartStudy {
         value.style.color = this.valueColor(item, part, index, colors);
         return value;
       }));
+      if (result.note) {
+        values.append(element("span", "muted", result.note(index)));
+      }
     }
   }
 
