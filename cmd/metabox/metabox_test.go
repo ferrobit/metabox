@@ -23,3 +23,8 @@ func TestMetabox_BadConfig(t *testing.T) {
 	require.NoError(t, os.Unsetenv("HOME"))
 	require.Equal(t, 1, run([]string{"--serve"}))
 }
+
+func TestMetabox_BadEngine(t *testing.T) {
+	require.Equal(t, 2, run([]string{"--engine", "chrome"}))
+	require.Equal(t, 2, run([]string{"--serve", "--engine="}))
+}

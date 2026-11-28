@@ -8,7 +8,7 @@ import (
 	"orion.io/tools/metabox/pkg/server"
 )
 
-func showWindow(url string, geometry gui.Geometry) (gui.Geometry, error) {
+func showNative(url string, geometry gui.Geometry) (gui.Geometry, error) {
 	result, err := gui.Run(WindowTitle, url, geometry)
 	if err == nil {
 		return result, nil

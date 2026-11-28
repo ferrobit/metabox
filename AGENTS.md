@@ -70,7 +70,8 @@
 - Charts are built by `ChartStudy` in `web/chart.js` (indicators, linked panes, marks, popovers);
   `SymbolView` in `web/app.js` only loads the data.
 - Files and folders are chosen with the system dialog of the desktop window
-  (`metaboxGui.chooseFile`, `chooseFolder` in `pkg/gui/gui.c`). Never build an own file browser.
+  (`metaboxGui.chooseFile`, `chooseFolder` in `pkg/gui/gui.c` and `pkg/gui/electron/preload.js`).
+  Never build an own file browser.
 - Look at the result before reporting a change in `web/`: `make shots` (or
   `node scripts/uishots.js <filter>`) shoots every screen with a mocked API into
   `/tmp/metabox-ui/shots` and builds a gallery there (`index.html`). Shoot a set before the
@@ -78,6 +79,22 @@
   dialog or state gets a scene in `scripts/uishots/scenes.js`, a new endpoint a mock in
   `scripts/uishots/mock.js`. `node scripts/uishots.js --serve` opens the UI with mocked data.
   `node scripts/uiaudit.js` prints the heights, paddings, radii and font sizes of the controls.
+
+## Desktop window
+
+- `metabox --engine electron` (the default) shows the UI in Electron; `--engine native` uses
+  WebKitGTK on Linux and WebView2 on Windows. If Electron is missing or fails to start, metabox
+  falls back to the native window.
+- The Electron shell (`pkg/gui/electron`: `main.js`, `preload.js`, `package.json`) is embedded in
+  the binary and written to `<user cache>/metabox/electron/app` at start. Electron itself is
+  found in this order: `METABOX_ELECTRON`, `electron/` next to the binary,
+  `dist/electron/<goos>-<goarch>/`, `node_modules/electron/dist/`, `electron` on `PATH`.
+- `make electron` downloads `ELECTRON_VERSION` for Linux and Windows into `dist/electron`;
+  `make dist` puts each binary next to its Electron in `dist/metabox-<goos>-amd64` and packs the
+  Windows folder into a zip.
+- `window.metaboxGui` (window buttons, maximized state, file dialogs) has one API in `gui.c` and
+  `preload.js`; change them together. The WebView2 window has no bridge and keeps the system
+  title bar.
 
 ## Threads
 

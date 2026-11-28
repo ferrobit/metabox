@@ -32,7 +32,14 @@ func run(arguments []string) int {
 	flags := flag.NewFlagSet("metabox", flag.ContinueOnError)
 	serve := flags.Bool("serve", false, "run only the web server without a desktop window")
 	watchdog := flags.Bool("watchdog", false, "exit when the web page stops pinging the server")
+	engine := flags.String("engine", gui.EngineElectron,
+		"desktop window engine: electron, or native (WebKitGTK on Linux, WebView2 on Windows)")
 	if err := flags.Parse(arguments); err != nil {
+		return 2
+	}
+	window, err := gui.ParseEngine(*engine)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "metabox: %v\n", err)
 		return 2
 	}
 	if !*serve {
@@ -79,7 +86,7 @@ func run(arguments []string) int {
 	if *serve {
 		err = server.Serve(ctx, server.DefaultAddress, library, dictionary, terminals)
 	} else {
-		err = runWindow(ctx, library, dictionary, terminals)
+		err = runWindow(ctx, window, library, dictionary, terminals)
 	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "metabox: %v\n", err)
@@ -88,8 +95,8 @@ func run(arguments []string) int {
 	return 0
 }
 
-func runWindow(ctx context.Context, library *catalog.Catalog, dictionary *symbols.Database,
-	terminals *desk.Manager) error {
+func runWindow(ctx context.Context, engine string, library *catalog.Catalog,
+	dictionary *symbols.Database, terminals *desk.Manager) error {
 	failures := make(chan error, 1)
 	go func() {
 		failures <- server.Serve(ctx, server.DefaultAddress, library, dictionary, terminals)
@@ -109,12 +116,29 @@ func runWindow(ctx context.Context, library *catalog.Catalog, dictionary *symbol
 		fmt.Fprintf(os.Stderr, "metabox: %v\n", err)
 	}
 	url := "http://" + server.DefaultAddress + "/"
-	if geometry, err = showWindow(url, geometry); err != nil {
+	if geometry, err = showWindow(ctx, engine, url, geometry); err != nil {
 		return fmt.Errorf("failed to run window: %w", err)
 	} else if err = gui.SaveGeometry(path, geometry); err != nil {
 		return fmt.Errorf("failed to save window settings: %w", err)
 	}
 	return nil
+}
+
+func showWindow(ctx context.Context, engine, url string,
+	geometry gui.Geometry) (gui.Geometry, error) {
+	if engine != gui.EngineElectron {
+		return showNative(url, geometry)
+	}
+	if electron, err := gui.FindElectron(); err != nil {
+		fmt.Fprintf(os.Stderr, "metabox: %v, using the native window\n", err)
+	} else if result, err := gui.RunElectron(ctx, electron, WindowTitle, url, geometry); err == nil {
+		return result, nil
+	} else if ctx.Err() != nil {
+		return geometry, nil
+	} else {
+		fmt.Fprintf(os.Stderr, "metabox: %v, using the native window\n", err)
+	}
+	return showNative(url, geometry)
 }
 
 func waitServer(address string, failures chan error) error {

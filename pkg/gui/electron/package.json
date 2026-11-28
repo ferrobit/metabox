@@ -1,0 +1,9 @@
+{
+  "name": "metabox",
+  "productName": "metabox",
+  "description": "Quotes database viewer",
+  "version": "0.2.0",
+  "private": true,
+  "main": "main.js",
+  "desktopName": "metabox.desktop"
+}

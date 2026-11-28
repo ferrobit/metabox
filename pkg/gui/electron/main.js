@@ -1,0 +1,144 @@
+"use strict";
+
+const { app, BrowserWindow, dialog, ipcMain, shell } = require("electron");
+const path = require("node:path");
+
+const GEOMETRY_MARKER = "metabox-geometry";
+const MINIMUM_SIZE = 320;
+
+function option(name, fallback) {
+  const prefix = `--metabox-${name}=`;
+  const found = process.argv.find((item) => item.startsWith(prefix));
+  return found === undefined ? fallback : found.slice(prefix.length);
+}
+
+function parseGeometry(text) {
+  const [x, y, width, height, maximized] = text.split(",").map((item) => Number.parseInt(item, 10));
+  const result = { x: -1, y: -1, width: 1280, height: 800, maximized: maximized === 1 };
+  if (Number.isFinite(width) && Number.isFinite(height) && width >= MINIMUM_SIZE && height >= MINIMUM_SIZE) {
+    result.width = width;
+    result.height = height;
+  }
+  if (Number.isFinite(x) && Number.isFinite(y)) {
+    result.x = x;
+    result.y = y;
+  }
+  return result;
+}
+
+const url = option("url", "http://127.0.0.1:8800/");
+const origin = new URL(url).origin;
+const title = option("title", "metabox");
+const icon = option("icon", "");
+const profile = option("profile", "");
+const geometry = parseGeometry(option("geometry", ""));
+let window = null;
+let closed = null;
+
+if (profile) {
+  app.setPath("userData", profile);
+}
+app.setName("metabox");
+
+function sameOrigin(target) {
+  try {
+    return new URL(target).origin === origin;
+  } catch {
+    return false;
+  }
+}
+
+function openOutside(target) {
+  if (/^https?:/.test(target)) {
+    shell.openExternal(target).catch(() => {});
+  }
+}
+
+function sendState() {
+  if (window && !window.isDestroyed()) {
+    window.webContents.send("metabox:state", window.isMaximized());
+  }
+}
+
+function toggleMaximize() {
+  if (window.isMaximized()) {
+    window.unmaximize();
+  } else {
+    window.maximize();
+  }
+}
+
+function createWindow() {
+  const options = { title, width: geometry.width, height: geometry.height, minWidth: MINIMUM_SIZE,
+    minHeight: MINIMUM_SIZE, frame: false, show: false, backgroundColor: "#181818",
+    webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: false, nodeIntegration: false,
+      sandbox: false, spellcheck: false } };
+  if (icon) {
+    options.icon = icon;
+  }
+  if (geometry.x !== -1 || geometry.y !== -1) {
+    options.x = geometry.x;
+    options.y = geometry.y;
+  }
+  window = new BrowserWindow(options);
+  window.removeMenu();
+  if (geometry.maximized) {
+    window.maximize();
+  }
+  window.once("ready-to-show", () => window.show());
+  for (const name of ["maximize", "unmaximize", "restore", "enter-full-screen", "leave-full-screen"]) {
+    window.on(name, sendState);
+  }
+  window.on("close", () => {
+    const bounds = window.getNormalBounds();
+    closed = { ...bounds, maximized: window.isMaximized() };
+  });
+  window.webContents.setWindowOpenHandler(({ url: target }) => {
+    openOutside(target);
+    return { action: "deny" };
+  });
+  window.webContents.on("will-navigate", (event, target) => {
+    if (!sameOrigin(target)) {
+      event.preventDefault();
+      openOutside(target);
+    }
+  });
+  window.loadURL(url);
+}
+
+ipcMain.on("metabox:command", (event, name) => {
+  if (!window || event.sender !== window.webContents) {
+    return;
+  }
+  switch (name) {
+    case "minimize":
+      window.minimize();
+      break;
+    case "maximize":
+      toggleMaximize();
+      break;
+    case "close":
+      window.close();
+      break;
+    case "state":
+      sendState();
+      break;
+  }
+});
+
+ipcMain.handle("metabox:choose", async (event, kind, start) => {
+  const folder = kind === "folder";
+  const result = await dialog.showOpenDialog(window, { title: folder ? "Choose Folder" : "Choose File",
+    defaultPath: start || undefined, properties: folder ? ["openDirectory", "createDirectory"] : ["openFile"] });
+  return result.canceled || result.filePaths.length === 0 ? null : result.filePaths[0];
+});
+
+app.on("window-all-closed", () => {
+  if (closed) {
+    process.stdout.write(`${GEOMETRY_MARKER} ${closed.x} ${closed.y} ${closed.width} ${closed.height} ` +
+      `${closed.maximized ? 1 : 0}\n`);
+  }
+  app.quit();
+});
+
+app.whenReady().then(createWindow);

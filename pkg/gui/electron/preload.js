@@ -1,0 +1,43 @@
+"use strict";
+
+const { ipcRenderer } = require("electron");
+
+// NOTE: The same bridge as the WebKitGTK window. Resize edges and dragging are
+// handled by Chromium itself, so "region:" messages are dropped and the title bar gets
+// -webkit-app-region instead.
+const DRAG_STYLE = ".titlebar[data-window-drag] { -webkit-app-region: drag; }" +
+  ".titlebar button, .titlebar input, .titlebar select, .titlebar textarea, .titlebar a," +
+  ".titlebar [data-window-nodrag], dialog, .menu, [class*=\"popover\"] { -webkit-app-region: no-drag; }";
+
+window.metaboxGui = {
+  engine: "electron",
+  maximized: false,
+  listeners: [],
+  post(message) {
+    const text = String(message);
+    if (text.startsWith("region:")) {
+      return;
+    }
+    ipcRenderer.send("metabox:command", text);
+  },
+  onState(maximized) {
+    this.maximized = !!maximized;
+    for (const listener of this.listeners) {
+      listener(this.maximized);
+    }
+  },
+  chooseFolder(start) {
+    return ipcRenderer.invoke("metabox:choose", "folder", start || "");
+  },
+  chooseFile(start) {
+    return ipcRenderer.invoke("metabox:choose", "file", start || "");
+  },
+};
+
+ipcRenderer.on("metabox:state", (event, maximized) => window.metaboxGui.onState(maximized));
+
+window.addEventListener("DOMContentLoaded", () => {
+  const style = document.createElement("style");
+  style.textContent = DRAG_STYLE;
+  document.head.append(style);
+});

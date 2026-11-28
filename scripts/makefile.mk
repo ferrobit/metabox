@@ -14,10 +14,19 @@ CLANG_FORMAT := clang-format
 PORT := 8800
 URL := http://localhost:$(PORT)/
 
+ELECTRON_VERSION := 45.3.2
+ELECTRON_URL := https://github.com/electron/electron/releases/download/v$(ELECTRON_VERSION)
+ELECTRON_DIR := dist/electron
+ELECTRON_PLATFORMS := linux-amd64:linux-x64 windows-amd64:win32-x64
+CURL := curl -fL --retry 3 --progress-bar
+UNZIP := bsdtar -xf
+ZIP := bsdtar -a -cf
+ENGINE := electron
+
 COMMIT_FILE := scripts/commit.txt
 COMMIT_RUN := scripts/commit.run
 
-all: prepare metabox metabox.exe commit
+all: prepare metabox metabox.exe electron commit
 
 prepare:
 	@if [ -f $(COMMIT_RUN) ]; then \
@@ -33,7 +42,30 @@ metabox.exe: prepare
 	CGO_ENABLED=1 GOOS=windows GOARCH=amd64 CC=$(WINCC) \
 		$(GO) build -ldflags "$(LDFLAGS) -H windowsgui" -o $@ ./cmd/metabox
 
-commit: metabox metabox.exe
+electron:
+	@for pair in $(ELECTRON_PLATFORMS); do \
+		platform=$${pair%%:*}; archive=electron-v$(ELECTRON_VERSION)-$${pair##*:}.zip; \
+		if [ "$$(cat $(ELECTRON_DIR)/$$platform/version 2> /dev/null)" = "$(ELECTRON_VERSION)" ]; then \
+			continue; \
+		fi; \
+		echo "downloading $$archive"; \
+		mkdir -p $(ELECTRON_DIR) && \
+		$(CURL) -o $(ELECTRON_DIR)/$$archive $(ELECTRON_URL)/$$archive && \
+		$(RM) -r $(ELECTRON_DIR)/$$platform && mkdir -p $(ELECTRON_DIR)/$$platform && \
+		(cd $(ELECTRON_DIR)/$$platform && $(UNZIP) ../$$archive) && \
+		$(RM) $(ELECTRON_DIR)/$$archive || exit 1; \
+	done
+
+dist: metabox metabox.exe electron
+	$(RM) -r dist/metabox-linux-amd64 dist/metabox-windows-amd64 dist/metabox-windows-amd64.zip
+	mkdir -p dist/metabox-linux-amd64 dist/metabox-windows-amd64
+	cp metabox dist/metabox-linux-amd64/
+	cp -a $(ELECTRON_DIR)/linux-amd64 dist/metabox-linux-amd64/electron
+	cp metabox.exe dist/metabox-windows-amd64/
+	cp -a $(ELECTRON_DIR)/windows-amd64 dist/metabox-windows-amd64/electron
+	cd dist && $(ZIP) metabox-windows-amd64.zip metabox-windows-amd64
+
+commit: metabox metabox.exe electron
 	@if [ -f $(COMMIT_FILE) ]; then \
 		git add -A && git commit -F $(COMMIT_FILE) && $(RM) $(COMMIT_FILE); \
 	fi
@@ -55,10 +87,10 @@ define wait_metabox
 	echo "metabox did not start, see metabox.log:" >&2; cat metabox.log >&2; exit 1
 endef
 
-run:
+run: electron
 	$(stop_metabox)
 	$(MAKE) --no-print-directory metabox
-	nohup ./metabox > metabox.log 2>&1 &
+	nohup ./metabox --engine $(ENGINE) > metabox.log 2>&1 &
 	$(wait_metabox)
 
 serve:
@@ -123,5 +155,5 @@ tidy:
 vendor:
 	$(GO) mod vendor
 
-.PHONY: all prepare metabox metabox.exe commit run serve mql5 format mt5expert test shots samples \
+.PHONY: all prepare metabox metabox.exe electron dist commit run serve mql5 format mt5expert test shots samples \
 	stress profile clean tidy vendor
