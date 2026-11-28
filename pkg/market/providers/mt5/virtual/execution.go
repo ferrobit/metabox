@@ -569,8 +569,8 @@ func (self *Virtual) execute(source *order, buy bool, volume, price Double, targ
 	item := deal{ticket: self.nextDeal(), order: source.ticket, symbol: source.symbol,
 		name: spec.Name, time: self.time, timeMsc: self.timeMsc, kind: dealType(buy),
 		entry: types.DealEntryIn, magic: source.magic, reason: dealReason(source.reason),
-		volume: volume, price: price, commission: -spec.Commission * volume, sl: source.sl,
-		tp: source.tp, comment: source.comment}
+		volume: volume, price: price, commission: self.money(-spec.Commission * volume),
+		sl: source.sl, tp: source.tp, comment: source.comment}
 	if target < 0 {
 		self.positions = append(self.positions, position{ticket: source.ticket,
 			identifier: source.ticket, symbol: source.symbol, name: spec.Name, buy: buy,
@@ -582,7 +582,7 @@ func (self *Virtual) execute(source *order, buy bool, volume, price Double, targ
 	} else if position := &self.positions[target]; position.buy == buy {
 		position.priceOpen = (position.priceOpen*position.volume + price*volume) /
 			(position.volume + volume)
-		position.volume += volume
+		position.volume = snap(position.volume+volume, spec.VolumeStep)
 		if source.sl != 0 || source.tp != 0 {
 			position.sl, position.tp = source.sl, source.tp
 		}
@@ -591,19 +591,20 @@ func (self *Virtual) execute(source *order, buy bool, volume, price Double, targ
 		closed := min(volume, position.volume)
 		share := closed / position.volume
 		item.profit, _ = self.profit(market, position.buy, closed, position.priceOpen, price)
-		item.swap = position.swap * share
+		item.profit, item.swap = self.money(item.profit), self.money(position.swap*share)
 		position.swap -= item.swap
 		position.timeUpdate, position.updateMsc = self.time, self.timeMsc
 		switch {
 		case volume < position.volume-Epsilon:
 			item.entry = types.DealEntryOut
-			position.volume -= volume
+			position.volume = snap(position.volume-volume, spec.VolumeStep)
 		case volume <= position.volume+Epsilon:
 			item.entry = types.DealEntryOut
 			position.volume = 0
 		default:
 			item.entry = types.DealEntryInout
-			position.buy, position.volume, position.priceOpen = buy, volume-position.volume, price
+			position.buy, position.priceOpen = buy, price
+			position.volume = snap(volume-position.volume, spec.VolumeStep)
 			position.ticket, position.sl, position.tp = source.ticket, source.sl, source.tp
 			position.swap, position.price = 0, market.closePrice(buy)
 		}
@@ -611,7 +612,7 @@ func (self *Virtual) execute(source *order, buy bool, volume, price Double, targ
 	position := &self.positions[target]
 	item.positionID = position.identifier
 	source.positionID = position.identifier
-	self.balance += item.profit + item.swap + item.commission
+	self.balance = self.money(self.balance + item.profit + item.swap + item.commission)
 	self.addDeal(item)
 	if position.volume <= Epsilon {
 		self.removePosition(target)
@@ -630,10 +631,10 @@ func (self *Virtual) closeBy(source *order, idx int, volume, price Double, by Ul
 		positionID: position.identifier, volume: volume, price: price, comment: source.comment}
 	share := volume / position.volume
 	item.profit, _ = self.profit(market, position.buy, volume, position.priceOpen, price)
-	item.swap = position.swap * share
+	item.profit, item.swap = self.money(item.profit), self.money(position.swap*share)
 	position.swap -= item.swap
-	position.volume -= volume
-	self.balance += item.profit + item.swap
+	position.volume = snap(position.volume-volume, market.spec.VolumeStep)
+	self.balance = self.money(self.balance + item.profit + item.swap)
 	self.dealIdx[item.ticket] = len(self.deals)
 	self.deals = append(self.deals, item)
 	self.changed = true

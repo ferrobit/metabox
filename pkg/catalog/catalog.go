@@ -415,6 +415,9 @@ func (self *Catalog) open(kind, provider, symbol string) (series.Database, error
 	defer self.mutex.Unlock()
 	if opened, ok := self.databases[path]; ok {
 		return opened.database, nil
+	} else if version, old := obsolete(path); old {
+		return nil, fmt.Errorf("symbol '%v': %w (%v), import its files again", symbol,
+			ErrObsolete, version)
 	}
 	database, freeFunc, err := openSeries(path, series.ModeReadOnly,
 		self.describe(self.settings.Open(), provider, symbol))

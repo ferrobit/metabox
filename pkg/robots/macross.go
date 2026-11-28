@@ -41,6 +41,7 @@ type maCross struct {
 	trail     types.Double
 	volume    types.Double
 	point     types.Double
+	scale     float64
 	digits    int
 	level     types.Double
 	filling   types.EnumOrderTypeFilling
@@ -115,6 +116,7 @@ func (self *average) value() types.Double {
 func (self *maCross) OnInit() types.Int {
 	self.point = self.SymbolInfoDouble(self.symbol, types.SymbolPoint)
 	self.digits = int(self.SymbolInfoInteger(self.symbol, types.SymbolDigits))
+	self.scale = math.Pow10(self.digits)
 	self.level = types.Double(self.SymbolInfoInteger(self.symbol, types.SymbolTradeStopsLevel))
 	minimum := self.SymbolInfoDouble(self.symbol, types.SymbolVolumeMin)
 	maximum := self.SymbolInfoDouble(self.symbol, types.SymbolVolumeMax)
@@ -283,7 +285,7 @@ func (self *maCross) send() bool {
 }
 
 func (self *maCross) normalize(price types.Double) types.Double {
-	return types.Double(math.Round(float64(price/self.point))) * self.point
+	return types.Double(math.Round(float64(price)*self.scale) / self.scale)
 }
 
 func (self *maCross) pick(price, fallback types.Double) types.Double {

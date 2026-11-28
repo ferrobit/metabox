@@ -1,6 +1,10 @@
 package virtual
 
-import "orion.io/tools/metabox/pkg/market/providers/mt5/types"
+import (
+	"math"
+
+	"orion.io/tools/metabox/pkg/market/providers/mt5/types"
+)
 
 type exposure struct {
 	symbol int
@@ -36,6 +40,13 @@ func (self *Virtual) convert(amount Double, currency string) (Double, bool) {
 	} else {
 		return 0, false
 	}
+}
+
+// NOTE: The money of a deal is rounded to the digits of the account currency, like a trade server
+// NOTE: does it; otherwise the balance collects the noise of the floating point.
+func (self *Virtual) money(value Double) Double {
+	scale := math.Pow10(int(self.config.CurrencyDigits))
+	return Double(math.Round(float64(value)*scale) / scale)
 }
 
 func (self *Virtual) profit(market *market, buy bool, volume, open, close Double) (Double, bool) {

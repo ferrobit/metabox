@@ -82,9 +82,17 @@ const (
 )
 
 const (
+	FilesDelete = "delete"
+	FilesKeep   = "keep"
+)
+
+const (
 	FormatJSON                 = "json"
 	FieldsHeader               = "X-Record-Fields"
 	RecordsHeader              = "X-Source-Records"
+	GapHeader                  = "X-Gap-Least"
+	GapFields                  = "start,end"
+	GapRecordSize              = 2 * 8
 	QuoteFields                = "time,bid,ask"
 	CandleFields               = "time,index,open,close,low,high"
 	QuoteRecordSize            = 3 * 8
@@ -125,11 +133,14 @@ func NewHandler(catalog *catalog.Catalog, dictionary *symbols.Database,
 	mux.HandleFunc("POST /api/dictionary/symbols/{category}/update", api.updateDictionary)
 	mux.HandleFunc("GET /api/{kind}/providers", api.listProviders)
 	mux.HandleFunc("POST /api/{kind}/providers", api.createProvider)
+	mux.HandleFunc("DELETE /api/{kind}/providers/{provider}", api.removeProvider)
 	mux.HandleFunc("POST /api/{kind}/providers/{provider}/symbols", api.importSymbol)
 	mux.HandleFunc("GET /api/{kind}/providers/{provider}/symbols/{symbol}", api.readSymbol)
+	mux.HandleFunc("DELETE /api/{kind}/providers/{provider}/symbols/{symbol}", api.removeSymbol)
 	mux.HandleFunc("POST /api/{kind}/providers/{provider}/symbols/{symbol}/folder",
 		api.openFolder)
 	mux.HandleFunc("GET /api/{kind}/providers/{provider}/symbols/{symbol}/range", api.readRange)
+	mux.HandleFunc("GET /api/{kind}/providers/{provider}/symbols/{symbol}/gaps", api.readGaps)
 	mux.HandleFunc("GET /api/{kind}/providers/{provider}/symbols/{symbol}/quotes",
 		api.readQuotes)
 	mux.HandleFunc("GET /api/{kind}/providers/{provider}/symbols/{symbol}/candles",
@@ -159,7 +170,8 @@ func writeError(writer http.ResponseWriter, err error) {
 		errors.Is(err, desk.ErrInvalid) {
 		status = http.StatusBadRequest
 	} else if errors.Is(err, os.ErrExist) || errors.Is(err, catalog.ErrBusy) ||
-		errors.Is(err, catalog.ErrBenchmarkBusy) || errors.Is(err, desk.ErrRejected) {
+		errors.Is(err, catalog.ErrBenchmarkBusy) || errors.Is(err, catalog.ErrObsolete) ||
+		errors.Is(err, desk.ErrRejected) {
 		status = http.StatusConflict
 	} else if errors.Is(err, os.ErrNotExist) || errors.Is(err, desk.ErrNotFound) {
 		status = http.StatusNotFound
@@ -442,6 +454,46 @@ func (self *apiHandler) openFolder(writer http.ResponseWriter, request *http.Req
 	}
 }
 
+// NOTE: Files of the computer of the server are deleted, so only its own window may ask. The
+// query 'files=keep' takes the database out of the catalog and keeps its files: the answer
+// tells where they are now.
+func (self *apiHandler) removeProvider(writer http.ResponseWriter, request *http.Request) {
+	if _, err := localAddress(request); err != nil {
+		writeJSON(writer, http.StatusForbidden, map[string]string{"error": err.Error()})
+	} else if keep, err := keepFiles(request); err != nil {
+		writeError(writer, err)
+	} else if kept, err := self.catalog.RemoveProvider(request.PathValue("kind"),
+		request.PathValue("provider"), keep); err != nil {
+		writeError(writer, err)
+	} else {
+		writeJSON(writer, http.StatusOK, map[string]string{"kept": kept})
+	}
+}
+
+func (self *apiHandler) removeSymbol(writer http.ResponseWriter, request *http.Request) {
+	if _, err := localAddress(request); err != nil {
+		writeJSON(writer, http.StatusForbidden, map[string]string{"error": err.Error()})
+	} else if keep, err := keepFiles(request); err != nil {
+		writeError(writer, err)
+	} else if kept, err := self.catalog.RemoveSymbol(request.PathValue("kind"),
+		request.PathValue("provider"), request.PathValue("symbol"), keep); err != nil {
+		writeError(writer, err)
+	} else {
+		writeJSON(writer, http.StatusOK, map[string]string{"kept": kept})
+	}
+}
+
+func keepFiles(request *http.Request) (bool, error) {
+	switch value := request.URL.Query().Get("files"); value {
+	case "", FilesDelete:
+		return false, nil
+	case FilesKeep:
+		return true, nil
+	default:
+		return false, fmt.Errorf("%w: files '%v'", catalog.ErrInvalidName, value)
+	}
+}
+
 func (self *apiHandler) readRange(writer http.ResponseWriter, request *http.Request) {
 	if result, err := self.catalog.QuoteRange(request.PathValue("kind"),
 		request.PathValue("provider"), request.PathValue("symbol")); err != nil {
@@ -449,6 +501,34 @@ func (self *apiHandler) readRange(writer http.ResponseWriter, request *http.Requ
 	} else {
 		writeJSON(writer, http.StatusOK, result)
 	}
+}
+
+// NOTE: The pauses of a tick history that last `least` microseconds or more, see catalog.QuoteGaps:
+// pairs of times in milliseconds. The header tells the `least` of the answer.
+func (self *apiHandler) readGaps(writer http.ResponseWriter, request *http.Request) {
+	query := request.URL.Query()
+	least, err := strconv.ParseUint(query.Get("least"), 10, 64)
+	if err != nil {
+		writeError(writer, fmt.Errorf("%w: least %q", catalog.ErrInvalidName, query.Get("least")))
+		return
+	}
+	gaps, least, err := self.catalog.QuoteGaps(request.Context(), request.PathValue("kind"),
+		request.PathValue("provider"), request.PathValue("symbol"), least, nil)
+	if err != nil {
+		writeError(writer, err)
+		return
+	}
+	writer.Header().Set(GapHeader, strconv.FormatUint(least, 10))
+	if query.Get("format") == FormatJSON {
+		writeJSON(writer, http.StatusOK, append([]catalog.QuoteGap{}, gaps...))
+		return
+	}
+	result := make([]byte, 0, len(gaps)*GapRecordSize)
+	for _, gap := range gaps {
+		result = appendFloat(appendFloat(result, float64(gap.Start)/MicrosecondsPerMillisecond),
+			float64(gap.End)/MicrosecondsPerMillisecond)
+	}
+	writeBinary(writer, GapFields, result)
 }
 
 func (self *apiHandler) readQuotes(writer http.ResponseWriter, request *http.Request) {

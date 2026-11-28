@@ -8,7 +8,8 @@ const CHART_OPTIONS_KEY = "metabox.chart.options";
 const CHART_STUDY_KEY = "metabox.chart.study";
 const CHART_OPTION_DEFAULTS = { smoothing: 0, animation: true, follow: true, tooltip: true, ask: true, area: true,
   gradient: true, spread: true, bands: true, zones: true, grid: true, crosshair: true, slider: true,
-  trades: true, signals: true, notes: true, lines: true, last: true, flashHold: 0.2, flashFade: 0.5, muted: [] };
+  trades: true, signals: true, notes: true, lines: true, last: true, flashHold: 0.2, flashFade: 0.5, muted: [],
+  pauses: true, pauseMarks: true, calm: true };
 // NOTE: Everything a chart draws beyond the price itself has its own switch: [option, label, description].
 // Settings and the chart menu are built from this list, so a new decoration is one line here.
 const CHART_DECORATIONS = [
@@ -22,6 +23,16 @@ const CHART_DECORATIONS = [
   ["crosshair", "Crosshair", "The lines that follow the mouse, with the values under it in the legend and the " +
     "tooltip. Off: the legend shows the last values."],
   ["slider", "Zoom Bar under the Chart", "The small copy of the whole chart with the visible part marked."],
+  ["pauseMarks", "Marks of Market Pauses", "A small notch on the time scale with the length of the pause, where " +
+    "the market stood still for more than an hour."],
+];
+// NOTE: How a chart treats its data: [option, label, description]. Settings and the chart menu are built
+// from this list too.
+const CHART_BEHAVIORS = [
+  ["pauses", "Hide Market Pauses", "A tick chart cuts out every pause that is longer than an hour (a weekend, a " +
+    "holiday): the ticks before and after it stand side by side, as candles do."],
+  ["calm", "Ignore Price Spikes in the Scale", "A short spike far away from the other prices does not squeeze " +
+    "the chart: the price scale fits the rest and the spike runs out of the plot."],
 ];
 const AREA_TONE = 0.22;
 const AREA_FLAT = 0.1;
@@ -46,6 +57,28 @@ const WHEEL_ZOOM = [1.1, 1.2, 1.4];
 const CANDLES_LEAST = 10;
 const TICKS_LEAST = 1;
 const APPEND_NEAR = 0.005;
+const MONTH_CANDLES = 800;
+const CALM_LEAST = 32;
+const CALM_SAMPLE = 512;
+const CALM_SHARE = 0.02;
+const CALM_REACH = 1;
+const CALM_RUN = 2;
+const CALM_RUN_SHARE = 256;
+const PAUSE_CANDLES = 3;
+const PAUSE_NOTCH = 7;
+const PAUSE_NEAR = 6;
+const PAUSE_LABEL = 44;
+const TICK_ROOM = 96;
+const TICK_REACH = 2;
+const TICK_LIMIT = 400;
+const TICK_DAY = 86400000;
+const TICK_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+// NOTE: The steps of the time scale: [milliseconds, months]. A step in months follows the calendar.
+const TICK_STEPS = [[1, 0], [2, 0], [5, 0], [10, 0], [20, 0], [50, 0], [100, 0], [200, 0], [500, 0], [1000, 0],
+  [2000, 0], [5000, 0], [10000, 0], [15000, 0], [30000, 0], [60000, 0], [120000, 0], [300000, 0], [600000, 0],
+  [900000, 0], [1800000, 0], [3600000, 0], [7200000, 0], [10800000, 0], [14400000, 0], [21600000, 0],
+  [43200000, 0], [TICK_DAY, 0], [2 * TICK_DAY, 0], [7 * TICK_DAY, 0], [30 * TICK_DAY, 1], [91 * TICK_DAY, 3],
+  [182 * TICK_DAY, 6], [365 * TICK_DAY, 12], [730 * TICK_DAY, 24], [1826 * TICK_DAY, 60], [3652 * TICK_DAY, 120]];
 const PAN_START = 4;
 const PANE_HEIGHT = 104;
 const PANE_MIN = 48;
@@ -655,6 +688,96 @@ function openLinePopover(view, entry, x, y) {
   } });
 }
 
+function pauseText(millis) {
+  const minutes = Math.round(millis / 60000);
+  const days = Math.floor(minutes / 1440);
+  const hours = Math.floor(minutes % 1440 / 60);
+  if (days > 0) {
+    return hours > 0 ? `${days}d ${hours}h` : `${days}d`;
+  }
+  return minutes % 60 > 0 ? `${hours}h ${minutes % 60}m` : `${hours}h`;
+}
+
+// NOTE: A pause is a notch that rises from the time scale, with its length next to it. Pauses that
+// stand closer than a few pixels to a neighbour are not drawn: a history of years would turn into a
+// fence. `near` is the distance to the nearest neighbour on the axis.
+function pauseRenderer(colors) {
+  return (params, api) => {
+    const scale = api.size([1, 0])[0];
+    const near = api.value(2) * scale;
+    if (near < PAUSE_NEAR) {
+      return null;
+    }
+    const box = params.coordSys;
+    const x = Math.round(api.coord([api.value(0), 0])[0]) + 0.5;
+    const bottom = box.y + box.height;
+    const children = [{ type: "line", shape: { x1: x, y1: bottom - PAUSE_NOTCH, x2: x, y2: bottom },
+      style: { stroke: colors.text, lineWidth: 1, opacity: 0.9 } },
+    { type: "line", shape: { x1: x, y1: box.y, x2: x, y2: bottom - PAUSE_NOTCH - 2 },
+      style: { stroke: colors.text, lineWidth: 1, lineDash: [1, 5], opacity: 0.35 } }];
+    if (near >= PAUSE_LABEL) {
+      children.push({ type: "text", style: { text: pauseText(api.value(1)), x: x + 4, y: bottom - 13,
+        fill: colors.text, font: `10px ${colors.font}`, opacity: 0.9 } });
+    }
+    return { type: "group", silent: true, children };
+  };
+}
+
+function monthTime(index) {
+  return Date.UTC(Math.floor(index / 12), index % 12);
+}
+
+// NOTE: `dated`: the label of a time of the day names the day too, as the first label of a day does.
+function tickText(time, millis, months, dated) {
+  const date = new Date(time);
+  const two = (value) => String(value).padStart(2, "0");
+  const day = `${date.getUTCDate()} ${TICK_MONTHS[date.getUTCMonth()]}`;
+  if (months >= 12) {
+    return String(date.getUTCFullYear());
+  } else if (months > 0) {
+    return date.getUTCMonth() === 0 ? String(date.getUTCFullYear()) : TICK_MONTHS[date.getUTCMonth()];
+  } else if (millis >= TICK_DAY || time % TICK_DAY === 0) {
+    return millis >= TICK_DAY && date.getUTCDate() === 1 && date.getUTCMonth() === 0 ?
+      String(date.getUTCFullYear()) : day;
+  }
+  const clock = `${two(date.getUTCHours())}:${two(date.getUTCMinutes())}`;
+  if (millis >= 60000) {
+    return dated ? `${day} ${clock}` : clock;
+  }
+  const seconds = `${clock}:${two(date.getUTCSeconds())}`;
+  return millis >= 1000 ? seconds : `${seconds}.${String(date.getUTCMilliseconds()).padStart(3, "0")}`;
+}
+
+// NOTE: The labels of a packed time axis. ECharts would put its ticks at round places of the axis,
+// which are no round times once the pauses are cut out, so the ticks are placed here: at round times
+// of every stretch between the pauses. The result maps a place to its label.
+function timeTicks(gaps, low, high, step) {
+  const [millis, months] = step;
+  const result = new Map();
+  let day = NaN;
+  for (const [from, to] of gaps.pieces(low, high)) {
+    if (months > 0) {
+      const start = new Date(from);
+      let index = Math.ceil((start.getUTCFullYear() * 12 + start.getUTCMonth()) / months) * months;
+      for (let time = monthTime(index); time <= to && result.size < TICK_LIMIT; time = monthTime(index)) {
+        if (time >= from) {
+          result.set(gaps.pack(time), tickText(time, millis, months, false));
+        }
+        index += months;
+      }
+      continue;
+    }
+    // NOTE: Weeks start on Monday; the first day of the clock was a Thursday.
+    const shift = millis === 7 * TICK_DAY ? 4 * TICK_DAY : 0;
+    for (let time = Math.ceil((from - shift) / millis) * millis + shift; time <= to && result.size < TICK_LIMIT;
+      time += millis) {
+      result.set(gaps.pack(time), tickText(time, millis, months, Math.floor(time / TICK_DAY) !== day));
+      day = Math.floor(time / TICK_DAY);
+    }
+  }
+  return result;
+}
+
 class ChartStudy {
   constructor(view) {
     this.view = view;
@@ -685,6 +808,10 @@ class ChartStudy {
     this.margin = [0, 0];
     this.target = null;
     this.wheelFrame = 0;
+    this.gaps = TimeGaps.none;
+    this.pauses = EMPTY_SERIES;
+    this.ticks = null;
+    this.tickFrame = 0;
     this.plot = element("div", "chart-plot");
     this.overlay = element("div", "chart-overlay");
     this.trade = element("div", "chart-trade");
@@ -835,6 +962,7 @@ class ChartStudy {
   dispose() {
     cancelAnimationFrame(this.settleFrame);
     cancelAnimationFrame(this.wheelFrame);
+    cancelAnimationFrame(this.tickFrame);
     this.settleFrame = 0;
     if (this.chart) {
       this.chart.dispose();
@@ -877,12 +1005,19 @@ class ChartStudy {
         bid[index] = data[offset + 1];
         ask[index] = data[offset + 2];
       }
+      // NOTE: The pauses of a database come from the server and cover its whole history, a live chart
+      // finds them in its own ticks.
+      const gaps = !chartOptions.pauses ? TimeGaps.none : view.detail ? view.detail.gaps :
+        TimeGaps.of(source.time, count, GAP_LEAST);
+      this.gaps = gaps;
+      source.x = gaps.count > 0 ? gaps.packAll(source.time, count) : source.time;
       if (level > 0 && count > 0) {
         bid = emaOf(bid, SMOOTHING_TICKS[level], false);
         ask = emaOf(ask, SMOOTHING_TICKS[level], false);
-        this.display = packSeries(source.time, bid, ask);
       }
-      source.x = source.time;
+      if (count > 0 && (level > 0 || gaps.count > 0)) {
+        this.display = packSeries(source.x, bid, ask);
+      }
       for (let index = 0; index < count; index++) {
         source.close[index] = (bid[index] + ask[index]) / 2;
         source.open[index] = index > 0 ? source.close[index - 1] : source.close[index];
@@ -892,10 +1027,11 @@ class ChartStudy {
       source.top = ask;
       source.bottom = bid;
       if (chartOptions.spread && count > 0) {
-        this.band = packSeries(source.time, bid, ask.map((value, index) => value - bid[index]));
+        this.band = packSeries(source.x, bid, ask.map((value, index) => value - bid[index]));
       }
     }
     this.source = source;
+    this.pauses = chartOptions.pauseMarks ? this.pauseMarks(source) : EMPTY_SERIES;
     this.results.clear();
     for (const item of this.items) {
       this.results.set(item.id, indicatorOf(item.key).compute(source, item.inputs));
@@ -904,6 +1040,39 @@ class ChartStudy {
     this.marks = pack.marks.filter((mark) => chartOptions[MARK_TYPES[mark.type]] &&
       !chartOptions.muted.includes(mark.source));
     this.lines = chartOptions.lines ? pack.lines : [];
+  }
+
+  // NOTE: The marks of the pauses: the place, the length and the distance to the nearest other pause.
+  // Candles have no time axis, a pause stands between two of them. A pause between candles is longer
+  // than an hour and than PAUSE_CANDLES candles, so the weekends of a daily chart are not marked.
+  pauseMarks(source) {
+    const places = [];
+    const spans = [];
+    if (source.candles) {
+      let step = Infinity;
+      for (let index = 1; index < source.count; index++) {
+        step = Math.min(step, source.time[index] - source.time[index - 1]);
+      }
+      const least = Math.max(GAP_LEAST, step * PAUSE_CANDLES);
+      for (let index = 1; index < source.count; index++) {
+        if (source.time[index] - source.time[index - 1] > least) {
+          places.push(source.x[index] - 0.5);
+          spans.push(source.time[index] - source.time[index - 1]);
+        }
+      }
+    } else {
+      for (let index = 0; index < this.gaps.count; index++) {
+        places.push(this.gaps.places[index]);
+        spans.push(this.gaps.ends[index] - this.gaps.starts[index]);
+      }
+    }
+    const result = new Float64Array(places.length * 3);
+    for (let index = 0; index < places.length; index++) {
+      const before = index > 0 ? places[index] - places[index - 1] : Infinity;
+      const after = index + 1 < places.length ? places[index + 1] - places[index] : Infinity;
+      result.set([places[index], spans[index], Math.min(before, after, Number.MAX_VALUE)], index * 3);
+    }
+    return result;
   }
 
   // NOTE: Heikin-Ashi candles average out the noise. The strong level smooths the prices first.
@@ -965,17 +1134,107 @@ class ChartStudy {
       const index = Math.round(value) - source.x[0];
       return index >= 0 && index < source.count ? index : -1;
     }
-    let low = 0;
-    let high = source.count - 1;
-    while (low < high) {
-      const middle = (low + high) >> 1;
-      if (source.time[middle] < value) {
-        low = middle + 1;
-      } else {
-        high = middle;
+    const low = Math.min(TimeGaps.below(source.x, value), source.count - 1);
+    return low > 0 && value - source.x[low - 1] < source.x[low] - value ? low - 1 : low;
+  }
+
+  // NOTE: The time of a place on the axis of a tick chart.
+  timeAt(value) {
+    return this.gaps.unpack(value);
+  }
+
+  // NOTE: The step of the time scale for a window of the axis: about one label per TICK_ROOM pixels.
+  tickStep(width) {
+    const room = Math.max(1, (this.plot.clientWidth - CHART_LEFT - AXIS_MIN) / TICK_ROOM);
+    return TICK_STEPS.find(([millis]) => width / millis <= room) || TICK_STEPS[TICK_STEPS.length - 1];
+  }
+
+  // NOTE: The ticks cover the window and TICK_REACH more windows on each side, so a shift of the
+  // window needs new ticks only now and then. Null: the ticks at hand still fit.
+  tickSet(start, end, force) {
+    const step = this.tickStep(end - start);
+    const known = this.ticks;
+    if (!force && known && known.step === step && start >= known.low && end <= known.high) {
+      return null;
+    }
+    const reach = (end - start) * TICK_REACH;
+    const labels = timeTicks(this.gaps, start - reach, end + reach, step);
+    this.ticks = { step, low: start - reach, high: end + reach, labels, values: [...labels.keys()] };
+    return this.ticks;
+  }
+
+  // NOTE: Called with every change of the window of a tick chart. setOption() waits for the next
+  // frame: the event of the zoom comes from inside an update of the chart.
+  retick() {
+    if (this.tickFrame || !this.source || this.source.candles) {
+      return;
+    }
+    this.tickFrame = requestAnimationFrame(() => {
+      this.tickFrame = 0;
+      const zoom = this.range();
+      if (!this.chart || !zoom || !(zoom.endValue > zoom.startValue) || this.source.candles) {
+        return;
+      }
+      const ticks = this.tickSet(zoom.startValue, zoom.endValue, false);
+      if (ticks) {
+        this.chart.setOption({ xAxis: this.info.grids.map((grid, index) => ({ id: `x${index}`,
+          axisTick: { customValues: ticks.values }, axisLabel: { customValues: ticks.values } })) });
+      }
+    });
+  }
+
+  // NOTE: The price scale without the spikes. A spike is a short run of prices far outside the band
+  // of the other prices of the window that comes back into it: a run at an edge of the window or a
+  // long one is a move of the market and stays in the scale.
+  calm(extent) {
+    const source = this.source;
+    const zoom = this.range();
+    let first = 0;
+    let last = source.count - 1;
+    if (zoom && Number.isFinite(zoom.startValue) && Number.isFinite(zoom.endValue)) {
+      first = TimeGaps.below(source.x, zoom.startValue);
+      last = Math.min(last, TimeGaps.below(source.x, zoom.endValue));
+    }
+    const size = last - first + 1;
+    if (!chartOptions.calm || size < CALM_LEAST) {
+      return extent;
+    }
+    const stride = Math.max(1, Math.floor(size / CALM_SAMPLE));
+    const sample = new Float64Array(Math.ceil(size / stride));
+    for (let index = 0; index < sample.length; index++) {
+      sample[index] = source.close[first + index * stride];
+    }
+    sample.sort();
+    const low = sample[Math.floor(sample.length * CALM_SHARE)];
+    const high = sample[Math.ceil(sample.length * (1 - CALM_SHARE)) - 1];
+    const reach = Math.max(high - low, source.point) * CALM_REACH;
+    const limit = Math.max(CALM_RUN, Math.floor(size / CALM_RUN_SHARE));
+    const result = { min: Infinity, max: -Infinity };
+    const run = { size: 0, start: 0, min: 0, max: 0 };
+    let cut = false;
+    for (let index = first; index <= last + 1; index++) {
+      const top = index <= last ? source.top[index] : 0;
+      const bottom = index <= last ? source.bottom[index] : 0;
+      if (index <= last && (top > high + reach || bottom < low - reach)) {
+        run.start = run.size === 0 ? index : run.start;
+        run.min = run.size === 0 ? bottom : Math.min(run.min, bottom);
+        run.max = run.size === 0 ? top : Math.max(run.max, top);
+        run.size++;
+        continue;
+      }
+      if (run.size > 0 && (run.size > limit || run.start === first || index > last)) {
+        result.min = Math.min(result.min, run.min);
+        result.max = Math.max(result.max, run.max);
+      } else if (run.size > 0) {
+        cut = true;
+      }
+      run.size = 0;
+      if (index <= last) {
+        result.min = Math.min(result.min, bottom);
+        result.max = Math.max(result.max, top);
       }
     }
-    return low > 0 && value - source.time[low - 1] < source.time[low] - value ? low - 1 : low;
+    return cut && result.max > result.min ? result : extent;
   }
 
   formatValue(item, value) {
@@ -1144,14 +1403,21 @@ class ChartStudy {
     const span = view.span;
     const first = span ? span.min : count > 0 ? source.x[0] : 0;
     const final = span ? span.max : count > 0 ? source.x[count - 1] : 1;
+    // NOTE: The axis of a tick chart is not a time axis of ECharts: the pauses are cut out of it
+    // (TimeGaps), a value of the axis is a place and the labels come from timeTicks().
+    const shown = !reset && this.chart ? this.range() : null;
+    const frame = candles ? null : shown && shown.endValue > shown.startValue ? [shown.startValue, shown.endValue] :
+      span && view.detail.window ? view.detail.window : [first, final];
+    const ticks = frame ? this.tickSet(frame[0], frame[1], true) : null;
     const xAxis = info.grids.map((grid, index) => ({
-      id: `x${index}`, gridIndex: index, type: candles ? "value" : "time", scale: true,
+      id: `x${index}`, gridIndex: index, type: "value", scale: true,
       min: candles ? first - 0.5 - this.margin[0] : count > 0 || span ? first - this.margin[0] : undefined,
       max: candles ? final + 0.5 + this.margin[1] : count > 0 || span ? final + this.margin[1] : undefined,
       minInterval: candles ? 1 : undefined,
-      axisLine, axisTick: { show: index === last },
+      axisLine, axisTick: { show: index === last, customValues: ticks ? ticks.values : undefined },
       axisLabel: { show: index === last, color: colors.text, hideOverlap: true, alignMinLabel: "left",
-        alignMaxLabel: "right", formatter: candles ? (value) => view.candleLabel(value) : undefined },
+        alignMaxLabel: "right", customValues: ticks ? ticks.values : undefined,
+        formatter: candles ? (value) => view.candleLabel(value) : (value) => this.ticks.labels.get(value) || "" },
       splitLine: { show: !candles && chartOptions.grid, lineStyle: { color: colors.grid } },
       axisPointer: { label: { show: index === last } },
     }));
@@ -1161,15 +1427,20 @@ class ChartStudy {
       .filter(([value]) => value);
     const near = (extent) => prices.filter(([value, share]) => Math.abs(value - (extent.min + extent.max) / 2) <=
       (extent.max - extent.min) * share).map(([value]) => value);
-    const reach = (extent) => ({ min: Math.min(extent.min, ...near(extent)),
-      max: Math.max(extent.max, ...near(extent)) });
+    const reach = (extent) => {
+      const calm = this.calm(extent);
+      return { min: Math.min(calm.min, ...near(calm)), max: Math.max(calm.max, ...near(calm)) };
+    };
     const yAxis = [{ id: "y0", gridIndex: 0, type: "value", scale: true, position: "right",
       min: (extent) => this.glide("y0", "min", reach(extent)),
       max: (extent) => this.glide("y0", "max", reach(extent)),
       axisLabel: { color: colors.text, fontFamily: colors.mono, showMinLabel: false, showMaxLabel: false,
         formatter: (value) => value.toFixed(digits) },
-      splitLine: { show: chartOptions.grid, lineStyle: { color: colors.grid } } }];
-    this.formats = [null];
+      splitLine: { show: chartOptions.grid, lineStyle: { color: colors.grid } } },
+    // NOTE: The notches of the pauses have an axis of their own, so they never touch the scale of the
+    // prices. The axis is always there: an axis that comes and goes shifts the indexes of the others.
+    { id: "y/pauses", gridIndex: 0, type: "value", show: false, min: 0, max: 1, axisPointer: { show: false } }];
+    this.formats = [null, null];
     const series = [];
     const lines = this.priceLines(colors);
     const smooth = chartOptions.smoothing > 0 ? 0.35 : 0;
@@ -1222,6 +1493,11 @@ class ChartStudy {
       series.push(...this.seriesOf(item, Math.max(0, pane), axis, colors));
     }
     series.push(this.markSeries(colors));
+    if (this.pauses.length !== 0) {
+      series.push({ id: "pauses", type: "custom", xAxisIndex: 0, yAxisIndex: 1, silent: true,
+        dimensions: ["x", "span", "near"], encode: { x: "x" }, data: this.pauses, clip: true,
+        animation: false, z: 2, tooltip: { show: false }, renderItem: pauseRenderer(colors) });
+    }
     const option = {
       backgroundColor: "transparent",
       animation,
@@ -1241,7 +1517,7 @@ class ChartStudy {
             fontFamily: colors.mono, fontSize: 11,
             formatter: (params) => {
               if (params.axisDimension === "x") {
-                return candles ? view.candleLabel(params.value) : view.formatKey(params.value);
+                return candles ? view.candleLabel(params.value) : view.formatKey(this.timeAt(params.value));
               }
               const item = this.formats[params.axisIndex];
               return item ? this.formatValue(item, Number(params.value)) : Number(params.value).toFixed(digits);
@@ -1271,8 +1547,10 @@ class ChartStudy {
       graphic: count === 0 && !span ? [{ type: "text", left: 12, top: 40,
         style: { text: view.info ? "No records" : "Symbol is not available", fill: colors.text } }] : [],
     };
-    if (reset && candles && count > INITIAL_CANDLES) {
-      const start = view.params.kind === "live" ? final - INITIAL_CANDLES + 1 : first;
+    // NOTE: A chart that opens with the last month shows the whole month when its candles are few
+    // enough to tell apart, else the latest candles.
+    if (reset && candles && count > (view.latest ? MONTH_CANDLES : INITIAL_CANDLES)) {
+      const start = view.params.kind === "live" || view.latest ? final - INITIAL_CANDLES + 1 : first;
       option.dataZoom[0].startValue = start;
       option.dataZoom[0].endValue = start + INITIAL_CANDLES - 1;
     } else if (reset && span && view.detail.window) {
@@ -1394,6 +1672,7 @@ class ChartStudy {
   zoomed() {
     popover.close();
     this.updateValues();
+    this.retick();
     const zoom = this.range();
     const bounds = this.bounds();
     if (zoom && bounds && zoom.endValue >= bounds.max - (bounds.max - bounds.min) * APPEND_NEAR) {
@@ -1881,6 +2160,7 @@ function chartOptionItems(study) {
       checked: chartOptions.smoothing === level, action: () => setChartOption("smoothing", level) })) },
     toggle("animation", "Animation"),
     toggle("follow", "Follow the Latest Price"),
+    ...CHART_BEHAVIORS.map(([name, label]) => toggle(name, label)),
     toggle("tooltip", "Tooltip near the Cursor"),
     { label: "Draw", submenu: CHART_DECORATIONS.map(([name, label]) => toggle(name, label)) },
     "-",

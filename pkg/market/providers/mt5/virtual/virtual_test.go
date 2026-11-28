@@ -1,6 +1,7 @@
 package virtual
 
 import (
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -206,6 +207,21 @@ func TestOrderSend_Hedging(t *testing.T) {
 	require.Equal(t, first.Order, virtual.PositionGetTicket(0))
 	require.Equal(t, TestSymbol, virtual.PositionGetSymbol(0))
 	require.Equal(t, Ulong(0), virtual.PositionGetTicket(1))
+	{
+		third := send(t, virtual, marketRequest(true, 0.2))
+		tick(t, virtual, StartTime+60, 1.0999873, 1.1000873)
+		request = marketRequest(false, 0.05)
+		request.Position = third.Order
+		closed := send(t, virtual, request)
+		requireRetcode(t, types.TradeRetcodeDone, closed)
+		require.True(t, virtual.PositionSelectByTicket(third.Order))
+		require.Equal(t, Double(0.15), virtual.PositionGetDouble(types.PositionVolume))
+		require.True(t, virtual.HistoryDealSelect(closed.Deal))
+		require.Equal(t, Double(-0.56),
+			virtual.HistoryDealGetDouble(closed.Deal, types.DealProfit))
+		balance := float64(virtual.AccountInfoDouble(types.AccountBalance))
+		require.Equal(t, math.Round(balance*100)/100, balance)
+	}
 }
 
 func TestOrderSend_Netting(t *testing.T) {
@@ -303,7 +319,9 @@ func TestOrderSend_StopLossTakeProfit(t *testing.T) {
 	buy := send(t, virtual, request)
 	requireRetcode(t, types.TradeRetcodeDone, buy)
 	request = marketRequest(false, 0.1)
-	request.Sl, request.Tp = 1.10200, 1.09900
+	point := virtual.SymbolInfoDouble(TestSymbol, types.SymbolPoint)
+	request.Sl, request.Tp = 110201*point, 1.09900
+	require.NotEqual(t, Double(1.10201), request.Sl)
 	sell := send(t, virtual, request)
 	requireRetcode(t, types.TradeRetcodeDone, sell)
 	tick(t, virtual, StartTime+10, 1.10210, 1.10220)
@@ -314,12 +332,14 @@ func TestOrderSend_StopLossTakeProfit(t *testing.T) {
 		virtual.HistoryDealGetInteger(ticket, types.DealReason))
 	require.InDelta(t, 1.10200, float64(virtual.HistoryDealGetDouble(ticket, types.DealPrice)),
 		1e-9)
+	require.Equal(t, "[tp 1.10200]", virtual.HistoryDealGetString(ticket, types.DealComment))
 	require.True(t, virtual.HistorySelectByPosition(sell.Order))
 	ticket = virtual.HistoryDealGetTicket(1)
 	require.Equal(t, Long(types.DealReasonSl),
 		virtual.HistoryDealGetInteger(ticket, types.DealReason))
 	require.InDelta(t, 1.10220, float64(virtual.HistoryDealGetDouble(ticket, types.DealPrice)),
 		1e-9)
+	require.Equal(t, "[sl 1.10201]", virtual.HistoryDealGetString(ticket, types.DealComment))
 }
 
 func TestOrderSend_Validation(t *testing.T) {

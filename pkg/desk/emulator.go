@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -743,7 +744,8 @@ func (self *Emulator) recordDeal(ticket types.Ulong) {
 			title, robot = source.title, source.config.ID
 		}
 		self.write(title, robot, robots.LevelInfo, fmt.Sprintf("position #%v closed at %v %v, "+
-			"profit %.2f %v", deal.Position, deal.Price, text, deal.Profit, self.settings.Currency))
+			"profit %.2f %v", deal.Position, self.format(deal.Symbol, deal.Price), text, deal.Profit,
+			self.settings.Currency))
 	}
 }
 
@@ -885,16 +887,29 @@ func (self *Emulator) describe(request *TradeRequest, result *TradeResult) strin
 	case ActionOpen:
 		if request.Type == TypeLimit || request.Type == TypeStop {
 			return fmt.Sprintf("%v %v %.2f %v at %v, order #%v", request.Side, request.Type,
-				request.Volume, request.Symbol, request.Price, result.Order)
+				request.Volume, request.Symbol, self.format(request.Symbol, request.Price),
+				result.Order)
 		}
 		return fmt.Sprintf("%v %.2f %v at %v, order #%v", request.Side, result.Volume,
-			request.Symbol, result.Price, result.Order)
+			request.Symbol, self.format(request.Symbol, result.Price), result.Order)
 	case ActionClose:
-		return fmt.Sprintf("position #%v closed at %v", request.Ticket, result.Price)
+		return fmt.Sprintf("%.2f of position #%v closed at %v", result.Volume, request.Ticket,
+			self.format(request.Symbol, result.Price))
 	case ActionModify:
-		return fmt.Sprintf("#%v modified: sl %v, tp %v", request.Ticket, request.Stop, request.Take)
+		if self.request.Action == types.TradeActionModify {
+			return fmt.Sprintf("order #%v modified: price %v, sl %v, tp %v", request.Ticket,
+				self.format(request.Symbol, float64(self.request.Price)),
+				self.format(request.Symbol, request.Stop), self.format(request.Symbol, request.Take))
+		}
+		return fmt.Sprintf("position #%v modified: sl %v, tp %v", request.Ticket,
+			self.format(request.Symbol, request.Stop), self.format(request.Symbol, request.Take))
 	}
 	return fmt.Sprintf("order #%v cancelled", request.Ticket)
+}
+
+func (self *Emulator) format(symbol string, price float64) string {
+	digits := int(self.virtual.SymbolInfoInteger(symbol, types.SymbolDigits))
+	return strconv.FormatFloat(price, 'f', digits, 64)
 }
 
 func (self *hub) OnTrade() {

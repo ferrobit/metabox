@@ -45,7 +45,7 @@ Scripts, in this order:
 | `dialogs.js` | the dialog kit: `dialogs`, `formDialog`, `confirmDialog`, `group`, `field`, `optionCards`, … |
 | `deskdialogs.js` | dialogs of the desk: order, robot, test run, terminal, provider |
 | `chart.js` | `ChartStudy`, indicators, popovers, `switchControl`, chart options |
-| `series.js` | `seriesCache` (answers of the server kept in the browser), `TickDetail`: the level of detail of a tick chart |
+| `series.js` | `seriesCache` (answers of the server kept in the browser), `TimeGaps`: the time axis without the pauses of the market, `TickDetail`: the level of detail of a tick chart |
 | `app.js` | `element`, `api`, `state`, dock layout, `SymbolView`, commands, menus, import, dictionary |
 | `settings.js` | the Settings dialog and its pages |
 | `messages.js` | long poll of server messages |
@@ -237,6 +237,30 @@ Rules of the code:
   the key holds the version of the database (`seriesVersion`: records, UUID, time of change). A
   live series is never cached. A new reader of quotes uses `cachedSeries(path, version)`, not
   `apiSeries`.
+- **The time axis of a tick chart is packed** (`TimeGaps` in `web/series.js`). Every pause of
+  the market that lasts an hour or more (`GAP_LEAST`) is cut out: the axis is a value axis and a
+  value of it is a place, not a time. `gaps.pack(time)` gives the place, `study.timeAt(place)` the
+  time; `source.x` holds places, `source.time` times. The window of the zoom, `view.span` and
+  everything in `TickDetail` are places, only the requests to the server name times. The pauses
+  of a database come from `GET .../gaps?least=` (`catalog.QuoteGaps`: it searches one cell of
+  half an hour at a time and does not read the ticks), a live chart finds them in its own ticks.
+  ECharts cannot label such an axis, so the labels are ours: `timeTicks()` puts them at round
+  times between the pauses, `study.retick()` renews them when the window leaves the stretch they
+  cover or the step changes. The axis breaks of ECharts 6 were tried and dropped: its zoom window
+  stays a span of time, so a drag across a weekend changes the scale and a narrow window falls
+  into the pause.
+- **A pause is a notch on the time scale** with its length (`pauseRenderer`, the series
+  `pauses` on a hidden value axis of its own): on a tick chart at the place of the cut, on a
+  candle chart between two candles that are more than an hour and three candles apart. Notches
+  closer than 6 px to each other are not drawn.
+- **Spikes do not set the price scale** (`ChartStudy.calm`). A run of a few prices far outside
+  the band of the other prices of the window (2% to 98% of the middle prices, widened by its own
+  height) that comes back is left out of the extent, so it runs out of the plot instead of
+  squeezing the chart. A run that touches an edge of the window or is long is a move of the
+  market and stays in.
+- **A chart opens with the last month**, not with the first records: `TickDetail.open` for
+  ticks, `SymbolView.latestKey` for candles (one page of them, so short candles reach less far
+  back). "Go" and "Next Page" move from there.
 - A new mark on the chart comes from `desk.chartMarks`: `{ type, time, price, level, title, text,
   source, facts }`. Its popover is built in `openMarkPopover`.
 - A popover: `popover.open({ anchor | x, y, icon, level, title, subtitle, build(body) })` with

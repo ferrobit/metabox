@@ -196,6 +196,7 @@ const (
 	DaySeconds   = 24 * 60 * 60
 	EpochWeekday = 4
 	Epsilon      = 1e-8
+	VolumeScale  = 1e8
 )
 
 var _ mt5.API = &Virtual{}
@@ -261,6 +262,15 @@ func abs(value Double) Double {
 
 func round(value Double) Double {
 	return Double(math.Round(float64(value)))
+}
+
+// NOTE: A volume is kept on the grid of the volume step: 0.2 - 0.05 is 0.15 and not
+// NOTE: 0.15000000000000002.
+func snap(value, step Double) Double {
+	if step <= 0 {
+		return value
+	}
+	return Double(math.Round(float64(round(value/step)*step)*VolumeScale) / VolumeScale)
 }
 
 func aligned(value, step Double) bool {

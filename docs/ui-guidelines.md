@@ -232,6 +232,14 @@ One chart is one price plot with linked panes below it. The code is `ChartStudy`
   lines are rounded. The legend and the tooltip always show the real prices.
 - **Fills** carry meaning: the area under the tick line, the band of a channel, the zone of an
   oscillator. One switch turns them all off.
+- **Pauses of the market are cut out.** A tick chart has no empty weekends: a pause of an hour
+  or more has no width, as on a candle chart. Its place is a small notch that rises from the time
+  scale with the length of the pause next to it ("2d 1h") and a faint dotted line; never a
+  full line, it would compete with the price. Notches that would touch each other are not drawn.
+  Both the cut and the marks are switches.
+- **A spike does not own the scale.** A stray price far from the others runs out of the plot,
+  the scale fits the rest. One switch gives the plain scale back.
+- **A chart opens with the last month** of its history, not with all of it.
 - **Animation** is short (450 ms on load, 120 ms on update) and is one switch. Candles are never
   animated.
 - **The chart follows the hand.** While it is dragged the window shifts on every frame and the

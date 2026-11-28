@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"orion.io/tools/metabox/pkg/database/series"
+	imports "orion.io/tools/metabox/pkg/market/import"
 	"orion.io/tools/metabox/pkg/market/quote"
 )
 
@@ -39,15 +40,21 @@ const (
 	bucketMarks
 )
 
+// NOTE: The keys of the first and the last record: microseconds for ticks, seconds for candles.
 func (self *Catalog) QuoteRange(kind, provider, symbol string) (QuoteRange, error) {
 	database, err := self.open(kind, provider, symbol)
 	if err != nil {
 		return QuoteRange{}, fmt.Errorf("catalog.QuoteRange failed: %w", err)
-	} else if size := database.Config().RecordSize; size != TickSize {
-		return QuoteRange{}, fmt.Errorf("catalog.QuoteRange failed: %w: '%v' holds no ticks",
-			ErrInvalidName, symbol)
 	}
-	result, err := readRange(database)
+	var result QuoteRange
+	switch size := database.Config().RecordSize; size {
+	case TickSize:
+		result, err = readRange(database, QuoteKey)
+	case RateSize:
+		result, err = readRange(database, imports.RateKey)
+	default:
+		err = fmt.Errorf("unexpected record size (%v)", size)
+	}
 	if err != nil {
 		return QuoteRange{}, fmt.Errorf("catalog.QuoteRange failed to read '%v': %w", symbol, err)
 	}
@@ -77,29 +84,19 @@ func (self *Catalog) ReduceQuotes(ctx context.Context, kind, provider, symbol st
 	return result, scanned, nil
 }
 
-func readRange(database series.Database) (QuoteRange, error) {
-	var ticks [1]quote.Tick
-	target := series.MakeSlice(ticks[:])
-	count, err := database.Read(0, target)
+func readRange[T any](database series.Database, keyFunc func(record *T) uint64) (QuoteRange,
+	error) {
+	var records [1]T
+	count, err := database.Read(0, series.MakeSlice(records[:]))
 	if err != nil {
-		return QuoteRange{}, fmt.Errorf("failed to read the first tick: %w", err)
+		return QuoteRange{}, fmt.Errorf("failed to read the first record: %w", err)
 	} else if count == 0 {
 		return QuoteRange{}, nil
 	}
-	// NOTE: A tick with the key `low` exists and no tick has a key above `high`.
-	low, high := QuoteKey(&ticks[0]), uint64(math.MaxUint64)
-	result := QuoteRange{First: low}
-	for low < high {
-		middle := high - (high-low)/2
-		if count, err = database.Read(middle, target); err != nil {
-			return QuoteRange{}, fmt.Errorf("failed to read ticks after %v: %w", middle, err)
-		} else if count == 0 {
-			high = middle - 1
-		} else {
-			low = QuoteKey(&ticks[0])
-		}
+	result := QuoteRange{First: keyFunc(&records[0])}
+	if result.Last, err = readLast(database, keyFunc, result.First, math.MaxUint64); err != nil {
+		return QuoteRange{}, err
 	}
-	result.Last = low
 	return result, nil
 }
 

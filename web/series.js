@@ -15,6 +15,8 @@ const DETAIL_LEAST = 1024;
 const DETAIL_DELAY = 120;
 const DETAIL_WAIT = 400;
 const DETAIL_WIDTH = 200;
+const GAP_LEAST = 3600000;
+const CHART_MONTH = 30 * 86400000;
 
 // NOTE: An entry lives under the version of its database (see seriesVersion) and its request, so
 // new records of the database are never mixed with old answers. The entry that was used longest ago
@@ -107,19 +109,106 @@ async function reducedSeries(path) {
   return { data: new Float64Array(buffer), records: Number(response.headers.get(RECORDS_HEADER) || 0) };
 }
 
+// NOTE: The pauses of a history (a weekend, a holiday, a night without trades) and the time axis
+// without them. A chart does not draw the time itself but its place on the packed axis, where every
+// pause has no width: the last tick before a pause and the first tick after it stand at one place.
+// `pairs` holds the pauses in order, the start and the end of each in milliseconds.
+class TimeGaps {
+  constructor(pairs) {
+    const count = pairs.length >> 1;
+    this.count = count;
+    this.starts = new Float64Array(count);
+    this.ends = new Float64Array(count);
+    this.places = new Float64Array(count);
+    this.cuts = new Float64Array(count + 1);
+    for (let index = 0; index < count; index++) {
+      this.starts[index] = pairs[index * 2];
+      this.ends[index] = pairs[index * 2 + 1];
+      this.places[index] = this.starts[index] - this.cuts[index];
+      this.cuts[index + 1] = this.cuts[index] + this.ends[index] - this.starts[index];
+    }
+  }
+
+  static of(times, count, least) {
+    const pairs = [];
+    for (let index = 1; index < count; index++) {
+      if (times[index] - times[index - 1] >= least) {
+        pairs.push(times[index - 1], times[index]);
+      }
+    }
+    return pairs.length === 0 ? TimeGaps.none : new TimeGaps(pairs);
+  }
+
+  // NOTE: The number of values below `value` in a sorted list.
+  static below(values, value) {
+    let low = 0;
+    let high = values.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (values[middle] < value) {
+        low = middle + 1;
+      } else {
+        high = middle;
+      }
+    }
+    return low;
+  }
+
+  pack(time) {
+    const index = TimeGaps.below(this.starts, time);
+    return index === 0 ? time : time >= this.ends[index - 1] ? time - this.cuts[index] : this.places[index - 1];
+  }
+
+  // NOTE: The place of a pause gives the time of the last tick before it.
+  unpack(place) {
+    return place + this.cuts[TimeGaps.below(this.places, place)];
+  }
+
+  packAll(times, count) {
+    const result = new Float64Array(count);
+    let gap = 0;
+    for (let index = 0; index < count; index++) {
+      const time = times[index];
+      while (gap < this.count && this.starts[gap] < time) {
+        gap++;
+      }
+      result[index] = gap === 0 ? time : time >= this.ends[gap - 1] ? time - this.cuts[gap] : this.places[gap - 1];
+    }
+    return result;
+  }
+
+  // NOTE: The stretches of time between the pauses that the places low..high cover.
+  pieces(low, high) {
+    const result = [];
+    let start = this.unpack(low);
+    for (let index = TimeGaps.below(this.places, low); index < this.count && this.places[index] < high; index++) {
+      if (this.places[index] > low) {
+        result.push([start, this.starts[index]]);
+      }
+      start = this.ends[index];
+    }
+    result.push([start, Math.max(start, this.unpack(high))]);
+    return result;
+  }
+}
+
+TimeGaps.none = new TimeGaps(new Float64Array(0));
+
 // NOTE: The detail of the tick chart of one view. `span` is the whole history of the symbol: the time
-// axis of the chart covers it, so the window can be moved anywhere at once. The loaded ticks cover
-// the window and one more window on each side, in tiles of DETAIL_TILE buckets that are aligned to
-// the clock: the same tile is asked for by the same request and so is found in the cache. A bucket
-// is a power of two of microseconds and about one pixel wide.
+// axis of the chart covers it, so the window can be moved anywhere at once. The span, the window and
+// every other position here are places on the packed axis (TimeGaps), only the requests to the server
+// name times. The loaded ticks cover the window and one more window on each side, in tiles of
+// DETAIL_TILE buckets that are aligned to the clock: the same tile is asked for by the same request
+// and so is found in the cache. A bucket is a power of two of microseconds and about one pixel wide.
 class TickDetail {
   constructor(view) {
     this.view = view;
     this.span = null;
     this.window = null;
+    this.gaps = TimeGaps.none;
+    this.packed = chartOptions.pauses;
     this.step = 0;
-    this.low = 0;
-    this.high = -1;
+    this.cover = [0, -1];
     this.records = 0;
     this.turn = 0;
     this.timer = 0;
@@ -141,8 +230,16 @@ class TickDetail {
     return seriesVersion(this.view.params, this.view.info);
   }
 
-  // NOTE: A fresh chart opens with the first ticks of the history, about CHART_PAGE_SIZE of them. A
-  // jump to a time ("Go", "Next Page") keeps the width of the window.
+  async readGaps() {
+    if (!this.packed) {
+      return TimeGaps.none;
+    }
+    const path = this.path(`gaps?least=${GAP_LEAST * 1000}`);
+    return new TimeGaps(await seriesCache.get(`${this.version()} ${path}`, () => apiSeries(path)));
+  }
+
+  // NOTE: A fresh chart opens with the last month of the history. A jump to a time ("Go", "Next
+  // Page") keeps the width of the window.
   async open(from) {
     const view = this.view;
     const turn = ++this.turn;
@@ -152,15 +249,17 @@ class TickDetail {
     view.loading = true;
     try {
       if (view.info.count > 0) {
-        const range = await seriesCache.get(`${this.version()} ${this.path("range")}`,
-          () => api("GET", this.path("range")));
-        const first = range.first / 1000;
-        const last = range.last / 1000;
+        const [range, gaps] = await Promise.all([seriesCache.get(`${this.version()} ${this.path("range")}`,
+          () => api("GET", this.path("range"))), this.readGaps()]);
+        const first = gaps.pack(range.first / 1000);
+        const last = gaps.pack(range.last / 1000);
         const zoom = this.span ? view.study.range() : null;
         const width = zoom && zoom.endValue > zoom.startValue ? zoom.endValue - zoom.startValue :
-          (last - first) * Math.min(1, CHART_PAGE_SIZE / view.info.count);
-        const start = Math.min(Math.max(from ? from / 1000 : first, first), Math.max(first, last - width));
+          last - gaps.pack(Math.max(range.first, range.last - CHART_MONTH * 1000) / 1000);
+        const start = Math.min(Math.max(from ? gaps.pack(from / 1000) : last - width, first),
+          Math.max(first, last - width));
         const window = [start, Math.min(start + width, last)];
+        this.gaps = gaps;
         this.span = { min: first, max: last };
         const loaded = await this.read(window[0], window[1]);
         if (turn !== this.turn) {
@@ -168,7 +267,7 @@ class TickDetail {
         }
         this.window = window;
         data = this.join(loaded);
-        log(`${view.params.symbol}: ticks from ${view.formatKey(window[0])}, ` +
+        log(`${view.params.symbol}: ticks from ${view.formatKey(gaps.unpack(window[0]))}, ` +
           `${data.length / TICK_STRIDE} points for ${this.records} ticks.`);
       }
     } catch (error) {
@@ -187,26 +286,27 @@ class TickDetail {
     view.render(true);
   }
 
-  level(start, end) {
-    const width = Math.max(this.view.host.clientWidth, DETAIL_WIDTH);
-    return 2 ** Math.ceil(Math.log2(Math.max((end - start) * 1000 / width, DETAIL_LEAST)));
+  level(width) {
+    const room = Math.max(this.view.host.clientWidth, DETAIL_WIDTH);
+    return 2 ** Math.ceil(Math.log2(Math.max(width * 1000 / room, DETAIL_LEAST)));
   }
 
-  tiles(step, start, end) {
-    const size = step * DETAIL_TILE;
-    return [Math.floor(Math.max(start, this.span.min) * 1000 / size),
-      Math.floor(Math.min(end, this.span.max) * 1000 / size)];
-  }
-
+  // NOTE: The tiles of the times between the pauses: a pause itself is never asked for.
   async read(start, end) {
-    const step = this.level(start, end);
+    const step = this.level(end - start);
     const size = step * DETAIL_TILE;
-    const [low, high] = this.tiles(step, start - (end - start), end + (end - start));
+    const low = Math.max(start - (end - start), this.span.min);
+    const high = Math.min(end + (end - start), this.span.max);
     const version = this.version();
     const requests = [];
-    for (let index = low; index <= high; index++) {
-      const path = this.path(`quotes?from=${index * size}&to=${(index + 1) * size}&step=${step}`);
-      requests.push(seriesCache.get(`${version} ${path}`, () => reducedSeries(path)));
+    let next = -Infinity;
+    for (const [from, to] of this.gaps.pieces(low, high)) {
+      const last = Math.floor(to * 1000 / size);
+      for (let index = Math.max(next, Math.floor(from * 1000 / size)); index <= last; index++) {
+        const path = this.path(`quotes?from=${index * size}&to=${(index + 1) * size}&step=${step}`);
+        requests.push(seriesCache.get(`${version} ${path}`, () => reducedSeries(path)));
+      }
+      next = last + 1;
     }
     return { step, low, high, parts: await Promise.all(requests) };
   }
@@ -225,17 +325,15 @@ class TickDetail {
       offset += part.data.length;
     }
     this.step = loaded.step;
-    this.low = loaded.low;
-    this.high = loaded.high;
+    this.cover = [loaded.low, loaded.high];
     this.records = records;
     return data;
   }
 
   needs(start, end) {
-    const step = this.level(start, end);
     const reach = (end - start) / 3;
-    const [low, high] = this.tiles(step, start - reach, end + reach);
-    return step !== this.step || low < this.low || high > this.high;
+    return this.level(end - start) !== this.step || Math.max(start - reach, this.span.min) < this.cover[0] ||
+      Math.min(end + reach, this.span.max) > this.cover[1];
   }
 
   // NOTE: Called with every change of the window. The ticks are asked for when the window has rested
@@ -279,7 +377,7 @@ class TickDetail {
 
   nextKey() {
     const zoom = this.view.study.range();
-    return zoom && Number.isFinite(zoom.endValue) ? Math.round(zoom.endValue * 1000) : 0;
+    return zoom && Number.isFinite(zoom.endValue) ? Math.round(this.gaps.unpack(zoom.endValue) * 1000) : 0;
   }
 
   label() {

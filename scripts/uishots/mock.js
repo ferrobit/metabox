@@ -11,12 +11,20 @@ const TIMEFRAMES = { s1: 1, s5: 5, s15: 15, m1: 60, m5: 300, m15: 900, m30: 1800
 const INTERVALS = Object.keys(TIMEFRAMES);
 
 const PRICES = { EURUSD: [1.0850, 5], GBPUSD: [1.2710, 5], USDJPY: [141.250, 3], AUDJPY: [96.480, 3],
-  XAUUSD: [2063.40, 2], BTCUSDT: [42350.5, 1], SBER: [271.40, 2] };
+  XAUUSD: [2063.40, 2], BTCUSDT: [42350.5, 1], SBER: [271.40, 2], EURCHF: [0.9420, 5] };
+// NOTE: EURCHF is the history with pauses and spikes: [tick, milliseconds] is a pause before a tick,
+// [tick, factor] a tick with a wrong price.
+const PAUSED = 'EURCHF';
+const PAUSES = [[6000, 5 * 3600000], [11000, 49 * 3600000], [19000, 90 * 60000]];
+const SPIKES = [[3000, 1.004], [14000, 0.996], [22000, 1.006]];
+const WEEK_MS = 7 * 86400000;
+const WEEKEND_MS = 2 * 86400000;
+const SATURDAY_MS = 2 * 86400000;
 
 const PROVIDERS = {
   test: [
     { name: 'dukascopy', symbols: ['EURUSD', 'EURUSD@20261127', 'GBPUSD', 'USDJPY', 'XAUUSD'] },
-    { name: 'histdata', symbols: ['AUDJPY', 'EURUSD.m1'] },
+    { name: 'histdata', symbols: ['AUDJPY', 'EURCHF', 'EURUSD.m1'] },
     { name: 'binance', symbols: ['BTCUSDT', 'BTCUSDT.m1'] },
     { name: 'finam', symbols: ['SBER.h1'] },
     { name: 'empty', symbols: [] },
@@ -62,13 +70,16 @@ function ticksOf(symbol) {
     const data = new Float64Array(TICK_COUNT * 3);
     let time = START_MS;
     let bid = price;
+    const paused = symbol === PAUSED;
     for (let index = 0; index < TICK_COUNT; index++) {
-      time += 40 + Math.floor(next() * 1800);
+      const pause = paused && PAUSES.find(([tick]) => tick === index);
+      const spike = paused && SPIKES.find(([tick]) => tick === index);
+      time += 40 + Math.floor(next() * 1800) + (pause ? pause[1] : 0);
       bid += (next() - 0.5 + Math.sin(index / 900) * 0.04) * point * 6;
       const spread = point * (4 + Math.floor(next() * 5));
       data[index * 3] = time + Math.floor(next() * 1000) / 1000;
-      data[index * 3 + 1] = round(bid, digits);
-      data[index * 3 + 2] = round(bid + spread, digits);
+      data[index * 3 + 1] = round(bid * (spike ? spike[1] : 1), digits);
+      data[index * 3 + 2] = round(bid * (spike ? spike[1] : 1) + spread, digits);
     }
     tickCache.set(symbol, data);
   }
@@ -83,14 +94,22 @@ function candlesOf(symbol, timeframe) {
     const step = TIMEFRAMES[timeframe] || 60;
     const scale = price * 0.0004 * Math.sqrt(step / 60);
     const data = new Float64Array(CANDLE_COUNT * 6);
+    // NOTE: Only crypto trades on a weekend: the candles of the other symbols skip it.
+    const weekends = step < 86400 && !symbol.startsWith('BTC');
     let close = price;
+    let time = START_MS;
     for (let index = 0; index < CANDLE_COUNT; index++) {
       const open = close;
       close = open + (next() - 0.5 + Math.sin(index / 60) * 0.08) * scale * 2;
       const high = Math.max(open, close) + next() * scale;
       const low = Math.min(open, close) - next() * scale;
-      data.set([(START_MS / 1000 + index * step) * 1000, index, round(open, digits), round(close, digits),
-        round(low, digits), round(high, digits)], index * 6);
+      data.set([time, index, round(open, digits), round(close, digits), round(low, digits), round(high, digits)],
+        index * 6);
+      time += step * 1000;
+      if (weekends && (time % WEEK_MS + WEEK_MS) % WEEK_MS >= SATURDAY_MS &&
+        (time % WEEK_MS + WEEK_MS) % WEEK_MS < SATURDAY_MS + WEEKEND_MS) {
+        time += WEEKEND_MS - (time % WEEK_MS - SATURDAY_MS);
+      }
     }
     candleCache.set(key, data);
   }
@@ -150,9 +169,29 @@ function readQuotes(symbol, query) {
   return page(data, 3, first, Math.min(Number(query.get('count') || 1000), 10000));
 }
 
+// NOTE: The keys of the first and the last record: microseconds for ticks, seconds for candles.
 function readRange(symbol) {
-  const data = ticksOf(withoutVariant(symbol));
+  const [name, timeframe] = withoutVariant(symbol).split('.');
+  if (timeframe) {
+    const candles = candlesOf(name, timeframe);
+    return { first: candles[0] / 1000, last: candles[candles.length - 6] / 1000 };
+  }
+  const data = ticksOf(name);
   return { first: Math.round(data[0] * 1000), last: Math.round(data[data.length - 3] * 1000) };
+}
+
+// NOTE: The pauses of a tick history (catalog.QuoteGaps): pairs of the last tick before a pause and
+// the first one after it, in milliseconds.
+function readGaps(symbol, query) {
+  const data = ticksOf(withoutVariant(symbol));
+  const least = Number(query.get('least')) / 1000;
+  const result = [];
+  for (let index = 3; index < data.length; index += 3) {
+    if (data[index] - data[index - 3] >= least) {
+      result.push(data[index - 3], data[index]);
+    }
+  }
+  return { body: Buffer.from(new Float64Array(result).buffer), fields: 'start,end', status: 200 };
 }
 
 // NOTE: The reduced ticks of the server (catalog.ReduceQuotes): every bucket of `step` microseconds
@@ -278,7 +317,22 @@ function jobStatus(state) {
     candles: 2345678, providers: ['histdata', 'metatrader5', 'dukascopy'],
     symbols: ['EURUSD', 'GBPUSD', 'EURUSD.m1', 'XAUUSD'],
     current: state === 'running' ? 'histdata/gbpusd/DAT_ASCII_GBPUSD_T_201407.csv' : '',
+    active: state === 'running' ? { provider: 'histdata', symbol: 'GBPUSD', format: 'histdata-ticks',
+      title: 'HistData ASCII ticks', data: 'ticks', files: 0, failed: 0, records: 0 } :
+      { provider: '', symbol: '', format: '', title: '', data: '', files: 0, failed: 0, records: 0 },
+    entries: [
+      { provider: 'histdata', symbol: 'EURUSD', format: 'histdata-ticks', title: 'HistData ASCII ticks',
+        data: 'ticks', files: 48, failed: 0, records: 268345120 },
+      { provider: 'histdata', symbol: 'GBPUSD', format: 'histdata-ticks', title: 'HistData ASCII ticks',
+        data: 'ticks', files: state === 'running' ? 31 : 96, failed: 1, records: state === 'running' ? 144000558 :
+          432001674 },
+      { provider: 'metatrader5', symbol: 'EURUSD.m1', format: 'metatrader5-bars',
+        title: 'MetaTrader 5 exported candles', data: 'candles', files: 6, failed: 0, records: 2345678 },
+      ...(state === 'running' ? [] : [{ provider: 'dukascopy', symbol: 'XAUUSD', format: 'dukascopy-ticks',
+        title: 'Dukascopy CSV ticks', data: 'ticks', files: 62, failed: 0, records: 311998884 }]),
+    ],
     errors: ['histdata/gbpusd/DAT_ASCII_GBPUSD_T_201103.csv: line 120394: cannot parse "1.6O23" as price'],
+    replaced: ['EURUSD of histdata: old database moved to /home/user/.config/metabox/data/removed/test/histdata/eurusd'],
     ignored: ['readme.txt: unknown file format'], error: '' };
 }
 
@@ -495,6 +549,9 @@ const ROUTES = [
   ['GET', /^\/api\/dictionary\/classify$/, (match, query) => classify(query.get('path'))],
   ['GET', /^\/api\/dictionary\/symbols\/([^/]+)$/, (match) => entriesOf(match[1])],
   ['POST', /^\/api\/dictionary\/symbols\/([^/]+)\/update$/, () => ({ added: 12, updated: 3 })],
+  ['DELETE', /^\/api\/test\/providers\/[^/]+(\/symbols\/([^/]+))?$/, (match, query) =>
+    ({ kept: query.get('files') === 'keep' ? `/home/user/.config/metabox/data/removed/test/dukascopy${match[2] ?
+      `/${match[2].toLowerCase()}` : ''}` : '' })],
   ['GET', /^\/api\/desk\/kinds$/, () => DESK_KINDS],
   ['GET', /^\/api\/desk\/robots$/, () => DESK_ROBOTS],
   ['GET', /^\/api\/desk\/terminals$/, () => []],
@@ -516,6 +573,8 @@ const ROUTES = [
     ({ name: 'EURUSD', count: 125000, format: 'metatrader5-ticks', data: 'ticks' })],
   ['GET', /^\/api\/[^/]+\/providers\/[^/]+\/symbols\/([^/]+)\/range$/, (match) =>
     readRange(decodeURIComponent(match[1]))],
+  ['GET', /^\/api\/[^/]+\/providers\/[^/]+\/symbols\/([^/]+)\/gaps$/, (match, query) =>
+    readGaps(decodeURIComponent(match[1]), query)],
   ['GET', /^\/api\/[^/]+\/providers\/[^/]+\/symbols\/([^/]+)\/quotes$/, (match, query) =>
     (query.get('step') ? reduceQuotes(decodeURIComponent(match[1]), query) :
       { body: readQuotes(decodeURIComponent(match[1]), query), fields: 'time,bid,ask' })],

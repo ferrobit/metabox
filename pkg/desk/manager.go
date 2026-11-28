@@ -218,7 +218,7 @@ func (self *Manager) AttachRobot(id string, robot Robot) (Snapshot, error) {
 	if err = item.emulator.AttachRobot(robot); err != nil {
 		return Snapshot{}, err
 	}
-	self.magic = magic
+	self.magic = max(magic, robot.Magic)
 	if err = self.save(); err != nil {
 		return Snapshot{}, fmt.Errorf("desk.AttachRobot failed: %w", err)
 	}

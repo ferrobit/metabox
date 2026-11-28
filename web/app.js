@@ -161,6 +161,12 @@ function formatPrice(value) {
   return value.toFixed(5);
 }
 
+function timeframeSeconds(timeframe) {
+  const match = /^(mn|[smhdw])(\d+)$/i.exec(timeframe || "");
+  const units = { s: 1, m: 60, h: 3600, d: 86400, w: 604800, mn: 2592000 };
+  return match ? units[match[1].toLowerCase()] * Number(match[2]) : 60;
+}
+
 function formatSeconds(seconds, timeframe) {
   const text = new Date(seconds * 1000).toISOString().replace("T", " ");
   if (/^(d|w|mn)/.test(timeframe || "")) {
@@ -334,6 +340,64 @@ async function openSymbolFolder(params) {
 
 // NOTE: The server reads these numbers from the headers of the data files without locking the
 // database, so they are approximate while the database is written.
+const REMOVE_MODES = [
+  { key: "delete", icon: "trash", title: "Delete All Files", text: "The data is erased from the disk for good." },
+  { key: "keep", icon: "archive", title: "Remove from the List Only",
+    text: "The files stay: their folder moves to “removed” in the data folder." },
+];
+
+// NOTE: Test data is removed with a question: all files (the default) or only the entry of the list.
+// `target` is a symbol ({ kind, provider, symbol }) or a whole provider ({ kind, provider }).
+function openRemoveDialog(target) {
+  const whole = !target.symbol;
+  const name = whole ? desk.providerName(target.provider) : target.symbol;
+  const listed = (state.providers || []).find((item) => item.name === target.provider);
+  const info = whole ? null : state.infos.get(symbolKey(target));
+  const database = info && info.database;
+  const path = whole ? `/api/${target.kind}/providers/${encodeURIComponent(target.provider)}` : symbolPath(target);
+  const gone = (params) => params.kind === target.kind && params.provider === target.provider &&
+    (whole || sameSymbol(params, target));
+  formDialog({ title: whole ? "Delete Provider" : "Delete Symbol", icon: "trash", submit: "Delete",
+    submitIcon: "trash", danger: true, lead: { icon: "trash", tone: "down", title: name,
+      text: whole ? `Test data provider · ${listed ? listed.symbols.length : 0} symbols` :
+        `${desk.providerName(target.provider)} · ${database ? `${(Number(info.count) || 0).toLocaleString("en-US")} ` +
+          `records · ${formatBytes(Number(database.diskSize) || 0)} on disk` : "test data"}` },
+    build: (context) => {
+      const note = menuNote("warning", "");
+      const paint = () => {
+        const keep = mode.value === "keep";
+        context.submit.lastChild.textContent = keep ? "Remove" : "Delete";
+        note.lastChild.textContent = keep ? "Nothing is erased. To bring the data back, move the folder back by hand." :
+          whole ? "Every symbol of this provider is erased. This cannot be undone." : "This cannot be undone.";
+      };
+      const mode = optionCards(REMOVE_MODES, "delete", paint);
+      mode.classList.add("two");
+      context.body.append(group("trash", whole ? "What to do with the provider" : "What to do with the symbol",
+        mode));
+      context.side.append(note);
+      context.mode = mode;
+      paint();
+    },
+    onSubmit: (context) => api("DELETE", `${path}${context.mode.value === "keep" ? "?files=keep" : ""}`)
+      .then((result) => {
+        for (const panel of [...dock.panels]) {
+          if (isSymbolPanel(panel) && gone(panelParams(panel))) {
+            panel.api.close();
+          }
+        }
+        if (state.selected && gone(state.selected)) {
+          state.selected = null;
+        }
+        const known = whole ? desk.provider(target.provider) : null;
+        if (known && known.origin === "user") {
+          desk.removeProvider(known.id);
+        }
+        log(result.kept ? `${name} removed from the list. Its files are in ${result.kept}.` :
+          `${name} deleted with all its files.`);
+        return loadProviders();
+      }) });
+}
+
 function databaseFacts(params, database) {
   const fact = (label, title, ...values) => {
     const cell = element("dd", "");
@@ -680,7 +744,8 @@ class NavigatorView {
       ...demoOnly(actionButton("Test Run", "beaker", () => openRunDialog({ provider: selected.provider,
         symbol: selected.symbol }), "compact primary")),
       actionButton("Chart", "graph-line", () => openSymbol("chart", selected), "compact"),
-      actionButton("Quotes", "table", () => openSymbol("quotes", selected), "compact"));
+      actionButton("Quotes", "table", () => openSymbol("quotes", selected), "compact"),
+      actionButton("Delete", "trash", () => openRemoveDialog(selected), "compact ghost"));
     body.append(top, facts, actions);
   }
 
@@ -753,6 +818,8 @@ function providerMenu(provider, key) {
     { label: "Copy Name", action: () => copyText(desk.providerName(provider)) },
     "-",
     { label: "Refresh", action: () => loadProviders() },
+    "-",
+    { label: "Delete Provider…", action: () => openRemoveDialog({ kind: state.kind, provider }) },
   ];
 }
 
@@ -774,6 +841,8 @@ function symbolMenu(params) {
     { label: "Open in Floating Window", action: () => openSymbol("chart", params, { fresh: true, floating: true }) },
     "-",
     { label: "Copy Name", action: () => copyText(params.symbol) },
+    "-",
+    { label: "Delete…", action: () => openRemoveDialog(params) },
   ];
 }
 
@@ -903,8 +972,14 @@ class SymbolView {
     this.open();
   }
 
+  // NOTE: The window of a tick chart is a place on its packed axis: with the pauses switched on or
+  // off the chart is read again.
   syncOptions() {
     this.smoothing.value = String(chartOptions.smoothing);
+    if (this.detail && this.detail.packed !== chartOptions.pauses) {
+      this.reload();
+      return;
+    }
     this.draw(false);
   }
 
@@ -1107,7 +1182,34 @@ class SymbolView {
         "<thead><tr><th>Time (UTC)</th><th>Bid</th><th>Ask</th><th>Spread</th></tr></thead>";
       this.table.append(this.rows);
     }
-    this.load(0);
+    this.loadLatest();
+  }
+
+  // NOTE: A chart opens with the last month of the history, not with its first records. Candles are
+  // read as one page, so short candles reach less far back: a page of them ends at the last record.
+  async latestKey() {
+    if (this.name !== "chart" || !this.candles || this.params.kind === "live" || !this.info.count) {
+      return 0;
+    }
+    const path = `${symbolPath(this.params)}/range`;
+    const range = await seriesCache.get(`${seriesVersion(this.params, this.info)} ${path}`, () => api("GET", path));
+    const last = this.info.data === "candles" ? range.last : range.last / 1000000;
+    const reach = Math.min(CHART_MONTH / 1000, (this.pageSize - 1) * timeframeSeconds(this.timeframe));
+    return Math.max(0, Math.floor(last - reach));
+  }
+
+  async loadLatest() {
+    const mode = this.mode;
+    const timeframe = this.timeframe;
+    let from = 0;
+    try {
+      from = await this.latestKey();
+    } catch (error) {
+      log(`${this.params.symbol}: ${error.message}`, "error");
+    }
+    if (mode === this.mode && timeframe === this.timeframe && !this.disposed) {
+      await this.load(from, 0, from > 0);
+    }
   }
 
   updateControls() {
@@ -1181,7 +1283,8 @@ class SymbolView {
     return mode === this.mode && timeframe === this.timeframe ? page : null;
   }
 
-  async load(from, index = 0) {
+  async load(from, index = 0, latest = false) {
+    this.latest = latest;
     if (!this.info) {
       return;
     } else if (this.detail) {
@@ -2745,6 +2848,7 @@ const DISK_PATH_KEY = "metabox.import.path";
 const DISK_SOURCE_KEY = "metabox.import.source";
 const DISK_POLL = 500;
 const DISK_COMPLETE_DELAY = 150;
+const DISK_ENTRIES = 500;
 const SYMBOL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const DISK_SOURCES = {
   file: { label: "File", icon: "file", text: "One CSV or text file, plain or compressed.",
@@ -3125,12 +3229,65 @@ async function pollDiskJob() {
       `${status.candles.toLocaleString()} candles into ` +
       `${status.symbols.map(symbolLabel).join(", ") || "no symbols"}` +
       `${(status.providers || []).length ? ` of ${status.providers.map(desk.providerName).join(", ")}` : ""}.`;
+    (status.replaced || []).forEach((line) => log(`Replaced ${line}`));
     log(text, status.state === "done" && status.failed === 0 ? undefined : "error");
     status.ignored.forEach((line) => log(`Skipped ${line}`));
     await loadProviders();
   } catch (error) {
     disk.timer = setTimeout(pollDiskJob, DISK_POLL * 4);
     byId("disk-error").textContent = error.message;
+  }
+}
+
+// NOTE: One row per database the import writes: what was recognized and where it goes. The row of
+// the file that is read now turns; it stands at the end until its first file is done.
+function diskEntryRow(entry, running) {
+  const row = element("tr", running ? "running" : "");
+  const state = element("td", "disk-entry-state");
+  const failed = entry.failed > 0;
+  state.append(running ? icon("loading", "codicon-modifier-spin") : icon(!failed ? "pass" :
+    entry.failed >= entry.files ? "error" : "warning", !failed ? "tone-success" :
+    entry.failed >= entry.files ? "tone-error" : "tone-warning"));
+  const provider = element("td", "", desk.providerName(entry.provider));
+  provider.title = `Provider folder: ${entry.provider}`;
+  const data = element("td", "disk-entry-data");
+  const [glyph, label] = DATA_KINDS[entry.data] || DATA_KINDS.ticks;
+  data.append(icon(glyph), label);
+  const files = element("td", "disk-entry-number", failed ? `${entry.files} (${entry.failed} failed)` :
+    entry.files ? String(entry.files) : "");
+  files.classList.toggle("tone-error", failed);
+  row.append(state, element("td", "column-symbol", symbolLabel(entry.symbol)), provider,
+    element("td", "", entry.title || entry.format), data, files,
+    element("td", "disk-entry-number", entry.records ? entry.records.toLocaleString() : ""));
+  return row;
+}
+
+function renderDiskEntries(status) {
+  const entries = status.entries || [];
+  const active = status.active && status.active.symbol ? status.active : null;
+  const same = (entry) => !!active && entry.provider === active.provider && entry.symbol === active.symbol &&
+    entry.format === active.format;
+  const rows = entries.map((entry) => (same(entry) ?
+    diskEntryRow({ ...entry, records: entry.records + active.records }, true) : diskEntryRow(entry, false)));
+  if (active && !entries.some(same)) {
+    rows.push(diskEntryRow(active, true));
+  }
+  const table = byId("disk-entries");
+  const head = element("tr");
+  ["", "Symbol", "Provider", "Format", "Data", "Files", "Records"].forEach((title, index) =>
+    head.append(element("th", index > 4 ? "disk-entry-number" : "", title)));
+  const top = element("thead");
+  const body = element("tbody");
+  top.append(head);
+  body.append(...rows);
+  table.replaceChildren(top, body);
+  byId("disk-entries-wrap").hidden = rows.length === 0;
+  const more = byId("disk-entries-more");
+  more.hidden = entries.length < DISK_ENTRIES;
+  more.textContent = `The first ${DISK_ENTRIES} databases are listed, the numbers above count them all.`;
+  const turning = table.querySelector("tr.running");
+  if (turning) {
+    turning.scrollIntoView({ block: "nearest" });
   }
 }
 
@@ -3151,8 +3308,10 @@ function renderDiskJob(status) {
   byId("disk-status").textContent = `${title}: ${counts}${skipped}${failed}, ` +
     `${formatBytes(status.bytes)} read, ${status.ticks.toLocaleString()} ticks, ` +
     `${status.candles.toLocaleString()} candles.${symbols}`;
+  renderDiskEntries(status);
   byId("disk-current").textContent = status.current || (status.error ? status.error : "");
   byId("disk-errors").replaceChildren(...status.errors.map((text) => element("li", "error", text)),
+    ...(status.replaced || []).map((text) => element("li", "hint", `replaced ${text}`)),
     ...status.ignored.map((text) => element("li", "hint", `skipped ${text}`)));
   byId("disk-stop").hidden = status.state !== "running";
 }

@@ -10,6 +10,8 @@ const mock = require('./mock');
 const EURUSD = { kind: 'test', provider: 'dukascopy', symbol: 'EURUSD' };
 const GBPUSD = { kind: 'test', provider: 'dukascopy', symbol: 'GBPUSD' };
 const NATIVE = { kind: 'test', provider: 'histdata', symbol: 'EURUSD.m1' };
+const PAUSED = { kind: 'test', provider: 'histdata', symbol: 'EURCHF' };
+const HOURLY = { kind: 'test', provider: 'finam', symbol: 'SBER.h1' };
 const LIVE = { kind: 'live', provider: 'mt5-main', symbol: 'EURUSD' };
 const GOLD = { kind: 'live', provider: 'mt5-main', symbol: 'XAUUSD' };
 const THEMES = ['themeModernDark', 'themeModernLight', 'themeAbyss', 'themeDracula', 'themeNord', 'themeMonokai',
@@ -84,9 +86,24 @@ const wholeHistory = () => async (page, id) => {
   await page.waitForFunction((id) => {
     const view = views.get(id);
     const window = view.study.range();
-    return view.detail.step !== 0 && view.detail.level(window.startValue, window.endValue) === view.detail.step &&
+    return view.detail.step !== 0 && view.detail.level(window.endValue - window.startValue) === view.detail.step &&
       view.badge.textContent.includes(' of ');
   }, id);
+  return id;
+};
+
+// NOTE: A candle chart opens on its latest candles; this moves the window to a mark of the kind.
+const showMark = (type, level) => async (page, id) => {
+  await page.evaluate(([id, type, level]) => {
+    const view = views.get(id);
+    const study = view.study;
+    const found = study.markSeries(study.colors).data.filter((entry) => entry.mark.type === type &&
+      entry.mark.level === level);
+    const place = found[found.length >> 1].value[0];
+    const window = study.range();
+    const half = (window.endValue - window.startValue) / 2;
+    view.chart.dispatchAction({ type: 'dataZoom', startValue: place - half, endValue: place + half });
+  }, [id, type, level]);
   return id;
 };
 
@@ -272,6 +289,13 @@ const scenes = [
   { group: 'Chart', name: 'chart-test-ticks', title: 'Test data: ticks', run: chart(EURUSD) },
   { group: 'Chart', name: 'chart-test-ticks-history', title: 'Test data: the whole history of ticks, reduced by the server',
     run: steps(chart(EURUSD), wholeHistory()) },
+  { group: 'Chart', name: 'chart-pauses', title: 'Ticks with pauses and spikes: the pauses are cut out, the scale ' +
+    'ignores the spikes', run: steps(chart(PAUSED), wholeHistory()) },
+  { group: 'Chart', name: 'chart-pauses-off', title: 'The same ticks with the pauses and the spikes as they are',
+    storage: { 'metabox.chart.options': JSON.stringify({ pauses: false, calm: false }) },
+    run: steps(chart(PAUSED), wholeHistory()) },
+  { group: 'Chart', name: 'chart-pauses-candles', title: 'Hourly candles: the weekends are marked on the time scale',
+    run: chart(HOURLY) },
   { group: 'Chart', name: 'chart-test-candles', title: 'Test data: candles with the preview of a robot',
     run: steps(chart(EURUSD, 'm5'), command('view.panel')) },
   { group: 'Chart', name: 'chart-native', title: 'Candle database (M1)', run: chart(NATIVE) },
@@ -306,7 +330,7 @@ const scenes = [
   { group: 'Chart', name: 'chart-note-warning', title: 'Robot note: warning with a switch and the way to the journal',
     run: steps(chart(LIVE, 'm5'), command('view.panel'), clickMark('note', 'warning')) },
   { group: 'Chart', name: 'chart-note-error', title: 'Robot note: error',
-    run: steps(chart(EURUSD, 'm5'), command('view.panel'), clickMark('note', 'error')) },
+    run: steps(chart(EURUSD, 'm5'), command('view.panel'), showMark('note', 'error'), clickMark('note', 'error')) },
   { group: 'Chart', name: 'chart-signal', title: 'Signal of a robot',
     run: steps(chart(LIVE, 'm5'), command('view.panel'), clickMark('signal')) },
   { group: 'Chart', name: 'chart-trade', title: 'Trade of the robot preview on test data',
@@ -416,6 +440,27 @@ const scenes = [
   { group: 'Dialogs', name: 'dialog-close-all', title: 'Confirmation: close all positions',
     run: command('trade.closeAll') },
   { group: 'Dialogs', name: 'dialog-provider', title: 'New data provider', run: command('file.newProvider') },
+  { group: 'Dialogs', name: 'dialog-remove-symbol', title: 'Delete a symbol of the test data: all files',
+    run: steps(side('data'), (page) => page.evaluate((params) => {
+      requestSymbolInfo(params);
+    }, EURUSD), (page) => page.waitForFunction((params) => !!state.infos.get(symbolKey(params)), EURUSD),
+    call('openRemoveDialog', EURUSD)) },
+  { group: 'Dialogs', name: 'dialog-remove-symbol-keep', title: 'Delete a symbol: only from the list',
+    run: steps(side('data'), call('openRemoveDialog', EURUSD), (page) =>
+      page.locator('dialog[open] .option-title', { hasText: 'Remove from the List Only' }).click()) },
+  { group: 'Dialogs', name: 'dialog-remove-provider', title: 'Delete a provider of the test data',
+    run: steps(side('data'), call('openRemoveDialog', { kind: 'test', provider: 'dukascopy' })) },
+  { group: 'Dialogs', name: 'dialog-remove-error', title: 'Delete a symbol: the server refused',
+    mock: { 'DELETE /api/test/providers/dukascopy/symbols/EURUSD$':
+      { status: 409, json: { error: 'catalog.RemoveSymbol failed to remove \'eurusd\': import is already running' } } },
+    run: steps(side('data'), call('openRemoveDialog', EURUSD), (page) =>
+      page.locator('dialog[open] button.danger').click(), (page) =>
+      page.locator('dialog[open] p.error:not(:empty)').waitFor()) },
+  { group: 'Workbench', name: 'main-symbol-removed', title: 'A symbol was removed: its chart is closed, the message tells where the files are',
+    run: steps(chart(EURUSD), side('data'), call('openRemoveDialog', EURUSD), (page) =>
+      page.locator('dialog[open] .option-title', { hasText: 'Remove from the List Only' }).click(), (page) =>
+      page.locator('dialog[open] button.danger').click(), (page) =>
+      page.waitForFunction(() => !document.querySelector('dialog[open]'))) },
   { group: 'Dialogs', name: 'dialog-provider-error', title: 'New data provider: server error',
     mock: { 'POST /api/test/providers$': { status: 409, json: { error: 'provider "dukascopy" already exists' } } },
     run: async (page) => {

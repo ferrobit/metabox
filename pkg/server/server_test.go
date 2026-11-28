@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"io"
 	"math"
 	"net/http"
@@ -19,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"orion.io/tools/metabox/pkg/catalog"
 	"orion.io/tools/metabox/pkg/config"
+	"orion.io/tools/metabox/pkg/database/series"
 	"orion.io/tools/metabox/pkg/desk"
 	imports "orion.io/tools/metabox/pkg/market/import"
 	"orion.io/tools/metabox/pkg/market/import/symbols"
@@ -184,9 +186,36 @@ func TestNewHandler_API(t *testing.T) {
 		status, body := doRequest(t, "GET", api+"/mt5/symbols/eurusd/range", "")
 		require.Equal(t, http.StatusOK, status)
 		require.JSONEq(t, `{"first":1704153600100000,"last":1704153600200000}`, body)
-		status, _ = doRequest(t, "GET", api+"/mt5/symbols/eurusd.m1/range", "")
-		require.Equal(t, http.StatusBadRequest, status)
+		status, body = doRequest(t, "GET", api+"/mt5/symbols/eurusd.m1/range", "")
+		require.Equal(t, http.StatusOK, status)
+		require.JSONEq(t, `{"first":1704146400,"last":1704146460}`, body)
 		status, _ = doRequest(t, "GET", api+"/mt5/symbols/missing/range", "")
+		require.Equal(t, http.StatusNotFound, status)
+	}
+	{
+		gaps := api + "/mt5/symbols/eurusd/gaps"
+		response, err := http.Get(gaps + "?least=100000")
+		require.NoError(t, err)
+		body, err := io.ReadAll(response.Body)
+		require.NoError(t, err)
+		require.NoError(t, response.Body.Close())
+		require.Equal(t, http.StatusOK, response.StatusCode)
+		require.Equal(t, "100000", response.Header.Get(GapHeader))
+		require.Equal(t, GapFields, response.Header.Get(FieldsHeader))
+		require.Equal(t, []float64{1704153600100, 1704153600200}, floats(t, string(body)))
+		status, text := doRequest(t, "GET", gaps+"?least=100000&format=json", "")
+		require.Equal(t, http.StatusOK, status)
+		require.JSONEq(t, `[{"start":1704153600100000,"end":1704153600200000}]`, text)
+		status, text = doRequest(t, "GET", gaps+"?least=100001&format=json", "")
+		require.Equal(t, http.StatusOK, status)
+		require.JSONEq(t, `[]`, text)
+		for _, query := range []string{"", "?least=x", "?least=1"} {
+			status, _ = doRequest(t, "GET", gaps+query, "")
+			require.Equal(t, http.StatusBadRequest, status, query)
+		}
+		status, _ = doRequest(t, "GET", api+"/mt5/symbols/eurusd.m1/gaps?least=100000", "")
+		require.Equal(t, http.StatusBadRequest, status)
+		status, _ = doRequest(t, "GET", api+"/mt5/symbols/missing/gaps?least=100000", "")
 		require.Equal(t, http.StatusNotFound, status)
 	}
 	{
@@ -474,7 +503,8 @@ func TestNewHandler_Folder(t *testing.T) {
 }
 
 func TestNewHandler_Import(t *testing.T) {
-	library := catalog.NewCatalog(t.TempDir())
+	root := t.TempDir()
+	library := catalog.NewCatalog(root)
 	defer library.Free()
 	server := httptest.NewServer(NewHandler(library, makeDictionary(t), makeTerminals(t, library)))
 	defer server.Close()
@@ -534,6 +564,25 @@ func TestNewHandler_Import(t *testing.T) {
 		status, body := doRequest(t, "POST", api+"/mt5/symbols?file=XBTUSD.csv", data)
 		require.Equal(t, http.StatusCreated, status)
 		require.JSONEq(t, `{"name":"XBTUSD","count":1,"format":"kraken","data":"ticks"}`, body)
+	}
+	{
+		name := filepath.Join(root, catalog.KindTest, "mt5", "eurusd", series.ConfigName)
+		data, err := os.ReadFile(name)
+		require.NoError(t, err)
+		current := fmt.Sprintf("version = %v", series.CurrentVersion)
+		require.Contains(t, string(data), current)
+		data = []byte(strings.Replace(string(data), current, "version = 1", 1))
+		require.NoError(t, os.WriteFile(name, data, 0o644))
+		status, body := doRequest(t, "GET", api+"/mt5/symbols/EURUSD", "")
+		require.Equal(t, http.StatusConflict, status)
+		require.Contains(t, body, "database has an old format (1), import its files again")
+		status, _ = doRequest(t, "POST", api+"/mt5/symbols?name=eurusd&format=metatrader5", ticks)
+		require.Equal(t, http.StatusCreated, status)
+		status, body = doRequest(t, "GET", api+"/mt5/symbols/EURUSD", "")
+		require.Equal(t, http.StatusOK, status)
+		require.Contains(t, body, `"count":2`)
+		require.DirExists(t, filepath.Join(root, catalog.RemovedFolder, catalog.KindTest, "mt5",
+			"eurusd"))
 	}
 }
 
@@ -653,6 +702,70 @@ func TestNewHandler_Index(t *testing.T) {
 	{
 		status, _ := doRequest(t, "POST", server.URL+"/", "")
 		require.Equal(t, http.StatusMethodNotAllowed, status)
+	}
+}
+
+func TestNewHandler_Remove(t *testing.T) {
+	root := t.TempDir()
+	library := catalog.NewCatalog(root)
+	defer library.Free()
+	server := httptest.NewServer(NewHandler(library, makeDictionary(t), makeTerminals(t, library)))
+	defer server.Close()
+	api := server.URL + "/api/test/providers"
+	for _, provider := range []string{"mt5", "extra"} {
+		status, _ := doRequest(t, "POST", api, `{"name":"`+provider+`"}`)
+		require.Equal(t, http.StatusCreated, status)
+	}
+	for _, symbol := range []string{"EURUSD", "GBPUSD"} {
+		status, _ := doRequest(t, "POST", api+"/mt5/symbols?name="+symbol+"&file=ticks.csv", ticks)
+		require.Equal(t, http.StatusCreated, status)
+	}
+	{
+		status, _ := doRequest(t, "DELETE", api+"/mt5/symbols/missing", "")
+		require.Equal(t, http.StatusNotFound, status)
+		status, _ = doRequest(t, "DELETE", api+"/mt5/symbols/a%20b", "")
+		require.Equal(t, http.StatusBadRequest, status)
+		status, _ = doRequest(t, "DELETE", api+"/mt5/symbols/eurusd?files=some", "")
+		require.Equal(t, http.StatusBadRequest, status)
+		status, _ = doRequest(t, "DELETE", api+"/missing", "")
+		require.Equal(t, http.StatusNotFound, status)
+		status, _ = doRequest(t, "DELETE", api+"/extra?files=some", "")
+		require.Equal(t, http.StatusBadRequest, status)
+	}
+	{
+		handler := NewHandler(library, makeDictionary(t), makeTerminals(t, library))
+		for _, path := range []string{"/api/test/providers/mt5",
+			"/api/test/providers/mt5/symbols/eurusd"} {
+			recorder := httptest.NewRecorder()
+			handler.ServeHTTP(recorder, httptest.NewRequest("DELETE", path, nil))
+			require.Equal(t, http.StatusForbidden, recorder.Code)
+		}
+	}
+	{
+		status, body := doRequest(t, "DELETE", api+"/mt5/symbols/EURUSD?files=keep", "")
+		require.Equal(t, http.StatusOK, status)
+		kept := filepath.Join(root, catalog.RemovedFolder, "test", "mt5", "eurusd")
+		require.JSONEq(t, `{"kept":"`+kept+`"}`, body)
+		require.DirExists(t, kept)
+		status, body = doRequest(t, "DELETE", api+"/mt5/symbols/gbpusd?files=delete", "")
+		require.Equal(t, http.StatusOK, status)
+		require.JSONEq(t, `{"kept":""}`, body)
+		require.NoDirExists(t, filepath.Join(root, "test", "mt5", "gbpusd"))
+		status, body = doRequest(t, "GET", api, "")
+		require.Equal(t, http.StatusOK, status)
+		require.JSONEq(t, `[{"name":"extra","symbols":[]},{"name":"mt5","symbols":[]}]`, body)
+	}
+	{
+		status, body := doRequest(t, "DELETE", api+"/extra?files=keep", "")
+		require.Equal(t, http.StatusOK, status)
+		require.JSONEq(t, `{"kept":"`+filepath.Join(root, catalog.RemovedFolder, "test", "extra")+`"}`,
+			body)
+		status, body = doRequest(t, "DELETE", api+"/mt5", "")
+		require.Equal(t, http.StatusOK, status)
+		require.JSONEq(t, `{"kept":""}`, body)
+		status, body = doRequest(t, "GET", api, "")
+		require.Equal(t, http.StatusOK, status)
+		require.JSONEq(t, `[]`, body)
 	}
 }
 

@@ -478,6 +478,8 @@ func TestEmulator_Trade(t *testing.T) {
 		position := emulator.Snapshot().Positions[0]
 		require.Equal(t, quote.Ask+0.004, position.Stop)
 		require.Equal(t, quote.Bid-0.006, position.Take)
+		require.True(t, journalHas(emulator.Snapshot(), fmt.Sprintf("position #%v modified: sl "+
+			"%.5f, tp %.5f", ticket, quote.Ask+0.004, quote.Bid-0.006)))
 		_, err = emulator.Trade(TradeRequest{Action: ActionModify, Ticket: ticket,
 			Stop: quote.Bid - 0.004})
 		require.ErrorIs(t, err, ErrRejected)
@@ -501,6 +503,8 @@ func TestEmulator_Trade(t *testing.T) {
 			Price: quote.Bid - 0.04, Take: quote.Bid})
 		require.NoError(t, err)
 		require.Equal(t, quote.Bid-0.04, emulator.Snapshot().Orders[0].Price)
+		require.True(t, journalHas(emulator.Snapshot(), fmt.Sprintf("order #%v modified: price "+
+			"%.5f, sl 0.00000, tp %.5f", limit.Order, quote.Bid-0.04, quote.Bid)))
 		_, err = emulator.Trade(TradeRequest{Action: ActionModify, Ticket: stop.Order,
 			Stop: quote.Bid})
 		require.NoError(t, err)
@@ -525,7 +529,8 @@ func TestEmulator_Trade(t *testing.T) {
 		require.Equal(t, result.Price, snapshot.Deals[1].Price)
 		require.InDelta(t, DefaultBalance+snapshot.Deals[1].Profit, snapshot.Account.Balance,
 			1e-9)
-		require.True(t, journalHas(snapshot, fmt.Sprintf("position #%v closed at", ticket)))
+		require.True(t, journalHas(snapshot, fmt.Sprintf("0.20 of position #%v closed at %.5f",
+			ticket, result.Price)))
 	}
 	{
 		quote = emulator.Snapshot().Symbols[0]
@@ -714,6 +719,20 @@ func TestManager_Terminals(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, "bot-5003", snapshot.Instances[1].ID)
 		snapshot, err = manager.RemoveRobot("emu-2", "bot-5003")
+		require.NoError(t, err)
+		require.Len(t, snapshot.Instances, 1)
+		snapshot, err = manager.AttachRobot("emu-2", Robot{Program: robots.MaCrossID,
+			Symbol: "EURUSD", Magic: 5006})
+		require.NoError(t, err)
+		require.Equal(t, "bot-5004", snapshot.Instances[1].ID)
+		require.Equal(t, uint64(5006), snapshot.Instances[1].Magic)
+		snapshot, err = manager.AttachRobot("emu-2", Robot{Program: robots.MaCrossID,
+			Symbol: "EURUSD"})
+		require.NoError(t, err)
+		require.Equal(t, "bot-5007", snapshot.Instances[2].ID)
+		_, err = manager.RemoveRobot("emu-2", "bot-5004")
+		require.NoError(t, err)
+		snapshot, err = manager.RemoveRobot("emu-2", "bot-5007")
 		require.NoError(t, err)
 		require.Len(t, snapshot.Instances, 1)
 	}

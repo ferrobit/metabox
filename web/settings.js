@@ -425,6 +425,7 @@ function buildChartSettings(page) {
         (level) => setChartOption("smoothing", Number(level)))),
     settingsRow("Animation", "Lines and marks appear and move smoothly.", check("animation")),
     settingsRow("Follow the Latest Price", "A live chart keeps its right edge on the newest tick.", check("follow")),
+    ...CHART_BEHAVIORS.map(([name, label, about]) => settingsRow(label, about, check(name))),
     settingsRow("Tooltip near the Cursor", "The legend in the corner shows the same values without it.",
       check("tooltip")),
     settingsCaption("paintcan", "Decorations"),

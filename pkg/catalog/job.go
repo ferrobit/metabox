@@ -40,26 +40,44 @@ type ImportRequest struct {
 	Database *config.Database `json:"database"`
 }
 
+// NOTE: What an import has filed into one database: the provider and the symbol it has decided on,
+// the format it has recognized and the numbers of files and records.
+type JobEntry struct {
+	Provider string       `json:"provider"`
+	Symbol   string       `json:"symbol"`
+	Format   quote.Format `json:"format"`
+	Title    string       `json:"title"`
+	Data     quote.Data   `json:"data"`
+	Files    int          `json:"files"`
+	Failed   int          `json:"failed"`
+	Records  int64        `json:"records"`
+}
+
+// NOTE: `Active` is the entry of the file that is read now: its records are those of this file so
+// far, its symbol is empty between two files.
 type JobStatus struct {
-	ID        int       `json:"id"`
-	State     string    `json:"state"`
-	Kind      string    `json:"kind"`
-	Provider  string    `json:"provider"`
-	Files     int       `json:"files"`
-	Done      int       `json:"done"`
-	Failed    int       `json:"failed"`
-	Skipped   int       `json:"skipped"`
-	Bytes     int64     `json:"bytes"`
-	Ticks     int64     `json:"ticks"`
-	Candles   int64     `json:"candles"`
-	Current   string    `json:"current"`
-	Providers []string  `json:"providers"`
-	Symbols   []string  `json:"symbols"`
-	Errors    []string  `json:"errors"`
-	Ignored   []string  `json:"ignored"`
-	Error     string    `json:"error,omitempty"`
-	Started   time.Time `json:"started"`
-	Finished  time.Time `json:"finished"`
+	ID        int        `json:"id"`
+	State     string     `json:"state"`
+	Kind      string     `json:"kind"`
+	Provider  string     `json:"provider"`
+	Files     int        `json:"files"`
+	Done      int        `json:"done"`
+	Failed    int        `json:"failed"`
+	Skipped   int        `json:"skipped"`
+	Bytes     int64      `json:"bytes"`
+	Ticks     int64      `json:"ticks"`
+	Candles   int64      `json:"candles"`
+	Current   string     `json:"current"`
+	Active    JobEntry   `json:"active"`
+	Entries   []JobEntry `json:"entries"`
+	Providers []string   `json:"providers"`
+	Symbols   []string   `json:"symbols"`
+	Errors    []string   `json:"errors"`
+	Ignored   []string   `json:"ignored"`
+	Replaced  []string   `json:"replaced"`
+	Error     string     `json:"error,omitempty"`
+	Started   time.Time  `json:"started"`
+	Finished  time.Time  `json:"finished"`
 }
 
 type Job struct {
@@ -98,11 +116,12 @@ type countingReader struct {
 }
 
 const (
-	JobRunning   = "running"
-	JobDone      = "done"
-	JobFailed    = "failed"
-	JobCancelled = "cancelled"
-	MaxJobErrors = 100
+	JobRunning    = "running"
+	JobDone       = "done"
+	JobFailed     = "failed"
+	JobCancelled  = "cancelled"
+	MaxJobErrors  = 100
+	MaxJobEntries = 500
 )
 
 var ErrBusy = errors.New("import is already running")
@@ -153,8 +172,8 @@ func (self *Catalog) internalStartImport(request ImportRequest, factory *imports
 	self.jobIndex++
 	job := &Job{cancel: cancel, status: JobStatus{ID: self.jobIndex, State: JobRunning,
 		Kind: request.Kind, Provider: provider, Files: len(tasks), Providers: []string{},
-		Symbols: []string{}, Errors: []string{}, Ignored: []string{},
-		Started: time.Now().UTC()}}
+		Symbols: []string{}, Errors: []string{}, Ignored: []string{}, Replaced: []string{},
+		Entries: []JobEntry{}, Started: time.Now().UTC()}}
 	self.jobs[job.status.ID] = job
 	run := &importRun{catalog: self, job: job, kind: request.Kind, provider: provider,
 		auto: request.Auto, separate: request.Separate, started: time.Now(),
@@ -275,6 +294,7 @@ func (self *Job) Status() JobStatus {
 	result := self.status
 	result.Symbols, result.Errors = slices.Clone(result.Symbols), slices.Clone(result.Errors)
 	result.Ignored, result.Providers = slices.Clone(result.Ignored), slices.Clone(result.Providers)
+	result.Entries, result.Replaced = slices.Clone(result.Entries), slices.Clone(result.Replaced)
 	return result
 }
 
@@ -283,6 +303,29 @@ func (self *Job) begin(name string, auto bool) {
 	defer self.mutex.Unlock()
 	if self.status.Current = name; auto {
 		self.status.Files++
+	}
+}
+
+func (self *Job) enter(provider, symbol string, importer imports.Importer) {
+	info := importer.Info()
+	self.mutex.Lock()
+	defer self.mutex.Unlock()
+	self.status.Active = JobEntry{Provider: provider, Symbol: symbol, Format: info.Format,
+		Title: info.Title, Data: imports.DataOf(importer)}
+}
+
+func (self *Job) advance(count int) {
+	self.mutex.Lock()
+	defer self.mutex.Unlock()
+	self.status.Active.Records += int64(count)
+}
+
+func (self *Job) replace(provider, name, moved string) {
+	self.mutex.Lock()
+	defer self.mutex.Unlock()
+	if len(self.status.Replaced) < MaxJobErrors {
+		self.status.Replaced = append(self.status.Replaced,
+			fmt.Sprintf("%v of %v: old database moved to %v", name, provider, moved))
 	}
 }
 
@@ -315,6 +358,22 @@ func (self *Job) finish(name, provider, symbol string, data quote.Data, count in
 	if count != 0 && !slices.Contains(self.status.Providers, provider) {
 		self.status.Providers = append(self.status.Providers, provider)
 	}
+	entry := self.status.Active
+	entry.Provider, entry.Symbol, entry.Records, self.status.Active = provider, symbol, 0, JobEntry{}
+	index := slices.IndexFunc(self.status.Entries, func(item JobEntry) bool {
+		return item.Provider == entry.Provider && item.Symbol == entry.Symbol &&
+			item.Format == entry.Format
+	})
+	if index < 0 && len(self.status.Entries) < MaxJobEntries {
+		index, self.status.Entries = len(self.status.Entries), append(self.status.Entries, entry)
+	}
+	if index >= 0 {
+		self.status.Entries[index].Files++
+		self.status.Entries[index].Records += int64(count)
+	}
+	if index >= 0 && err != nil {
+		self.status.Entries[index].Failed++
+	}
 	if err != nil {
 		if self.status.Failed++; len(self.status.Errors) < MaxJobErrors {
 			self.status.Errors = append(self.status.Errors, fmt.Sprintf("%v: %v", name, err))
@@ -334,6 +393,7 @@ func (self *Job) end(err error) {
 	self.mutex.Lock()
 	defer self.mutex.Unlock()
 	self.status.Current, self.status.Finished = "", time.Now().UTC()
+	self.status.Active = JobEntry{}
 	if errors.Is(err, context.Canceled) {
 		self.status.State = JobCancelled
 	} else if err != nil {
@@ -365,6 +425,7 @@ func (self *importRun) run(ctx context.Context, root string) {
 		} else {
 			task.provider = provider
 		}
+		self.job.enter(task.provider, self.catalog.SymbolName(task.symbol), task.importer)
 		symbol, count, err := self.importFile(ctx, task, file)
 		if errors.Is(err, context.Canceled) {
 			return err
@@ -441,6 +502,7 @@ func (self *importRun) importFile(ctx context.Context, task importTask,
 	if err != nil {
 		return task.symbol, 0, err
 	}
+	self.job.enter(task.provider, name, task.importer)
 	result := 0
 	for {
 		if err := ctx.Err(); err != nil {
@@ -464,6 +526,7 @@ func (self *importRun) importFile(ctx context.Context, task importTask,
 			series.MakeSlice(buffer.ticks[:count])); err != nil {
 			return name, result, fmt.Errorf("failed to write ticks after %v: %w", result, err)
 		}
+		self.job.advance(count)
 		result += count
 	}
 }
@@ -494,11 +557,13 @@ func (self *importRun) importRates(ctx context.Context, task importTask,
 				self.ring.release(buffer)
 				return task.symbol, 0, err
 			}
+			self.job.enter(task.provider, name, task.importer)
 		}
 		if err = self.send(task.provider, name, task.instrument, RateSize, buffer,
 			series.MakeSlice(buffer.rates[:count])); err != nil {
 			return name, result, fmt.Errorf("failed to write candles after %v: %w", result, err)
 		}
+		self.job.advance(count)
 		result += count
 	}
 }
@@ -516,6 +581,12 @@ func (self *importRun) send(provider, name, symbol string, recordSize int, buffe
 	key := provider + "/" + name
 	if self.pipe == nil || self.pipe.name != key || self.pipe.err() != nil {
 		self.closePipe()
+		if moved, err := self.catalog.retire(self.kind, provider, name); err != nil {
+			self.ring.release(buffer)
+			return err
+		} else if moved != "" {
+			self.job.replace(provider, name, moved)
+		}
 		database, freeFunc, err := self.catalog.openWriter(self.kind, provider, name, symbol,
 			recordSize, self.database)
 		if err != nil {

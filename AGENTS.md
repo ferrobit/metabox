@@ -132,3 +132,4 @@
 - `pkg/desk` runs robots on terminal emulators: `virtual.Virtual` plus a replay of test data plus a
   loopback bridge per robot. Design and the HTTP API: `docs/architecture.md`.
 - A new endpoint of `/api/desk` gets a mock in `scripts/uishots/mock.js` in the same change.
+- `docs/robots.md` tells how to change MA Cross and how to add a robot; keep it short and current.

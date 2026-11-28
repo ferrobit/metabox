@@ -158,6 +158,7 @@ simple moving averages (inputs `fast`, `slow`) and trades their cross: it opens 
 stop loss and a take profit (`OrderSend`, `TradeActionDeal`), closes it on the opposite signal and
 moves the stop loss behind the price (`TradeActionSltp`, input `trail`). Positions are found by the
 magic number, so several robots and manual trades share one account. Nothing is allocated per tick.
+How to change it or to add a robot: `docs/robots.md`.
 
 ### Terminal emulator
 

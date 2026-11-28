@@ -108,7 +108,9 @@ func (self *Catalog) openTarget(kind, provider, name, instrument string, recordS
 		return nil, series.NilFreeFunc, func() {}, err
 	}
 	discard := func() {}
-	if _, err = os.Stat(path); errors.Is(err, os.ErrNotExist) {
+	if _, err = self.retire(kind, provider, name); err != nil {
+		return nil, series.NilFreeFunc, discard, err
+	} else if _, err = os.Stat(path); errors.Is(err, os.ErrNotExist) {
 		discard = func() { _ = os.RemoveAll(path) }
 	}
 	result, freeFunc, err := self.openWriter(kind, provider, name, instrument, recordSize,

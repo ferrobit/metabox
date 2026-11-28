@@ -140,13 +140,13 @@ func (self *Virtual) update(idx int) {
 	position.price = market.closePrice(position.buy)
 	if profit, ok := self.profit(market, position.buy, position.volume, position.priceOpen,
 		position.price); ok {
-		position.profit = profit
+		position.profit = self.money(profit)
 	}
 }
 
 func (self *Virtual) closePosition(idx int, price Double, reason EnumOrderReason) {
 	position := &self.positions[idx]
-	buy := !position.buy
+	buy, digits := !position.buy, int(self.markets[position.symbol].spec.Digits)
 	item := order{ticket: self.nextTicket(), symbol: position.symbol, name: position.name,
 		kind: orderType(buy), state: types.OrderStateStarted,
 		filling: types.OrderFillingFok, timeSetup: self.time, setupMsc: self.timeMsc,
@@ -155,9 +155,9 @@ func (self *Virtual) closePosition(idx int, price Double, reason EnumOrderReason
 		sl: position.sl, tp: position.tp, comment: position.comment}
 	switch reason {
 	case types.OrderReasonSl:
-		item.comment = fmt.Sprintf("[sl %v]", position.sl)
+		item.comment = fmt.Sprintf("[sl %.*f]", digits, float64(position.sl))
 	case types.OrderReasonTp:
-		item.comment = fmt.Sprintf("[tp %v]", position.tp)
+		item.comment = fmt.Sprintf("[tp %.*f]", digits, float64(position.tp))
 	case types.OrderReasonSo:
 		item.comment = "[so]"
 	}

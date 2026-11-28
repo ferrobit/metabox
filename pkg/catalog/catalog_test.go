@@ -330,6 +330,17 @@ func TestImportSymbol_Candles(t *testing.T) {
 	require.ErrorIs(t, err, ErrInvalidName)
 }
 
+func ageDatabase(t *testing.T, path string) {
+	name := filepath.Join(path, series.ConfigName)
+	data, err := os.ReadFile(name)
+	require.NoError(t, err)
+	current := fmt.Sprintf("version = %v", series.CurrentVersion)
+	require.Contains(t, string(data), current)
+	data = []byte(strings.Replace(string(data), current,
+		fmt.Sprintf("version = %v", series.CurrentVersion-1), 1))
+	require.NoError(t, os.WriteFile(name, data, 0o644))
+}
+
 func makeScanRoot(t *testing.T) string {
 	root := t.TempDir()
 	histdata := func(day string) string {
@@ -541,6 +552,82 @@ func TestNormalizeSymbol_Names(t *testing.T) {
 	}
 }
 
+func pauseTicksText(offsets ...time.Duration) string {
+	var builder strings.Builder
+	builder.WriteString("<DATE>\t<TIME>\t<BID>\t<ASK>\t<LAST>\t<VOLUME>\t<FLAGS>\n")
+	start := time.Date(2024, 1, 2, 0, 0, 0, 0, time.UTC)
+	for _, offset := range offsets {
+		fmt.Fprintf(&builder, "%v\t1.10000\t1.10020\t\t\t6\n",
+			start.Add(offset).Format("2006.01.02\t15:04:05.000"))
+	}
+	return builder.String()
+}
+
+func TestQuoteGaps_Pauses(t *testing.T) {
+	catalog := NewCatalog(t.TempDir())
+	defer catalog.Free()
+	_, err := catalog.CreateProvider(KindTest, "mt5")
+	require.NoError(t, err)
+	hour, second := uint64(3600*MicrosecondUnit), uint64(MicrosecondUnit)
+	importText(t, catalog, "EURUSD", quote.FormatMetaTrader5, pauseTicksText(0, 20*time.Second,
+		40*time.Second, 3640*time.Second, 3660*time.Second, 7259*time.Second, 7260*time.Second,
+		180060*time.Second, 180080*time.Second))
+	importText(t, catalog, "GBPUSD", quote.FormatMetaTrader5, pauseTicksText(0))
+	importText(t, catalog, "EURUSD", quote.FormatMetaTrader5Bars, mt5Bars)
+	ctx := context.Background()
+	first := micro("2024.01.02 00:00:00")
+	long := QuoteGap{Start: first + 7260*second, End: first + 180060*second}
+	{
+		result, least, err := catalog.QuoteGaps(ctx, KindTest, "mt5", "eurusd", hour, nil)
+		require.NoError(t, err)
+		require.Equal(t, hour, least)
+		require.Equal(t, []QuoteGap{{Start: first + 40*second, End: first + 3640*second}, long},
+			result)
+		result, _, err = catalog.QuoteGaps(ctx, KindTest, "mt5", "eurusd", 3599*second, result[:1])
+		require.NoError(t, err)
+		require.Equal(t, []QuoteGap{{Start: first + 40*second, End: first + 3640*second},
+			{Start: first + 40*second, End: first + 3640*second},
+			{Start: first + 3660*second, End: first + 7259*second}, long}, result)
+		result, _, err = catalog.QuoteGaps(ctx, KindTest, "mt5", "eurusd", hour+1, nil)
+		require.NoError(t, err)
+		require.Equal(t, []QuoteGap{long}, result)
+		result, _, err = catalog.QuoteGaps(ctx, KindTest, "mt5", "eurusd", 72*hour, nil)
+		require.NoError(t, err)
+		require.Empty(t, result)
+		result, _, err = catalog.QuoteGaps(ctx, KindTest, "mt5", "gbpusd", hour, nil)
+		require.NoError(t, err)
+		require.Empty(t, result)
+	}
+	{
+		offsets := make([]time.Duration, 0, MaxQuoteGaps+8)
+		for index := range MaxQuoteGaps + 2 {
+			offsets = append(offsets, time.Duration(index)*time.Millisecond)
+		}
+		last := offsets[len(offsets)-1]
+		offsets = append(offsets, last+5*time.Millisecond, last+6*time.Millisecond,
+			last+9*time.Millisecond)
+		importText(t, catalog, "USDJPY", quote.FormatMetaTrader5, pauseTicksText(offsets...))
+		result, least, err := catalog.QuoteGaps(ctx, KindTest, "mt5", "usdjpy", 1000, nil)
+		require.NoError(t, err)
+		require.Equal(t, uint64(2000), least)
+		end := first + uint64(last.Microseconds())
+		require.Equal(t, []QuoteGap{{Start: end, End: end + 5000},
+			{Start: end + 6000, End: end + 9000}}, result)
+	}
+	{
+		_, _, err := catalog.QuoteGaps(ctx, KindTest, "mt5", "eurusd", 1, nil)
+		require.ErrorIs(t, err, ErrInvalidName)
+		_, _, err = catalog.QuoteGaps(ctx, KindTest, "mt5", "eurusd.m5", hour, nil)
+		require.ErrorIs(t, err, ErrInvalidName)
+		_, _, err = catalog.QuoteGaps(ctx, KindTest, "mt5", "missing", hour, nil)
+		require.ErrorIs(t, err, os.ErrNotExist)
+		cancelled, cancelFunc := context.WithCancel(ctx)
+		cancelFunc()
+		_, _, err = catalog.QuoteGaps(cancelled, KindTest, "mt5", "eurusd", hour, nil)
+		require.ErrorIs(t, err, context.Canceled)
+	}
+}
+
 func TestQuoteRange_Ticks(t *testing.T) {
 	catalog := NewCatalog(t.TempDir())
 	defer catalog.Free()
@@ -559,9 +646,13 @@ func TestQuoteRange_Ticks(t *testing.T) {
 		require.Equal(t, QuoteRange{First: first, Last: first}, result)
 	}
 	{
-		_, err := catalog.QuoteRange(KindTest, "mt5", "eurusd.m5")
-		require.ErrorIs(t, err, ErrInvalidName)
-		_, err = catalog.QuoteRange("bad", "mt5", "eurusd")
+		result, err := catalog.QuoteRange(KindTest, "mt5", "eurusd.m5")
+		require.NoError(t, err)
+		require.Equal(t, QuoteRange{First: first / MicrosecondUnit,
+			Last: first/MicrosecondUnit + 600}, result)
+	}
+	{
+		_, err := catalog.QuoteRange("bad", "mt5", "eurusd")
 		require.ErrorIs(t, err, ErrInvalidName)
 		_, err = catalog.QuoteRange(KindTest, "mt5", "missing")
 		require.ErrorIs(t, err, os.ErrNotExist)
@@ -751,6 +842,102 @@ func TestReduceQuotes_Buckets(t *testing.T) {
 		_, _, err = catalog.ReduceQuotes(stopped, KindTest, "mt5", "eurusd", first, last, 15*tick,
 			nil)
 		require.ErrorIs(t, err, context.Canceled)
+	}
+}
+
+func TestRemoveProvider_Files(t *testing.T) {
+	root := t.TempDir()
+	catalog := NewCatalog(root)
+	defer catalog.Free()
+	for _, name := range []string{"mt5", "kept"} {
+		_, err := catalog.CreateProvider(KindTest, name)
+		require.NoError(t, err)
+	}
+	importText(t, catalog, "EURUSD", quote.FormatMetaTrader5, ticks)
+	importText(t, catalog, "GBPUSD", quote.FormatMetaTrader5, ticks)
+	_, err := catalog.ReadQuotes(KindTest, "mt5", "eurusd", 0, make([]quote.Tick, 1))
+	require.NoError(t, err)
+	{
+		_, err := catalog.RemoveProvider("bad", "mt5", false)
+		require.ErrorIs(t, err, ErrInvalidName)
+		_, err = catalog.RemoveProvider(KindTest, "a b", false)
+		require.ErrorIs(t, err, ErrInvalidName)
+		_, err = catalog.RemoveProvider(KindTest, "missing", false)
+		require.ErrorIs(t, err, os.ErrNotExist)
+	}
+	{
+		path, err := catalog.RemoveProvider(KindTest, "kept", true)
+		require.NoError(t, err)
+		require.Equal(t, filepath.Join(root, RemovedFolder, KindTest, "kept"), path)
+		require.DirExists(t, path)
+	}
+	{
+		path, err := catalog.RemoveProvider(KindTest, "MT5", false)
+		require.NoError(t, err)
+		require.Empty(t, path)
+		require.NoDirExists(t, filepath.Join(root, KindTest, "mt5"))
+		providers, err := catalog.Providers(KindTest)
+		require.NoError(t, err)
+		require.Empty(t, providers)
+		_, err = catalog.ReadQuotes(KindTest, "mt5", "eurusd", 0, make([]quote.Tick, 1))
+		require.ErrorIs(t, err, os.ErrNotExist)
+	}
+}
+
+func TestRemoveSymbol_Files(t *testing.T) {
+	root := t.TempDir()
+	catalog := NewCatalog(root)
+	defer catalog.Free()
+	_, err := catalog.CreateProvider(KindTest, "mt5")
+	require.NoError(t, err)
+	for _, symbol := range []string{"EURUSD", "GBPUSD", "USDJPY"} {
+		importText(t, catalog, symbol, quote.FormatMetaTrader5, ticks)
+		_, err = catalog.ReadQuotes(KindTest, "mt5", symbol, 0, make([]quote.Tick, 1))
+		require.NoError(t, err)
+	}
+	{
+		_, err := catalog.RemoveSymbol("bad", "mt5", "eurusd", false)
+		require.ErrorIs(t, err, ErrInvalidName)
+		_, err = catalog.RemoveSymbol(KindTest, "mt5", "a b", false)
+		require.ErrorIs(t, err, ErrInvalidName)
+		_, err = catalog.RemoveSymbol(KindTest, "mt5", "missing", false)
+		require.ErrorIs(t, err, os.ErrNotExist)
+		file := filepath.Join(root, KindTest, "mt5", "file")
+		require.NoError(t, os.WriteFile(file, nil, 0o644))
+		_, err = catalog.RemoveSymbol(KindTest, "mt5", "file", false)
+		require.ErrorIs(t, err, ErrInvalidName)
+		require.NoError(t, os.Remove(file))
+	}
+	{
+		path, err := catalog.RemoveSymbol(KindTest, "mt5", "EURUSD", false)
+		require.NoError(t, err)
+		require.Empty(t, path)
+		require.NoDirExists(t, filepath.Join(root, KindTest, "mt5", "eurusd"))
+		_, err = catalog.SymbolInfo(KindTest, "mt5", "eurusd")
+		require.ErrorIs(t, err, os.ErrNotExist)
+	}
+	{
+		kept := filepath.Join(root, RemovedFolder, KindTest, "mt5", "gbpusd")
+		path, err := catalog.RemoveSymbol(KindTest, "mt5", "GBPUSD", true)
+		require.NoError(t, err)
+		require.Equal(t, kept, path)
+		require.FileExists(t, filepath.Join(kept, "series.toml"))
+		require.NoDirExists(t, filepath.Join(root, KindTest, "mt5", "gbpusd"))
+		importText(t, catalog, "GBPUSD", quote.FormatMetaTrader5, ticks)
+		path, err = catalog.RemoveSymbol(KindTest, "mt5", "gbpusd", true)
+		require.NoError(t, err)
+		require.Equal(t, kept+"-2", path)
+		providers, err := catalog.Providers(KindTest)
+		require.NoError(t, err)
+		require.Equal(t, []Provider{{Name: "mt5", Symbols: []string{"usdjpy"}}}, providers)
+	}
+	{
+		blocked := filepath.Join(root, RemovedFolder, KindTest, "mt5")
+		require.NoError(t, os.RemoveAll(blocked))
+		require.NoError(t, os.WriteFile(blocked, nil, 0o644))
+		_, err := catalog.RemoveSymbol(KindTest, "mt5", "usdjpy", true)
+		require.Error(t, err)
+		require.DirExists(t, filepath.Join(root, KindTest, "mt5", "usdjpy"))
 	}
 }
 
@@ -1110,6 +1297,23 @@ func TestStartImport_Candles(t *testing.T) {
 		require.Equal(t, int64(4), status.Ticks)
 		require.Len(t, status.Errors, 1)
 		require.Contains(t, status.Errors[0], "DAT_ASCII_GBPUSD_M1_2024.csv")
+		require.Empty(t, status.Active)
+		entries := map[string]JobEntry{}
+		for _, entry := range status.Entries {
+			require.Equal(t, "mixed", entry.Provider)
+			require.NotEmpty(t, entry.Title)
+			entries[entry.Symbol] = JobEntry{Format: entry.Format, Data: entry.Data,
+				Files: entry.Files, Failed: entry.Failed, Records: entry.Records}
+		}
+		require.Equal(t, map[string]JobEntry{
+			"EURUSD.m5": {Format: quote.FormatMetaTrader5Bars, Data: quote.DataCandles, Files: 1,
+				Records: 3},
+			"EURUSD.m1": {Format: quote.FormatHistDataBars, Data: quote.DataCandles, Files: 1,
+				Records: 2},
+			"GBPUSD": {Format: quote.FormatHistDataBars, Data: quote.DataCandles, Files: 1,
+				Failed: 1},
+			"EURUSD": {Format: quote.FormatMetaTrader5, Data: quote.DataTicks, Files: 1,
+				Records: 4}}, entries)
 		opened, freeFunc, err := series.New(filepath.Join(catalog.Root(), KindTest, "mixed",
 			"eurusd.m5"), series.ModeReadOnly, series.Config{})
 		defer freeFunc()
@@ -1227,6 +1431,77 @@ func TestStartImport_Groups(t *testing.T) {
 			series.MakeSlice(buffer.ticks[:1]))
 		require.ErrorIs(t, err, ErrInvalidName)
 		require.Len(t, run.ring.free, ImportBuffers)
+	}
+}
+
+func TestStartImport_Obsolete(t *testing.T) {
+	root, source := t.TempDir(), makeScanRoot(t)
+	catalog := NewCatalog(root)
+	defer catalog.Free()
+	factory := providers.NewFactory()
+	dictionary, err := symbols.Defaults()
+	require.NoError(t, err)
+	catalog.SetDictionary(dictionary)
+	path := filepath.Join(root, KindTest, "metatrader5", "eurusd")
+	moved := filepath.Join(root, RemovedFolder, KindTest, "metatrader5", "eurusd")
+	request := ImportRequest{Kind: KindTest, Root: source, Auto: true}
+	count := int64(0)
+	{
+		status, err := catalog.StartImport(request, factory, dictionary)
+		require.NoError(t, err)
+		status = waitJob(t, catalog, status.ID)
+		require.Equal(t, JobDone, status.State)
+		require.Empty(t, status.Replaced)
+		info, err := catalog.SymbolInfo(KindTest, "metatrader5", "EURUSD")
+		require.NoError(t, err)
+		require.Positive(t, info.Count)
+		count = info.Count
+	}
+	{
+		ageDatabase(t, path)
+		catalog.Free()
+		_, err := catalog.SymbolInfo(KindTest, "metatrader5", "EURUSD")
+		require.ErrorIs(t, err, ErrObsolete)
+		require.ErrorContains(t, err, "symbol 'EURUSD': database has an old format (4), import")
+		_, err = catalog.ReadQuotes(KindTest, "metatrader5", "EURUSD", 0, make([]quote.Tick, 4))
+		require.ErrorIs(t, err, ErrObsolete)
+		providers, err := catalog.Providers(KindTest)
+		require.NoError(t, err)
+		require.Equal(t, []string{"EURUSD"}, providers[1].Symbols)
+	}
+	{
+		status, err := catalog.StartImport(request, factory, dictionary)
+		require.NoError(t, err)
+		status = waitJob(t, catalog, status.ID)
+		require.Equal(t, JobDone, status.State)
+		require.Zero(t, status.Failed)
+		require.Equal(t, []string{"EURUSD of metatrader5: old database moved to " + moved},
+			status.Replaced)
+		require.Equal(t, series.CurrentVersion-1, formatVersion(moved))
+		require.Equal(t, series.CurrentVersion, formatVersion(path))
+		info, err := catalog.SymbolInfo(KindTest, "metatrader5", "EURUSD")
+		require.NoError(t, err)
+		require.Equal(t, count, info.Count)
+	}
+	{
+		ageDatabase(t, path)
+		_, _, err := catalog.ImportSymbol(KindTest, "metatrader5", "EURUSD", "ticks.csv",
+			metaTrader5(t), strings.NewReader(ticks))
+		require.NoError(t, err)
+		require.Equal(t, series.CurrentVersion-1, formatVersion(moved+"-2"))
+		info, err := catalog.SymbolInfo(KindTest, "metatrader5", "EURUSD")
+		require.NoError(t, err)
+		require.Equal(t, int64(4), info.Count)
+	}
+	{
+		require.Zero(t, formatVersion(filepath.Join(root, "missing")))
+		_, old := obsolete(filepath.Join(root, "missing"))
+		require.False(t, old)
+		moved, err := catalog.retire(KindTest, "metatrader5", "EURUSD")
+		require.NoError(t, err)
+		require.Empty(t, moved)
+		_, err = catalog.retire(KindTest, "metatrader5", "bad/name")
+		require.ErrorIs(t, err, ErrInvalidName)
 	}
 }
 

@@ -1211,6 +1211,48 @@ dialog input[type="file"]::file-selector-button {
   margin: 0;
 }
 
+.disk-entries-wrap {
+  flex: 0 1 auto;
+  max-height: 260px;
+}
+
+.disk-entries .disk-entry-state {
+  width: var(--space-16);
+  padding-right: 0;
+  text-align: center;
+}
+
+.disk-entries .disk-entry-number {
+  font-family: var(--mono);
+  text-align: right;
+}
+
+.disk-entries th.disk-entry-number {
+  font-family: var(--font);
+}
+
+.disk-entries .disk-entry-data .codicon {
+  margin-right: var(--space-4);
+  color: var(--muted);
+  vertical-align: text-bottom;
+}
+
+.disk-entries tr.running td {
+  background: var(--hover);
+}
+
+.disk-entries .tone-success {
+  color: var(--success-color);
+}
+
+.disk-entries .tone-warning {
+  color: var(--warning-color);
+}
+
+.disk-entries .tone-error {
+  color: var(--error-color);
+}
+
 .disk-errors {
   margin: 0;
   padding-left: var(--space-16);

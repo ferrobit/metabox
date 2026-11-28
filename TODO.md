@@ -233,6 +233,20 @@
       the demo the desk shows only what the server has (test data, charts,
       terminal emulators and their robots); the generated terminals, robots,
       test runs, trades and chart marks are gone and the tester is hidden.
+- [x] Delete test data: a symbol or a whole provider (`Delete…` in their
+      menus and in the Symbol block). The dialog asks: delete all files
+      (default) or remove from the list only, then the folder moves to
+      `<data>/removed/<kind>/<provider>/<symbol>` (`catalog.RemoveSymbol`,
+      `catalog.RemoveProvider`, `DELETE /api/{kind}/providers/{provider}
+      [/symbols/{symbol}][?files=keep]`, loopback only).
+- [x] Pauses and spikes on charts: a tick chart cuts out every pause of an
+      hour or more (`TimeGaps`, `catalog.QuoteGaps`, `GET .../gaps?least=`),
+      a pause is a notch on the time scale of tick and candle charts, the
+      price scale ignores short spikes (`ChartStudy.calm`), a chart opens
+      with the last month. Switches: Settings → Charts.
+- [x] Import shows a table of what it writes: symbol, provider, format,
+      data, files and records per database, the row of the current file is
+      marked (`JobStatus.Entries`, `JobStatus.Active`).
 - [ ] Real-time tab: real-time quote sources.
 - [ ] Decide what else the web interface does.
 
