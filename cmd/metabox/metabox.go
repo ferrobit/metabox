@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"orion.io/tools/metabox/pkg/app"
 	"orion.io/tools/metabox/pkg/catalog"
 	"orion.io/tools/metabox/pkg/config"
 	"orion.io/tools/metabox/pkg/desk"
@@ -21,7 +22,7 @@ import (
 
 const (
 	ServerTimeout = 5 * time.Second
-	WindowTitle   = "metabox"
+	WindowTitle   = app.Name
 )
 
 func main() {
@@ -35,7 +36,8 @@ func run(arguments []string) int {
 	engine := flags.String("engine", gui.DefaultEngine,
 		"desktop window engine on Linux: electron or native (WebKitGTK); Windows uses WebView2")
 	address := flags.String("address", server.DefaultAddress,
-		"address of the web server, for --serve (a second server next to a running metabox)")
+		"address of the web server, for --serve (a second server next to a running "+
+			app.Name+")")
 	if err := flags.Parse(arguments); err != nil {
 		return 2
 	}

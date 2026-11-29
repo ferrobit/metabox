@@ -32,7 +32,7 @@ const serverMessages = (() => {
     const form = document.createElement("form");
     form.method = "dialog";
     const title = document.createElement("h2");
-    title.textContent = message.title || "metabox";
+    title.textContent = message.title || APP_NAME;
     const text = document.createElement("div");
     text.className = "server-message-text";
     if (message.html) {

@@ -29,7 +29,7 @@ function parseGeometry(text) {
 
 const url = option("url", "http://127.0.0.1:8800/");
 const origin = new URL(url).origin;
-const title = option("title", "metabox");
+const title = option("title", "MetaBox");
 const icon = option("icon", "");
 const profile = option("profile", "");
 const geometry = parseGeometry(option("geometry", ""));

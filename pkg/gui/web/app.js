@@ -1663,7 +1663,7 @@ class HeaderActions {
 class Watermark {
   constructor() {
     this.element = element("div", "watermark");
-    this.element.append(element("div", "watermark-title", "metabox"));
+    this.element.append(element("div", "watermark-title", APP_NAME));
     for (const id of ["view.palette", "view.home", "view.sidebar", "view.panel", "trade.newOrder"]) {
       const item = command(id);
       const row = element("div", "watermark-row");
@@ -3886,7 +3886,7 @@ const commands = [
   { id: "view.themes", category: "View", label: "Color Themes…", run: () => openSettings("appearance") },
   { id: "help.formats", category: "Help", label: "Supported Import Formats…", run: openFormatsDialog },
   { id: "help.keyboard", category: "Help", label: "Keyboard Shortcuts…", run: () => openSettings("keyboard") },
-  { id: "help.about", category: "Help", label: "About metabox", run: openAboutDialog },
+  { id: "help.about", category: "Help", label: `About ${APP_NAME}`, run: openAboutDialog },
 ];
 
 function activeChart() {
@@ -4325,8 +4325,8 @@ function start() {
       event.preventDefault();
     }
   });
-  log(desk.demo ? "metabox started. The trading desk shows demo data." :
-    "metabox started. The demo mode is off: the trading desk shows only the data of the server.");
+  log(desk.demo ? `${APP_NAME} started. The trading desk shows demo data.` :
+    `${APP_NAME} started. The demo mode is off: the trading desk shows only the data of the server.`);
   loadProviders();
 }
 

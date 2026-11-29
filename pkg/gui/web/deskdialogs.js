@@ -20,7 +20,7 @@ const TERMINAL_LINKS = [
   { key: "direct", icon: "chip", title: "DLL in the terminal", placeholder: "metabox.dll",
     text: "Fastest. The terminal runs on this computer." },
   { key: "remote", icon: "radio-tower", title: "UDP over the network", placeholder: "0.0.0.0:9200",
-    text: "The expert sends datagrams to metabox." },
+    text: `The expert sends datagrams to ${APP_NAME}.` },
   { key: "emulator", icon: "beaker", title: "Terminal emulator", placeholder: "",
     text: "A virtual trade server that replays test data." },
   { key: "api", icon: "cloud", title: "Broker or exchange API", placeholder: "api.example.com",
@@ -53,7 +53,7 @@ function confirmRemoveTerminal(id) {
   const item = desk.terminal(id);
   if (item) {
     confirmDialog({ title: "Remove Terminal", icon: "trash", tone: "error", danger: true, label: "Remove",
-      labelIcon: "trash", question: `Remove “${item.name}” with its robots from metabox?`,
+      labelIcon: "trash", question: `Remove “${item.name}” with its robots from ${APP_NAME}?`,
       text: item.remote ? "The emulator stops: its virtual account, positions and history are dropped. The test " +
         "data stays." : "Nothing changes in the terminal itself: positions, orders and the account stay as they are.",
       action: () => desk.removeTerminal(id) });
@@ -524,7 +524,7 @@ function openTerminalDialog(id, preset) {
       const keyField = field("API key", inputWithIcon("key", key));
       const emulator = emulatorFields(context, virtual ? existing.settings : null);
       const about = menuNote("beaker", virtual ? "The name and the speed apply at once, anything else restarts " +
-        "the replay." : "Runs inside metabox: prices come from test data.");
+        "the replay." : `Runs inside ${APP_NAME}: prices come from test data.`);
       // NOTE: An emulator stays an emulator and a live terminal stays live: the kind is chosen once.
       const allowed = (key, bridge) => virtual ? key === EMULATOR_LINK : key === EMULATOR_LINK ?
         bridge && !existing : desk.demo && (bridge ? key !== "api" : key === "api");
@@ -551,7 +551,7 @@ function openTerminalDialog(id, preset) {
         }
         context.lead.set({ icon: emulated ? "beaker" : PROVIDER_ICONS[item ? item.kind : "custom"] || "plug",
           title: emulated ? "Terminal emulator" : item ? item.name : "Terminal",
-          text: emulated ? "A virtual trade server inside metabox. It shows the symbols of the test data you " +
+          text: emulated ? `A virtual trade server inside ${APP_NAME}. It shows the symbols of the test data you ` +
             "choose, replays their history as live quotes and executes orders of robots and manual orders." :
             providerLine(item) });
       };

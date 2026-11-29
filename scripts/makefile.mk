@@ -127,7 +127,7 @@ define wait_metabox
 	@$(SAY) for attempt in $$(seq 50); do \
 		sleep 0.1; \
 		pgrep -x metabox > /dev/null || break; \
-		if curl -s $(URL) | grep -q '<title>metabox</title>'; then \
+		if curl -s $(URL) | grep -qi '<title>metabox</title>'; then \
 			ok "metabox is running at $(URL)"; \
 			info "log: $(BUILD_NAME)/metabox.log"; \
 			exit 0; \

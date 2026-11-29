@@ -6,7 +6,7 @@
 // written here: when a library is added to go.mod or web/vendor, add it to the lists below.
 
 const ABOUT_TAGLINE = "Trading robots desk and quotes database";
-const ABOUT_COPYRIGHT = "Copyright © 2026 metabox authors. All rights reserved.";
+const ABOUT_COPYRIGHT = `Copyright © 2026 ${APP_NAME} authors. All rights reserved.`;
 const ABOUT_LICENSE = "This software and its documentation are proprietary and confidential. No permission " +
   "is granted to use, copy, modify, merge, publish, distribute, sublicense or sell copies of this software, in " +
   "whole or in part, without the prior written consent of the copyright holders.\n\nTHE SOFTWARE IS PROVIDED " +
@@ -97,8 +97,8 @@ const ABOUT_ART = [
 const ABOUT_NOTICES = [
   "MetaTrader is a trademark of MetaQuotes Ltd. Names of brokers, exchanges and data vendors (Binance, Bybit, " +
     "Dukascopy, Finam, HistData.com, Kraken, MOEX and others) are trademarks of their owners and are used only " +
-    "to name the formats and sources metabox can read.",
-  "Market data downloaded or imported by metabox belongs to its providers and is subject to their terms of use.",
+    `to name the formats and sources ${APP_NAME} can read.`,
+  `Market data downloaded or imported by ${APP_NAME} belongs to its providers and is subject to their terms of use.`,
   "Open source licenses of the libraries are kept next to their files: web/vendor/*.license.md, " +
     "web/themes/*.license.md and the LICENSE files of the Go modules.",
 ];
@@ -216,7 +216,7 @@ function aboutLegal() {
   const license = element("div", "about-license", ABOUT_LICENSE);
   const notices = element("ul", "about-notices");
   notices.append(...ABOUT_NOTICES.map((text) => element("li", "", text)));
-  box.append(group("law", "License of metabox", "proprietary", element("div", "about-owner", ABOUT_COPYRIGHT),
+  box.append(group("law", `License of ${APP_NAME}`, "proprietary", element("div", "about-owner", ABOUT_COPYRIGHT),
     license), group("shield", "Trademarks and data", "", notices));
   return box;
 }
@@ -230,7 +230,7 @@ function aboutHero(record) {
   logo.append(image);
   const text = element("div", "about-hero-text");
   const title = element("div", "about-title");
-  title.append(element("span", "about-name", "metabox"), element("span", "about-version",
+  title.append(element("span", "about-name", APP_NAME), element("span", "about-version",
     `v${record ? record.version : "…"}`));
   const build = [];
   if (record && record.revision) {
@@ -281,7 +281,7 @@ function aboutCards(record) {
 
 function aboutText(record) {
   const versions = aboutVersions();
-  const lines = [`metabox ${record ? record.version : ""}`.trim(), ABOUT_COPYRIGHT];
+  const lines = [`${APP_NAME} ${record ? record.version : ""}`.trim(), ABOUT_COPYRIGHT];
   if (record) {
     lines.push(`Build: ${[record.revision, record.built, record.system].filter(Boolean).join(", ")}`,
       `Go: ${record.go}`);
@@ -319,7 +319,7 @@ function aboutTabs(pages) {
 }
 
 async function openAboutDialog() {
-  const context = formDialog({ title: "About metabox", icon: "info", className: "huge resizable about-dialog",
+  const context = formDialog({ title: `About ${APP_NAME}`, icon: "info", className: "huge resizable about-dialog",
     cancel: "Close", build: (context) => {
       context.dialog.id = "about-dialog";
     } });
@@ -341,7 +341,7 @@ async function openAboutDialog() {
       log("Clipboard is not available.", "error");
       return;
     }
-    navigator.clipboard.writeText(aboutText(aboutRecord)).then(() => log("Copied the information about metabox."),
+    navigator.clipboard.writeText(aboutText(aboutRecord)).then(() => log(`Copied the information about ${APP_NAME}.`),
       () => log("Clipboard is not available.", "error"));
   });
   paint(aboutRecord);

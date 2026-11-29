@@ -759,7 +759,7 @@ func TestNewHandler_Index(t *testing.T) {
 	{
 		status, body := doRequest(t, "GET", server.URL+"/", "")
 		require.Equal(t, http.StatusOK, status)
-		require.Contains(t, body, "<title>metabox</title>")
+		require.Contains(t, body, "<title>MetaBox</title>")
 	}
 	{
 		status, _ := doRequest(t, "GET", server.URL+"/missing", "")

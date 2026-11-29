@@ -153,7 +153,7 @@ function settingsSelect(options, value, onChange) {
   return select;
 }
 
-const THEME_ORIGINS = { builtin: "built-in theme", bundled: "VS Code theme shipped with metabox",
+const THEME_ORIGINS = { builtin: "built-in theme", bundled: `VS Code theme shipped with ${APP_NAME}`,
   user: "VS Code theme added by you" };
 const THEME_QUOTES = [["EURUSD", "1.08398", "+0.12%", "up"], ["XAUUSD", "2644.19", `${MINUS}0.57%`, "down"],
   ["BTCUSDT", "94856.4", "+0.08%", "up"], ["US500", "5985.1", "+0.40%", "up"], ["EURJPY", "164.020", `${MINUS}0.07%`,
@@ -229,7 +229,7 @@ function themeWindow() {
   const title = element("div", "theme-window-title");
   const search = element("span", "theme-window-search");
   search.append(icon("search"), "Search commands");
-  title.append(icon("graph-line", "theme-window-brand"), element("strong", "", "metabox"), element("span", "", "File"),
+  title.append(icon("graph-line", "theme-window-brand"), element("strong", "", APP_NAME), element("span", "", "File"),
     element("span", "", "View"), element("span", "", "Trade"), search);
   const activity = element("div", "theme-window-activity");
   ["graph-line", "robot", "beaker", "database"].forEach((name, index) =>
@@ -1221,7 +1221,7 @@ function providerCard(item) {
   providerFact(facts, "File formats", formats.length ? formats.map((info) => info.title).join(" · ") :
     "no decoder yet, files are recognised by content");
   const terminals = providerTerminals(item);
-  providerFact(facts, "Live trading", item.live === "bridge" ? "through the metabox bridge (DLL in the terminal or UDP)" :
+  providerFact(facts, "Live trading", item.live === "bridge" ? `through the ${APP_NAME} bridge (DLL in the terminal or UDP)` :
     "connector is planned", terminals.length ? ` · ${terminals.map((terminal) => terminal.name).join(", ")}` : "");
   providerFact(facts, "Identifier", element("code", "mono", item.id));
   const actions = element("div", "provider-actions");
@@ -1242,7 +1242,7 @@ function providerCard(item) {
 }
 
 function buildProviderSettings(page) {
-  const intro = element("p", "settings-description", "Everything metabox knows about the sources of quotes: brokers, " +
+  const intro = element("p", "settings-description", `Everything ${APP_NAME} knows about the sources of quotes: brokers, ` +
     "exchanges, data vendors and trading platforms. A provider gives test data for the tester, a live connection " +
     "through a terminal, or both.");
   const toolbar = element("div", "provider-toolbar");

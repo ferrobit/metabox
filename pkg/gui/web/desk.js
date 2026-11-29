@@ -73,7 +73,7 @@ const desk = (() => {
     ["metatrader5", "MetaTrader 5", "https://www.metatrader5.com", "platform",
       ["Forex", "CFD", "Futures", "Stocks"], "bridge",
       "Trading platform of MetaQuotes. Any broker symbol: exported ticks and bars, and live " +
-      "trading through the metabox bridge (a DLL in the terminal or UDP)."],
+      `trading through the ${APP_NAME} bridge (a DLL in the terminal or UDP).`],
     ["metatrader4", "MetaTrader 4", "https://www.metatrader4.com", "platform", ["Forex", "CFD"], "",
       "The older MetaQuotes platform. One-minute bars exported from the history center."],
     ["ninjatrader", "NinjaTrader 8", "https://ninjatrader.com", "platform",
@@ -909,7 +909,7 @@ const desk = (() => {
       return run;
     });
     const lines = [
-      [7300, "metabox", "trading desk started with demo data"],
+      [7300, APP_NAME, "trading desk started with demo data"],
       [7290, "MT5 Main", "connected to Demo-Server (demo data, ping 14 ms)"],
       [7288, "MT5 Hedge", "connected to Live-Server-2 (demo data, ping 38 ms)"],
       [7285, "Binance Futures", "connected to USD-M futures (demo data, ping 61 ms)"],
@@ -2066,7 +2066,7 @@ const desk = (() => {
     } else {
       clearDemo();
     }
-    journal("metabox", demo ? "demo mode switched on: generated terminals, robots and test runs are shown" :
+    journal(APP_NAME, demo ? "demo mode switched on: generated terminals, robots and test runs are shown" :
       "demo mode switched off: only the data of the server is shown");
     for (const name of ["demo", "terminals", "robots", "trade", "runs"]) {
       emit(name);

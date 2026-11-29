@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 
+	"orion.io/tools/metabox/pkg/app"
 	"orion.io/tools/metabox/pkg/gui"
 	"orion.io/tools/metabox/pkg/server"
 )
@@ -20,10 +21,10 @@ func showWindow(ctx context.Context, engine, url string,
 		fmt.Fprintf(os.Stderr, "metabox: %v, using the native window\n", err)
 		server.Post(server.Message{Target: server.TargetPopup, Level: server.LevelWarning,
 			Title: "Electron is not installed", HTML: true, Details: err.Error(),
-			Text: "metabox opened in the WebKitGTK window. Charts run much faster in Electron: " +
+			Text: app.Name + " opened in the WebKitGTK window. Charts run much faster in Electron: " +
 				"install it with the package manager (<code>sudo pacman -S electron</code> on " +
 				"Arch and Manjaro, <code>sudo npm install -g electron</code> elsewhere) and " +
-				"restart metabox. Another Electron binary is chosen with the variable " +
+				"restart " + app.Name + ". Another Electron binary is chosen with the variable " +
 				"<code>" + gui.ElectronVariable + "</code>."})
 	} else if result, err := gui.RunElectron(ctx, electron, WindowTitle, url, geometry); err == nil {
 		return result, nil
@@ -33,7 +34,7 @@ func showWindow(ctx context.Context, engine, url string,
 		fmt.Fprintf(os.Stderr, "metabox: %v, using the native window\n", err)
 		server.Post(server.Message{Target: server.TargetPopup, Level: server.LevelWarning,
 			Title: "Electron failed to start", Details: err.Error(),
-			Text: "metabox opened in the WebKitGTK window instead of Electron '" + electron +
+			Text: app.Name + " opened in the WebKitGTK window instead of Electron '" + electron +
 				"'. Its output is in ~/.cache/metabox/electron/electron.log."})
 	}
 	return showNative(url, geometry)

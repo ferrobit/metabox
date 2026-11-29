@@ -80,6 +80,14 @@
   `scripts/uishots/mock.js`. `node scripts/uishots.js --serve` opens the UI with mocked data.
   `node scripts/uiaudit.js` prints the heights, paddings, radii and font sizes of the controls.
 
+## Program name
+
+- The user sees the program as `MetaBox`; files, folders, storage keys, identifiers, the binary
+  and the command line keep the lower-case id `metabox`. Both live in one place: `app.Name` and
+  `app.ID` in `pkg/app` for Go, `APP_NAME` in `pkg/gui/web/appname.js` for the web UI (loaded
+  first; elements with `data-app-name` get the name). `pkg/app/app_test.go` checks that the two
+  names match. Never write the name as a literal in a user-visible text.
+
 ## Build folder
 
 - Everything the build downloads or produces lives in `../metabox-build` (`BUILD_DIR` in

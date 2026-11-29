@@ -10,10 +10,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"syscall"
+
+	"orion.io/tools/metabox/pkg/app"
 )
 
 const (
-	ApplicationName = "metabox"
+	ApplicationName = app.ID
 	RestartVariable = "METABOX_DESKTOP_RESTARTED"
 )
 
@@ -88,10 +90,10 @@ func dataDirectory() (string, error) {
 }
 
 func desktopEntry(executable string) []byte {
-	return fmt.Appendf(nil, "[Desktop Entry]\nType=Application\nName=metabox\n"+
+	return fmt.Appendf(nil, "[Desktop Entry]\nType=Application\nName=%v\n"+
 		"Comment=Quotes database viewer\nExec=%v\nPath=%v\nIcon=%v\nTerminal=false\n"+
-		"Categories=Office;Finance;\nStartupWMClass=%v\n", executable, filepath.Dir(executable),
-		ApplicationName, ApplicationName)
+		"Categories=Office;Finance;\nStartupWMClass=%v\n", app.Name, executable,
+		filepath.Dir(executable), ApplicationName, ApplicationName)
 }
 
 func writeChanged(directory, name string, data []byte) (bool, error) {

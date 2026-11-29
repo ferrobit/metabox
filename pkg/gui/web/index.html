@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>metabox</title>
+<title>MetaBox</title>
+<script src="appname.js"></script>
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="vendor/codicon.css">
 <link rel="stylesheet" href="workbench.css">
@@ -18,7 +19,7 @@
 <body class="dockview-theme-mb-dark scheme-dark">
 <header class="titlebar">
   <div class="titlebar-left">
-    <button id="brand" class="brand" type="button" title="Home (Ctrl+Alt+H)"><img class="brand-icon" src="icon.svg" alt=""><span class="brand-name">metabox</span></button>
+    <button id="brand" class="brand" type="button" title="Home (Ctrl+Alt+H)"><img class="brand-icon" src="icon.svg" alt=""><span class="brand-name" data-app-name>MetaBox</span></button>
     <nav id="menubar" class="menubar" role="menubar"></nav>
   </div>
   <button id="palette-button" class="palette-button" type="button" title="Command Palette (F1)"><span class="codicon codicon-search"></span><span>Search commands</span></button>
@@ -73,7 +74,7 @@
     <h2>Supported Import Formats</h2>
     <div class="dialog-lead">
       <span class="icon-tile"><span class="codicon codicon-file-code"></span></span>
-      <div class="dialog-lead-text"><div class="dialog-lead-title">Formats metabox can read</div><div class="dialog-lead-about">The format of an imported file is detected automatically from its first kilobyte.</div></div>
+      <div class="dialog-lead-text"><div class="dialog-lead-title">Formats <span data-app-name>MetaBox</span> can read</div><div class="dialog-lead-about">The format of an imported file is detected automatically from its first kilobyte.</div></div>
       <div class="dialog-lead-aside"><span id="formats-count" class="pill"></span></div>
     </div>
     <div id="formats-list" class="dialog-body flush formats-body"></div>
