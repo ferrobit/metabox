@@ -374,6 +374,13 @@ const scenes = [
   { group: 'Chart', name: 'chart-fourier-short', title: 'A window shorter than a few bars: the legend says so',
     size: TALL, run: steps(chart(EURUSD, 'm15'), indicators('spectrum'), inputsOf('spectrum', { window: 1 }),
       command('view.panel')) },
+  { group: 'Chart', name: 'chart-remove-pane', title: 'The upper of two panes removed: the other stays, the window too',
+    size: TALL, run: steps(chart(EURUSD), indicators('spectrum', 'rsi'), command('view.panel'), clickPane(1, 0.3),
+      async (page) => {
+        const chip = page.locator('.chart-chip', { has: page.locator('.chart-chip-name', { hasText: 'FT' }) });
+        await chip.hover();
+        await chip.locator('button[title="Remove"]').click();
+      }) },
   { group: 'Chart', name: 'chart-fourier-filter-zoomed', title: 'The filtered price follows a zoom to a quarter',
     size: TALL, run: steps(chart(EURUSD, 'm15'), indicators('spectrum'), command('view.panel'), clickPane(1, 0.12),
       narrow(0.25)) },

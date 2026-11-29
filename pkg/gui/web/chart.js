@@ -2278,7 +2278,21 @@ class ChartStudy {
     const colors = view.palette();
     this.colors = colors;
     this.info = this.layout(colors);
-    this.chart.setOption(this.option(colors, this.info, reset), reset ? { notMerge: true } :
+    // NOTE: replaceMerge keeps the index of an axis that stays and leaves a hole for a removed one, so the
+    // indices of the series no longer match when a pane in the middle goes away: ECharts throws inside
+    // setOption and the chart stops. A new set of axes is drawn from scratch with the window kept.
+    const option = this.option(colors, this.info, reset);
+    const axes = [option.xAxis, option.yAxis].map((list) => [].concat(list).map((axis) => axis.id).join(","))
+      .join("|");
+    const rebuild = !reset && axes !== this.axes;
+    const zoom = rebuild ? this.range() : null;
+    if (zoom && zoom.endValue > zoom.startValue) {
+      for (const entry of option.dataZoom) {
+        Object.assign(entry, { startValue: zoom.startValue, endValue: zoom.endValue });
+      }
+    }
+    this.axes = axes;
+    this.chart.setOption(option, reset || rebuild ? { notMerge: true } :
       { replaceMerge: ["series", "grid", "xAxis", "yAxis", "graphic"] });
     this.renderOverlay(colors);
     this.scheduleRefit();
