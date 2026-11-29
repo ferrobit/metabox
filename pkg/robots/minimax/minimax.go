@@ -18,7 +18,7 @@ type holding struct {
 
 // NOTE: Minimax trades the turns of the price filtered at the first dip of its Fourier spectrum.
 // NOTE: A sample of the price is every N-th tick, or the close of a bar when N is 0. Every few
-// NOTE: samples it looks at the spectrum of the last samples (the Fourier spectrum of the window,
+// NOTE: samples it looks at the spectrum of its window (the Fourier spectrum of the window,
 // NOTE: or the running wavelets of the Scalogram), blends it into the average of the recent
 // NOTE: spectra and finds the first dip of the average from the long waves. The period of the
 // NOTE: low-pass filter of the chosen family and order glides to that dip (or stays at the period
@@ -27,6 +27,10 @@ type holding struct {
 // NOTE: Ticks do not come evenly. With the clock on, a sample of ticks stands at its real time:
 // NOTE: the spectrum, the filter and every period are in seconds, a pause is a pause. With the
 // NOTE: clock off (and for bars, which are even) a sample is a step of 1 and periods are samples.
+// NOTE: The window of the spectrum is a span of time: the samples of the last `window` seconds,
+// NOTE: `samples` of them at most. The oldest sample stays in it until the next one is as old
+// NOTE: as the window is long, so the window knows the price that stood at its far edge. With
+// NOTE: the window of 0 it is the last `samples` samples, whatever time they cover.
 // NOTE: The window does not wait for the ticks to come: at the start the robot asks the terminal
 // NOTE: for the last ticks of the history and takes them as if they had come one by one, so the
 // NOTE: filter stands before the first tick of the trading. No turn of the past is traded.
@@ -39,6 +43,7 @@ type minimax struct {
 	traced    robot.Line
 	picture   robot.Spectrum
 	curve     robot.Curve
+	samples   robot.Curve
 	stamp     int64
 	origin    int64
 	family    Family
@@ -56,7 +61,9 @@ type minimax struct {
 	pace      float64
 	manual    float64
 	target    float64
-	share     float64
+	memory    float64
+	least     float64
+	span      int64
 	held      float64
 	before    float64
 	stamps    []int64
@@ -67,8 +74,11 @@ type minimax struct {
 	window    []float64
 	times     []float64
 	restored  []float64
+	shown     []float64
 	next      int
-	filled    int
+	length    int
+	short     bool
+	begun     bool
 	spectrum  Spectrum
 	running   Spectrum
 	scalogram Scalogram
@@ -99,6 +109,8 @@ const (
 	ID            = "minimax"
 	MinWindow     = 32
 	MaxWindow     = 1 << 16
+	MaxSpan       = 366 * 86400
+	CellsPerWave  = 8
 	MaxTicks      = 1 << 20
 	MaxPeriod     = 1e7
 	MaxMemory     = 1000
@@ -106,6 +118,7 @@ const (
 	MaxHistory    = 1 << 20
 	Attempts      = 3
 	CurvePoints   = 160
+	WindowPoints  = 512
 	CommentPrefix = "minimax"
 )
 
@@ -119,8 +132,9 @@ const (
 // NOTE: wanted period follows a dip that moved by more than `change` percent of it, the period of
 // NOTE: the filter goes to the wanted one by `glide` percent of itself per sample at most.
 var Program = robot.Program{ID: ID, Name: "Minimax", Version: "2.0.0", Style: "Cycles",
-	Description: "Finds the first dip of the spectrum of the last samples of the price (the " +
-		"Fourier spectrum of the window as the chart indicator FT shows it, or running wavelets " +
+	Description: "Finds the first dip of the spectrum of the price over the last seconds: its " +
+		"window, a span of time that holds as many samples as have come in it (the Fourier " +
+		"spectrum of the window as the chart indicator FT shows it, or running wavelets " +
 		"that are kept up with every tick), averaged over the recent windows, moves a low-pass " +
 		"filter to that period and trades the turns of the filtered price: buys when it turns " +
 		"up, sells when it turns down. The period may be given by hand instead. A sample is " +
@@ -129,9 +143,13 @@ var Program = robot.Program{ID: ID, Name: "Minimax", Version: "2.0.0", Style: "C
 		"seconds. The filter runs forward only, so the line lags by about a fifth of the " +
 		"period; the restored price on the chart is the window without the waves shorter than " +
 		"the period, drawn with hindsight. At the start the window is filled with the last " +
-		"ticks of the history, so the robot does not wait for it to fill. Filter: 0 Bessel, " +
+		"ticks of the history, so the robot does not wait for it to fill; without a history " +
+		"it starts when the given share of the window has come. Filter: 0 Bessel, " +
 		"1 Butterworth, 2 Chebyshev.",
-	Inputs: []robot.Input{{Key: "window", Title: "Spectrum window, samples", Value: 512},
+	Inputs: []robot.Input{
+		{Key: "window", Title: "Spectrum window, seconds (0: by samples)", Value: 600},
+		{Key: "samples", Title: "Samples in the window, at most", Value: 4096},
+		{Key: "least", Title: "Window filled before trading, %", Value: 100},
 		{Key: "ticks", Title: "Ticks per sample (0: bars)", Value: 1},
 		{Key: "clock", Title: "Time of a tick (0: its number, 1: the clock)", Value: 1},
 		{Key: "method", Title: "Spectrum (0: Fourier of the window, 1: running wavelets)",
@@ -161,12 +179,19 @@ var (
 
 func New(settings robot.Settings) (mt5.Handler, error) {
 	inputs := settings.Inputs
-	window, harmonics := int(inputs["window"]), int(inputs["harmonics"])
+	window, harmonics := int(inputs["samples"]), int(inputs["harmonics"])
 	family, order, refit := Family(inputs["family"]), int(inputs["order"]), int(inputs["refit"])
 	every, manual, method := int(inputs["ticks"]), inputs["period"], int(inputs["method"])
-	memory, share := inputs["memory"], 1.0
-	if window < MinWindow || window > MaxWindow {
-		return nil, fmt.Errorf("invalid window (%v)", inputs["window"])
+	memory, span, timeframe := inputs["memory"], inputs["window"], max(settings.Timeframe, 1)
+	if window < MinWindow || window > MaxWindow || float64(window) != inputs["samples"] {
+		return nil, fmt.Errorf("invalid number of samples (%v)", inputs["samples"])
+	} else if !(span >= 0 && span <= MaxSpan) {
+		return nil, fmt.Errorf("invalid window (%v)", span)
+	} else if every == 0 && span > 0 && span < float64(MinWindow*timeframe) {
+		return nil, fmt.Errorf("window of %v s holds less than %v bars of %v s", span, MinWindow,
+			timeframe)
+	} else if !(inputs["least"] >= 1 && inputs["least"] <= 100) {
+		return nil, fmt.Errorf("invalid share of the window (%v)", inputs["least"])
 	} else if every < 0 || every > MaxTicks || float64(every) != inputs["ticks"] {
 		return nil, fmt.Errorf("invalid number of ticks per sample (%v)", inputs["ticks"])
 	} else if harmonics < 2 || harmonics > window/2 {
@@ -212,23 +237,25 @@ func New(settings robot.Settings) (mt5.Handler, error) {
 	if chart == nil {
 		chart = robot.NilChart{}
 	}
-	if memory > 0 {
-		share = min(1, float64(refit)/(float64(window)*memory))
-	}
-	result := &minimax{symbol: settings.Symbol, timeframe: max(settings.Timeframe, 1),
+	result := &minimax{symbol: settings.Symbol, timeframe: timeframe,
 		magic: settings.Magic, journal: journal, family: family, order: order,
 		traced: chart.Line(robot.Plot{Key: "line", Title: "Filtered price",
 			Format: robot.FormatPrice}),
 		picture: chart.Spectrum(robot.Plot{Key: "spectrum", Title: "Amplitude",
 			Pane: paneNames[method], Unit: unit(every)}),
-		curve:     robot.NilCurve{},
+		curve: robot.NilCurve{},
+		samples: chart.Curve(robot.Plot{Key: "window", Title: "Price in the window",
+			Pane: paneNames[method], Format: robot.FormatPrice}),
+		shown:     make([]float64, min(window, WindowPoints)),
 		harmonics: harmonics, refit: refit, every: every, manual: manual, method: method,
 		clock: inputs["clock"] == 1 && every > 0, restore: inputs["restore"] == 1,
 		cycles: inputs["cycles"], depth: inputs["depth"], change: inputs["change"] / 100,
-		pace: inputs["glide"] / 100, share: share, history: int(inputs["history"]),
+		pace: inputs["glide"] / 100, memory: memory, history: int(inputs["history"]),
+		span: int64(span * 1000), least: inputs["least"] / 100,
 		lots: types.Double(inputs["lots"]), stop: types.Double(inputs["stop"]),
 		closes: make([]float64, window), stamps: make([]int64, window),
-		window: make([]float64, window), spectrum: MakeSpectrum(window)}
+		window:   make([]float64, window),
+		spectrum: MakeSpectrum(min(window, CellsPerWave*harmonics+1))}
 	if result.clock {
 		result.moments, result.times = make([]float64, window), make([]float64, window)
 	}
@@ -238,7 +265,8 @@ func New(settings robot.Settings) (mt5.Handler, error) {
 			Format: robot.FormatPrice})
 	}
 	if method == MethodWavelets {
-		result.running, result.scalogram = MakeSpectrum(window), MakeScalogram()
+		result.running = MakeSpectrum(min(window, CellsPerWave*harmonics+1))
+		result.scalogram = MakeScalogram()
 	}
 	return result, nil
 }
@@ -268,9 +296,9 @@ func (self *minimax) OnInit() types.Int {
 		self.filling = types.OrderFillingReturn
 	}
 	self.ready = true
-	self.journal.Record(robot.LevelInfo, fmt.Sprintf("started on %v: window %v samples (%v), "+
+	self.journal.Record(robot.LevelInfo, fmt.Sprintf("started on %v: window %v (%v), "+
 		"%v, %v waves, filter %v order %v, periods in %v, volume %.2f", self.symbol,
-		len(self.closes), self.sampling(), paneNames[self.method], self.harmonics,
+		self.extent(), self.sampling(), paneNames[self.method], self.harmonics,
 		FamilyName(self.family), self.order, self.measure(), float64(self.volume)))
 	if self.attempts = 0; self.history > 0 && !self.prime() {
 		self.attempts = Attempts
@@ -324,16 +352,21 @@ func (self *minimax) prime() bool {
 			self.update(int64(tick.Time), tick.Bid)
 		}
 	}
-	self.past = nil
-	self.journal.Record(robot.LevelInfo, fmt.Sprintf("%v ticks of the history taken: %v of %v "+
-		"samples of the window are there", copied, self.filled, len(self.closes)))
+	if self.past = nil; self.span > 0 {
+		self.journal.Record(robot.LevelInfo, fmt.Sprintf("%v ticks of the history taken: the "+
+			"window covers %v of %v s, %v samples", copied, self.reach()/1000, self.span/1000,
+			self.length))
+	} else {
+		self.journal.Record(robot.LevelInfo, fmt.Sprintf("%v ticks of the history taken: %v of "+
+			"%v samples of the window are there", copied, self.length, len(self.closes)))
+	}
 	return true
 }
 
 // NOTE: retry asks for the history once more on a tick. The history ends with that very tick
 // NOTE: then, so it is true when the tick has been taken already.
 func (self *minimax) retry() bool {
-	if self.attempts--; self.filled == len(self.closes) || !self.prime() {
+	if self.attempts--; self.covered() || !self.prime() {
 		return false
 	}
 	self.attempts = 0
@@ -355,6 +388,14 @@ func (self *minimax) measure() string {
 		return "s"
 	}
 	return "samples"
+}
+
+// NOTE: extent names the window as it was asked for.
+func (self *minimax) extent() string {
+	if self.span > 0 {
+		return fmt.Sprintf("%v s, %v samples at most", float64(self.span)/1000, len(self.closes))
+	}
+	return fmt.Sprintf("%v samples", len(self.closes))
 }
 
 func (self *minimax) sampling() string {
@@ -413,7 +454,7 @@ func (self *minimax) advance(sample float64) int {
 	if self.next++; self.next == len(self.closes) {
 		self.next = 0
 	}
-	if self.filled = min(self.filled+1, len(self.closes)); self.filled < len(self.closes) {
+	if self.take(); !self.covered() {
 		return 0
 	}
 	previous := self.slope
@@ -425,7 +466,7 @@ func (self *minimax) advance(sample float64) int {
 	if self.scalogram.Ready() {
 		self.scalogram.Add(sample, elapsed)
 	}
-	if self.elapsed++; !self.filter.Ready() || self.elapsed >= self.refit {
+	if self.elapsed++; (!self.filter.Ready() || self.elapsed >= self.refit) && self.whole() {
 		self.elapsed = 0
 		self.fit()
 	}
@@ -433,6 +474,53 @@ func (self *minimax) advance(sample float64) int {
 		return self.slope
 	}
 	return 0
+}
+
+// NOTE: take counts the new sample into the window and lets go of the samples that have left it.
+// NOTE: The oldest one stays while the next one is not yet as old as the window is long: it is
+// NOTE: the price that stood at the far edge of the window. A window that is full of samples
+// NOTE: before its time is shorter than asked for: the journal tells it once.
+func (self *minimax) take() {
+	size := len(self.closes)
+	self.length = min(self.length+1, size)
+	for edge := self.stamp - self.span; self.span > 0 && self.length > 1 &&
+		self.stamps[(self.next+size-self.length+1)%size] <= edge; {
+		self.length--
+	}
+	if reach := self.reach(); self.length == size && reach < self.span && !self.short {
+		self.short = true
+		self.journal.Record(robot.LevelWarning, fmt.Sprintf("%v samples cover %v s of the window "+
+			"of %v s: more samples or more ticks per sample make it whole", size, reach/1000,
+			self.span/1000))
+	}
+}
+
+// NOTE: whole tells whether the window holds enough to look at its spectrum: the wanted share of
+// NOTE: its time, or all the samples it can.
+func (self *minimax) whole() bool {
+	return self.length == len(self.closes) || self.span > 0 && self.length >= SpectrumLeast &&
+		float64(self.reach()) >= float64(self.span)*self.least
+}
+
+// NOTE: covered tells whether the robot works: it begins with the first whole window and goes on
+// NOTE: from there. After a pause of the market the window is not whole for a few samples: the
+// NOTE: filter keeps its period and runs on, the spectrum is looked at again when there is one.
+func (self *minimax) covered() bool {
+	self.begun = self.begun || self.whole()
+	return self.begun
+}
+
+// NOTE: reach is the time the window covers now, milliseconds: not more than it was asked for.
+func (self *minimax) reach() int64 {
+	size := len(self.closes)
+	if self.length == 0 {
+		return 0
+	}
+	result := self.stamp - self.stamps[(self.next+size-self.length)%size]
+	if self.span > 0 {
+		result = min(result, self.span)
+	}
+	return result
 }
 
 // NOTE: step moves the line to the new sample. By the clock the price stood at the sample before
@@ -458,11 +546,12 @@ func (self *minimax) glide() {
 }
 
 // NOTE: fit looks at the spectrum again and shows it on the chart with the period the filter has
-// NOTE: now, 0 while there is none, and the time the window of the spectrum covers. The restored
-// NOTE: price is the window without the waves shorter than that period.
+// NOTE: now, 0 while there is none, and the time the window of the spectrum covers. The prices
+// NOTE: of the window go into the same pane: the chart shows what the spectrum was computed from.
+// NOTE: The restored price is the window without the waves shorter than that period.
 func (self *minimax) fit() {
 	shown := self.choose()
-	picked, span := 0.0, self.stamp-self.stamps[self.next]
+	picked, span := 0.0, self.reach()
 	if shown.Span > 0 && self.filter.Ready() {
 		picked = self.filter.Period() * float64(shown.Length) / shown.Span
 	}
@@ -471,10 +560,32 @@ func (self *minimax) fit() {
 	}
 	self.picture.Set(self.stamp, shown.Level, float64(shown.Top), float64(shown.Length), picked,
 		span)
+	self.samples.Draw(self.stamp, self.reach(), self.thin())
 	if self.restore && self.filter.Ready() && self.spectrum.Span > 0 &&
 		self.spectrum.Restore(self.spectrum.Span/self.filter.Period(), self.restored) {
-		self.curve.Draw(self.stamp, self.stamp-self.stamps[self.next], self.restored)
+		self.curve.Draw(self.stamp, self.reach(), self.restored)
 	}
+}
+
+// NOTE: thin lays the window the spectrum was computed from over the points of its picture: evenly
+// NOTE: over its time by the clock (a price stands until the next sample), evenly over its samples
+// NOTE: otherwise. The chart draws it in the pane of the spectrum.
+func (self *minimax) thin() []float64 {
+	last, place := len(self.window)-1, 0
+	self.shown = self.shown[:min(len(self.window), cap(self.shown))]
+	for index := range self.shown {
+		share := float64(index) / float64(max(len(self.shown)-1, 1))
+		if self.clock {
+			moment := self.times[last] - (self.times[last]-self.times[0])*(1-share)
+			for place < last && self.times[place+1] <= moment {
+				place++
+			}
+		} else {
+			place = int(math.Round(share * float64(last)))
+		}
+		self.shown[index] = self.window[place]
+	}
+	return self.shown
 }
 
 // NOTE: choose finds the period the filter is wanted at: the first dip of the averaged spectrum,
@@ -482,10 +593,19 @@ func (self *minimax) fit() {
 // NOTE: The first filter runs over the whole window so that its line starts settled, later the
 // NOTE: same filter glides to the new period. The result is the spectrum that was looked at.
 func (self *minimax) choose() *Spectrum {
-	count := copy(self.window, self.closes[self.next:])
-	copy(self.window[count:], self.closes[:self.next])
+	size, share := len(self.closes), 1.0
+	first := (self.next + size - self.length) % size
+	self.window = self.window[:self.length]
+	copy(self.window[copy(self.window, self.closes[first:]):], self.closes)
 	if self.clock {
-		copy(self.times[copy(self.times, self.moments[self.next:]):], self.moments[:self.next])
+		self.times = self.times[:self.length]
+		copy(self.times[copy(self.times, self.moments[first:]):], self.moments)
+		if last := self.times[self.length-1]; self.span > 0 {
+			self.times[0] = max(self.times[0], last-float64(self.span)/1000)
+		}
+	}
+	if self.memory > 0 {
+		share = min(1, float64(self.refit)/(float64(self.length)*self.memory))
 	}
 	shown, computed := &self.spectrum, false
 	if self.method == MethodFourier || self.restore {
@@ -499,7 +619,7 @@ func (self *minimax) choose() *Spectrum {
 	}
 	period, point, found := 0.0, -1, false
 	if computed {
-		shown.Average(self.share)
+		shown.Average(share)
 		period, point, found = shown.FirstDip(self.depth)
 	}
 	if self.manual > 0 {
@@ -533,12 +653,16 @@ func (self *minimax) choose() *Spectrum {
 	return shown
 }
 
-// NOTE: warm starts the wavelets from the window: their longest wave is as long as the window is
-// NOTE: now, and they take its samples one by one as if they had been there.
+// NOTE: warm starts the wavelets from the window: their longest wave is as long as the window was
+// NOTE: asked for (as long as it is now when it is counted in samples or cut by their number), and
+// NOTE: they take its samples one by one as if they had been there.
 func (self *minimax) warm() {
 	span := float64(len(self.window) - 1)
 	if self.clock {
 		span = self.times[len(self.times)-1] - self.times[0]
+	}
+	if self.clock && !self.short {
+		span = max(span, float64(self.span)/1000)
 	}
 	if !self.scalogram.Design(span, self.harmonics, self.cycles) {
 		return

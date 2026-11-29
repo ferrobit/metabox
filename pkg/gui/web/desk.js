@@ -52,8 +52,8 @@ const desk = (() => {
   const BENCH_NAME = 48;
   const REMOTE_ROBOT_STATUS = { running: "running", error: "error" };
   const REMOTE_NOTES = { paused: "paused", finished: "test data is over", stopped: "stopped" };
-  // NOTE: The codicon of a breakpoint (debug-breakpoint): the label of its line on a chart.
-  const BREAK_GLYPH = "\uea71";
+  // NOTE: The codicon of a breakpoint (circle-large, as on its button): the label of its line on a chart.
+  const BREAK_GLYPH = "\uebb5";
   const REMOTE_WINDOW = 20 * 60000;
   const REMOTE_WINDOW_GROWTH = 8;
   const REMOTE_WINDOW_TRIES = 4;
@@ -1432,7 +1432,8 @@ const desk = (() => {
   function plotState(id) {
     let state = remote.plots.get(id);
     if (!state) {
-      state = { epoch: 0, after: 0, clock: 0, stamp: "", watched: 0, busy: false, lines: new Map(),
+      state = { epoch: 0, after: 0, clock: 0, stamp: "", watched: 0, busy: false, again: false, pending: null,
+        lines: new Map(),
         spectra: new Map(), past: { moment: NaN, wanted: NaN, epoch: -1, busy: false, spectra: new Map() } };
       remote.plots.set(id, state);
     }
@@ -1458,11 +1459,26 @@ const desk = (() => {
     return `${item.ticks}|${item.state}|${item.robots}`;
   }
 
-  async function loadPlots(item, state) {
+  // NOTE: One reading at a time. A reading asked for while another runs starts right after it, so what
+  // came in between (a step of the replay) is not left to the next poll.
+  function loadPlots(item, state) {
     if (state.busy) {
-      return;
+      state.again = true;
+      return state.pending;
     }
     state.busy = true;
+    state.pending = readPlots(item, state).then(() => {
+      state.busy = false;
+      if (state.again) {
+        state.again = false;
+        return loadPlots(item, state);
+      }
+      return undefined;
+    });
+    return state.pending;
+  }
+
+  async function readPlots(item, state) {
     const stamp = plotStamp(item);
     const after = state.after;
     try {
@@ -1474,7 +1490,6 @@ const desk = (() => {
     } catch (error) {
       state.stamp = "";
     }
-    state.busy = false;
   }
 
   function applyPlots(state, data, after) {
@@ -1524,7 +1539,8 @@ const desk = (() => {
     for (const record of data.robots || []) {
       for (const shown of record.spectra || []) {
         target.set(`${record.robot}/${shown.key}`, { robot: record.robot, program: record.program,
-          name: record.name, symbol: record.symbol, key: shown.key, title: shown.title, pane: shown.pane || shown.title,
+          name: record.name, symbol: record.symbol, key: shown.key, title: shown.title,
+          pane: shown.pane || (shown.kind === "curve" ? "" : shown.title),
           unit: shown.unit || "samples", time: shown.time, top: shown.top, window: shown.window, picked: shown.picked,
           span: shown.span || 0, levels: shown.levels || [], kind: shown.kind || "spectrum", base: shown.base || 0,
           format: shown.format || "" });
@@ -1618,21 +1634,22 @@ const desk = (() => {
       }
       groups.get(id).lines.push(line);
     }
+    // NOTE: A curve with a pane goes into that pane: the window of a robot lies under its spectrum.
     for (const shown of state.spectra.values()) {
-      if (String(shown.symbol).toLowerCase() === symbol && shown.kind === "curve") {
-        const id = `robot:${holder.id}/${shown.robot}/`;
-        if (!groups.has(id)) {
-          groups.set(id, { id, saved: `${shown.program}/`, name: shown.name, pane: "", format: shown.format,
-            clock: state.clock, lines: [] });
-        }
-        const group = groups.get(id);
-        group.curves = [...(group.curves || []), { title: shown.title, last: shown,
-          at: (moment) => spectrumAt(holder, state, shown, moment) }];
-      } else if (String(shown.symbol).toLowerCase() === symbol) {
-        const id = `robot:${holder.id}/${shown.robot}/${shown.pane}`;
+      if (String(shown.symbol).toLowerCase() !== symbol) {
+        continue;
+      }
+      const id = `robot:${holder.id}/${shown.robot}/${shown.pane}`;
+      if (!groups.has(id)) {
         groups.set(id, { id, saved: `${shown.program}/${shown.pane}`, name: shown.name, pane: shown.pane,
-          kind: "spectrum", format: "decibel", clock: state.clock, lines: [shown], spectrum: shown,
-          at: (moment) => spectrumAt(holder, state, shown, moment) });
+          format: shown.format, clock: state.clock, lines: [] });
+      }
+      const group = groups.get(id);
+      const at = (moment) => spectrumAt(holder, state, shown, moment);
+      if (shown.kind === "curve") {
+        group.curves = [...(group.curves || []), { title: shown.title, last: shown, at }];
+      } else {
+        Object.assign(group, { kind: "spectrum", format: "decibel", lines: [shown], spectrum: shown, at });
       }
     }
     // NOTE: Two robots of one program on a chart are told apart by their magic numbers.
@@ -1731,7 +1748,10 @@ const desk = (() => {
   function setReplayStart(id, time) {
     const item = terminal(id);
     if (item && item.remote) {
-      updateRemote(item, { start: Math.max(0, Math.floor(time)), paused: true });
+      const start = Math.max(0, Math.floor(time));
+      item.settings.start = start;
+      emit("urgent", item.id);
+      updateRemote(item, { start, paused: true }).then(() => emit("urgent", item.id));
     }
   }
 
@@ -1754,33 +1774,63 @@ const desk = (() => {
     setBreaks(id, near === undefined ? [...item.breaks, moment] : item.breaks.filter((other) => other !== near));
   }
 
-  function setBreaks(id, breaks) {
+  // NOTE: A breakpoint dragged over the chart: the one at `from` goes to `to`.
+  function moveBreak(id, from, to) {
     const item = terminal(id);
-    if (item && item.remote) {
-      report(item, call("PUT", `/terminals/${encodeURIComponent(item.id)}/breaks`, { breaks }).then(applyOne));
+    const moment = Math.floor(to);
+    if (item && item.remote && moment > 0 && moment !== from) {
+      setBreaks(id, [...item.breaks.filter((other) => other !== from && other !== moment), moment]);
     }
   }
 
-  // NOTE: A step pauses the replay and plays `ticks` ticks of it at once.
+  // NOTE: The charts show the new breakpoints at once ("urgent"), the answer of the server puts them right.
+  function setBreaks(id, breaks) {
+    const item = terminal(id);
+    if (item && item.remote) {
+      item.breaks = [...breaks].sort((left, right) => left - right);
+      emit("urgent", item.id);
+      report(item, call("PUT", `/terminals/${encodeURIComponent(item.id)}/breaks`, { breaks }).then(applyOne)
+        .then(() => emit("urgent", item.id)));
+    }
+  }
+
+  // NOTE: A step pauses the replay and plays `ticks` ticks of it at once. It is the hand of the user on
+  // the replay, so nothing waits for the next poll: the charts are told at once ("urgent"), then the lines
+  // of the robots are read and the charts are told again.
   function stepTerminal(id, ticks) {
     const item = terminal(id);
     if (item && item.remote) {
-      report(item, call("POST", `/terminals/${encodeURIComponent(item.id)}/step?ticks=${ticks || 1}`).then(applyOne));
+      report(item, call("POST", `/terminals/${encodeURIComponent(item.id)}/step?ticks=${ticks || 1}`).then(applyOne)
+        .then(() => {
+          emit("urgent", item.id);
+          const state = remote.plots.get(item.id);
+          return state && Date.now() - state.watched < PLOT_WATCH ?
+            loadPlots(item, state).then(() => emit("urgent", item.id)) : null;
+        }));
     }
   }
 
   function replayCursors(item) {
     const cursors = [];
+    // NOTE: A cursor with a `handle` is moved and taken away by hand on the chart. The cursor of a replay
+    // that stands (a step, a breakpoint, a pause) is `reveal`: a chart brings it into its window.
     for (const time of item.breaks || []) {
-      cursors.push({ time, label: BREAK_GLYPH, glyph: true, flat: true, level: "error", dashed: time !== item.stop });
+      cursors.push({ time, label: BREAK_GLYPH, glyph: true, flat: true, level: "warning", dashed: time !== item.stop,
+        faint: time !== item.stop, handle: { icon: "circle-large", title: "Breakpoint: the replay stops here. " +
+          "Drag it to another moment.", removal: "Remove the breakpoint",
+        move: (to) => moveBreak(item.id, time, to),
+        remove: () => setBreaks(item.id, item.breaks.filter((other) => other !== time)) } });
     }
     if (item.settings.start > 0) {
-      cursors.push({ time: item.settings.start, label: "Start", level: "info", dashed: true });
+      cursors.push({ time: item.settings.start, label: "Start", level: "info", dashed: true,
+        handle: { text: "Start", title: "Start of the replay. Drag it to another moment: the account starts anew.",
+          removal: "Start from the beginning of the data", move: (to) => setReplayStart(item.id, to),
+          remove: () => setReplayStart(item.id, 0) } });
     }
     if (item.ticks > 0 && item.clock > 0) {
-      cursors.push(item.halt ? { time: item.clock, label: "No money", level: "error" } :
-        { time: item.clock, label: item.state === "finished" ? "End" : item.stop ? "Breakpoint" : "Replay",
-          level: "warning" });
+      cursors.push({ time: item.clock, reveal: item.state !== "running" && item.state !== "restoring",
+        ...(item.halt ? { label: "No money", level: "error" } :
+          { label: item.state === "finished" ? "End" : item.stop ? "Breakpoint" : "Replay", level: "warning" }) });
     }
     return cursors;
   }
@@ -2165,7 +2215,7 @@ const desk = (() => {
     instanceTitle, provider, providerName, account, summary, positionProfit, placeOrder, closePosition, closeAll,
     cancelOrder, setTerminalStatus, saveTerminal, removeTerminal, restartTerminal, setRobotStatus, setAllRobots, attachRobot,
     setRobotInputs,
-    removeRobot, bench, openBench, setReplayStart, setTerminalSpeed, toggleBreak, setBreaks, stepTerminal,
+    removeRobot, bench, openBench, setReplayStart, setTerminalSpeed, toggleBreak, moveBreak, setBreaks, stepTerminal,
     startRun, stopRun, removeRun, runTrades, saveProvider, removeProvider, handles, request, series, tick,
     pinJournal, flag, setFlag, chartMarks, chartPlots, refresh, setDemo,
     get demo() {

@@ -32,6 +32,10 @@ const POLL = 250;
 const PRICE_MARGIN = 0.01;
 const STEP_SHARE = 0.05;
 const ZOOM_NOTCHES = 14;
+const DEBUG_STEPS = 5;
+const DEBUG_WAIT = 2000;
+const DEBUG_PROMPT = 400;
+const DEBUG_DRAG = 120;
 const USAGE = `usage: node scripts/deskcheck.js [options]
   --binary PATH     the built server (default: ../metabox-build/metabox, then ./metabox)
   --work DIR        scratch folder: config, data, log, screenshots (default: ${path.join(os.tmpdir(), 'metabox-deskcheck')})
@@ -228,6 +232,10 @@ function checkPlots(report, plots, robots, range) {
         `${record.name} curve "${shown.title}" is of a moment inside the replay`);
     }
     for (const shown of (record.spectra || []).filter((item) => item.kind !== 'curve')) {
+      const window = (record.spectra || []).find((item) => item.kind === 'curve' && item.pane === shown.pane);
+      report.check(!!window && window.time === shown.time && window.levels.length >= 2,
+        `${record.name} shows the prices its spectrum was computed from in the pane "${shown.pane}": ` +
+        `${window ? `${window.levels.length} prices over ${window.span / 1000} s` : 'no window'}`);
       const levels = shown.levels.filter((level) => level !== null && level >= 0);
       report.check(levels.length >= 2 && levels.length === shown.levels.length && shown.top > 1 && shown.window > 0,
         `${record.name} (${robot.id}) spectrum "${shown.pane}": ${levels.length} levels up to ${shown.top} waves ` +
@@ -263,8 +271,11 @@ async function checkSpectra(report, call, terminal, plots) {
     }
     const moment = Math.floor((earliest.time + shown.time) / 2);
     const middle = find(await call('GET', `${address}${moment}`));
-    report.check(!!middle && middle.time <= moment && middle.time > earliest.time && middle.time < shown.time &&
-      middle.levels.length === shown.levels.length && middle.span > 0,
+    // NOTE: The window of a robot is a span of time: the number of its prices changes with the market.
+    const sized = !!middle && (shown.key === 'window' ? middle.levels.length > 1 :
+      middle.levels.length === shown.levels.length);
+    report.check(sized && middle.time <= moment && middle.time > earliest.time && middle.time < shown.time &&
+      middle.span > 0,
     `${name} of the middle of the replay is of that moment: ${earliest.time} < ` +
       `${middle ? middle.time : 'none'} <= ${moment}${shown.kind === 'curve' ? '' :
         `, period ${middle ? middle.picked : 0} ${shown.unit}`}`);
@@ -298,7 +309,8 @@ async function checkInputs(report, call, terminal) {
 }
 
 // NOTE: A robot attached in the middle of the data asks the terminal for the ticks before its start (CopyTicks):
-// Minimax has its whole window at once, so its filtered line is there after the first tick of the replay.
+// Minimax has its whole window at once, so its filtered line is there after the first tick of the replay (and over
+// the ticks of the history that came after the window was whole).
 async function checkHistory(report, call, terminal) {
   const first = terminal.history.length ? terminal.history[0].time : 0;
   const start = Math.floor((first + terminal.time) / 2);
@@ -308,13 +320,16 @@ async function checkHistory(report, call, terminal) {
   late = await call('POST', `${address}/robots`, { program: 'minimax', symbol: late.symbols[0].name, timeframe: 'M1',
     inputs: { lots: 0.01 } });
   const taken = late.journal.find((line) => line.text.includes('ticks of the history taken'));
-  report.check(!!taken && taken.text.includes('512 of 512 samples'), 'Minimax attached in the middle of the data ' +
-    `takes its window from the history: ${taken ? taken.text : 'no such line in the journal'}`);
+  const cover = taken ? /the window covers (\d+) of (\d+) s, (\d+) samples/.exec(taken.text) : null;
+  report.check(!!cover && cover[1] === cover[2] && Number(cover[3]) >= 8, 'Minimax attached in the middle of the ' +
+    `data takes the whole time of its window from the history: ${taken ? taken.text : 'no such line in the journal'}`);
   const one = await call('POST', `${address}/step`);
   const plots = await call('GET', `${address}/plots`);
   const line = plots.robots.length ? plots.robots[0].plots[0] : { time: [] };
-  report.check(one.ticks === 1 && line.time.length === 2 && line.time[0] < start && line.time[1] >= start,
-    `its filtered line is there after the first tick: ${line.time.length} points, ${one.ticks} tick played`);
+  const fresh = line.time.filter((time) => time >= start).length;
+  report.check(one.ticks === 1 && line.time.length >= 2 && line.time[0] < start && fresh === 1,
+    `its filtered line is there after the first tick: ${line.time.length} points, ${fresh} of them of the replay, ` +
+    `${one.ticks} tick played`);
   await call('DELETE', address);
 }
 
@@ -416,6 +431,156 @@ async function shoot(report, options, origin, plots, folder) {
   } finally {
     await browser.close();
   }
+}
+
+// NOTE: The replay is debugged by hand on a chart. A step is shown at once: neither the chart nor the
+// lines of the robots wait for the next poll. A chart brings the place of a replay that stands into its
+// window: after a step and at a breakpoint. A breakpoint and the start of the replay are dragged by their
+// handles, the bar of a breakpoint takes it away.
+async function debug(report, options, origin, call, terminal, folder) {
+  const chromium = loadChromium();
+  if (!chromium) {
+    return;
+  }
+  const address = `/api/desk/terminals/${terminal.id}`;
+  const first = terminal.history.length ? terminal.history[0].time : 0;
+  const moment = Math.floor((first + terminal.time) / 2);
+  const standing = () => waitFor('the replay did not stop', REPLAY_TIMEOUT, async () => {
+    const snapshot = await call('GET', address);
+    return snapshot.state === 'running' || snapshot.state === 'restoring' ? null : snapshot;
+  });
+  await call('PUT', `${address}/breaks`, { breaks: [moment] });
+  await call('POST', `${address}/restart`);
+  await standing();
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 1500, height: 900 }, deviceScaleFactor: 1 });
+    const errors = [];
+    page.on('pageerror', (error) => errors.push(String(error)));
+    await page.goto(`${origin}/`);
+    await page.waitForFunction(() => typeof desk !== 'undefined' && desk.model.terminals.some((item) => item.remote),
+      null, { timeout: PAGE_TIMEOUT });
+    await page.evaluate(([provider, symbol]) => {
+      setChartOption('robotLines', true);
+      openSymbol('chart', { kind: 'test', provider, symbol });
+    }, [PROVIDER, options.symbol]);
+    await page.waitForSelector('.strip-step', { timeout: PAGE_TIMEOUT });
+    await page.waitForSelector('.chart-handle:not([hidden]) .chart-handle-grip', { timeout: PAGE_TIMEOUT });
+    await page.waitForTimeout(1500);
+    // NOTE: What the chart of the test data shows: the clock of its replay, whether that place is inside
+    // its window, the clock of the lines of the robots and the moments of its handles.
+    const look = () => page.evaluate(() => {
+      const view = [...views.values()].find((item) => item.study && item.params.kind === 'test');
+      const item = desk.bench(view.params);
+      const study = view.study;
+      const cursor = study.cursors.find((entry) => entry.reveal !== undefined) || { time: 0 };
+      const zoom = study.range();
+      const place = study.placeOf(cursor.time);
+      const groups = desk.chartPlots(view.params);
+      return { clock: item.clock, ticks: item.ticks, state: item.state, stop: item.stop || 0, breaks: item.breaks,
+        start: item.settings.start, cursor: cursor.time, inside: place >= zoom.startValue && place <= zoom.endValue,
+        lines: groups.length ? groups[0].clock : 0, handles: study.grips.map((entry) => entry.cursor.time) };
+    });
+    // NOTE: Presses a button of the strip and tells after how many milliseconds the chart showed the new
+    // clock of the replay and after how many the lines of the robots had come up to it.
+    const press = (selector, limit) => page.evaluate(([selector, limit]) => new Promise((resolve) => {
+      const view = [...views.values()].find((item) => item.study && item.params.kind === 'test');
+      const item = desk.bench(view.params);
+      const before = item.ticks;
+      const started = performance.now();
+      const result = { chart: -1, lines: -1 };
+      const shown = () => (view.study.cursors.find((entry) => entry.reveal !== undefined) || { time: 0 }).time;
+      const probe = () => {
+        const passed = performance.now() - started;
+        const groups = desk.chartPlots(view.params);
+        if (result.chart < 0 && item.ticks !== before && shown() === item.clock) {
+          result.chart = Math.round(passed);
+        }
+        if (result.lines < 0 && item.ticks !== before && groups.length !== 0 && groups[0].clock >= item.clock) {
+          result.lines = Math.round(passed);
+        }
+        if ((result.chart >= 0 && result.lines >= 0) || passed > limit) {
+          resolve(result);
+        } else {
+          setTimeout(probe, 5);
+        }
+      };
+      document.querySelector(selector).click();
+      probe();
+    }), [selector, limit]);
+    const narrow = (from, to) => page.evaluate(([from, to]) => {
+      const view = [...views.values()].find((item) => item.study && item.params.kind === 'test');
+      view.chart.dispatchAction({ type: 'dataZoom', startValue: view.study.placeOf(from),
+        endValue: view.study.placeOf(to) });
+    }, [from, to]);
+    const drag = async (index, shift) => {
+      const grip = page.locator('.chart-handle:not([hidden]) .chart-handle-grip').nth(index);
+      const box = await grip.boundingBox();
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.width / 2 + shift, box.y + box.height / 2, { steps: 6 });
+      await page.mouse.up();
+      await page.waitForTimeout(600);
+    };
+    const stood = await look();
+    report.check(stood.stop === moment && stood.inside, `the chart shows the breakpoint the replay stands at: ` +
+      `clock ${stood.clock}, inside the window ${stood.inside}`);
+    await narrow(stood.clock + 3600000, stood.clock + 2 * 3600000);
+    await page.waitForTimeout(800);
+    const away = await look();
+    const times = [];
+    for (let index = 0; index < DEBUG_STEPS; index++) {
+      times.push(await press('.strip-step', DEBUG_WAIT));
+      await page.waitForTimeout(150);
+    }
+    const stepped = await look();
+    const slowest = (key) => times.reduce((result, item) => Math.max(result, item[key] < 0 ? DEBUG_WAIT : item[key]), 0);
+    report.check(stepped.ticks === stood.ticks + DEBUG_STEPS && slowest('chart') <= DEBUG_PROMPT,
+      `${DEBUG_STEPS} clicks on Step play ${stepped.ticks - stood.ticks} ticks, the chart shows each in ` +
+      `${times.map((item) => item.chart).join(', ')} ms (the limit is ${DEBUG_PROMPT} ms)`);
+    report.check(slowest('lines') <= DEBUG_PROMPT, 'the lines of the robots come up to each step in ' +
+      `${times.map((item) => item.lines).join(', ')} ms, not with the next poll`);
+    report.check(!away.inside && stepped.inside, 'a chart moved away comes back to the place of the replay after ' +
+      `a step: inside the window ${away.inside} became ${stepped.inside}`);
+    await page.screenshot({ path: path.join(folder, 'debug-step.png') });
+    await drag(0, -DEBUG_DRAG);
+    const moved = await call('GET', address);
+    report.check(moved.breaks.length === 1 && moved.breaks[0] < moment, 'a breakpoint dragged to the left goes to ' +
+      `an earlier moment: ${moment} became ${moved.breaks[0]}`);
+    const grip = page.locator('.chart-handle:not([hidden]) .chart-handle-grip').first();
+    await grip.hover();
+    await page.locator('.chart-handle:hover .chart-handle-box .icon-button').click();
+    await page.waitForTimeout(600);
+    const bare = await call('GET', address);
+    report.check((bare.breaks || []).length === 0 && (await look()).handles.length === 0, 'the button of the bar ' +
+      `of a breakpoint takes it away: ${(bare.breaks || []).length} breakpoints left`);
+    const later = stepped.clock + 2 * 3600000;
+    await call('PUT', `${address}/breaks`, { breaks: [later] });
+    await page.waitForTimeout(1500);
+    await page.locator('.strip-play').click();
+    await standing();
+    await page.waitForTimeout(1500);
+    const reached = await look();
+    report.check(reached.stop === later && reached.inside, 'the replay played on to the next breakpoint and the ' +
+      `chart went there by itself: stop ${reached.stop}, inside the window ${reached.inside}`);
+    await page.screenshot({ path: path.join(folder, 'debug-break.png') });
+    await page.locator('.strip-pick-start').click();
+    const plot = await page.locator('.chart-plot').first().boundingBox();
+    await page.mouse.click(plot.x + plot.width * 0.3, plot.y + plot.height * 0.2);
+    await page.waitForTimeout(1200);
+    const picked = await call('GET', address);
+    const handles = await look();
+    await drag(handles.handles.indexOf(picked.start), DEBUG_DRAG);
+    const shifted = await call('GET', address);
+    report.check(picked.start > 0 && shifted.start > picked.start, 'the start of the replay is dragged to a later ' +
+      `moment: ${picked.start} became ${shifted.start}`);
+    await page.screenshot({ path: path.join(folder, 'debug-start.png') });
+    report.check(errors.length === 0, `no errors in the page while debugging${errors.length ? `: ${errors.slice(0, 3)
+      .join(' | ')}` : ''}`);
+  } finally {
+    await browser.close();
+  }
+  await call('PUT', `${address}/breaks`, { breaks: [] });
 }
 
 async function run(options, call, report) {
@@ -529,6 +694,9 @@ async function main() {
       await checkBreaks(report, call, terminal);
     }
     await checkHistory(report, call, terminal);
+    if (options.shots && !terminal.halt) {
+      await debug(report, options, origin, call, terminal, shots);
+    }
     code = report.failures.length === 0 ? 0 : 1;
     console.log(code === 0 ? 'deskcheck: all checks passed' : `deskcheck: ${report.failures.length} checks FAILED`);
   } catch (error) {

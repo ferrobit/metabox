@@ -993,7 +993,7 @@ class SymbolView {
       this.stopMarks = [desk.on("trade", () => this.schedule()), desk.on("robots", () => this.schedule()),
         desk.on("quotes", follow), desk.on("terminals", () => this.strip.update()),
         desk.on("robots", () => this.strip.update()), desk.on("trade", () => this.strip.update()),
-        desk.on("plots", (id) => this.followPlots(id))];
+        desk.on("plots", (id) => this.followPlots(id)), desk.on("urgent", (id) => this.hurry(id))];
       this.robotButton.hidden = this.params.kind !== "live" && this.params.kind !== "test";
       this.strip.update();
     }
@@ -1069,6 +1069,20 @@ class SymbolView {
     if ((stand && stand.id === id) || (this.params.kind === "live" && this.params.provider === id)) {
       this.schedule();
     }
+  }
+
+  // NOTE: What the user has just done by hand to the terminal of this chart (a step of the replay, a moved
+  // breakpoint) is shown at once: it does not wait for its turn as the ticks of a feed do.
+  hurry(id) {
+    const stand = desk.bench(this.params);
+    if (this.disposed || document.hidden || !((stand && stand.id === id) ||
+      (this.params.kind === "live" && this.params.provider === id))) {
+      return;
+    }
+    clearTimeout(this.redrawTimer);
+    this.redrawTimer = 0;
+    this.strip.update();
+    this.flush();
   }
 
   // NOTE: Ticks and events of the desk are collected and shown at most once per LIVE_REDRAW: a redraw

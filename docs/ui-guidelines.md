@@ -278,19 +278,29 @@ One chart is one price plot with linked panes below it. The code is `ChartStudy`
   of the replay and breaks where the robot was stopped. A spectrum of a robot is a pane drawn like
   the indicator FT (dB over a log frequency scale laid over the bars on the screen, periods at
   the bottom); the period the robot picked has a marked label and a dashed line. It is the
-  spectrum the robot had at the right edge of the screen, not the last one: the legend tells the
-  time its window ends at. Its periods are told in time, with the samples in brackets in the
-  legend, because the window of the robot is not the screen. The switch "Lines of Robots" takes
-  all of them away.
-- **The robots of a chart live in a strip under its toolbar** (`RobotStrip`): name, state, the
-  main inputs, profit, balance and equity with a sparkline, stop and start. On a chart of test
-  data the strip also holds the replay: Start or Pause, Step (one tick), speed, and two icon
-  toggles that pick moments by a click on the chart: "Start From Here" (one click sets the start)
-  and "Breakpoints" (the mode stays, every click adds a breakpoint or takes the clicked one away).
-  An icon button without a text says in its hint what it is and how to use it, in full
-  sentences. The start and the place of the replay are vertical lines with a tag at the bottom
-  of the plot; breakpoints are dashed red lines with a red dot, all on one line. Numbers of the strip change in place, the strip
-  is built again only when its set of controls changes.
+  spectrum the robot had at the right edge of the screen, not the last one. Under it a thin line
+  shows the prices of the window the spectrum was computed from, laid over the whole width of the
+  pane and fitted to its height: the pane is a picture of the data of the robot, not of the
+  screen. The legend tells the period under the cursor, the period of the filter and the window
+  (from, to, length, samples), all in time. The switch "Lines of Robots" takes all of them away.
+- **The robots of a chart live in a strip under its toolbar** (`RobotStrip`). Controls come
+  first, on the left: stop or start, Inputs, the menu; then the name, the state, profit and
+  trades. Settings are not written in a strip: the inputs of a robot are in the hint of its
+  Inputs button and in its dialog. On a chart of test data the first line of the strip holds the
+  replay (Start or Pause, Step, speed, "Start From Here", "Breakpoints", the menu, the state and
+  the place) and, at its right end, balance and equity with a sparkline: the money has no line of
+  its own. The buttons of the replay are made once and change in place: a strip built anew
+  between the press and the release of a button loses the click. An icon button without a text
+  says in its hint what it is and how to use it, in full sentences.
+- **Marks of the replay.** The start and the place of the replay are vertical lines with a tag at
+  the foot of the plot. Breakpoints are dashed amber lines (the color of the replay cursor) with
+  an outline circle, the icon of their button; no red: red is for errors. A mark that is moved
+  by hand (a breakpoint, the start) has a handle at the foot of its line (`Study.renderHandles`):
+  an element of the page that is dragged along the time axis with a guide line and the time
+  under the pointer, and that shows on hover a small bar with its time and a button that takes
+  the mark away. What the user does by hand to a replay (a step, a moved mark) is drawn at once
+  (`desk` event `urgent`, `SymbolView.hurry`), not with the next turn of the redraw throttle. A
+  replay that stands at a new place is brought into the window (`Study.reveal`).
 - **Every mark is clickable** and opens a popover: what happened, from which robot, when, the
   facts, switches that act at once (pause the robot, a filter of that robot, hide the marks of
   this source) and buttons that lead further (Show in Journal, Open Robot, New Order…).

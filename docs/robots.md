@@ -27,8 +27,8 @@ so the same code runs on a terminal emulator and on a real terminal.
 ## Minimax in five lines
 
 1. `update` takes a sample of the bid: every N-th tick (input `ticks`, default 1) or, with
-   `ticks` 0, the close of a bar of the timeframe; `add` keeps the last `window` samples and the
-   time of each. A price is a step: it stands until the next tick.
+   `ticks` 0, the close of a bar of the timeframe; `add` keeps the samples of the last `window`
+   seconds and the time of each (`take`). A price is a step: it stands until the next tick.
 2. Input `clock` 1 (default, ticks only): the samples stand at their real time and every period is
    in seconds. `clock` 0 or bars: a sample is one step and periods are in samples, as in 1.2.
 3. Every `refit` samples `fit` takes the spectrum of the window. `method` 0 is the Fourier
@@ -48,15 +48,33 @@ so the same code runs on a terminal emulator and on a real terminal.
 5. The filtered line turns up: buy `lots`; turns down: sell. The opposite turn closes the
    position, the stop loss closes it earlier.
 
+The window of the spectrum is a span of time, not a number of samples: input `window`, seconds
+(600 by default). A busy market puts many ticks into it, a calm one few; the periods the robot
+finds stay comparable. Input `samples` (4096) is the room for them: when the window holds more
+ticks than that, the window is the last `samples` samples, shorter than asked for, and the
+journal says so once ("4096 samples cover 205 s of the window of 600 s"); more `samples` or more
+`ticks` per sample make it whole. The oldest sample stays in the window until the next one is as
+old as the window is long: it is the price that stood at its far edge. `window` 0 is the window
+of 1.x: the last `samples` samples, whatever time they cover. With bars the window must hold 32
+bars at least.
+
+Minimax begins when the window is whole: it covers `least` percent of its time (100 by default)
+with 8 samples or more, or it is full of samples. Once begun it goes on. After a pause of the
+market longer than the window the window holds the last price before the pause and the new
+ticks: the filter keeps its period and runs on, the spectrum is looked at again from the 8th
+sample.
+
 The window does not wait for the ticks to come. In `OnInit` Minimax asks the terminal for the
 last ticks of the history (`prime`: `CopyTicks(symbol, &ticks, COPY_TICKS_INFO, 0, count)`) and
 takes them as if they had come one by one: the window is full, the filter stands and the spectrum
 is on the chart before the first tick of the trading. No turn of the past is traded. With ticks
-as samples it asks for `window` x `ticks` ticks, with bars for as many as the input `history`
-allows (100000 by default, 0 switches the history off). A real terminal may still be loading its
+as samples it asks for `samples` x `ticks` ticks (all the window can hold), with bars for as
+many as the input `history` allows (100000 by default, 0 switches the history off); the journal
+tells what came: "4096 ticks of the history taken: the window covers 600 of 600 s, 1873 samples". A real terminal may still be loading its
 history at the start and refuse: Minimax then asks again on the next three ticks. In an emulator
 the history is the test data before the place of the replay, so a robot attached at the very
-beginning of the data has none and waits for its window as before.
+beginning of the data has none and waits for its window: `window` seconds of the data, or less
+with a smaller `least` (50: it begins with a half of the window and a spectrum of that half).
 
 The filter runs forward only: a live robot cannot look ahead, so the line lags by about 0.22 of
 the period (Bessel of order 2). No setting removes that lag: a shorter period lags less and
@@ -69,7 +87,7 @@ Minimax draws what it looks at. Over the prices: the filtered price (green while
 while it falls: a change of the color is a signal) and the dashed restored price. In a pane: the
 spectrum it had at the moment at the right edge of the screen, in dB, long waves on the left,
 with a dashed line and a label at the period its filter had then. The periods are told in time
-(the window of the robot is `window` samples, not the screen), so they compare with the
+(the window of the robot is the last `window` seconds, not the screen), so they compare with the
 indicator FT.
 
 Do not put the filter back into sections `[b0, b1, b2, a1, a2]`: their state is a mix of the
@@ -167,6 +185,10 @@ them as the replay goes; several robots on one chart draw each its own.
    Format: robot.FormatPrice})`, then `Draw(time, span, values)`: the values lie evenly in time
    over `span` milliseconds that end at `time`. The chart draws it dashed over the prices and
    shows the curve the robot had at the right edge of the screen, as it does with a spectrum.
+   A curve with the `Pane` of a spectrum is the window that spectrum was computed from (Minimax:
+   `Key: "window"`, `Title: "Price in the window"`): the chart lays it over the whole width of
+   that pane, fitted to its height, under the spectrum, and the legend tells its real price
+   under the cursor. So the pane shows what the robot had, not what the screen holds.
 
 The emulator keeps the last 4096 points of a line as they came and a thinned history (131072
 points at most), breaks the line where the robot was stopped and gives the lines with the last
@@ -208,19 +230,27 @@ menu and Settings → Charts) takes all of them away; the eye of a chip in the l
   the deals and the robots come out as they were. The file is written every few seconds and
   when metabox closes.
 - A robot on the chart. The button "Robot" in the toolbar of a chart attaches a robot to it; a
-  strip under the toolbar then shows the robot, its main inputs, profit, balance and equity,
-  with buttons to stop and start it.
+  strip under the toolbar then shows the robot: the buttons to stop and start it and to change
+  its inputs on the left, then its name, state and profit. The inputs are not written in the
+  strip: they are in the hint of the Inputs button. Balance and equity stand in the line of the
+  replay buttons.
 - A robot on a chart of test data runs on the bench of that chart: a terminal emulator that
   replays this symbol alone (1000 USD, leverage 1:500, made by the first "Robot" click). "Start
   From Here" and a click on the chart set the moment the replay starts from (`Settings.Start`,
   milliseconds; the account starts anew), "Start" feeds the ticks to the robot from there. The
   chart shows the start, the place of the replay and the deals.
-- Breakpoints. The red dot on the strip of a test data chart switches the mode on: every click
+- Breakpoints. The circle on the strip of a test data chart switches the mode on: every click
   on the chart sets a breakpoint, a click on one takes it away (`Settings.Breaks`, `PUT
   /api/desk/terminals/{id}/breaks`). The replay stops before the first tick at or after a
   breakpoint (`Snapshot.Break`, pill "Breakpoint"). "Step" plays one tick and pauses (`POST
   .../step?ticks=N`, Shift: 10 ticks), "Start" plays on to the next breakpoint. Breakpoints are
   kept with the terminal and survive a restart of the replay and of metabox.
+- Debugging by hand. A step is shown at once: the chart and the lines of the robots do not wait
+  for the next poll (`desk` event `urgent`). A replay that stands at a new place (a step, a
+  breakpoint, a pause) is brought into the window of its chart when it is out of it. A
+  breakpoint and the Start mark have a handle at the foot of their line: it is dragged to
+  another moment, and under the pointer it shows a bar with its time and a button that takes
+  the mark away.
 - Ticks of the past. A robot may ask the terminal for them: `CopyTicks(symbol, &ticks, flags,
   from, count)` gives the last `count` ticks (`from` 0) or the first `count` ticks since `from`
   (milliseconds), `CopyTicksRange(symbol, &ticks, flags, from, to)` the ticks of a span. The

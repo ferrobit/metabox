@@ -88,10 +88,12 @@
   background: none;
   color: var(--text);
   font: inherit;
+  white-space: nowrap;
   cursor: pointer;
 }
 
 .chart-swatch {
+  flex: none;
   width: 8px;
   height: 8px;
   border-radius: 50%;
@@ -231,6 +233,27 @@
   min-width: 0;
 }
 
+.strip-row {
+  display: flex;
+  flex: 1 1 100%;
+  align-items: center;
+  gap: var(--space-16);
+  min-width: 0;
+}
+
+.strip-replay > * {
+  flex: none;
+}
+
+.strip-replay > .strip-note {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.strip-account {
+  flex: none;
+}
+
 .strip-note {
   overflow: hidden;
   color: var(--muted);
@@ -274,10 +297,6 @@
   color: var(--link);
 }
 
-.strip-pick-break .codicon {
-  color: var(--error-color);
-}
-
 .robot-chip-name {
   padding: 0;
   font-weight: 600;
@@ -305,6 +324,122 @@
 
 .sparkline.down polyline {
   stroke: var(--down);
+}
+
+/* Handles of the cursors moved by hand: breakpoints and the start of a replay. */
+
+.chart-handles {
+  z-index: 2;
+}
+
+.chart-handle {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 0;
+  height: 0;
+  color: var(--mb-accent);
+  pointer-events: auto;
+}
+
+.chart-handle[hidden],
+.chart-handle-guide[hidden] {
+  display: none;
+}
+
+.chart-handle.warning {
+  color: var(--warning-color);
+}
+
+.chart-handle.error {
+  color: var(--error-color);
+}
+
+.chart-handle-grip {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--icon-size);
+  height: var(--icon-size);
+  border-radius: var(--radius-pill);
+  background: var(--background);
+  cursor: ew-resize;
+  touch-action: none;
+  user-select: none;
+}
+
+.chart-handle.faint .chart-handle-grip .codicon {
+  opacity: 0.75;
+}
+
+.chart-handle-grip .codicon {
+  font-size: 14px;
+}
+
+.chart-handle-grip.plate {
+  width: auto;
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-control);
+  background: currentColor;
+  font-size: var(--font-size-caption);
+  font-weight: 600;
+  line-height: 1;
+}
+
+.chart-handle-grip.plate span {
+  color: var(--mb-accent-text);
+}
+
+.chart-handle:hover .chart-handle-grip,
+.chart-handle.dragging .chart-handle-grip {
+  box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 35%, transparent);
+}
+
+.chart-handle-bar {
+  position: absolute;
+  bottom: var(--space-6);
+  left: 50%;
+  display: none;
+  padding-bottom: var(--space-6);
+  transform: translateX(-50%);
+}
+
+.chart-handle:hover .chart-handle-bar,
+.chart-handle.dragging .chart-handle-bar {
+  display: block;
+}
+
+.chart-handle-box {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-8);
+  border: 1px solid var(--mb-popup-border);
+  border-radius: var(--radius-control);
+  background: var(--mb-menu);
+  color: var(--text);
+  box-shadow: var(--menu-shadow);
+  font-family: var(--mono);
+  font-size: var(--font-size-caption);
+  white-space: nowrap;
+}
+
+.chart-handle.dragging .chart-handle-box .icon-button {
+  display: none;
+}
+
+.chart-handle.dragging .chart-handle-box {
+  padding-right: var(--space-8);
+}
+
+.chart-handle-guide {
+  position: absolute;
+  width: 0;
+  border-left: 1px dashed var(--text);
+  opacity: 0.7;
+  pointer-events: none;
 }
 
 .chart-plot.picking,

@@ -91,6 +91,10 @@ const TICK_STEPS = [[1, 0], [2, 0], [5, 0], [10, 0], [20, 0], [50, 0], [100, 0],
   [43200000, 0], [TICK_DAY, 0], [2 * TICK_DAY, 0], [7 * TICK_DAY, 0], [30 * TICK_DAY, 1], [91 * TICK_DAY, 3],
   [182 * TICK_DAY, 6], [365 * TICK_DAY, 12], [730 * TICK_DAY, 24], [1826 * TICK_DAY, 60], [3652 * TICK_DAY, 120]];
 const CURSOR_LABEL = 16;
+const HANDLE_SLACK = 3;
+const HANDLE_STAMP = 23;
+const REVEAL_EDGE = 0.04;
+const REVEAL_PLACE = 0.7;
 const PAN_START = 4;
 const PANE_HEIGHT = 104;
 const PANE_MIN = 48;
@@ -109,6 +113,7 @@ const SPECTRUM_TICKS = 6;
 const ROBOT_LABEL_GAP = 0.06;
 const SPECTRUM_SAME = 0.04;
 const SPECTRUM_FLOOR = -60;
+const WINDOW_EDGE = 0.08;
 const FILTER_FAMILIES = ["Bessel", "Butterworth", "Chebyshev"];
 const SPECTRUM_WINDOWS = ["Visible area", "M1", "M5", "M15", "M30", "H1", "H4", "D1", "W1", "MN1", "Custom"];
 const SPECTRUM_CUSTOM = SPECTRUM_WINDOWS.length - 1;
@@ -762,10 +767,11 @@ function robotIndicator(group) {
     title: group.pane ? `${group.name}: ${group.pane}` : `${group.name}: lines over the prices`,
     group: group.pane ? "pane" : "price", format: group.format, windowed: spectrum || curves.length > 0,
     bounds: spectrum ? [SPECTRUM_FLOOR, 0] : undefined,
-    about: spectrum ? "The amplitude spectrum the robot had computed from its own window of the price by the " +
-      "moment at the right edge of the screen, in dB: long waves on the left, short ones on the right, periods " +
-      "in time at the bottom. The dashed line is the period its filter had then. The window of the robot is " +
-      "not the screen: compare the periods, not the places." :
+    about: spectrum ? "What the robot itself had at the moment at the right edge of the screen. The thin line is " +
+      "its window: the prices it had gathered, the oldest on the left, the newest on the right, fitted to the " +
+      "pane. The filled curve over it is the amplitude spectrum the robot computed from exactly these prices, " +
+      "in dB: long waves on the left, short ones on the right, periods in time at the bottom. The dashed line " +
+      "is the period its filter had then. Nothing here is computed from the screen." :
       `Drawn by the robot, this is what it looks at when it decides: ${titles}.${curves.length > 0 ?
         " A dashed line is drawn anew as a whole for the moment at the right edge of the screen: it knows the " +
         "prices on both sides of each of its points, so it has no lag and its end moves with every tick." : ""}` });
@@ -805,19 +811,20 @@ function robotCurve(source, frame, curve) {
 // the robot saw then. The periods are told in time: the window of the robot covers `span` milliseconds.
 function robotSpectrum(source, frame, plots) {
   const [first, last] = frame || [0, source.count - 1];
-  const shown = plots.at ? plots.at(frameMoment(source, frame)) : plots.spectrum;
+  const moment = frameMoment(source, frame);
+  const shown = plots.at ? plots.at(moment) : plots.spectrum;
   const size = last - first + 1;
   const values = emptySeries(source.count);
   const levels = shown.levels;
   const points = levels.length;
-  const parts = [line(shown.title, values, { area: true })];
+  const parts = [line(shown.title, values, { area: true }), ...(plots.curves || []).map((curve, index) =>
+    robotWindow(source, first, last, curve.title, curve.at(moment), index + 1))];
   if (points < 2 || size < 2 || !(shown.top > 1) || last < 0) {
     return { parts, labels: [], note: () => "no spectrum yet" };
   }
   const step = shown.span > 0 && shown.window > 0 ? shown.span / shown.window : 0;
   const count = (period) => `${formatPeriod(period)} ${shown.unit}`;
   const text = (period) => step > 0 ? formatDuration(period * step) : count(period);
-  const both = (period) => step > 0 ? `${text(period)} (${count(period)})` : count(period);
   const frequencyAt = (index) => shown.top ** ((index - first) / (size - 1));
   let loudest = 0;
   for (const level of levels) {
@@ -845,11 +852,41 @@ function robotSpectrum(source, frame, plots) {
         formatPeriod(shown.window / frequencyAt(index)), 0]);
     }
   }
-  const window = step > 0 ? ` · window ${formatDuration(shown.span)} to ${new Date(shown.time).toISOString()
-    .slice(11, 19)}` : "";
-  const picked = `${shown.picked > 0 ? `filter at ${both(shown.picked)}` : "no dip: no filter"}${window}`;
+  // NOTE: The legend tells what the robot had: the period under the cursor, the period of its filter and
+  // the window its prices cover. With the time known the periods are told in time only, to keep it short.
+  const clock = (time) => new Date(time).toISOString().slice(11, 19);
+  const window = step > 0 ? ` · window ${clock(shown.time - shown.span)}–${clock(shown.time)}, ${
+    formatDuration(shown.span)}, ${count(shown.window)}` : "";
+  const picked = `${shown.picked > 0 ? `filter ${text(shown.picked)}` : "no dip: no filter"}${window}`;
   return { parts, labels, note: (index) => index >= first && index <= last ?
-    `period ${both(shown.window / frequencyAt(index))} · ${picked}` : picked };
+    `period ${text(shown.window / frequencyAt(index))} · ${picked}` : picked };
+}
+
+// NOTE: The window of a robot in the pane of its spectrum: the prices the spectrum was computed from, laid
+// over the whole width of the pane and fitted to its height, the oldest on the left. It is a picture of the
+// data of the robot, not of the screen; the legend tells the real price under the cursor.
+function robotWindow(source, first, last, title, shown, color) {
+  const values = emptySeries(source.count);
+  const prices = emptySeries(source.count);
+  const levels = shown.levels;
+  const size = last - first + 1;
+  const top = levels.length - 1;
+  let low = Infinity;
+  let high = -Infinity;
+  for (const level of levels) {
+    low = Math.min(low, level);
+    high = Math.max(high, level);
+  }
+  const height = high > low ? high - low : 1;
+  for (let index = first; top > 0 && size > 1 && last >= 0 && index <= last; index++) {
+    const place = (index - first) / (size - 1) * top;
+    const below = Math.min(top - 1, Math.floor(place));
+    const level = levels[below] + (levels[below + 1] - levels[below]) * (place - below);
+    prices[index] = shown.base + level;
+    values[index] = SPECTRUM_FLOOR * (WINDOW_EDGE + (1 - 2 * WINDOW_EDGE) * (1 - (level - low) / height));
+  }
+  return line(title, values, { shown: prices, format: "price", color, under: true,
+    style: { width: 1.25, opacity: 0.9 } });
 }
 
 // NOTE: The value of a line of a robot at every bar: its last point before the end of the bar. A line
@@ -1309,7 +1346,15 @@ class ChartStudy {
     this.overlay = element("div", "chart-overlay");
     this.trade = element("div", "chart-trade");
     this.trade.hidden = true;
-    view.host.append(this.plot, this.overlay);
+    this.handles = element("div", "chart-overlay chart-handles");
+    this.guide = element("div", "chart-handle-guide");
+    this.guide.hidden = true;
+    this.handles.append(this.guide);
+    this.grips = [];
+    this.gripKey = "";
+    this.dragged = null;
+    this.revealed = undefined;
+    view.host.append(this.plot, this.overlay, this.handles);
     if (document.fonts && document.fonts.load) {
       document.fonts.load("12px codicon").then(() => this.chart && this.draw(false)).catch(() => {});
     }
@@ -1606,6 +1651,154 @@ class ChartStudy {
     this.cursors = pack.cursors || [];
   }
 
+  // NOTE: The replay that stands at a new place (a step, a breakpoint, a pause) is brought into the
+  // window when it is out of it: the window keeps its width and gets the place at REVEAL_PLACE of it,
+  // the past on the left. A chart that is opened is not moved, and a held chart is left alone.
+  reveal() {
+    const cursor = this.cursors.find((item) => item.reveal);
+    const known = this.revealed;
+    this.revealed = cursor ? cursor.time : null;
+    const zoom = this.range();
+    const bounds = this.bounds();
+    const place = cursor ? this.placeOf(cursor.time) : NaN;
+    if (known === undefined || known === this.revealed || this.pressed || !zoom || !bounds ||
+      !Number.isFinite(place) || !(zoom.endValue > zoom.startValue)) {
+      return;
+    }
+    const width = zoom.endValue - zoom.startValue;
+    if (place >= zoom.startValue + width * REVEAL_EDGE && place <= zoom.endValue - width * REVEAL_EDGE) {
+      return;
+    }
+    const start = Math.min(Math.max(place - width * REVEAL_PLACE, bounds.min), Math.max(bounds.min,
+      bounds.max - width));
+    this.target = [start, start + width];
+    this.zoomTo();
+  }
+
+  // NOTE: The time under a place of the plot (pixels from its left edge), NaN outside the records.
+  timeUnder(pixel) {
+    const grid = this.info.grids[0];
+    const [x] = this.chart.convertFromPixel({ xAxisIndex: 0, yAxisIndex: 0 }, [pixel, grid.top + 1]);
+    const index = this.indexAt(x);
+    return index < 0 ? NaN : this.source.candles ? this.source.time[index] : Math.floor(this.timeAt(x));
+  }
+
+  // NOTE: The cursors that are moved by hand (breakpoints, the start of a replay) get a handle over the
+  // plot: an element of the page at the foot of the line. It is dragged along the time axis, and under the
+  // pointer it shows a small bar with its time and a button that takes the cursor away. The handles are
+  // made anew only when the cursors change; a zoom or a shift of the window only moves them.
+  renderHandles() {
+    if (this.dragged) {
+      return;
+    }
+    const list = this.cursors.filter((cursor) => cursor.handle);
+    const key = list.map((cursor) => `${cursor.label}/${cursor.time}/${cursor.level}/${cursor.faint ? 1 : 0}`)
+      .join("|");
+    if (key !== this.gripKey) {
+      this.gripKey = key;
+      this.grips = list.map((cursor) => this.makeHandle(cursor));
+      this.handles.replaceChildren(this.guide, ...this.grips.map((entry) => entry.node));
+    }
+    this.grips.forEach((entry, index) => {
+      entry.cursor = list[index];
+    });
+    this.placeHandles();
+  }
+
+  makeHandle(cursor) {
+    const handle = cursor.handle;
+    const node = element("div", `chart-handle ${cursor.level}${cursor.faint ? " faint" : ""}`);
+    const grip = element("div", `chart-handle-grip${handle.text ? " plate" : ""}`);
+    grip.title = handle.title;
+    grip.append(handle.text ? element("span", "", handle.text) : icon(handle.icon));
+    const bar = element("div", "chart-handle-bar");
+    const box = element("div", "chart-handle-box");
+    const time = element("span", "chart-handle-time");
+    const entry = { cursor, node, grip, time, pixel: 0 };
+    const remove = iconButton("trash", handle.removal, () => entry.cursor.handle.remove());
+    box.append(time, remove);
+    bar.append(box);
+    node.append(grip, bar);
+    for (const name of ["pointerdown", "mousedown", "click", "dblclick", "wheel", "contextmenu"]) {
+      bar.addEventListener(name, (event) => event.stopPropagation());
+    }
+    grip.addEventListener("pointerdown", (event) => this.dragHandle(event, entry));
+    return entry;
+  }
+
+  placeHandles() {
+    const info = this.info;
+    if (!this.chart || !info || this.dragged) {
+      return;
+    }
+    const grid = info.grids[0];
+    const width = this.plot.clientWidth - info.right;
+    // NOTE: The cursors of one kind share a line of handles: the breakpoints the lowest one.
+    let rows = this.grips.some((entry) => entry.cursor.flat) ? 1 : 0;
+    for (const entry of this.grips) {
+      const cursor = entry.cursor;
+      const x = this.placeOf(cursor.time);
+      const row = cursor.flat ? 0 : rows++;
+      const pixel = Number.isFinite(x) ? this.chart.convertToPixel({ xAxisIndex: 0 }, x) : NaN;
+      entry.pixel = pixel;
+      entry.node.hidden = !(pixel >= CHART_LEFT - 1 && pixel <= width + 1);
+      entry.node.style.left = `${pixel}px`;
+      entry.node.style.top = `${grid.top + grid.height - CURSOR_LABEL * (row + 1) + CURSOR_LABEL / 2}px`;
+      entry.time.textContent = this.view.formatKey(cursor.time).slice(0, HANDLE_STAMP);
+    }
+  }
+
+  // NOTE: A handle follows the pointer along the time axis with a line over the plot; the cursor goes to
+  // the record under the place where it is let go. A press without a move changes nothing.
+  dragHandle(event, entry) {
+    if (event.button !== 0 || !this.chart || !this.info) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    const grid = this.info.grids[0];
+    const width = this.plot.clientWidth - this.info.right;
+    const origin = event.clientX;
+    const base = entry.pixel;
+    const grip = entry.grip;
+    let pixel = base;
+    let moved = false;
+    grip.setPointerCapture(event.pointerId);
+    const move = (next) => {
+      if (!moved && Math.abs(next.clientX - origin) < HANDLE_SLACK) {
+        return;
+      }
+      moved = true;
+      this.dragged = entry;
+      pixel = Math.min(width, Math.max(CHART_LEFT, base + next.clientX - origin));
+      const time = this.timeUnder(pixel);
+      entry.node.classList.add("dragging");
+      entry.node.style.left = `${pixel}px`;
+      entry.time.textContent = Number.isFinite(time) ? this.view.formatKey(time).slice(0, HANDLE_STAMP) : "no data here";
+      Object.assign(this.guide.style, { left: `${pixel}px`, top: `${grid.top}px`, height: `${grid.height}px` });
+      this.guide.hidden = false;
+    };
+    const stop = (last) => {
+      grip.removeEventListener("pointermove", move);
+      grip.removeEventListener("pointerup", stop);
+      grip.removeEventListener("pointercancel", stop);
+      if (grip.hasPointerCapture(last.pointerId)) {
+        grip.releasePointerCapture(last.pointerId);
+      }
+      this.dragged = null;
+      this.guide.hidden = true;
+      entry.node.classList.remove("dragging");
+      const time = moved && last.type === "pointerup" ? this.timeUnder(pixel) : NaN;
+      if (Number.isFinite(time) && time !== entry.cursor.time) {
+        entry.cursor.handle.move(time);
+      }
+      this.renderHandles();
+    };
+    grip.addEventListener("pointermove", move);
+    grip.addEventListener("pointerup", stop);
+    grip.addEventListener("pointercancel", stop);
+  }
+
   // NOTE: While a picker is set, a click on the price plot gives it the time under the pointer
   // instead of its usual work. Null takes the picker away.
   pick(picker) {
@@ -1884,8 +2077,15 @@ class ChartStudy {
     return cut && result.max > result.min ? result : extent;
   }
 
-  formatValue(item, value) {
-    const format = indicatorOf(item.key).format;
+  // NOTE: A part may be drawn in other numbers than it tells (the window of a robot fitted to a pane of dB).
+  partText(item, part, index) {
+    const format = part.format || indicatorOf(item.key).format;
+    return part.kind === "band" ? `${this.formatValue(item, part.values[index], format)} – ` +
+      `${this.formatValue(item, part.upper[index], format)}` :
+      this.formatValue(item, (part.shown || part.values)[index], format);
+  }
+
+  formatValue(item, value, format = indicatorOf(item.key).format) {
     if (Number.isNaN(value) || value === undefined) {
       return "–";
     }
@@ -1997,7 +2197,8 @@ class ChartStudy {
         list.push(lineOf(`${id}/up`, split.up, colors.up), lineOf(`${id}/down`, split.down, colors.down));
       } else {
         list.push({ ...lineOf(id, packSeries(source.x, part.values), color, part.style),
-          ...(part.area ? { areaStyle: { color: alphaColor(color, 0.18), origin: "start" } } : {}) });
+          ...(part.area ? { areaStyle: { color: alphaColor(color, 0.18), origin: "start" } } : {}),
+          ...(part.under ? { z: 2 } : {}) });
       }
     });
     if (result.labels) {
@@ -2100,15 +2301,16 @@ class ChartStudy {
     // NOTE: The labels of the cursors sit above the bottom edge of the plot, clear of the legend, one
     // line higher each, so two cursors side by side stay readable.
     // Cursors that come in numbers (breakpoints) are `flat`: they share the lowest line and their label is
-    // a glyph in their color, with no plate.
+    // a glyph in their color, with no plate. A cursor with a handle has it for a label (see renderHandles).
     let rows = this.cursors.some((cursor) => cursor.flat) ? 1 : 0;
     for (const cursor of this.cursors) {
       const x = this.placeOf(cursor.time);
       const row = cursor.flat ? 0 : rows++;
       if (Number.isFinite(x)) {
         const color = tone[cursor.level] || colors.accent;
-        links.push({ xAxis: x, lineStyle: { color, type: cursor.dashed ? "dashed" : "solid", width: 1 },
-          label: { show: true, position: "start", distance: -(CURSOR_LABEL * (row + 1)), formatter: cursor.label,
+        links.push({ xAxis: x, lineStyle: { color, type: cursor.dashed ? "dashed" : "solid", width: 1,
+          opacity: cursor.faint ? 0.6 : 1 },
+          label: { show: !cursor.handle, position: "start", distance: -(CURSOR_LABEL * (row + 1)), formatter: cursor.label,
             color: cursor.glyph ? color : "#ffffff", backgroundColor: cursor.glyph ? "transparent" : color,
             padding: cursor.glyph ? 0 : [2, 4], borderRadius: 2, fontFamily: cursor.glyph ? "codicon" : colors.font,
             fontSize: cursor.glyph ? 14 : 11, fontWeight: cursor.glyph ? 400 : 600 } });
@@ -2416,6 +2618,7 @@ class ChartStudy {
 
   zoomed() {
     popover.close();
+    this.placeHandles();
     this.updateValues();
     this.retick();
     this.scheduleRefit();
@@ -2591,6 +2794,8 @@ class ChartStudy {
     this.chart.setOption(option, reset || rebuild ? { notMerge: true } :
       { replaceMerge: ["series", "grid", "xAxis", "yAxis", "graphic"] });
     this.renderOverlay(colors);
+    this.renderHandles();
+    this.reveal();
     this.scheduleRefit();
   }
 
@@ -2617,8 +2822,7 @@ class ChartStudy {
     for (const item of this.items.filter((study) => !study.hidden)) {
       const parts = this.results.get(item.id).parts.map((part, order) => {
         const color = this.valueColor(item, part, index, colors);
-        const text = part.kind === "band" ? `${this.formatValue(item, part.values[index])} – ` +
-          `${this.formatValue(item, part.upper[index])}` : this.formatValue(item, part.values[index]);
+        const text = this.partText(item, part, index);
         return `<span style="color:${color}">${text}</span>`;
       });
       rows.push(`${this.label(item)} ${parts.join(" ")}`);
@@ -2736,8 +2940,7 @@ class ChartStudy {
         continue;
       }
       values.replaceChildren(...result.parts.map((part, order) => {
-        const text = part.kind === "band" ? `${this.formatValue(item, part.values[index])} – ` +
-          `${this.formatValue(item, part.upper[index])}` : this.formatValue(item, part.values[index]);
+        const text = this.partText(item, part, index);
         const value = element("span", "", text);
         value.style.color = this.valueColor(item, part, index, colors);
         return value;

@@ -35,6 +35,7 @@ type testSpectrum struct {
 }
 
 type testCurve struct {
+	plot   robot.Plot
 	count  int
 	time   int64
 	span   int64
@@ -45,6 +46,7 @@ type testChart struct {
 	lines   []*testLine
 	spectra []*testSpectrum
 	curves  []*testCurve
+	windows []*testCurve
 }
 
 const (
@@ -95,8 +97,13 @@ func (self *testChart) Spectrum(plot robot.Plot) robot.Spectrum {
 }
 
 func (self *testChart) Curve(plot robot.Plot) robot.Curve {
-	self.curves = append(self.curves, &testCurve{})
-	return self.curves[len(self.curves)-1]
+	created := &testCurve{plot: plot}
+	if plot.Pane != "" {
+		self.windows = append(self.windows, created)
+	} else {
+		self.curves = append(self.curves, created)
+	}
+	return created
 }
 
 func (self *testCurve) Draw(time int64, span int64, values []float64) {
@@ -130,7 +137,7 @@ func testInputs(changes map[string]float64) map[string]float64 {
 	for _, input := range Program.Inputs {
 		result[input.Key] = input.Value
 	}
-	result["clock"], result["restore"], result["history"] = 0, 0, 0
+	result["clock"], result["restore"], result["history"], result["window"] = 0, 0, 0, 0
 	for key, value := range changes {
 		result[key] = value
 	}
@@ -176,6 +183,21 @@ func playFrom(t *testing.T, server *virtual.Virtual, tape *virtual.Tape, handler
 			handler.OnTick()
 		}
 		server.Dispatch()
+	}
+}
+
+func playAt(t *testing.T, server *virtual.Virtual, handler mt5.Handler, stamp int64,
+	bid float64) {
+	require.NoError(t, server.Tick(TestSymbol, &types.MqlTick{Time: types.Datetime(stamp / 1000),
+		TimeMsc: types.Long(stamp), Bid: types.Double(bid), Ask: types.Double(bid + 0.00008)}))
+	handler.OnTick()
+	server.Dispatch()
+}
+
+func playSince(t *testing.T, server *virtual.Virtual, handler mt5.Handler, prices []float64,
+	first int) {
+	for index, bid := range prices {
+		playAt(t, server, handler, int64(TestStart+first+index)*1000, bid)
 	}
 }
 
@@ -353,9 +375,11 @@ func TestFilter_Response(t *testing.T) {
 }
 
 func TestNew_Errors(t *testing.T) {
-	for _, changes := range []map[string]float64{{"window": 16}, {"window": MaxWindow + 1},
-		{"harmonics": 1}, {"harmonics": 300}, {"family": 3}, {"family": 0.5}, {"order": 0},
-		{"order": 9}, {"refit": 0}, {"lots": 0}, {"stop": -1}, {"ticks": -1}, {"ticks": 0.5},
+	for _, changes := range []map[string]float64{{"samples": 16}, {"samples": MaxWindow + 1},
+		{"harmonics": 1}, {"harmonics": 2049}, {"samples": 64.5}, {"window": -1},
+		{"window": MaxSpan + 1}, {"least": 0}, {"least": 101}, {"ticks": 0, "window": 20},
+		{"family": 3}, {"family": 0.5}, {"order": 0}, {"order": 9}, {"refit": 0}, {"lots": 0},
+		{"stop": -1}, {"ticks": -1}, {"ticks": 0.5},
 		{"history": -1}, {"history": 1.5}, {"history": MaxHistory + 1},
 		{"ticks": MaxTicks + 1}, {"period": 2}, {"period": -8}, {"period": MaxPeriod + 1},
 		{"clock": 2}, {"clock": 0.5}, {"method": 2}, {"method": 0.5}, {"method": -1},
@@ -373,7 +397,7 @@ func TestNew_Errors(t *testing.T) {
 
 func TestMinimax_History(t *testing.T) {
 	series := testSeries(TestTicks)
-	inputs := map[string]float64{"window": 64, "harmonics": 16, "refit": 4, "stop": 40,
+	inputs := map[string]float64{"samples": 64, "harmonics": 16, "refit": 4, "stop": 40,
 		"history": 100000}
 	{
 		journal, tape := &testJournal{}, virtual.NewTape()
@@ -430,7 +454,7 @@ func TestMinimax_History(t *testing.T) {
 		require.Equal(t, Attempts, late.attempts)
 		playFrom(t, server, tape, handler, series[:1], 0)
 		require.Equal(t, Attempts-1, late.attempts)
-		require.Equal(t, 1, late.filled)
+		require.Equal(t, 1, late.length)
 		playFrom(t, server, tape, nil, series[1:100], 1)
 		server.SetHistory(tape)
 		playFrom(t, server, tape, handler, series[100:101], 100)
@@ -449,7 +473,7 @@ func TestMinimax_History(t *testing.T) {
 		require.Equal(t, types.Int(types.InitSucceeded), handler.OnInit())
 		play(t, server, handler, series[:Attempts+2])
 		require.Zero(t, handler.(*minimax).attempts)
-		require.Equal(t, Attempts+2, handler.(*minimax).filled)
+		require.Equal(t, Attempts+2, handler.(*minimax).length)
 		require.Equal(t, 1, strings.Count(strings.Join(journal.lines, "\n"), "warning:"))
 	}
 	{
@@ -479,7 +503,7 @@ func TestMinimax_Init(t *testing.T) {
 		spec.VolumeMin, spec.VolumeStep, spec.FillingMode = 0.5, 0.5, types.SymbolFillingIoc
 		handler := makeRobot(t, makeServer(t, spec), journal, map[string]float64{"lots": 0.2})
 		require.Equal(t, types.Int(types.InitSucceeded), handler.OnInit())
-		require.True(t, journal.has("info: started on EURUSD: window 512 samples (every tick), "+
+		require.True(t, journal.has("info: started on EURUSD: window 4096 samples (every tick), "+
 			"Fourier spectrum, 64 waves, filter Bessel order 2, periods in samples, volume 0.50"))
 		require.Equal(t, types.OrderFillingIoc, handler.(*minimax).filling)
 		handler.OnDeinit(1)
@@ -498,7 +522,7 @@ func TestMinimax_Plots(t *testing.T) {
 	chart := &testChart{}
 	server := makeServer(t, virtual.DefaultSymbol(TestSymbol))
 	handler, err := New(robot.Settings{Symbol: TestSymbol, Timeframe: 5, Magic: 7,
-		Inputs: testInputs(map[string]float64{"window": 64, "harmonics": 16, "refit": 4}),
+		Inputs: testInputs(map[string]float64{"samples": 64, "harmonics": 16, "refit": 4}),
 		Chart:  chart})
 	require.NoError(t, err)
 	handler.(expert.Binder).Bind(server)
@@ -541,7 +565,7 @@ func TestMinimax_Plots(t *testing.T) {
 		require.Equal(t, "samples", unit(5))
 		chart := &testChart{}
 		flat, err := New(robot.Settings{Symbol: TestSymbol, Timeframe: 5, Magic: 7,
-			Inputs: testInputs(map[string]float64{"window": 64, "harmonics": 16, "refit": 4}),
+			Inputs: testInputs(map[string]float64{"samples": 64, "harmonics": 16, "refit": 4}),
 			Chart:  chart})
 		require.NoError(t, err)
 		for range 70 {
@@ -550,6 +574,27 @@ func TestMinimax_Plots(t *testing.T) {
 		require.Equal(t, 7, chart.spectra[0].count)
 		require.Zero(t, chart.spectra[0].picked)
 		require.Empty(t, chart.lines[0].values)
+		require.Equal(t, 7, chart.windows[0].count)
+		require.Len(t, chart.windows[0].values, 64)
+		require.Equal(t, 1.1, chart.windows[0].values[63])
+	}
+	{
+		require.Equal(t, target.window, chart.windows[0].values)
+		require.Equal(t, shown.time, chart.windows[0].time)
+		require.Equal(t, int64(63000), chart.windows[0].span)
+		chart := &testChart{}
+		wide, err := New(robot.Settings{Symbol: TestSymbol, Timeframe: 5, Magic: 7,
+			Inputs: testInputs(map[string]float64{"samples": 2048, "harmonics": 16,
+				"refit": 2048}), Chart: chart})
+		require.NoError(t, err)
+		for index := range 2048 {
+			wide.(*minimax).add(1.1 + float64(index)/1e6)
+		}
+		require.Equal(t, 1, chart.windows[0].count)
+		require.Len(t, chart.windows[0].values, WindowPoints)
+		require.Equal(t, 1.1, chart.windows[0].values[0])
+		require.Equal(t, 1.1+2047.0/1e6, chart.windows[0].values[WindowPoints-1])
+		require.InDelta(t, 1.1+1023.5/1e6, chart.windows[0].values[WindowPoints/2], 3e-6)
 	}
 }
 
@@ -557,7 +602,7 @@ func TestMinimax_Clock(t *testing.T) {
 	chart, journal := &testChart{}, &testJournal{}
 	server := makeServer(t, virtual.DefaultSymbol(TestSymbol))
 	handler, err := New(robot.Settings{Symbol: TestSymbol, Timeframe: 5, Magic: 7,
-		Inputs: testInputs(map[string]float64{"window": 64, "harmonics": 16, "refit": 4,
+		Inputs: testInputs(map[string]float64{"samples": 64, "harmonics": 16, "refit": 4,
 			"clock": 1, "restore": 1}), Chart: chart, Journal: journal})
 	require.NoError(t, err)
 	handler.(expert.Binder).Bind(server)
@@ -607,6 +652,27 @@ func TestMinimax_Clock(t *testing.T) {
 		require.InDelta(t, prices[last], curve.values[CurvePoints-1], 0.0006)
 	}
 	{
+		last := len(stamps) - 1 - (len(stamps)-64)%4
+		window := chart.windows[0]
+		require.Len(t, chart.windows, 1)
+		require.Equal(t, robot.Plot{Key: "window", Title: "Price in the window",
+			Pane: "Fourier spectrum", Format: robot.FormatPrice}, window.plot)
+		require.Equal(t, shown.count, window.count)
+		require.Equal(t, shown.time, window.time)
+		require.Equal(t, stamps[last]-stamps[last-63], window.span)
+		require.Len(t, window.values, 64)
+		require.Equal(t, prices[last], window.values[63])
+		held := 0
+		for index, value := range window.values {
+			moment := stamps[last-63] + window.span*int64(index)/63
+			for held < 63 && stamps[last-63+held+1] <= moment {
+				held++
+			}
+			require.InDelta(t, prices[last-63+held], value, 0.0003)
+			require.GreaterOrEqual(t, held, index/2)
+		}
+	}
+	{
 		require.Greater(t, target.filter.Period(), 2.0)
 		require.Less(t, target.filter.Period(), 64.0)
 		require.NotEmpty(t, dealComments(t, server))
@@ -622,7 +688,7 @@ func TestMinimax_Clock(t *testing.T) {
 }
 
 func TestMinimax_Glide(t *testing.T) {
-	changes := map[string]float64{"window": 64, "harmonics": 16, "refit": 4}
+	changes := map[string]float64{"samples": 64, "harmonics": 16, "refit": 4}
 	{
 		server := makeServer(t, virtual.DefaultSymbol(TestSymbol))
 		handler := makeRobot(t, server, &testJournal{}, changes).(*minimax)
@@ -698,7 +764,7 @@ func TestMinimax_Glide(t *testing.T) {
 	{
 		journal := &testJournal{}
 		server := makeServer(t, virtual.DefaultSymbol(TestSymbol))
-		handler := makeRobot(t, server, journal, map[string]float64{"window": 64, "harmonics": 16,
+		handler := makeRobot(t, server, journal, map[string]float64{"samples": 64, "harmonics": 16,
 			"refit": 4, "period": 20}).(*minimax)
 		signals := 0
 		for _, value := range testSeries(TestTicks) {
@@ -718,7 +784,7 @@ func TestMinimax_Glide(t *testing.T) {
 func TestMinimax_Rejection(t *testing.T) {
 	journal := &testJournal{}
 	server := makeServer(t, virtual.DefaultSymbol(TestSymbol))
-	handler := makeRobot(t, server, journal, map[string]float64{"window": 64, "harmonics": 16,
+	handler := makeRobot(t, server, journal, map[string]float64{"samples": 64, "harmonics": 16,
 		"refit": 4, "lots": 20})
 	require.Equal(t, types.Int(types.InitSucceeded), handler.OnInit())
 	play(t, server, handler, testSeries(TestTicks))
@@ -730,28 +796,28 @@ func TestMinimax_Sampling(t *testing.T) {
 	for _, item := range [][2]float64{{1, 64}, {3, 50}, {0, 29}} {
 		journal := &testJournal{}
 		server := makeServer(t, virtual.DefaultSymbol(TestSymbol))
-		handler := makeRobot(t, server, journal, map[string]float64{"window": 64, "harmonics": 16,
+		handler := makeRobot(t, server, journal, map[string]float64{"samples": 64, "harmonics": 16,
 			"ticks": item[0]})
 		require.Equal(t, types.Int(types.InitSucceeded), handler.OnInit())
 		play(t, server, handler, testSeries(150))
-		require.Equal(t, int(item[1]), handler.(*minimax).filled)
+		require.Equal(t, int(item[1]), handler.(*minimax).length)
 	}
 	{
 		journal := &testJournal{}
 		server := makeServer(t, virtual.DefaultSymbol(TestSymbol))
 		handler := makeRobot(t, server, journal, map[string]float64{"ticks": 0})
 		require.Equal(t, types.Int(types.InitSucceeded), handler.OnInit())
-		require.True(t, journal.has("window 512 samples (closes of bars of 5 s)"))
+		require.True(t, journal.has("window 4096 samples (closes of bars of 5 s)"))
 		handler = makeRobot(t, server, journal, map[string]float64{"ticks": 3})
 		require.Equal(t, types.Int(types.InitSucceeded), handler.OnInit())
-		require.True(t, journal.has("window 512 samples (every 3 ticks)"))
+		require.True(t, journal.has("window 4096 samples (every 3 ticks)"))
 	}
 }
 
 func TestMinimax_Silent(t *testing.T) {
 	journal := &testJournal{}
 	server := makeServer(t, virtual.DefaultSymbol(TestSymbol))
-	handler := makeRobot(t, server, journal, map[string]float64{"window": 64, "harmonics": 16})
+	handler := makeRobot(t, server, journal, map[string]float64{"samples": 64, "harmonics": 16})
 	require.Equal(t, types.Int(types.InitSucceeded), handler.OnInit())
 	prices := make([]float64, 2000)
 	for index := range prices {
@@ -762,11 +828,191 @@ func TestMinimax_Silent(t *testing.T) {
 	require.Zero(t, server.PositionsTotal())
 }
 
+func TestMinimax_Span(t *testing.T) {
+	series := testSeries(TestTicks)
+	{
+		journal := &testJournal{}
+		server := makeServer(t, virtual.DefaultSymbol(TestSymbol))
+		handler := makeRobot(t, server, journal, map[string]float64{"window": 63, "samples": 64,
+			"harmonics": 16, "refit": 4, "stop": 40})
+		require.Equal(t, types.Int(types.InitSucceeded), handler.OnInit())
+		require.True(t, journal.has("started on EURUSD: window 63 s, 64 samples at most (every tick)"))
+		playSince(t, server, handler, series[:63], 0)
+		require.False(t, handler.(*minimax).begun)
+		playSince(t, server, handler, series[63:64], 63)
+		require.True(t, handler.(*minimax).begun)
+		reference := makeServer(t, virtual.DefaultSymbol(TestSymbol))
+		other := makeRobot(t, reference, &testJournal{}, map[string]float64{"samples": 64,
+			"harmonics": 16, "refit": 4, "stop": 40})
+		require.Equal(t, types.Int(types.InitSucceeded), other.OnInit())
+		playSince(t, server, handler, series[64:], 64)
+		play(t, reference, other, series)
+		require.Equal(t, 64, handler.(*minimax).length)
+		require.Equal(t, int64(63000), handler.(*minimax).reach())
+		require.Equal(t, other.(*minimax).line, handler.(*minimax).line)
+		require.Equal(t, other.(*minimax).filter.Period(), handler.(*minimax).filter.Period())
+		require.Equal(t, dealComments(t, reference), dealComments(t, server))
+		require.Greater(t, len(dealComments(t, server)), 10)
+		require.False(t, journal.has("warning:"))
+	}
+	{
+		journal, tape := &testJournal{}, virtual.NewTape()
+		server := makeServer(t, virtual.DefaultSymbol(TestSymbol))
+		server.SetHistory(tape)
+		playFrom(t, server, tape, nil, series[:300], 0)
+		handler := makeRobot(t, server, journal, map[string]float64{"window": 63, "harmonics": 16,
+			"refit": 4, "history": 100000, "least": 50})
+		require.Equal(t, types.Int(types.InitSucceeded), handler.OnInit())
+		require.True(t, journal.has("started on EURUSD: window 63 s, 4096 samples at most"))
+		require.True(t, journal.has("info: 300 ticks of the history taken: the window covers 63 "+
+			"of 63 s, 64 samples"))
+		require.True(t, handler.(*minimax).filter.Ready())
+		require.Zero(t, server.PositionsTotal())
+		empty := makeRobot(t, makeServer(t, virtual.DefaultSymbol(TestSymbol)), journal,
+			map[string]float64{"window": 63, "harmonics": 16, "refit": 4, "least": 50})
+		require.Equal(t, types.Int(types.InitSucceeded), empty.OnInit())
+		require.Zero(t, empty.(*minimax).reach())
+		for index, bid := range series[:32] {
+			empty.(*minimax).stamp = int64(TestStart+index) * 1000
+			empty.(*minimax).add(bid)
+		}
+		require.False(t, empty.(*minimax).begun)
+		require.Equal(t, int64(31000), empty.(*minimax).reach())
+		empty.(*minimax).stamp = int64(TestStart+32) * 1000
+		empty.(*minimax).add(series[32])
+		require.True(t, empty.(*minimax).begun)
+		require.Equal(t, 33, empty.(*minimax).length)
+		require.True(t, empty.(*minimax).filter.Ready())
+		for index, bid := range series[33:200] {
+			empty.(*minimax).stamp = int64(TestStart+33+index) * 1000
+			empty.(*minimax).add(bid)
+		}
+		require.Equal(t, 64, empty.(*minimax).length)
+		require.Equal(t, int64(63000), empty.(*minimax).reach())
+	}
+	{
+		journal := &testJournal{}
+		server := makeServer(t, virtual.DefaultSymbol(TestSymbol))
+		handler := makeRobot(t, server, journal, map[string]float64{"window": 600, "samples": 64,
+			"harmonics": 16, "refit": 4})
+		require.Equal(t, types.Int(types.InitSucceeded), handler.OnInit())
+		playSince(t, server, handler, series[:63], 0)
+		require.False(t, handler.(*minimax).begun)
+		require.False(t, journal.has("warning:"))
+		playSince(t, server, handler, series[63:400], 63)
+		require.True(t, handler.(*minimax).begun)
+		require.True(t, handler.(*minimax).filter.Ready())
+		require.True(t, journal.has("warning: 64 samples cover 63 s of the window of 600 s: more "+
+			"samples or more ticks per sample make it whole"))
+		require.Equal(t, 1, strings.Count(strings.Join(journal.lines, "\n"), "samples cover"))
+	}
+	{
+		chart, journal := &testChart{}, &testJournal{}
+		server := makeServer(t, virtual.DefaultSymbol(TestSymbol))
+		handler, err := New(robot.Settings{Symbol: TestSymbol, Timeframe: 5, Magic: 7,
+			Inputs: testInputs(map[string]float64{"window": 30, "harmonics": 16, "refit": 4,
+				"clock": 1, "restore": 1}), Chart: chart, Journal: journal})
+		require.NoError(t, err)
+		handler.(expert.Binder).Bind(server)
+		require.Equal(t, types.Int(types.InitSucceeded), handler.OnInit())
+		target, stamp := handler.(*minimax), int64(TestStart)*1000
+		size := len(target.closes)
+		for index, bid := range series[:1000] {
+			stamp += []int64{2500, 250, 0, 500, 500}[index%5]
+			playAt(t, server, handler, stamp, bid)
+			if first := (target.next + size - target.length) % size; target.begun {
+				require.LessOrEqual(t, target.stamps[first], stamp-30000)
+				require.Greater(t, target.stamps[(first+1)%size], stamp-30000)
+				require.Equal(t, int64(30000), target.reach())
+			} else {
+				require.Less(t, target.reach(), int64(30000))
+				require.Equal(t, index+1, target.length)
+			}
+		}
+		shown, window, curve := chart.spectra[0], chart.windows[0], chart.curves[0]
+		require.True(t, target.begun)
+		require.InDelta(t, 41, float64(target.length), 2)
+		require.InDelta(t, 30, target.spectrum.Span, 1e-9)
+		require.InDelta(t, 30, target.times[len(target.times)-1]-target.times[0], 1e-9)
+		require.Equal(t, int64(30000), shown.span)
+		require.Equal(t, int64(30000), window.span)
+		require.Equal(t, int64(30000), curve.span)
+		require.Len(t, window.values, len(target.window))
+		require.Equal(t, target.window[0], window.values[0])
+		require.Equal(t, target.window[len(target.window)-1], window.values[len(window.values)-1])
+		require.Greater(t, target.filter.Period(), 2.0)
+		require.Less(t, target.filter.Period(), 30.0)
+		require.False(t, journal.has("warning:"))
+		fits, points, period := shown.count, len(chart.lines[0].values), target.filter.Period()
+		stamp += 100000
+		playAt(t, server, handler, stamp, series[1000])
+		require.Equal(t, 2, target.length)
+		require.Equal(t, int64(30000), target.reach())
+		require.False(t, target.whole())
+		require.True(t, target.covered())
+		require.Equal(t, fits, shown.count)
+		require.Len(t, chart.lines[0].values, points+1)
+		require.InDelta(t, series[999], target.line, 1e-9)
+		require.Equal(t, period, target.filter.Period())
+		for index, bid := range series[1001:1007] {
+			stamp += 500
+			playAt(t, server, handler, stamp, bid)
+			require.Equal(t, index+3, target.length)
+		}
+		require.True(t, target.whole())
+		require.Equal(t, fits+1, shown.count)
+		require.Equal(t, int64(30000), shown.span)
+		require.Equal(t, series[999], window.values[0])
+	}
+	{
+		journal := &testJournal{}
+		server := makeServer(t, virtual.DefaultSymbol(TestSymbol))
+		handler := makeRobot(t, server, journal, map[string]float64{"window": 320, "ticks": 0,
+			"harmonics": 16, "refit": 4})
+		require.Equal(t, types.Int(types.InitSucceeded), handler.OnInit())
+		require.True(t, journal.has("window 320 s, 4096 samples at most (closes of bars of 5 s)"))
+		playSince(t, server, handler, series[:325], 0)
+		require.False(t, handler.(*minimax).begun)
+		require.Equal(t, 64, handler.(*minimax).length)
+		playSince(t, server, handler, series[325:1000], 325)
+		require.True(t, handler.(*minimax).begun)
+		require.Equal(t, 65, handler.(*minimax).length)
+		require.Equal(t, int64(320000), handler.(*minimax).reach())
+		require.True(t, handler.(*minimax).filter.Ready())
+	}
+	{
+		chart := &testChart{}
+		server := makeServer(t, virtual.DefaultSymbol(TestSymbol))
+		handler, err := New(robot.Settings{Symbol: TestSymbol, Timeframe: 5, Magic: 7,
+			Inputs: testInputs(map[string]float64{"window": 120, "harmonics": 16, "refit": 4,
+				"clock": 1, "method": MethodWavelets, "least": 50}), Chart: chart})
+		require.NoError(t, err)
+		handler.(expert.Binder).Bind(server)
+		require.Equal(t, types.Int(types.InitSucceeded), handler.OnInit())
+		playSince(t, server, handler, series[:61], 0)
+		require.True(t, handler.(*minimax).scalogram.Ready())
+		require.Equal(t, 120.0, handler.(*minimax).scalogram.span)
+		require.Equal(t, int64(60000), chart.windows[0].span)
+		short, err := New(robot.Settings{Symbol: TestSymbol, Timeframe: 5, Magic: 7,
+			Inputs: testInputs(map[string]float64{"window": 120, "samples": 64, "harmonics": 16,
+				"refit": 4, "clock": 1, "method": MethodWavelets})})
+		require.NoError(t, err)
+		short.(expert.Binder).Bind(server)
+		require.Equal(t, types.Int(types.InitSucceeded), short.OnInit())
+		for index, bid := range series[:64] {
+			short.(*minimax).stamp = int64(TestStart+index) * 1000
+			short.(*minimax).add(bid)
+		}
+		require.True(t, short.(*minimax).short)
+		require.Equal(t, 63.0, short.(*minimax).scalogram.span)
+	}
+}
+
 func TestMinimax_Trading(t *testing.T) {
 	for _, ticks := range []float64{1, 0} {
 		journal := &testJournal{}
 		server := makeServer(t, virtual.DefaultSymbol(TestSymbol))
-		handler := makeRobot(t, server, journal, map[string]float64{"window": 64, "harmonics": 16,
+		handler := makeRobot(t, server, journal, map[string]float64{"samples": 64, "harmonics": 16,
 			"refit": 4, "stop": 40, "ticks": ticks})
 		require.Equal(t, types.Int(types.InitSucceeded), handler.OnInit())
 		play(t, server, handler, testSeries(TestTicks))
@@ -794,7 +1040,7 @@ func TestMinimax_Wavelets(t *testing.T) {
 		chart, journal := &testChart{}, &testJournal{}
 		server := makeServer(t, virtual.DefaultSymbol(TestSymbol))
 		handler, err := New(robot.Settings{Symbol: TestSymbol, Timeframe: 5, Magic: 7,
-			Inputs: testInputs(map[string]float64{"window": 64, "harmonics": 16, "refit": 4,
+			Inputs: testInputs(map[string]float64{"samples": 64, "harmonics": 16, "refit": 4,
 				"clock": clock, "method": MethodWavelets, "memory": 0, "glide": 0}),
 			Chart: chart, Journal: journal})
 		require.NoError(t, err)
@@ -811,7 +1057,7 @@ func TestMinimax_Wavelets(t *testing.T) {
 			server.Dispatch()
 		}
 		target, shown := handler.(*minimax), chart.spectra[0]
-		require.Equal(t, 1.0, target.share)
+		require.Zero(t, target.memory)
 		require.Zero(t, target.spectrum.Span)
 		require.True(t, target.scalogram.Ready())
 		require.Equal(t, 63.0, target.scalogram.span)

@@ -1,5 +1,76 @@
 # metabox TODO
 
+## Work queue
+
+The running plan of the current work: every request and every remark found
+on the way goes here first. Done items stay until the next commit, then
+move to the sections below.
+
+### Now: chart of test data, replay debugging, Minimax (2026-11-29)
+
+- [x] Minimax pane shows what the robot itself had: the prices of its
+      window (thin line, fitted to the pane) and over them the spectrum
+      computed from exactly these prices (Fourier or wavelets).
+- [x] Robot strip: control buttons on the left, the inputs are not written
+      in the strip (they are in the hint of the Inputs button).
+- [x] Balance and equity stand in the line of the replay buttons, not in a
+      line of their own.
+- [x] Calm breakpoint icon (outline circle, no red); breakpoints on a chart
+      are amber like the replay cursor.
+- [x] Step of the replay is shown at once: no 500 ms redraw throttle and no
+      wait for the next poll after a step; a click is never lost.
+- [x] A chart scrolls by itself to the place of the replay after a step and
+      to the breakpoint the replay stopped at.
+- [x] Breakpoints and the Start mark are dragged over the chart.
+- [x] A hint bar over a breakpoint and the Start mark with their time and a
+      button that takes them away.
+- [x] Minimax: the spectrum window is given as a span of time, not as a
+      number of samples: inputs `window` (seconds, 600; 0 is the old way),
+      `samples` (the room, 4096), `least` (share of the window before the
+      robot begins, %). The history is still asked by the number of ticks
+      (`samples` x `ticks`), the window keeps what is inside its time.
+- [x] Stand scenes, `deskcheck` checks, docs for all of the above.
+
+### Remarks found on the way
+
+- [x] Minimax started at the very beginning of the test data has no history
+      to take (`0 ticks of the history taken`) and waits for its window:
+      the input `least` lets it begin on a part of the window (50: a half).
+- [ ] Desks saved before 2026-11-29 keep the Minimax input `window` as a
+      number of samples: it is read as seconds now (512 samples became
+      512 s). Check the saved robots once, or reset their inputs.
+- [ ] Robot inputs are plain numbers: a span of time is typed in seconds.
+      Let an input have a kind "duration" and take `10m`, `1h` like the
+      FT indicator does.
+- [ ] Minimax asks for the history by the number of ticks. A calm market
+      needs fewer ticks than asked, a busy one more than `samples`: ask by
+      time (`CopyTicksRange`) when the robot knows the time of the terminal
+      before the first tick (`TimeCurrent` is not bridged).
+- [ ] The spectrum of Minimax costs about 57 us per tick (600 frequencies
+      x 512 cells every 16 samples): the replay at full speed is bound by
+      it. An FFT over the cells or fewer points would make it several
+      times cheaper.
+- [ ] Minimax with a full window still waits for the first turn of its
+      filtered line (151 ticks at a filter period of 205 s). Idea: an
+      input "first trade at once by the direction of the line".
+- [ ] `desk.Manager.Step` saves `desk.toml` and the replay file on every
+      step (3-4 ms now, grows with the journal of events); the keeper saves
+      the replay every 5 s anyway.
+- [ ] A redraw of a chart after a step takes 60-190 ms in Chromium (every
+      indicator is computed again, `deskcheck` allows 400 ms); a step
+      itself answers in 3-4 ms. Compute only the tail of the indicators.
+- [ ] A snapshot of a terminal is about 93 KB of JSON per step and per
+      poll (journal and deals of 200 lines each): send changes only.
+- [ ] A running replay does not keep its cursor on the screen; only a
+      replay that stands is brought into the window.
+- [ ] Keyboard shortcuts of the replay (step, start, pause) are missing.
+- [ ] `TestRemote_Scenario` has a data race under `-race` (fields of the
+      test are read across goroutines).
+- [ ] `CopyRates` and the other Timeseries functions are not bridged; the
+      MQL5 side of `CopyTicks` is not compiled in MetaEditor yet.
+- [ ] `catalog.ReadQuotes` allocates a few strings per call, so a history
+      read of an emulator is not free of allocations.
+
 ## Series database (`pkg/database/series`)
 
 ### Engine

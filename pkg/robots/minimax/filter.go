@@ -56,6 +56,8 @@ type Spectrum struct {
 	plain     []float64
 	first     float64
 	rise      float64
+	points    int
+	blended   int
 }
 
 const (
@@ -91,7 +93,7 @@ func MakeSpectrum(window int) Spectrum {
 	return Spectrum{Amplitude: make([]float64, 0, SpectrumPoints),
 		Level: make([]float64, 0, SpectrumPoints), residual: make([]float64, samples),
 		counts: make([]float64, samples), power: make([]float64, 0, SpectrumPoints),
-		plain: make([]float64, 0, samples)}
+		plain: make([]float64, 0, samples), points: min(max(window, 2), SpectrumPoints)}
 }
 
 func analogPoles(family Family, order int, target *[MaxOrder]complex128) {
@@ -342,7 +344,7 @@ func (self *Spectrum) Compute(moments, values []float64, harmonics int) bool {
 		weights += weight
 	}
 	self.Span, self.first, self.rise = span, values[0], values[length]-values[0]
-	points := min(size, SpectrumPoints)
+	points := self.points
 	for point := range points {
 		frequency := math.Pow(float64(top), float64(point)/float64(points-1))
 		step := 2 * math.Pi * frequency / float64(samples)
@@ -413,8 +415,8 @@ func (self *Spectrum) Average(share float64) {
 	for _, amplitude := range self.Amplitude {
 		total += amplitude * amplitude
 	}
-	if len(self.power) != len(self.Amplitude) {
-		self.power, share = self.power[:len(self.Amplitude)], 1
+	if len(self.power) != len(self.Amplitude) || self.blended != self.Top {
+		self.power, self.blended, share = self.power[:len(self.Amplitude)], self.Top, 1
 	}
 	scale := 0.0
 	if total > 0 {

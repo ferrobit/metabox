@@ -68,6 +68,19 @@ const NO_DEMO = { 'metabox.demo': 'off' };
 const emulated = (page) => page.waitForFunction(() => desk.model.terminals.some((item) => item.remote) &&
   desk.model.instances.some((item) => item.remote));
 
+// NOTE: Puts the pointer on a handle of a cursor of the chart (a breakpoint, the start of the replay): its
+// bar with the time and the button shows up. With a shift the handle is dragged that far and held.
+const handle = (index, shift) => async (page) => {
+  const grip = page.locator('.chart-handle:not([hidden]) .chart-handle-grip').nth(index);
+  await grip.waitFor();
+  const box = await grip.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  if (shift) {
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2 + shift, box.y + box.height / 2, { steps: 4 });
+  }
+};
+
 // NOTE: The lines of the robots come with the next poll of the desk: the chart adds them by itself.
 const robotLines = (count) => (page) => page.waitForFunction((count) =>
   document.querySelectorAll('.chart-chip[data-id^="robot-"]').length >= count, count);
@@ -458,6 +471,15 @@ const scenes = [
   { group: 'Chart', name: 'chart-test-robot-breaks-pick',
     title: 'Test data: setting breakpoints by clicks on the chart, the mode stays for many',
     mock: STOPPED, run: steps(emulated, chart(EURUSD), (page) => page.locator('.strip-pick-break').click()) },
+  { group: 'Chart', name: 'chart-test-robot-breaks-hover',
+    title: 'Test data: a breakpoint under the pointer shows its time and a button that takes it away',
+    mock: STOPPED, run: steps(emulated, chart(EURUSD), handle(0)) },
+  { group: 'Chart', name: 'chart-test-robot-breaks-drag',
+    title: 'Test data: a breakpoint is dragged to another moment, a line and the time follow the pointer',
+    mock: STOPPED, run: steps(emulated, chart(EURUSD), handle(2, -90)) },
+  { group: 'Chart', name: 'chart-test-robot-start-drag',
+    title: 'Test data: the start of the replay is dragged to another moment',
+    theme: 'themeModernLight', mock: STOPPED, run: steps(emulated, chart(EURUSD), handle(4, 160)) },
   { group: 'Chart', name: 'chart-test-robot-breaks-menu', title: 'Test data: the menu of the replay removes all breakpoints',
     mock: STOPPED, run: steps(emulated, chart(EURUSD), (page) =>
       page.locator('.strip-replay .icon-button[title="Replay and terminal"]').click()) },

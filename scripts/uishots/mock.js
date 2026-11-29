@@ -496,9 +496,11 @@ const DESK_ROBOTS = [{ id: 'ma-cross', name: 'MA Cross', version: '1.5.0', style
     { key: 'take', title: 'Take profit, points', value: 700 },
     { key: 'trail', title: 'Trailing stop, points', value: 200 }] },
 { id: 'minimax', name: 'Minimax', version: '2.0.0', style: 'Cycles',
-  description: 'Finds the first dip of the spectrum of the last samples of the price, moves a low-pass filter ' +
+  description: 'Finds the first dip of the spectrum of the price over the last seconds, moves a low-pass filter ' +
     'to that period and trades the turns of the filtered price.',
-  inputs: [{ key: 'window', title: 'Spectrum window, samples', value: 512 },
+  inputs: [{ key: 'window', title: 'Spectrum window, seconds (0: by samples)', value: 600 },
+    { key: 'samples', title: 'Samples in the window, at most', value: 4096 },
+    { key: 'least', title: 'Window filled before trading, %', value: 100 },
     { key: 'ticks', title: 'Ticks per sample (0: bars)', value: 1 },
     { key: 'clock', title: 'Time of a tick (0: its number, 1: the clock)', value: 1 },
     { key: 'method', title: 'Spectrum (0: Fourier of the window, 1: running wavelets)', value: 0 },
@@ -700,11 +702,36 @@ function curveAt(moment) {
     levels: values.map((value) => round(value - values[0], 7)) };
 }
 
+// NOTE: The window Minimax had at a moment: the prices of its last 512 ticks its spectrum was computed
+// from, evenly in time. The chart draws them in the pane of the spectrum.
+function windowAt(moment) {
+  const ticks = ticksOf('EURUSD');
+  const window = 511;
+  let last = 0;
+  while (last + 1 < TICK_COUNT && ticks[(last + 1) * 3] <= moment) {
+    last++;
+  }
+  const first = Math.max(0, last - window);
+  const time = Math.floor(ticks[last * 3]);
+  const start = ticks[first * 3];
+  let index = first;
+  const values = Array.from({ length: 512 }, (unused, point) => {
+    const wanted = start + (time - start) * point / 511;
+    while (index < last && ticks[(index + 1) * 3] <= wanted) {
+      index++;
+    }
+    return ticks[index * 3 + 1];
+  });
+  return { key: 'window', title: 'Price in the window', pane: 'Fourier spectrum', format: 'price', kind: 'curve',
+    unit: '', time, top: 0, window: 0, picked: 0, span: Math.floor(time - start), base: values[0],
+    levels: values.map((value) => round(value - values[0], 7)) };
+}
+
 // NOTE: What GET /api/desk/terminals/{id}/spectra?at= answers for the bench with Minimax.
 function spectra(query) {
   const moment = Number(query && query.get('at')) || 0;
   return { epoch: PLOT_EPOCH, time: DESK_TIME, robots: [{ robot: 'bot-5002', program: 'minimax', name: 'Minimax',
-    symbol: 'EURUSD', plots: [], spectra: [spectrumAt(moment), curveAt(moment)] }] };
+    symbol: 'EURUSD', plots: [], spectra: [spectrumAt(moment), windowAt(moment), curveAt(moment)] }] };
 }
 
 // NOTE: The lines the robots of an emulator draw on the chart of EURUSD, up to the clock of the desk:
@@ -730,7 +757,7 @@ function plots(query, programs) {
     Object.assign({ key: 'slow', title: 'Slow average 48', pane: '', format: 'price' }, smooth(1 / 240))] },
   minimax: { robot: 'bot-5002', program: 'minimax', name: 'Minimax', symbol: 'EURUSD', plots: [
     Object.assign({ key: 'line', title: 'Filtered price', pane: '', format: 'price' }, smooth(1 / 25))],
-  spectra: [spectrumAt(DESK_TIME), curveAt(DESK_TIME)] } };
+  spectra: [spectrumAt(DESK_TIME), windowAt(DESK_TIME), curveAt(DESK_TIME)] } };
   return { epoch: PLOT_EPOCH, time: DESK_TIME, robots: (programs || ['ma-cross']).map((name) => all[name]) };
 }
 

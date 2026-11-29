@@ -1007,7 +1007,7 @@ class AccountChart {
   }
 }
 
-const STRIP_INPUTS = 4;
+const STRIP_INPUTS = 12;
 const STRIP_SPARK = [72, 18];
 const STEP_MANY = 10;
 const BREAK_REACH = 0.01;
@@ -1110,8 +1110,8 @@ class RobotStrip {
     const choices = (typeof INPUT_CHOICES !== "undefined" && INPUT_CHOICES[worker.robot]) || {};
     return (program ? program.inputs : []).slice(0, STRIP_INPUTS).map(([key, label, fallback]) => {
       const value = worker.inputs[key] === undefined ? fallback : worker.inputs[key];
-      return `${label} ${choices[key] && choices[key][value] !== undefined ? choices[key][value] : value}`;
-    }).join(" · ");
+      return `${label}: ${choices[key] && choices[key][value] !== undefined ? choices[key][value] : value}`;
+    }).join("\n");
   }
 
   replayMenu(item) {
@@ -1132,24 +1132,28 @@ class RobotStrip {
   build(item, workers) {
     const parts = { robots: [] };
     const nodes = [];
+    const funds = element("div", "strip-group strip-account");
+    parts.balance = element("span", "strip-number");
+    parts.equity = element("span", "strip-number");
+    parts.spark = sparkline([0, 0], STRIP_SPARK[0], STRIP_SPARK[1]);
+    parts.spark.setAttribute("aria-hidden", "true");
+    funds.title = `Account of ${item.name}`;
+    funds.append(element("span", "strip-caption", "Balance"), parts.balance, element("span", "strip-caption",
+      "Equity"), parts.equity, parts.spark);
+    let placed = false;
     if (item.remote && this.view.params.kind === "test") {
       const replay = element("div", "strip-group strip-replay");
-      const finished = item.state === "finished";
-      const playing = item.status === "connected" && !finished;
-      const play = actionButton(finished ? "Restart" : playing ? "Pause" : "Start",
-        finished ? "debug-restart" : playing ? "debug-pause" : "debug-start", () => {
-          if (finished) {
-            desk.restartTerminal(item.id);
-          } else {
-            desk.setTerminalStatus(item.id, playing ? "disconnected" : "connected");
-          }
-        }, "text-button strip-play");
+      // NOTE: The buttons of the replay are made once and change in place (see update): a strip built anew
+      // between the press and the release of a button loses the click.
+      const play = actionButton("Start", "debug-start", () => {
+        const now = this.terminal;
+        if (now && now.state === "finished") {
+          desk.restartTerminal(now.id);
+        } else if (now) {
+          desk.setTerminalStatus(now.id, now.status === "connected" ? "disconnected" : "connected");
+        }
+      }, "text-button strip-play");
       play.classList.remove("button");
-      play.title = finished ? "The test data is over: play it again from the chosen start" : playing ?
-        "Pause the replay: the account and the robots keep their state" : item.stop ?
-          "Play on from the breakpoint to the next one" :
-          "Feed the ticks of the test data to the robots from the chosen moment";
-      play.disabled = item.state === "restoring" || item.state === "error";
       const speed = selectOf(desk.SPEEDS.map(([value, label]) => [String(value), label]),
         String(item.settings.speed));
       speed.classList.add("strip-speed");
@@ -1158,27 +1162,28 @@ class RobotStrip {
       const toggle = (mode, glyph, hint) => {
         const button = iconButton(glyph, hint, () => this.setPicking(this.picking === mode ? "" : mode));
         button.classList.add("strip-pick", `strip-pick-${mode}`);
-        button.classList.toggle("active", this.picking === mode);
-        button.setAttribute("aria-pressed", String(this.picking === mode));
-        button.disabled = item.state === "restoring";
         return button;
       };
       const pick = toggle("start", "milestone", "Start From Here. Press, then click a moment on the chart: the " +
-        "replay will start from it. The account starts anew.");
-      const stop = toggle("break", "debug-breakpoint", "Breakpoints. Press, then click moments on the chart: the " +
-        "replay stops at each of them, so you can look around and go on. A click on a breakpoint takes it away. " +
-        "Press again to finish.");
+        "replay will start from it. The account starts anew. The Start mark on the chart can be dragged.");
+      const stop = toggle("break", "circle-large", "Breakpoints. Press, then click moments on the chart: the " +
+        "replay stops at each of them, so you can look around and go on. A breakpoint on the chart can be " +
+        "dragged, its hint has a button that takes it away. Press again to finish.");
       const step = iconButton("debug-step-over", "Step. Plays one tick of the test data and pauses: watch what " +
         "the robot does tick by tick. With Shift it plays 10 ticks.", (event) => desk.stepTerminal(item.id,
         event.shiftKey ? STEP_MANY : 1));
       step.classList.add("strip-step");
-      step.disabled = item.state === "restoring" || item.state === "error" || finished;
+      Object.assign(parts, { play, speed, step, picks: { start: pick, break: stop }, face: "" });
       const more = iconButton("ellipsis", "Replay and terminal", () => menus.dropdown(more,
         () => this.replayMenu(item)));
       parts.state = pill("", "");
       parts.place = element("span", "strip-note");
       replay.append(play, step, speed, pick, stop, more, parts.state, parts.place);
-      nodes.push(replay);
+      // NOTE: The account stands in the line of the replay: the money is watched while the replay is driven.
+      const row = element("div", "strip-row");
+      row.append(replay, element("span", "toolbar-spacer"), funds);
+      nodes.push(row);
+      placed = true;
     }
     for (const worker of workers) {
       const running = worker.status === "running";
@@ -1191,16 +1196,17 @@ class RobotStrip {
       const [kind, label] = ROBOT_STATUS[worker.status] || ROBOT_STATUS.stopped;
       const state = pill(label, kind);
       state.title = worker.error || "";
-      const inputs = element("span", "strip-note", this.inputsText(worker));
-      inputs.title = "Main inputs of the robot";
       const record = { id: worker.id, profit: element("span", "strip-number"), trades: element("span", "strip-note") };
       const toggle = iconButton(running ? "debug-stop" : "debug-start", running ? "Stop the robot" :
         "Start the robot", () => desk.setRobotStatus(worker.id, running ? "stopped" : "running"));
       toggle.classList.add(running ? "stop" : "start");
       const more = iconButton("ellipsis", "Robot", () => menus.dropdown(more, () => robotMenu(worker)));
-      const tune = iconButton("settings", "Inputs of the robot…", () => openInputsDialog(worker.id));
-      chip.append(name, state, inputs, element("span", "strip-caption", "Profit"), record.profit, record.trades,
-        toggle, tune, more);
+      // NOTE: The inputs are not written in the strip: they are in the hint of the button and in its dialog.
+      const inputs = this.inputsText(worker);
+      const tune = iconButton("settings", `Inputs of the robot…${inputs ? `\n${inputs}` : ""}`,
+        () => openInputsDialog(worker.id));
+      chip.append(toggle, tune, more, name, state, element("span", "strip-caption", "Profit"), record.profit,
+        record.trades);
       parts.robots.push(record);
       nodes.push(chip);
     }
@@ -1211,15 +1217,9 @@ class RobotStrip {
       empty.append(element("span", "strip-note", "No robot trades this symbol yet."), add);
       nodes.push(empty);
     }
-    const funds = element("div", "strip-group strip-account");
-    parts.balance = element("span", "strip-number");
-    parts.equity = element("span", "strip-number");
-    parts.spark = sparkline([0, 0], STRIP_SPARK[0], STRIP_SPARK[1]);
-    parts.spark.setAttribute("aria-hidden", "true");
-    funds.title = `Account of ${item.name}`;
-    funds.append(element("span", "strip-caption", "Balance"), parts.balance, element("span", "strip-caption",
-      "Equity"), parts.equity, parts.spark);
-    nodes.push(element("span", "toolbar-spacer"), funds);
+    if (!placed) {
+      nodes.push(element("span", "toolbar-spacer"), funds);
+    }
     this.element.replaceChildren(...nodes);
     this.parts = parts;
   }
@@ -1233,8 +1233,7 @@ class RobotStrip {
       this.shape = "";
       return;
     }
-    const shape = [item.id, item.state, item.status, item.settings ? item.settings.speed : 0, this.picking,
-      item.stop || 0,
+    const shape = [item.id, test && !!item.remote,
       ...workers.map((worker) => [worker.id, worker.status, worker.error].join("/"))].join("|");
     if (shape !== this.shape) {
       this.shape = shape;
@@ -1257,6 +1256,31 @@ class RobotStrip {
       record.profit.className = `strip-number ${signClass(worker.profit)}`;
       record.trades.textContent = `${worker.trades} ${worker.trades === 1 ? "trade" : "trades"}`;
     });
+    if (parts.play) {
+      const finished = item.state === "finished";
+      const playing = item.status === "connected" && !finished;
+      const stuck = item.state === "restoring" || item.state === "error";
+      const face = finished ? "Restart" : playing ? "Pause" : "Start";
+      if (parts.face !== face) {
+        parts.face = face;
+        parts.play.replaceChildren(icon(finished ? "debug-restart" : playing ? "debug-pause" : "debug-start"),
+          element("span", "", face));
+      }
+      parts.play.title = finished ? "The test data is over: play it again from the chosen start" : playing ?
+        "Pause the replay: the account and the robots keep their state" : item.stop ?
+          "Play on from the breakpoint to the next one" :
+          "Feed the ticks of the test data to the robots from the chosen moment";
+      parts.play.disabled = stuck;
+      parts.step.disabled = stuck || finished;
+      if (document.activeElement !== parts.speed) {
+        parts.speed.value = String(item.settings.speed);
+      }
+      for (const [mode, button] of Object.entries(parts.picks)) {
+        button.classList.toggle("active", this.picking === mode);
+        button.setAttribute("aria-pressed", String(this.picking === mode));
+        button.disabled = item.state === "restoring";
+      }
+    }
     if (parts.state) {
       const [kind, label] = item.halt ? ["bad", "No money"] : item.stop ? ["warn", "Breakpoint"] :
         REPLAY_STATES[item.state] || ["", item.state];
