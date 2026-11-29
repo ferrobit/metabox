@@ -316,6 +316,14 @@
   width: 100%;
 }
 
+.popover-inputs .field[hidden] {
+  display: none;
+}
+
+.popover-inputs .input[aria-invalid="true"] {
+  border-color: var(--error-color);
+}
+
 /* Switch: turns one thing on or off at once, without a Save button. */
 
 .switch-row {

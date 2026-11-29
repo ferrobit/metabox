@@ -213,6 +213,12 @@ Rules of the code:
   Butterworth or Chebyshev, order 1-8, forward and backward) on the price.
 - An input with a seventh element, a list of names, is a choice: the settings show a select and
   the legend shows the name (`["family", "Filter", 0, 0, 2, 1, FILTER_FAMILIES]`).
+- An input with a string default is a text field: `[name, label, fallback, { parse, when, replaces,
+  hint }]`. `parse(text)` returns 0 for a wrong value (the field turns red and keeps the old one),
+  `when(inputs)` shows the field only for some values of the other inputs, `replaces` puts its text
+  in the legend instead of the named input, `hint` is the placeholder. Example: the window of
+  `spectrum` (`Visible area`, a timeframe or `Custom` with `custom`: `2m`, `1h30m`, `3d`, see
+  `parseDuration`); the window ends at the right edge of the screen and counts trading time only.
 - **A redraw costs a whole canvas.** `ChartStudy.draw` builds every series again. A redraw that the
   user did not ask for (a new tick, a deal of a robot) goes through `SymbolView.schedule()`: the
   events are collected and drawn at most once per `LIVE_REDRAW` (500 ms), without animation

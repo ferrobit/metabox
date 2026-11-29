@@ -80,6 +80,14 @@ const indicators = (...keys) => (page, id) => page.evaluate(([id, keys]) => {
   return id;
 }, [id, keys]);
 
+// NOTE: Changes the inputs of the first indicator with the key, as the settings popover does.
+const inputsOf = (key, inputs) => (page, id) => page.evaluate(([id, key, inputs]) => {
+  const study = views.get(id).study;
+  const item = study.items.find((entry) => entry.key === key);
+  study.change(item.id, { inputs: { ...item.inputs, ...inputs } });
+  return id;
+}, [id, key, inputs]);
+
 // NOTE: Shows the whole history of a tick chart and waits for the reduced ticks of the server.
 const wholeHistory = () => async (page, id) => {
   await page.evaluate((id) => views.get(id).chart.dispatchAction({ type: 'dataZoom', start: 0, end: 100 }), id);
@@ -353,6 +361,19 @@ const scenes = [
   { group: 'Chart', name: 'chart-fourier-settings', title: 'Settings of the spectrum: waves, filter type, order',
     size: TALL, run: steps(chart(EURUSD, 'm15'), indicators('spectrum'), command('view.panel'),
       (page) => page.locator('.chart-chip-name', { hasText: 'FT' }).click()) },
+  { group: 'Chart', name: 'chart-fourier-day', title: 'Spectrum of the last day (window D1) on M15 bars',
+    size: TALL, run: steps(chart(EURUSD, 'm15'), indicators('spectrum'), inputsOf('spectrum', { window: 7 }),
+      command('view.panel')) },
+  { group: 'Chart', name: 'chart-fourier-ticks-custom', title: 'Spectrum of the last 2 hours of ticks (custom window)',
+    size: TALL, run: steps(chart(EURUSD), indicators('spectrum'), inputsOf('spectrum', { window: 10, custom: '2h' }),
+      command('view.panel')) },
+  { group: 'Chart', name: 'chart-fourier-custom-settings', title: 'Settings of the spectrum with a custom window',
+    size: TALL, run: steps(chart(EURUSD, 'm15'), indicators('spectrum'),
+      inputsOf('spectrum', { window: 10, custom: '6h' }), command('view.panel'),
+      (page) => page.locator('.chart-chip-name', { hasText: 'FT' }).click()) },
+  { group: 'Chart', name: 'chart-fourier-short', title: 'A window shorter than a few bars: the legend says so',
+    size: TALL, run: steps(chart(EURUSD, 'm15'), indicators('spectrum'), inputsOf('spectrum', { window: 1 }),
+      command('view.panel')) },
   { group: 'Chart', name: 'chart-fourier-filter-zoomed', title: 'The filtered price follows a zoom to a quarter',
     size: TALL, run: steps(chart(EURUSD, 'm15'), indicators('spectrum'), command('view.panel'), clickPane(1, 0.12),
       narrow(0.25)) },

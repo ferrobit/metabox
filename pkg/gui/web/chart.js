@@ -97,6 +97,10 @@ const SPECTRUM_TICKS = 6;
 const SPECTRUM_SAME = 0.04;
 const SPECTRUM_FLOOR = -60;
 const FILTER_FAMILIES = ["Bessel", "Butterworth", "Chebyshev"];
+const SPECTRUM_WINDOWS = ["Visible area", "M1", "M5", "M15", "M30", "H1", "H4", "D1", "W1", "MN1", "Custom"];
+const SPECTRUM_CUSTOM = SPECTRUM_WINDOWS.length - 1;
+const DURATION_UNITS = { s: 1, sec: 1, second: 1, m: 60, min: 60, minute: 60, h: 3600, hr: 3600, hour: 3600,
+  d: 86400, day: 86400, w: 604800, week: 604800, mn: 2592000, mo: 2592000, month: 2592000 };
 const CHEBYSHEV_RIPPLE = 0.5;
 const FILTER_PAD = 3;
 const REFIT_GAP = 60;
@@ -268,6 +272,65 @@ function atrOf(source, period) {
 
 function formatPeriod(period) {
   return period < 10 ? period.toFixed(1) : String(Math.round(period));
+}
+
+// NOTE: A duration typed by the user in milliseconds: "90s", "2m", "1h30m", "2 hours", "3d", or a timeframe
+// name ("m15", "h4", "mn1"). A month is 30 days. Zero when the text is not a duration of a second or more.
+function parseDuration(text) {
+  const value = String(text || "").trim().toLowerCase();
+  const frame = /^(mn|[smhdw])(\d+)$/.exec(value);
+  if (frame) {
+    return DURATION_UNITS[frame[1]] * Number(frame[2]) * 1000;
+  }
+  let result = 0;
+  let rest = value;
+  for (const [token, amount, unit] of value.matchAll(/(\d+(?:\.\d+)?)\s*([a-z]+)/g)) {
+    const seconds = DURATION_UNITS[unit] || DURATION_UNITS[unit.replace(/s$/, "")];
+    if (!seconds) {
+      return 0;
+    }
+    result += Number(amount) * seconds * 1000;
+    rest = rest.replace(token, "");
+  }
+  return rest.trim() === "" && result >= 1000 ? result : 0;
+}
+
+function formatDuration(millis) {
+  const seconds = millis / 1000;
+  const short = (value) => value < 10 ? value.toFixed(1).replace(/\.0$/, "") : String(Math.round(value));
+  for (const [unit, size] of [["d", 86400], ["h", 3600], ["min", 60]]) {
+    if (seconds >= size) {
+      return `${short(seconds / size)} ${unit}`;
+    }
+  }
+  return `${short(seconds)} s`;
+}
+
+// NOTE: The window of a spectrum: the bars on the screen, or the last `duration` of trading time that ends at
+// the right edge of the screen. Pauses do not count: a tick chart measures on its packed time axis, a candle
+// chart counts bars of its timeframe. `step` is the trading time of one sample, `cut` says that the loaded
+// history is shorter than the window.
+function spectrumWindow(source, frame, inputs) {
+  const [shown, last] = frame || [0, source.count - 1];
+  const duration = inputs.window === SPECTRUM_CUSTOM ? parseDuration(inputs.custom) :
+    inputs.window > 0 ? parseDuration(SPECTRUM_WINDOWS[inputs.window]) : 0;
+  const result = { first: shown, last, duration, step: 0, cut: false };
+  if (last < 0) {
+    return result;
+  }
+  if (duration > 0 && source.candles) {
+    const bars = Math.round(duration / (source.interval || duration));
+    result.first = Math.max(0, last - bars);
+    result.cut = last - bars < 0;
+  } else if (duration > 0) {
+    result.first = Math.min(last, TimeGaps.below(source.x, source.x[last] - duration));
+    result.cut = result.first === 0 && source.x[last] - source.x[0] < duration;
+  }
+  const length = result.last - result.first;
+  result.step = length <= 0 ? 0 : source.candles && source.interval ? source.interval :
+    ((source.candles ? source.time : source.x)[result.last] - (source.candles ? source.time :
+      source.x)[result.first]) / length;
+  return result;
 }
 
 // NOTE: The amplitude spectrum of the window. The line through the first and the last price is taken away
@@ -553,18 +616,25 @@ const INDICATORS = [
     } },
   { key: "spectrum", short: "FT", title: "Fourier Spectrum of the Window", group: "pane", format: "decibel",
     windowed: true, bounds: [SPECTRUM_FLOOR, 0],
-    about: "Frequency analysis of the bars on the screen: the amplitude spectrum of the window in dB, long " +
-      "waves on the left, short ones on the right, periods in bars at the bottom. A click on a frequency puts a " +
+    about: "Frequency analysis of the price: the amplitude spectrum of the window in dB, long waves on the " +
+      "left, short ones on the right, periods in time at the bottom. The window is the visible area, a " +
+      "timeframe or a custom length (2m, 1h30m, 3d) that ends at the right edge of the screen; pauses of the " +
+      "market do not count. A click on a frequency puts a " +
       "low-pass filter on the price: the line over the chart keeps only the waves slower than the clicked one. " +
       "The filter (Bessel, Butterworth or Chebyshev with 0.5 dB ripple) runs forward and backward, so it has " +
       "no lag. One more click on the same frequency takes the line away.",
-    inputs: [["harmonics", "Waves", 64, 4, 512, 1], ["family", "Filter", 0, 0, FILTER_FAMILIES.length - 1, 1,
-      FILTER_FAMILIES], ["order", "Order", 2, 1, 8, 1]],
+    inputs: [["window", "Window", 0, 0, SPECTRUM_CUSTOM, 1, SPECTRUM_WINDOWS], ["custom", "Custom window", "1h",
+      { parse: parseDuration, when: (inputs) => inputs.window === SPECTRUM_CUSTOM, replaces: "window",
+        hint: "2m, 1h30m, 3d" }], ["harmonics", "Waves", 64, 4, 512, 1], ["family", "Filter", 0, 0,
+      FILTER_FAMILIES.length - 1, 1, FILTER_FAMILIES], ["order", "Order", 2, 1, 8, 1]],
     compute: (source, inputs, frame, state) => {
       const [first, last] = frame || [0, source.count - 1];
       const size = last - first + 1;
-      const spectrum = spectrumOf(source.close, first, last, inputs.harmonics, Math.max(2, Math.min(size,
-        SPECTRUM_POINTS)));
+      const window = spectrumWindow(source, frame, inputs);
+      const spectrum = spectrumOf(source.close, window.first, window.last, inputs.harmonics, Math.max(2,
+        Math.min(size, SPECTRUM_POINTS)));
+      const periodText = (period) => window.step > 0 ? formatDuration(period * window.step) :
+        formatPeriod(period);
       const values = emptySeries(source.count);
       const points = spectrum.amplitude.length;
       const frequencyAt = (index) => spectrum.top ** ((index - first) / (size - 1));
@@ -584,21 +654,27 @@ const INDICATORS = [
       const labels = [];
       for (let tick = 0; points > 0 && tick < SPECTRUM_TICKS; tick++) {
         const index = first + Math.round(tick * (size - 1) / (SPECTRUM_TICKS - 1));
-        labels.push([source.x[index], 0, formatPeriod(spectrum.length / frequencyAt(index)), 0]);
+        labels.push([source.x[index], 0, periodText(spectrum.length / frequencyAt(index)), 0]);
       }
       if (points > 0 && state && state.period > 0) {
         const frequency = spectrum.length / state.period;
         const index = first + Math.round(Math.log(frequency) / Math.log(spectrum.top) * (size - 1));
         if (index >= first && index <= last) {
-          labels.push([source.x[index], 0, formatPeriod(state.period), 1]);
+          labels.push([source.x[index], 0, periodText(state.period), 1]);
         }
       }
-      return { parts: [line("Amplitude", values, { area: true })], labels, spectrum, frequencyAt,
-        note: (index) => index >= first && index <= last && points > 0 ?
-          `period ${formatPeriod(spectrum.length / frequencyAt(index))} ${unit}` : "" };
+      const cut = window.cut ? `, window cut to ${formatDuration(window.step * spectrum.length)}` : "";
+      const note = (index) => {
+        const period = spectrum.length / frequencyAt(index);
+        return `period ${periodText(period)}${window.step > 0 ? ` (${formatPeriod(period)} ${unit})` : ""}${cut}`;
+      };
+      return { parts: [line("Amplitude", values, { area: true })], labels, spectrum, frequencyAt, shown: [first, last],
+        note: (index) => index >= first && index <= last && points > 0 ? note(index) :
+          window.duration > 0 && spectrum.amplitude.length === 0 ? `window too short: ${window.last -
+            window.first + 1} of ${FOURIER_LEAST} ${unit}` : "" };
     },
     click: (point, state, inputs, result) => {
-      if (point.index < result.spectrum.first || point.index > result.spectrum.last ||
+      if (point.index < result.shown[0] || point.index > result.shown[1] ||
         result.spectrum.amplitude.length === 0) {
         return state;
       }
@@ -1076,8 +1152,13 @@ class ChartStudy {
     const indicator = indicatorOf(key);
     const inputs = {};
     for (const [name, , fallback, low, high] of indicator.inputs) {
-      const value = Number(record && record.inputs ? record.inputs[name] : fallback);
-      inputs[name] = Number.isFinite(value) ? Math.min(high, Math.max(low, value)) : fallback;
+      const saved = record && record.inputs ? record.inputs[name] : fallback;
+      const value = Number(saved);
+      if (typeof fallback === "string") {
+        inputs[name] = typeof saved === "string" && low.parse(saved) ? saved : fallback;
+      } else {
+        inputs[name] = Number.isFinite(value) ? Math.min(high, Math.max(low, value)) : fallback;
+      }
     }
     const used = new Set(this.items.map((item) => item.color));
     let color = record && Number.isInteger(record.color) ? record.color : 0;
@@ -1134,9 +1215,16 @@ class ChartStudy {
 
   label(item) {
     const indicator = indicatorOf(item.key);
-    const values = indicator.inputs.map(([name, , , , , , options]) => options ? options[item.inputs[name]] :
-      item.inputs[name]).join(", ");
-    return values ? `${indicator.short} ${values}` : indicator.short;
+    const values = new Map();
+    for (const [name, , fallback, text, , , options] of indicator.inputs) {
+      if (typeof fallback !== "string") {
+        values.set(name, options ? options[item.inputs[name]] : item.inputs[name]);
+      } else if (!text.when || text.when(item.inputs)) {
+        values.set(text.replaces || name, item.inputs[name]);
+      }
+    }
+    const result = [...values.values()].join(", ");
+    return result ? `${indicator.short} ${result}` : indicator.short;
   }
 
   create() {
@@ -1215,7 +1303,8 @@ class ChartStudy {
     const count = view.count;
     const data = view.data;
     const level = chartOptions.smoothing;
-    const source = { count, candles: view.candles, point: 10 ** -view.digits, time: new Float64Array(count),
+    const source = { count, candles: view.candles, point: 10 ** -view.digits,
+      interval: view.candles ? parseDuration(view.timeframe) : 0, time: new Float64Array(count),
       x: new Float64Array(count), open: new Float64Array(count), high: new Float64Array(count),
       low: new Float64Array(count), close: new Float64Array(count) };
     this.display = data;
@@ -2414,7 +2503,35 @@ function openIndicatorPopover(study, id, anchor) {
     build: (body) => {
       if (indicator.inputs.length) {
         const grid = element("div", "popover-inputs");
-        for (const [name, label, , low, high, step, options] of indicator.inputs) {
+        const dependent = [];
+        const reveal = () => {
+          for (const [field, when] of dependent) {
+            field.hidden = !when(item.inputs);
+          }
+        };
+        for (const [name, label, fallback, low, high, step, options] of indicator.inputs) {
+          if (typeof fallback === "string") {
+            const input = element("input", "input compact");
+            input.type = "text";
+            input.value = item.inputs[name];
+            input.placeholder = low.hint || "";
+            input.spellcheck = false;
+            input.addEventListener("change", () => {
+              const valid = low.parse(input.value.trim()) > 0;
+              input.setAttribute("aria-invalid", String(!valid));
+              input.title = valid ? "" : `Not a duration, try ${low.hint || fallback}`;
+              if (valid) {
+                study.change(item.id, { inputs: { ...item.inputs, [name]: input.value.trim() } });
+              }
+            });
+            const field = element("label", "field");
+            field.append(element("span", "field-label", label), input);
+            if (low.when) {
+              dependent.push([field, low.when]);
+            }
+            grid.append(field);
+            continue;
+          }
           const input = element(options ? "select" : "input", options ? "select compact" : "input compact");
           if (options) {
             input.append(...options.map((option, index) => {
@@ -2433,11 +2550,13 @@ function openIndicatorPopover(study, id, anchor) {
             const value = Math.min(high, Math.max(low, Number(input.value) || low));
             input.value = value;
             study.change(item.id, { inputs: { ...item.inputs, [name]: value } });
+            reveal();
           });
           const field = element("label", "field");
           field.append(element("span", "field-label", label), input);
           grid.append(field);
         }
+        reveal();
         body.append(grid);
       }
       const place = element("div", "segmented compact");
