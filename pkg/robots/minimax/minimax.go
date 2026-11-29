@@ -13,6 +13,8 @@ import (
 type holding struct {
 	ticket types.Ulong
 	volume types.Double
+	open   types.Double
+	stop   types.Double
 	buy    bool
 }
 
@@ -115,6 +117,17 @@ type minimax struct {
 	rebuild   bool
 	entry     int
 	side      int
+	rise      float64
+	fall      float64
+	stops     int
+	guard     float64
+	profit    float64
+	takes     int
+	again     int
+	back      float64
+	ticket    types.Ulong
+	goal      types.Double
+	armed     bool
 	past      []types.MqlTick
 	tick      types.MqlTick
 	request   types.MqlTradeRequest
@@ -132,6 +145,7 @@ const (
 	MaxMemory     = 1000
 	MaxDepth      = 60
 	MaxBand       = 100
+	TrailShare    = 10
 	MaxHistory    = 1 << 20
 	Attempts      = 3
 	CurvePoints   = 160
@@ -149,10 +163,11 @@ const (
 )
 
 const (
-	GroupWindow    = "Window"
-	GroupSpectrum  = "Spectrum"
-	GroupSmoothing = "Smoothing"
-	GroupTrading   = "Trading"
+	GroupWindow     = "Window"
+	GroupSpectrum   = "Spectrum"
+	GroupSmoothing  = "Smoothing"
+	GroupTrading    = "Trading"
+	GroupProtection = "Protection"
 )
 
 const (
@@ -167,11 +182,35 @@ const (
 	EntryReturn
 )
 
+// NOTE: What the stop loss of a position does: there is none, it stays where it was put, or it
+// NOTE: follows the price.
+const (
+	StopNone = iota
+	StopFixed
+	StopTrailing
+)
+
+// NOTE: What the robot does at the target of the profit: there is no target, the position is
+// NOTE: closed there, or the stop begins to follow the price at the distance of the pullback.
+const (
+	TakeNone = iota
+	TakeFixed
+	TakeTrailing
+)
+
+// NOTE: When the robot trades again after its position was closed by a stop: after the price has
+// NOTE: come back inside the band, only on the other side of the band, or at once.
+const (
+	AgainInside = iota
+	AgainOpposite
+	AgainNow
+)
+
 // NOTE: Nothing of the method is a constant: every number of it is an input, to be tuned by hand.
 // NOTE: The spectrum is averaged over about `memory` windows. A dip of `depth` dB counts. The
 // NOTE: wanted period follows a dip that moved by more than `change` percent of it, the period of
 // NOTE: the filter goes to the wanted one by `glide` percent of itself per sample at most.
-var Program = robot.Program{ID: ID, Name: "Minimax", Version: "2.2.1", Style: "Cycles",
+var Program = robot.Program{ID: ID, Name: "Minimax", Version: "2.3.0", Style: "Cycles",
 	Description: "Filters the price at the first dip of its spectrum (Fourier or wavelets). " +
 		"Trades when the price leaves the band of the noise around the filtered line; without " +
 		"the band, at the turns of the line.",
@@ -205,7 +244,16 @@ var Program = robot.Program{ID: ID, Name: "Minimax", Version: "2.2.1", Style: "C
 		{Key: "entry", Title: "Beyond the band (0: follow the breakout, 1: trade the return)",
 			Value: 0, Group: GroupTrading},
 		{Key: "lots", Title: "Volume, lots", Value: 1, Group: GroupTrading},
-		{Key: "stop", Title: "Stop loss, points", Value: 300, Group: GroupTrading}}}
+		{Key: "stops", Title: "Stop loss (0: none, 1: fixed, 2: trailing)", Value: StopTrailing,
+			Group: GroupProtection},
+		{Key: "guard", Title: "Stop, noise multiplier", Value: 0.5, Group: GroupProtection},
+		{Key: "stop", Title: "Stop, points", Value: 300, Group: GroupProtection},
+		{Key: "takes", Title: "Take profit (0: none, 1: fixed, 2: trailing)", Value: TakeTrailing,
+			Group: GroupProtection},
+		{Key: "take", Title: "Target, noise multiplier", Value: 2, Group: GroupProtection},
+		{Key: "back", Title: "Pullback, noise multiplier", Value: 0.25, Group: GroupProtection},
+		{Key: "again", Title: "After a stop (0: back inside the band, 1: the other side only, " +
+			"2: at once)", Value: AgainInside, Group: GroupProtection}}}
 
 var paneNames = []string{"Fourier spectrum", "Wavelet spectrum"}
 
@@ -270,6 +318,21 @@ func New(settings robot.Settings) (mt5.Handler, error) {
 		return nil, fmt.Errorf("invalid volume (%v)", inputs["lots"])
 	} else if inputs["stop"] < 0 {
 		return nil, fmt.Errorf("invalid stop loss (%v)", inputs["stop"])
+	} else if inputs["stops"] != StopNone && inputs["stops"] != StopFixed &&
+		inputs["stops"] != StopTrailing {
+		return nil, fmt.Errorf("invalid kind of the stop loss (%v)", inputs["stops"])
+	} else if !(inputs["guard"] >= 0 && inputs["guard"] <= MaxBand) {
+		return nil, fmt.Errorf("invalid stop multiplier (%v)", inputs["guard"])
+	} else if inputs["takes"] != TakeNone && inputs["takes"] != TakeFixed &&
+		inputs["takes"] != TakeTrailing {
+		return nil, fmt.Errorf("invalid kind of the take profit (%v)", inputs["takes"])
+	} else if inputs["again"] != AgainInside && inputs["again"] != AgainOpposite &&
+		inputs["again"] != AgainNow {
+		return nil, fmt.Errorf("invalid entry after a stop (%v)", inputs["again"])
+	} else if !(inputs["take"] >= 0 && inputs["take"] <= MaxBand) {
+		return nil, fmt.Errorf("invalid target multiplier (%v)", inputs["take"])
+	} else if !(inputs["back"] >= 0 && inputs["back"] <= MaxBand) {
+		return nil, fmt.Errorf("invalid pullback multiplier (%v)", inputs["back"])
 	}
 	journal, chart := settings.Journal, settings.Chart
 	if journal == nil {
@@ -290,6 +353,7 @@ func New(settings robot.Settings) (mt5.Handler, error) {
 		picture: chart.Spectrum(robot.Plot{Key: "spectrum", Title: "Amplitude",
 			Pane: paneNames[method], Unit: unit(every)}),
 		curve: robot.NilCurve{}, top: robot.NilLine{}, bottom: robot.NilLine{},
+		stops: int(inputs["stops"]), guard: inputs["guard"],
 		samples: chart.Curve(robot.Plot{Key: "window", Title: "Price in the window",
 			Pane: paneNames[method], Format: robot.FormatPrice}),
 		zone:      chart.Area(robot.Plot{Key: "zone", Title: "Window"}),
@@ -319,6 +383,10 @@ func New(settings robot.Settings) (mt5.Handler, error) {
 			Format: robot.FormatPrice})
 	}
 	if result.band > 0 {
+		result.takes, result.again = int(inputs["takes"]), int(inputs["again"])
+		if result.back = inputs["back"]; result.takes != TakeNone {
+			result.profit = inputs["take"]
+		}
 		result.top = chart.Line(robot.Plot{Key: "upper", Title: "Upper level",
 			Format: robot.FormatPrice, Fill: "lower"})
 		result.bottom = chart.Line(robot.Plot{Key: "lower", Title: "Lower level",
@@ -383,16 +451,16 @@ func (self *minimax) OnTick() {
 	}
 	self.stamp = int64(self.tick.TimeMsc)
 	signal := self.update(int64(self.tick.Time), self.tick.Bid)
-	upper, lower := 0.0, 0.0
-	if self.gated {
-		upper, lower = self.line+self.above, self.line-self.below
-	}
 	self.zone.Set(self.stamp, self.stamp-self.reach())
+	current, found := self.position()
+	if found {
+		found = self.protect(&current)
+	}
 	if self.gated {
-		self.trigger(upper, lower)
+		self.trigger(&current, found)
 	} else if signal != 0 && self.band == 0 {
 		self.turned = true
-		self.enter(signal > 0, self.turn())
+		self.enter(&current, found, signal > 0, self.turn())
 	}
 	if self.waits != "" {
 		self.tell()
@@ -403,39 +471,113 @@ func (self *minimax) OnTick() {
 // NOTE: when the price has risen over the upper level and down when it has fallen under the lower
 // NOTE: one, and stays as it is in between. A switch is a trade: with the breakout up is a buy,
 // NOTE: with the return up is a sell. The price held against a level is the one the trade is made
-// NOTE: at: the ask for a buy, the bid for a sell.
-func (self *minimax) trigger(upper float64, lower float64) {
+// NOTE: at: the ask for a buy, the bid for a sell. A robot whose position was closed by its stop
+// NOTE: or at its target trades again as the input `again` tells: after the price has come back
+// NOTE: inside the band (it is switched off there), only on the other side, or at once.
+func (self *minimax) trigger(current *holding, found bool) {
+	upper, lower := self.line+self.above, self.line-self.below
 	rise, fall := self.tick.Ask, self.tick.Bid
 	if self.entry == EntryReturn {
 		rise, fall = fall, rise
+	}
+	if !found && self.again == AgainNow {
+		self.side = 0
 	}
 	side := self.side
 	if float64(rise) > upper {
 		side = 1
 	} else if float64(fall) < lower {
 		side = -1
+	} else if !found && self.again == AgainInside {
+		side = 0
 	}
 	if side == self.side {
 		return
+	} else if self.side = side; side == 0 {
+		return
 	}
-	self.side, self.entered = side, true
+	self.entered = true
 	reason := fmt.Sprintf("the price over the noise band (%v)", self.format(types.Double(upper)))
 	if side < 0 {
 		reason = fmt.Sprintf("the price under the noise band (%v)", self.format(types.Double(lower)))
 	}
-	self.enter((side > 0) == (self.entry == EntryBreakout), reason)
+	self.enter(current, found, (side > 0) == (self.entry == EntryBreakout), reason)
 }
 
 // NOTE: enter turns the robot to a side: a position of the other side is closed, a new one is
 // NOTE: opened unless the robot holds one of that side already.
-func (self *minimax) enter(buy bool, reason string) {
-	current, found := self.position()
+func (self *minimax) enter(current *holding, found bool, buy bool, reason string) {
 	if found && current.buy != buy {
-		found = !self.close(&current, reason)
+		found = !self.close(current, reason)
 	}
 	if !found {
 		self.open(buy)
 	}
+}
+
+// NOTE: noise is the largest move of the window against a position of that side (the fall for a
+// NOTE: buy) or with it, times a multiplier: the distance of a stop or of a target. 0 while the
+// NOTE: robot has no band of the noise.
+func (self *minimax) noise(buy bool, against bool, factor float64) types.Double {
+	if buy == against {
+		return types.Double(self.fall * factor)
+	}
+	return types.Double(self.rise * factor)
+}
+
+// NOTE: reserve is the distance of the stop loss of a position: the noise against it times the
+// NOTE: multiplier, or the points of the input when the robot trades without the band. Never
+// NOTE: closer than the terminal lets a stop stand, 0 without a stop.
+func (self *minimax) reserve(buy bool) types.Double {
+	if self.stops == StopNone {
+		return 0
+	} else if self.gated {
+		return max(self.noise(buy, true, self.guard), self.level*self.point)
+	} else if self.stop > 0 {
+		return max(self.stop, self.level) * self.point
+	}
+	return 0
+}
+
+// NOTE: protect looks after the position on every tick. The trailing stop follows the price at
+// NOTE: its distance and only towards the profit. The target of the profit is the noise with the
+// NOTE: position, times its multiplier, from the open price: once the price has reached it the
+// NOTE: stop follows the price at the distance of the pullback (a trailing take profit), a fixed
+// NOTE: take profit closes the position at the target. It is false when the position is closed
+// NOTE: here.
+func (self *minimax) protect(current *holding) bool {
+	price, direction := self.tick.Bid, types.Double(1)
+	if !current.buy {
+		price, direction = self.tick.Ask, -1
+	}
+	if current.ticket != self.ticket {
+		self.ticket, self.armed, self.goal = current.ticket, false, 0
+		if reach := self.noise(current.buy, false, self.profit); reach > 0 {
+			self.goal = current.open + direction*reach
+		}
+	}
+	if self.goal != 0 && !self.armed && (price-self.goal)*direction >= 0 {
+		if self.armed = true; self.takes == TakeFixed || self.back == 0 {
+			return !self.close(current, "the target of the profit")
+		}
+		self.journal.Record(robot.LevelInfo, fmt.Sprintf("position #%v reached its target %v: "+
+			"the stop follows the price", current.ticket, self.format(self.goal)))
+	}
+	distance := types.Double(0)
+	if self.armed {
+		distance = max(self.noise(current.buy, true, self.back), self.level*self.point)
+	} else if self.stops == StopTrailing {
+		distance = self.reserve(current.buy)
+	}
+	wanted := self.normalize(price - direction*distance)
+	if distance <= 0 || current.stop != 0 &&
+		(wanted-current.stop)*direction < distance/TrailShare {
+		return true
+	}
+	self.request = types.MqlTradeRequest{Action: types.TradeActionSltp, Magic: self.magic,
+		Symbol: self.symbol, Position: current.ticket, Sl: wanted}
+	self.send()
+	return true
 }
 
 // NOTE: waiting names what the robot waits for before its first trade: its window, then a dip of
@@ -753,6 +895,7 @@ func (self *minimax) gauge() {
 			(self.restored[lower+1]-self.restored[lower])*(place-float64(lower))
 		up, down = max(up, value-smooth), max(down, smooth-value)
 	}
+	self.rise, self.fall = up, down
 	self.above, self.below, self.gated = up*self.band, down*self.band, true
 }
 
@@ -899,6 +1042,8 @@ func (self *minimax) position() (holding, bool) {
 			continue
 		}
 		return holding{ticket: ticket, volume: self.PositionGetDouble(types.PositionVolume),
+			open: self.PositionGetDouble(types.PositionPriceOpen),
+			stop: self.PositionGetDouble(types.PositionSl),
 			buy: types.EnumPositionType(self.PositionGetInteger(types.PositionType)) ==
 				types.PositionTypeBuy}, true
 	}
@@ -915,8 +1060,8 @@ func (self *minimax) open(buy bool) bool {
 	self.request = types.MqlTradeRequest{Action: types.TradeActionDeal, Magic: self.magic,
 		Symbol: self.symbol, Volume: self.volume, Type: kind, TypeFilling: self.filling,
 		Comment: CommentPrefix + " " + side}
-	if self.stop > 0 {
-		self.request.Sl = self.normalize(base - direction*max(self.stop, self.level)*self.point)
+	if distance := self.reserve(buy); distance > 0 {
+		self.request.Sl = self.normalize(base - direction*distance)
 	}
 	if !self.send() {
 		return false

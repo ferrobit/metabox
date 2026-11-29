@@ -734,6 +734,10 @@ const scenes = [
   { group: 'Dialogs', name: 'dialog-robot-inputs-plain', size: TALL,
     title: 'Inputs of Minimax without smoothing: the numbers of the filter are gone',
     mock: PAIR, run: steps(emulated, call('openInputsDialog', 'bot-5002'), choose('Filter', '3')) },
+  { group: 'Dialogs', name: 'dialog-robot-inputs-protection', size: TALL,
+    title: 'Inputs of Minimax, section Protection: the stop loss, the take profit and the entry after a stop',
+    mock: PAIR, run: steps(emulated, call('openInputsDialog', 'bot-5002'), (page) => page.locator(
+      'dialog[open] .field', { hasText: 'After a stop' }).first().scrollIntoViewIfNeeded()) },
   { group: 'Dialogs', name: 'dialog-robot-inputs-light', title: 'Inputs of a working robot, light theme', size: TALL,
     theme: 'themeModernLight', mock: PAIR, run: steps(emulated, call('openInputsDialog', 'bot-5002')) },
   { group: 'Dialogs', name: 'dialog-run', title: 'New test run', run: (page) =>

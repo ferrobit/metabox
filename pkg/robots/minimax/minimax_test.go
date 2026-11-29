@@ -164,7 +164,7 @@ func testInputs(changes map[string]float64) map[string]float64 {
 		result[input.Key] = input.Value
 	}
 	result["clock"], result["restore"], result["history"], result["window"] = 0, 0, 0, 0
-	result["band"] = 0
+	result["band"], result["stops"], result["takes"] = 0, StopFixed, TakeNone
 	for key, value := range changes {
 		result[key] = value
 	}
@@ -250,6 +250,31 @@ func heldSide(server *virtual.Virtual) int {
 		return 1
 	}
 	return -1
+}
+
+func trackStops(t *testing.T, server *virtual.Virtual, handler mt5.Handler,
+	prices []float64) (int, int, int) {
+	ticket, stop := types.Ulong(0), types.Double(0)
+	forward, backward, guarded := 0, 0, 0
+	for index, bid := range prices {
+		playAt(t, server, handler, int64(TestStart+index)*1000, bid)
+		side := types.Double(heldSide(server))
+		if side == 0 {
+			ticket = 0
+			continue
+		}
+		current, level := server.PositionGetTicket(0), server.PositionGetDouble(types.PositionSl)
+		if level != 0 {
+			guarded++
+		}
+		if current == ticket && (stop == 0 && level != 0 || stop != 0 && (level-stop)*side > 0) {
+			forward++
+		} else if current == ticket && level != stop {
+			backward++
+		}
+		ticket, stop = current, level
+	}
+	return forward, backward, guarded
 }
 
 func TestFamilyName_Values(t *testing.T) {
@@ -416,7 +441,8 @@ func TestNew_Errors(t *testing.T) {
 	for _, changes := range []map[string]float64{{"samples": 16}, {"samples": MaxWindow + 1},
 		{"harmonics": 1}, {"harmonics": 2049}, {"samples": 64.5}, {"window": -1},
 		{"window": MaxSpan + 1}, {"least": 0}, {"least": 101}, {"ticks": 0, "window": 20},
-		{"family": 4}, {"family": -1}, {"family": 0.5}, {"order": 0}, {"order": 9}, {"refit": 0}, {"lots": 0},
+		{"family": 4}, {"family": -1}, {"family": 0.5}, {"order": 0}, {"order": 9}, {"refit": 0},
+		{"lots": 0},
 		{"stop": -1}, {"ticks": -1}, {"ticks": 0.5},
 		{"history": -1}, {"history": 1.5}, {"history": MaxHistory + 1},
 		{"ticks": MaxTicks + 1}, {"period": 2}, {"period": -8}, {"period": MaxPeriod + 1},
@@ -424,7 +450,10 @@ func TestNew_Errors(t *testing.T) {
 		{"cycles": 0.25}, {"cycles": MaxCycles + 1}, {"memory": -1}, {"memory": MaxMemory + 1},
 		{"depth": -1}, {"depth": MaxDepth + 1}, {"change": -1}, {"change": 101}, {"glide": -1},
 		{"glide": 101}, {"restore": 2}, {"band": -1}, {"band": MaxBand + 1}, {"entry": 2},
-		{"entry": 0.5}, {"entry": -1}} {
+		{"entry": 0.5}, {"entry": -1}, {"stops": 3}, {"stops": 0.5}, {"stops": -1}, {"guard": -1},
+		{"guard": MaxBand + 1}, {"take": -1}, {"take": MaxBand + 1}, {"back": -1},
+		{"back": MaxBand + 1}, {"takes": 3}, {"takes": 0.5}, {"takes": -1}, {"again": 3},
+		{"again": 0.5}, {"again": -1}} {
 		_, err := New(robot.Settings{Symbol: TestSymbol, Inputs: testInputs(changes)})
 		require.Error(t, err)
 	}
@@ -437,7 +466,7 @@ func TestNew_Errors(t *testing.T) {
 func TestMinimax_Band(t *testing.T) {
 	series := testSeries(TestTicks)
 	inputs := map[string]float64{"window": 63, "samples": 64, "harmonics": 16, "refit": 4,
-		"stop": 0, "band": 1.2, "lots": 0.01}
+		"stops": StopNone, "band": 1.2, "lots": 0.01}
 	{
 		chart, status, journal := &testChart{}, &testStatus{}, &testJournal{}
 		server := makeServer(t, virtual.DefaultSymbol(TestSymbol))
@@ -464,8 +493,8 @@ func TestMinimax_Band(t *testing.T) {
 			require.Greater(t, upper.values[index], value)
 			require.Less(t, lower.values[index], value)
 		}
-		require.InDelta(t, target.line+target.above, upper.values[1000-64], 1e-12)
-		require.InDelta(t, target.line-target.below, lower.values[1000-64], 1e-12)
+		require.InDelta(t, target.line+target.rise*1.2, upper.values[1000-64], 1e-12)
+		require.InDelta(t, target.line-target.fall*1.2, lower.values[1000-64], 1e-12)
 		require.Len(t, chart.areas[0].times, 1000)
 		require.True(t, journal.has("by the price over the noise band ("))
 		require.True(t, journal.has("by the price under the noise band ("))
@@ -1273,6 +1302,118 @@ func TestMinimax_Status(t *testing.T) {
 		handler.(expert.Binder).Bind(server)
 		require.Equal(t, types.Int(types.InitSucceeded), handler.OnInit())
 		require.Equal(t, []string{WaitTurn}, status.texts)
+	}
+}
+
+func TestMinimax_Stops(t *testing.T) {
+	series := testSeries(TestTicks)
+	inputs := map[string]float64{"window": 63, "samples": 64, "harmonics": 16, "refit": 4,
+		"band": 1.2, "lots": 0.01, "stops": StopTrailing}
+	{
+		journal := &testJournal{}
+		server := makeServer(t, virtual.DefaultSymbol(TestSymbol))
+		handler := makeRobot(t, server, journal, inputs)
+		require.Equal(t, types.Int(types.InitSucceeded), handler.OnInit())
+		forward, backward, guarded := trackStops(t, server, handler, series[:2000])
+		require.Greater(t, forward, 10)
+		require.Zero(t, backward)
+		require.Greater(t, guarded, 100)
+		require.False(t, journal.has("error:"))
+		require.False(t, journal.has("reached its target"))
+		stops, entries := 0, 0
+		for _, comment := range dealComments(t, server) {
+			if strings.HasPrefix(comment, "[sl") {
+				stops++
+			} else if comment != CommentPrefix+" turn" {
+				entries++
+			}
+		}
+		require.Greater(t, stops, 2)
+		require.GreaterOrEqual(t, entries, stops)
+	}
+	{
+		inputs["stops"] = StopFixed
+		server := makeServer(t, virtual.DefaultSymbol(TestSymbol))
+		handler := makeRobot(t, server, nil, inputs)
+		require.Equal(t, types.Int(types.InitSucceeded), handler.OnInit())
+		forward, backward, guarded := trackStops(t, server, handler, series[:2000])
+		require.Zero(t, forward)
+		require.Zero(t, backward)
+		require.Greater(t, guarded, 100)
+	}
+	{
+		inputs["stops"] = StopNone
+		server := makeServer(t, virtual.DefaultSymbol(TestSymbol))
+		handler := makeRobot(t, server, nil, inputs)
+		require.Equal(t, types.Int(types.InitSucceeded), handler.OnInit())
+		forward, backward, guarded := trackStops(t, server, handler, series[:2000])
+		require.Zero(t, forward+backward+guarded)
+	}
+	{
+		inputs["takes"], inputs["take"], inputs["back"] = TakeTrailing, 0.5, 0.25
+		journal := &testJournal{}
+		server := makeServer(t, virtual.DefaultSymbol(TestSymbol))
+		handler := makeRobot(t, server, journal, inputs)
+		require.Equal(t, types.Int(types.InitSucceeded), handler.OnInit())
+		forward, backward, guarded := trackStops(t, server, handler, series[:2000])
+		require.NotZero(t, forward)
+		require.Zero(t, backward)
+		require.NotZero(t, guarded)
+		require.True(t, journal.has("reached its target"))
+		require.False(t, journal.has("by the target of the profit"))
+		require.False(t, journal.has("error:"))
+	}
+	for _, changes := range [][2]float64{{TakeTrailing, 0}, {TakeFixed, 0.25}} {
+		inputs["takes"], inputs["back"] = changes[0], changes[1]
+		journal := &testJournal{}
+		server := makeServer(t, virtual.DefaultSymbol(TestSymbol))
+		handler := makeRobot(t, server, journal, inputs)
+		require.Equal(t, types.Int(types.InitSucceeded), handler.OnInit())
+		forward, backward, guarded := trackStops(t, server, handler, series[:2000])
+		require.Zero(t, forward+backward+guarded)
+		require.True(t, journal.has("by the target of the profit"))
+		require.False(t, journal.has("reached its target"))
+		require.False(t, journal.has("error:"))
+	}
+	{
+		counts := map[float64]int{}
+		for _, again := range []float64{AgainInside, AgainOpposite, AgainNow} {
+			inputs["again"] = again
+			journal := &testJournal{}
+			server := makeServer(t, virtual.DefaultSymbol(TestSymbol))
+			handler := makeRobot(t, server, journal, inputs)
+			require.Equal(t, types.Int(types.InitSucceeded), handler.OnInit())
+			playSince(t, server, handler, series[:2000], 0)
+			require.False(t, journal.has("error:"))
+			counts[again] = len(dealComments(t, server))
+		}
+		require.Greater(t, counts[AgainInside], counts[AgainOpposite])
+		require.Greater(t, counts[AgainNow], counts[AgainInside])
+		require.NotZero(t, counts[AgainOpposite])
+		inputs["again"], inputs["takes"] = AgainInside, TakeNone
+	}
+	{
+		inputs["band"], inputs["stops"], inputs["stop"] = 0, StopTrailing, 40
+		journal := &testJournal{}
+		server := makeServer(t, virtual.DefaultSymbol(TestSymbol))
+		handler := makeRobot(t, server, journal, inputs)
+		require.Equal(t, types.Int(types.InitSucceeded), handler.OnInit())
+		forward, backward, guarded := trackStops(t, server, handler, series[:2000])
+		require.NotZero(t, forward)
+		require.Zero(t, backward)
+		require.NotZero(t, guarded)
+		require.Zero(t, handler.(*minimax).profit)
+		require.False(t, journal.has("reached its target"))
+		require.False(t, journal.has("error:"))
+	}
+	{
+		inputs["stop"] = 0
+		server := makeServer(t, virtual.DefaultSymbol(TestSymbol))
+		handler := makeRobot(t, server, nil, inputs)
+		require.Equal(t, types.Int(types.InitSucceeded), handler.OnInit())
+		forward, backward, guarded := trackStops(t, server, handler, series[:1000])
+		require.Zero(t, forward+backward+guarded)
+		require.NotEmpty(t, dealComments(t, server))
 	}
 }
 

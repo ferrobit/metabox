@@ -52,9 +52,20 @@ so the same code runs on a terminal emulator and on a real terminal.
    the upper level switches the robot up, under the lower one down; between them it stays as it
    is. A switch closes the position and opens the other one: with `entry` 0 (breakout) up is a
    buy, with `entry` 1 (return) up is a sell. The price held against a level is the price of
-   the trade: the ask for a buy, the bid for a sell. The stop loss closes a position earlier.
+   the trade: the ask for a buy, the bid for a sell.
 6. `band` 0 is Minimax 2.1: the filtered line turns up: buy `lots`; turns down: sell; the
    opposite turn closes the position.
+7. Protection (`protect`, `reserve`, `noise`). The stop loss (`stops`: 0 none, 1 fixed, 2
+   trailing) stands at the noise against the position (the largest fall for a buy, the largest
+   rise for a sell) times `guard` (0.5) from the price of the entry; the trailing one follows the
+   price at that distance, only towards the profit, by a tenth of the distance at least. The
+   target (`takes`: 0 none, 1 fixed, 2 trailing) is the noise with the position times `take`
+   (2) from the open price: a fixed take profit closes there; with a trailing one the stop
+   follows the price at the noise times `back` (0.25) from then on. A robot whose position was
+   closed by a stop or at its target trades again as `again` tells: 0 after the price has come
+   back inside the band, 1 only on the other side of the band, 2 at once (while the price is
+   still beyond the band: a new position with every stop). Without a band the stop is `stop`
+   points, fixed or trailing, and there is no target.
 
 The window of the spectrum is a span of time, not a number of samples: input `window`, seconds
 (600 by default). A busy market puts many ticks into it, a calm one few; the periods the robot
@@ -120,8 +131,9 @@ The inputs stand in four sections of the dialog (`Input.Group`): Window (what th
 at), Spectrum (the transform: Fourier of the window or running wavelets, one at a time),
 Smoothing (the filter the price is smoothed with) and Trading. The dialog shows an input only
 when it is in use (`INPUT_WHEN` of `deskdialogs.js`): `cycles` with wavelets, `clock` with ticks,
-`least` with a window in time, the numbers of the filter and `band` with a filter, `entry` with
-a band.
+`least` with a window in time, the numbers of the filter and `band` with a filter, `entry`,
+`guard`, `takes`, `take`, `back` and `again` with a band, `stop` without one. The fifth section,
+Protection, holds the stop loss, the take profit and the entry after a stop.
 
 Smoothing can be switched off: `family` 3 ("No smoothing", `FamilyNone`). The robot then trades
 the turns of the price itself: the line it draws is the price of every sample, it needs no dip

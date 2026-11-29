@@ -126,13 +126,21 @@ move to the sections below.
       every sample), they run with the trading (`Plot.Fill`).
 - [x] The space between the levels is filled along the whole chart; the
       window of the robot is the stretch of the band in another color.
-- [ ] Stop loss by a multiplier of the noise (0.5): none, fixed or
-      trailing (default), and a trailing take profit. Built in the draft,
-      waits for the user's answers (stop from the entry price or from the
-      line; target 2 and pullback 0.25; entry again after a stop).
+- [x] Stop loss by a multiplier of the noise (`guard` 0.5) from the entry
+      price: `stops` none, fixed or trailing (default).
+- [x] Take profit `takes`: none, fixed or trailing (default): target
+      `take` 2 x noise, then the stop follows at `back` 0.25 x noise.
+- [x] Entry after a stop is a mode (`again`): back inside the band
+      (default), the other side only, at once.
+- [x] Inputs dialog: section Protection.
 
 ### Remarks found on the way
 
+- [ ] Minimax stop of 0.5 x noise is knocked out by the noise itself on
+      the stand's ticks (1208 trades, -11, against 479 trades, +197
+      without stops). Tune `guard` on real ticks with the user.
+- [ ] The stops of Minimax are not drawn by the robot: the chart shows
+      the stop of an open position only as its position line.
 - [ ] Minimax with a band closes a position only by the opposite switch
       or the stop loss. Ask the user whether the turn of the line or the
       return into the band should close it too.

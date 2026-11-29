@@ -495,7 +495,7 @@ const DESK_ROBOTS = [{ id: 'ma-cross', name: 'MA Cross', version: '1.5.0', style
     { key: 'lots', title: 'Volume, lots', value: 0.1 }, { key: 'stop', title: 'Stop loss, points', value: 350 },
     { key: 'take', title: 'Take profit, points', value: 700 },
     { key: 'trail', title: 'Trailing stop, points', value: 200 }] },
-{ id: 'minimax', name: 'Minimax', version: '2.2.1', style: 'Cycles',
+{ id: 'minimax', name: 'Minimax', version: '2.3.0', style: 'Cycles',
   description: 'Filters the price at the first dip of its spectrum (Fourier or wavelets). Trades when the price ' +
     'leaves the band of the noise around the filtered line; without the band, at the turns of the line.',
   inputs: [{ key: 'window', title: 'Length, seconds (0: by samples)', value: 600, group: 'Window' },
@@ -523,7 +523,14 @@ const DESK_ROBOTS = [{ id: 'ma-cross', name: 'MA Cross', version: '1.5.0', style
     { key: 'entry', title: 'Beyond the band (0: follow the breakout, 1: trade the return)', value: 0,
       group: 'Trading' },
     { key: 'lots', title: 'Volume, lots', value: 1, group: 'Trading' },
-    { key: 'stop', title: 'Stop loss, points', value: 300, group: 'Trading' }] }];
+    { key: 'stops', title: 'Stop loss (0: none, 1: fixed, 2: trailing)', value: 2, group: 'Protection' },
+    { key: 'guard', title: 'Stop, noise multiplier', value: 0.5, group: 'Protection' },
+    { key: 'stop', title: 'Stop, points', value: 300, group: 'Protection' },
+    { key: 'takes', title: 'Take profit (0: none, 1: fixed, 2: trailing)', value: 2, group: 'Protection' },
+    { key: 'take', title: 'Target, noise multiplier', value: 2, group: 'Protection' },
+    { key: 'back', title: 'Pullback, noise multiplier', value: 0.25, group: 'Protection' },
+    { key: 'again', title: 'After a stop (0: back inside the band, 1: the other side only, 2: at once)', value: 0,
+      group: 'Protection' }] }];
 const DESK_SYMBOLS = [['dukascopy', 'EURUSD', 100000], ['dukascopy', 'GBPUSD', 100000], ['dukascopy', 'USDJPY', 100000],
   ['dukascopy', 'XAUUSD', 100], ['binance', 'BTCUSDT', 1]];
 const PLOT_EPOCH = 7;

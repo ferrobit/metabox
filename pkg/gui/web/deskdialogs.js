@@ -189,21 +189,30 @@ function openOrderDialog(preset) {
 // Minimax) is shown as a list of the names.
 const INPUT_CHOICES = { minimax: { family: ["Bessel", "Butterworth", "Chebyshev", "No smoothing"],
   clock: ["Number of the tick", "Clock"], method: ["Fourier of the window", "Running wavelets"],
-  restore: ["Off", "On"], entry: ["Follow the breakout", "Trade the return"] } };
+  restore: ["Off", "On"], entry: ["Follow the breakout", "Trade the return"],
+  stops: ["None", "Fixed", "Trailing"], takes: ["None", "Fixed", "Trailing"],
+  again: ["Back inside the band", "Other side only", "At once"] } };
 
 // NOTE: An input that only one mode of a robot reads is shown with that mode only: the length of a wavelet
 // with the wavelets, the clock with samples of ticks, the share of the window with a window in time, the
 // numbers of the filter and the band of the noise with a filter (not with "No smoothing"), the side of
-// an entry beyond the band with a band.
+// an entry beyond the band, the take profit and the multipliers of the stop and of the target with a
+// band, the points of the stop without one, the entry after a stop with a stop or a target.
 const MINIMAX_PLAIN = 3;
 const smoothed = (inputs) => inputs.family !== MINIMAX_PLAIN;
+const banded = (inputs) => smoothed(inputs) && inputs.band > 0;
 const INPUT_WHEN = { minimax: { cycles: (inputs) => inputs.method === 1, clock: (inputs) => inputs.ticks !== 0,
   least: (inputs) => inputs.window !== 0, order: smoothed, period: smoothed, depth: smoothed, change: smoothed,
-  glide: smoothed, restore: smoothed, band: smoothed, entry: (inputs) => smoothed(inputs) && inputs.band > 0 } };
+  glide: smoothed, restore: smoothed, band: smoothed, entry: banded,
+  guard: (inputs) => banded(inputs) && inputs.stops !== 0, stop: (inputs) => !banded(inputs) && inputs.stops !== 0,
+  takes: banded, take: (inputs) => banded(inputs) && inputs.takes !== 0,
+  back: (inputs) => banded(inputs) && inputs.takes === 2,
+  again: (inputs) => banded(inputs) && (inputs.stops !== 0 || inputs.takes !== 0) } };
 
 // NOTE: The inputs of a robot stand in sections of the dialog: the group of an input (the 4th item of
 // its record, given by the program of the robot) is the title of its section. No group: "Inputs".
-const INPUT_GROUP_ICONS = { Window: "history", Spectrum: "pulse", Smoothing: "filter", Trading: "arrow-swap" };
+const INPUT_GROUP_ICONS = { Window: "history", Spectrum: "pulse", Smoothing: "filter", Trading: "arrow-swap",
+  Protection: "shield" };
 
 // NOTE: Minimax reads the spectrum like the chart indicator FT: a new robot takes the filter, the order
 // and the waves of the FT indicator saved with the charts, so it trades the filter set there.
