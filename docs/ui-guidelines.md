@@ -14,14 +14,22 @@ decoration.
 
 ```
 title bar     brand · menus · command center · side bar and panel toggles · window buttons   36 px
-activity bar  one icon per side view, settings at the bottom                                 48 px
-side bar      one view at a time: Market Watch, Robots, Tester, Test Data, Terminals        304 px
+activity bar  one icon per side view, settings at the bottom; the icons are dragged         48 px
+side bar      views as panels: Market Watch, Robots, Tester, Test Data, Terminals           304 px
 editor area   tabs: Home, charts, quotes tables, robot pages, test run pages
 panel         tabs: Positions, Orders, History, Journal, Output                             232 px
 status bar    terminals · robots · equity · last message · demo mark · theme                 22 px
 ```
 
-- The activity bar only switches side views. A click on the active icon hides the side bar.
+- The activity bar only shows and hides side views. A click on the icon of the view in front puts
+  it away: a view alone in its side bar is hidden with it and keeps its place, a view among other
+  tabs is closed. The icons are dragged into any order, also under the spacer; the order is kept
+  in `metabox.activity.order`.
+- A side view is a panel of the dock like Output: its tab is dragged to another group, to an edge
+  (a second side bar, a split of the column) or out into a floating window. Views in one side bar
+  are tabs: up to three, the one in front has a caption and the others are icons; from four on
+  every tab is an icon. The buttons of the view in front sit in the header of its group. Ctrl+B
+  hides and shows every side bar without closing its views.
 - The side bar shows lists and trees: what exists and what state it is in. It never holds forms.
 - The editor area shows one thing in detail: a chart, a robot, a test run. A page is opened from
   a list row and gets a tab.
@@ -247,8 +255,10 @@ One chart is one price plot with linked panes below it. The code is `ChartStudy`
   scale ends where the data ends plus a small margin, not at a round number. The crosshair and
   the tooltip rest until the button is released. A new tick rescales at once. The Animation
   switch turns the glide off too.
-- **Marks.** A trade is a triangle at its price (entry) or a diamond (exit), joined by a dotted
-  line in the color of the result. A signal is a small triangle under or over the bar. A robot
+- **Marks.** An entry is an arrow that points at its price: a buy from below, a sell from above.
+  An exit is a diamond on its price in the color of the result, joined to its entry by a dotted
+  line. Both have an outline in the color of the text, so they stand out from the price line,
+  which has the same colors. A signal is a small triangle under or over the bar. A robot
   note is a round icon over the bar in the tone of its level: info, warning, error, success.
   Positions and orders are price lines with a label; the last price is a dashed line with a tag
   on the scale.

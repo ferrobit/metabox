@@ -179,6 +179,7 @@ type Snapshot struct {
 	Settings
 	State     State            `json:"state"`
 	Error     string           `json:"error"`
+	Halt      string           `json:"halt"`
 	Time      int64            `json:"time"`
 	Ticks     uint64           `json:"ticks"`
 	Account   Account          `json:"account"`
@@ -255,7 +256,7 @@ const (
 	DefaultBalance  = 10000
 	DefaultCurrency = "USD"
 	DefaultLeverage = 100
-	DefaultSpeed    = 60
+	DefaultSpeed    = SpeedMax
 	SpeedMax        = -1
 	MaxSpeed        = 1e9
 	MaxLeverage     = 10000

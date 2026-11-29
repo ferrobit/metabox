@@ -524,51 +524,32 @@ const SIDE_VIEWS = {
   terminals: { title: "Terminals", icon: "plug", create: () => new TerminalsSide() },
 };
 
-class SideBarView {
+// NOTE: A view of the side bar is a panel of the workbench like the panels at the bottom: its tab is
+// dragged to another group, to an edge or out into a floating window. The buttons of the view are shown
+// in the header of its group (HeaderActions in app.js).
+class SidePanel {
   constructor() {
-    this.name = "sidebar";
     this.element = element("div", "view sidebar");
-    this.header = element("div", "side-header");
-    this.host = element("div", "side-body");
-    this.element.append(this.header, this.host);
     this.current = null;
     this.view = "";
   }
 
   init(parameters) {
     this.id = parameters.api.id;
-    this.api = parameters.api;
-    views.set(this.id, this);
     const wanted = parameters.params && parameters.params.view;
-    this.show(SIDE_VIEWS[wanted] ? wanted : "market");
-  }
-
-  show(view) {
-    if (this.current) {
-      this.current.dispose();
-      views.delete(`side:${this.view}`);
-    }
-    this.view = view;
-    this.current = SIDE_VIEWS[view].create();
-    this.current.name = view === "data" ? "navigator" : `side-${view}`;
-    views.set(`side:${view}`, this.current);
-    this.header.replaceChildren(element("span", "side-title", SIDE_VIEWS[view].title), ...this.current.actions);
-    this.host.replaceChildren(this.current.element);
-    storageSet(SIDE_VIEW_KEY, view);
-    if (this.api.updateParameters) {
-      this.api.updateParameters({ view });
-    }
-    if (typeof workbench !== "undefined") {
-      workbench.refresh();
-    }
+    this.view = SIDE_VIEWS[wanted] ? wanted : "market";
+    this.current = SIDE_VIEWS[this.view].create();
+    this.current.name = this.view === "data" ? "navigator" : `side-${this.view}`;
+    views.set(this.id, this.current);
+    this.element.replaceChildren(this.current.element);
+    refreshHeaders();
   }
 
   dispose() {
-    if (this.current) {
-      this.current.dispose();
-      views.delete(`side:${this.view}`);
+    this.current.dispose();
+    if (views.get(this.id) === this.current) {
+      views.delete(this.id);
     }
-    views.delete(this.id);
   }
 }
 
@@ -1243,11 +1224,11 @@ class RobotStrip {
       record.trades.textContent = `${worker.trades} ${worker.trades === 1 ? "trade" : "trades"}`;
     });
     if (parts.state) {
-      const [kind, label] = REPLAY_STATES[item.state] || ["", item.state];
+      const [kind, label] = item.halt ? ["bad", "No money"] : REPLAY_STATES[item.state] || ["", item.state];
       parts.state.className = kind ? `pill ${kind}` : "pill";
       parts.state.textContent = item.state === "restoring" && item.resume > 0 ?
         `${label} ${Math.floor(item.ticks / item.resume * 100)}%` : label;
-      parts.state.title = item.error || "";
+      parts.state.title = item.error || (item.halt ? `The replay is paused: ${item.halt}. Start plays on.` : "");
       const start = item.settings.start > 0 ? stamp(item.settings.start) : "the beginning of the data";
       parts.place.textContent = this.picking ? "Click on the chart to set the start of the replay" :
         item.ticks > 0 ? `at ${stamp(item.clock)} · ${item.ticks.toLocaleString("en-US")} ticks` : `starts from ${start}`;

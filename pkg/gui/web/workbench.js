@@ -19,8 +19,10 @@ const workbench = (() => {
     { id: "theme", icon: "color-mode", title: "Color Theme", menu: true },
     { id: "settings", icon: "settings-gear", title: "Settings (Ctrl+,)", command: "file.settings" },
   ];
+  const ORDER_KEY = "metabox.activity.order";
   const buttons = new Map();
   const badges = new Map();
+  let dragged = null;
 
   function openThemeMenu(button) {
     const rect = button.getBoundingClientRect();
@@ -32,16 +34,15 @@ const workbench = (() => {
     if (typeof dock === "undefined" || !dock || typeof sideView !== "function") {
       return;
     }
-    const current = sideView();
     for (const item of items) {
       if (item.side && buttons.has(item.id)) {
-        buttons.get(item.id).classList.toggle("active", item.side === current);
+        buttons.get(item.id).classList.toggle("active", sideShown(item.side));
       }
     }
     const side = document.getElementById("toggle-sidebar");
     const panel = document.getElementById("toggle-panel");
     if (side && panel) {
-      side.classList.toggle("active", current !== "");
+      side.classList.toggle("active", sideOpen());
       panel.classList.toggle("active", !!bottomGroup());
     }
     if (badges.has("robots")) {
@@ -50,19 +51,98 @@ const workbench = (() => {
     }
   }
 
+  // NOTE: The saved order names every item of the bar, the spacer too: a button dragged under the
+  // spacer stays at the bottom. An item the saved order does not know keeps its usual neighbour.
+  function ordered() {
+    let saved = [];
+    try {
+      saved = JSON.parse(storageGet(ORDER_KEY) || "[]");
+    } catch (error) {
+      saved = [];
+    }
+    const result = (Array.isArray(saved) ? saved : []).map((id) => items.find((item) => item.id === id))
+      .filter((item, index, list) => item && list.indexOf(item) === index);
+    items.forEach((item, index) => {
+      if (!result.includes(item)) {
+        result.splice(index === 0 ? 0 : result.indexOf(items[index - 1]) + 1, 0, item);
+      }
+    });
+    return result;
+  }
+
+  // NOTE: The item of the bar a dragged button would be put in front of, null for the end of the bar.
+  function dropBefore(bar, event) {
+    return [...bar.children].find((child) => {
+      const rect = child.getBoundingClientRect();
+      const middle = child.classList.contains("activity-spacer") ? rect.bottom : rect.top + rect.height / 2;
+      return child !== dragged && event.clientY < middle;
+    }) || null;
+  }
+
+  function markDrop(bar, target) {
+    for (const child of bar.children) {
+      child.classList.toggle("drop-before", child === target);
+    }
+    bar.classList.toggle("drop-end", !!dragged && target === null);
+  }
+
+  function watchDrag(bar) {
+    bar.addEventListener("dragstart", (event) => {
+      const button = event.target.closest && event.target.closest(".activity-button");
+      if (!button) {
+        return;
+      }
+      dragged = button;
+      button.classList.add("dragging");
+      event.dataTransfer.effectAllowed = "move";
+      event.dataTransfer.setData("text/plain", button.title);
+    });
+    bar.addEventListener("dragover", (event) => {
+      if (dragged) {
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "move";
+        markDrop(bar, dropBefore(bar, event));
+      }
+    });
+    bar.addEventListener("dragleave", (event) => {
+      if (!bar.contains(event.relatedTarget)) {
+        markDrop(bar, undefined);
+      }
+    });
+    bar.addEventListener("drop", (event) => {
+      if (!dragged) {
+        return;
+      }
+      event.preventDefault();
+      bar.insertBefore(dragged, dropBefore(bar, event));
+      storageSet(ORDER_KEY, JSON.stringify([...bar.children].map((child) => child.dataset.view)));
+    });
+    bar.addEventListener("dragend", () => {
+      if (dragged) {
+        dragged.classList.remove("dragging");
+      }
+      dragged = null;
+      markDrop(bar, undefined);
+    });
+  }
+
   function create() {
     const bar = document.getElementById("activitybar");
     if (!bar || typeof dock === "undefined" || !dock) {
       return;
     }
-    for (const item of items) {
+    watchDrag(bar);
+    for (const item of ordered()) {
       if (item.id === "spacer") {
-        bar.append(element("div", "activity-spacer"));
+        const spacer = element("div", "activity-spacer");
+        spacer.dataset.view = item.id;
+        bar.append(spacer);
         continue;
       }
       const button = element("button", "activity-button");
       button.type = "button";
       button.title = item.title;
+      button.draggable = true;
       button.dataset.view = item.id;
       button.setAttribute("aria-label", item.title);
       button.append(element("span", `codicon codicon-${item.icon}`));

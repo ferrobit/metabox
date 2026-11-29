@@ -38,7 +38,8 @@ const DEFAULT_LIGHT_THEME = "themeModernLight";
 const SIDEBAR_WIDTH = 304;
 const PANEL_HEIGHT = 232;
 const LOG_LIMIT = 500;
-const SIDE_ID = "sidebar";
+const SIDE_PREFIX = "side:";
+const OLD_SIDE_ID = "sidebar";
 const BOTTOM_PANELS = [["positions", "Positions"], ["orders", "Orders"], ["history", "History"],
   ["journal", "Journal"], ["output", "Output"]];
 const BOTTOM_IDS = BOTTOM_PANELS.map(([id]) => id);
@@ -1570,12 +1571,16 @@ class TabView {
 
   init(parameters) {
     this.api = parameters.api;
-    const glyph = TAB_ICONS[parameters.api.id.split(":")[0]];
+    const [kind, name] = parameters.api.id.split(":");
+    const glyph = kind === "side" && SIDE_VIEWS[name] ? SIDE_VIEWS[name].icon : TAB_ICONS[kind];
     this.icon.hidden = !glyph;
     if (glyph) {
       this.icon.classList.add(`codicon-${glyph}`);
     }
     this.label.textContent = parameters.title || parameters.api.title || "";
+    if (kind === "side") {
+      this.element.title = this.label.textContent;
+    }
     this.subscription = parameters.api.onDidTitleChange((event) => {
       this.label.textContent = event.title;
     });
@@ -1608,7 +1613,9 @@ class HeaderActions {
     this.group = props.group;
     this.groupApi = props.api;
     this.maximize = iconButton("maximize", "Maximize group", () => toggleMaximize(this.group.activePanel));
-    this.element.append(
+    this.extra = element("span", "view-actions");
+    this.owner = null;
+    this.element.append(this.extra,
       iconButton("split", "Split Right (Ctrl+\\)", () => splitPanel(this.group.activePanel, "right")),
       this.maximize,
       iconButton("more", "More actions…", (event) => {
@@ -1620,10 +1627,17 @@ class HeaderActions {
     this.subscription = dock.onDidMaximizedGroupChange ? dock.onDidMaximizedGroupChange(() => this.refresh()) : null;
   }
 
+  // NOTE: The buttons of a side bar view sit in the header of its group while its tab is the open one.
   refresh() {
     const maximized = this.group.api.isMaximized();
     setIcon(this.maximize, maximized ? "restore" : "maximize");
     this.maximize.title = maximized ? "Restore group" : "Maximize group";
+    const panel = this.group.activePanel;
+    const owner = panel && isSidePanel(panel) ? views.get(panel.id) || null : null;
+    if (owner !== this.owner) {
+      this.owner = owner;
+      this.extra.replaceChildren(...(owner ? owner.actions : []));
+    }
   }
 
   dispose() {
@@ -1786,8 +1800,58 @@ function splitPanel(panel, side) {
   }
 }
 
+function sideId(view) {
+  return SIDE_PREFIX + view;
+}
+
+function isSidePanel(panel) {
+  return panel.id.startsWith(SIDE_PREFIX);
+}
+
+function sidePanels() {
+  return dock.panels.filter(isSidePanel);
+}
+
+// NOTE: A side bar is a group in the grid that holds views of the side bar and nothing else. Its
+// views are panels like any other: they are dragged to other groups, split and floated.
+function isSideGroup(group) {
+  return group.api.location.type === "grid" && group.panels.length !== 0 && group.panels.every(isSidePanel);
+}
+
+function sideGroups() {
+  return dock.groups.filter(isSideGroup);
+}
+
+function sideGroup() {
+  const groups = sideGroups();
+  return groups.find((group) => group.api.isVisible) || groups[0] || null;
+}
+
+function sideOpen() {
+  return sideGroups().some((group) => group.api.isVisible);
+}
+
+// NOTE: Dockview does not report a group that was hidden or shown as a change of the layout.
+function setGroupVisible(group, visible) {
+  if (group.api.isVisible !== visible) {
+    group.api.setVisible(visible);
+    scheduleSave();
+    refreshHeaders();
+    syncGroups();
+  }
+}
+
+// NOTE: The side bar that is the whole left column of the window, if there is one.
+function leftSideGroup() {
+  const frame = byId("dock").getBoundingClientRect();
+  return sideGroups().find((group) => {
+    const rect = group.element.getBoundingClientRect();
+    return rect.width !== 0 && rect.left - frame.left < 2 && frame.height - rect.height < 2;
+  }) || null;
+}
+
 function isChromePanel(panel) {
-  return panel.id === SIDE_ID || BOTTOM_IDS.includes(panel.id);
+  return isSidePanel(panel) || BOTTOM_IDS.includes(panel.id);
 }
 
 function bottomGroup() {
@@ -1816,8 +1880,9 @@ function editorPosition() {
   if (bottom) {
     return { referenceGroup: bottom, direction: "above" };
   }
-  if (dock.getPanel(SIDE_ID)) {
-    return { referencePanel: SIDE_ID, direction: "right" };
+  const side = sideGroup();
+  if (side) {
+    return { referenceGroup: side, direction: "right" };
   }
   return undefined;
 }
@@ -1886,33 +1951,65 @@ function showUnique(id) {
   return BOTTOM_IDS.includes(id) ? showBottom(id) : openPage("home", "home", "Home");
 }
 
+function sideShown(view) {
+  const panel = dock.getPanel(sideId(view));
+  return !!panel && panel.api.isVisible && panel.group.api.isVisible;
+}
+
 function sideView() {
-  const view = views.get(SIDE_ID);
-  return view ? view.view : "";
+  const panel = sidePanels().find((item) => item.api.isVisible && item.group.api.isVisible);
+  return panel ? panel.id.slice(SIDE_PREFIX.length) : "";
+}
+
+function addSidePanel(view, position) {
+  return dock.addPanel({ id: sideId(view), component: "side", tabComponent: "tab", title: SIDE_VIEWS[view].title,
+    params: { view }, position });
 }
 
 function showSide(name) {
-  const wanted = SIDE_VIEWS[name] ? name : SIDE_VIEWS[storageGet(SIDE_VIEW_KEY)] ? storageGet(SIDE_VIEW_KEY) :
+  const view = SIDE_VIEWS[name] ? name : SIDE_VIEWS[storageGet(SIDE_VIEW_KEY)] ? storageGet(SIDE_VIEW_KEY) :
     "market";
-  const view = views.get(SIDE_ID);
-  if (view) {
-    if (view.view !== wanted) {
-      view.show(wanted);
+  const existing = dock.getPanel(sideId(view));
+  if (existing) {
+    setGroupVisible(existing.group, true);
+    existing.api.setActive();
+    return existing;
+  }
+  storageSet(SIDE_VIEW_KEY, view);
+  const group = sideGroup();
+  if (group) {
+    setGroupVisible(group, true);
+    return addSidePanel(view, { referenceGroup: group });
+  }
+  const panel = addSidePanel(view, dock.panels.length === 0 ? undefined : { direction: "left" });
+  panel.api.group.api.setSize({ width: SIDEBAR_WIDTH });
+  syncGroups();
+  return panel;
+}
+
+// NOTE: With a name: the view is shown, or put away when it is the one in front. A view alone in its
+// side bar is hidden with it and keeps its place, a view among other tabs is closed. Without a name
+// every side bar is hidden or shown again.
+function toggleSide(name) {
+  if (name) {
+    const panel = dock.getPanel(sideId(name));
+    if (!sideShown(name)) {
+      showSide(name);
+    } else if (isSideGroup(panel.group) && panel.group.panels.length === 1) {
+      setGroupVisible(panel.group, false);
+    } else {
+      panel.api.close();
     }
     return;
   }
-  const panel = dock.addPanel({ id: SIDE_ID, component: "sidebar", title: "Side Bar", params: { view: wanted },
-    position: { direction: "left" } });
-  panel.api.group.api.setSize({ width: SIDEBAR_WIDTH });
-  syncGroups();
-}
-
-function toggleSide(name) {
-  const view = views.get(SIDE_ID);
-  if (view && (!name || view.view === name)) {
-    dock.getPanel(SIDE_ID).api.close();
-  } else {
-    showSide(name);
+  const groups = sideGroups();
+  if (groups.length === 0) {
+    showSide("");
+    return;
+  }
+  const visible = sideOpen();
+  for (const group of groups) {
+    setGroupVisible(group, !visible);
   }
 }
 
@@ -1931,20 +2028,33 @@ function showBottom(id) {
   if (group) {
     return addBottomPanel(id, { referenceGroup: group });
   }
-  // NOTE: The panel must lie under every editor column but not under the side bar: the side bar
-  // is taken out, the panel is added at the bottom edge, then the side bar comes back at the left edge.
-  const side = dock.getPanel(SIDE_ID);
-  const view = sideView();
-  const width = side ? side.group.api.width : 0;
-  if (side) {
-    side.api.close();
+  // NOTE: The panel must lie under every editor column but not under a side bar at the left edge:
+  // that side bar is taken out, the panel is added at the bottom edge, then the side bar comes back.
+  const hidden = sideGroups().filter((group) => !group.api.isVisible);
+  hidden.forEach((group) => group.api.setVisible(true));
+  const side = leftSideGroup();
+  const names = side ? side.panels.map((item) => item.id.slice(SIDE_PREFIX.length)) : [];
+  const shown = side && side.activePanel ? side.activePanel.id.slice(SIDE_PREFIX.length) : "";
+  const width = side ? side.api.width : 0;
+  const closed = hidden.includes(side);
+  for (const item of side ? [...side.panels] : []) {
+    item.api.close();
   }
-  const panel = addBottomPanel(id, dock.panels.length === 0 ? undefined : { direction: "below" });
+  const editor = side ? null : editorGroup(null);
+  const panel = addBottomPanel(id, editor ? { referenceGroup: editor, direction: "below" } :
+    dock.panels.length === 0 ? undefined : { direction: "below" });
   panel.api.group.api.setSize({ height: PANEL_HEIGHT });
-  if (side) {
-    showSide(view);
-    dock.getPanel(SIDE_ID).group.api.setSize({ width: width || SIDEBAR_WIDTH });
+  if (names.length !== 0) {
+    names.forEach((view, index) => addSidePanel(view, index === 0 ? { direction: "left" } :
+      { referencePanel: sideId(names[0]) }));
+    dock.getPanel(sideId(shown || names[0])).api.setActive();
+    dock.getPanel(sideId(names[0])).group.api.setSize({ width: width || SIDEBAR_WIDTH });
+    if (closed) {
+      dock.getPanel(sideId(names[0])).group.api.setVisible(false);
+    }
+    panel.api.setActive();
   }
+  hidden.filter((group) => group !== side).forEach((group) => group.api.setVisible(false));
   syncGroups();
   return panel;
 }
@@ -1976,13 +2086,12 @@ function toggleUnique(id) {
 
 function syncGroups() {
   for (const group of dock.groups) {
-    const side = group.panels.some((panel) => panel.id === SIDE_ID);
-    const bottom = !side && group.panels.some((panel) => BOTTOM_IDS.includes(panel.id));
+    const side = group.panels.length !== 0 && group.panels.every(isSidePanel);
+    const bottom = group.panels.some((panel) => BOTTOM_IDS.includes(panel.id));
     group.element.classList.toggle("side-group", side);
     group.element.classList.toggle("bottom-group", bottom);
-    const locked = side ? "no-drop-target" : false;
-    if (group.locked !== locked) {
-      group.locked = locked;
+    if (group.locked) {
+      group.locked = false;
     }
   }
   if (typeof workbench !== "undefined") {
@@ -1992,23 +2101,54 @@ function syncGroups() {
 
 function defaultLayout() {
   dock.clear();
-  dock.addPanel({ id: SIDE_ID, component: "sidebar", title: "Side Bar", params: { view: "market" } });
+  const side = addSidePanel("market");
   dock.addPanel({ id: "home", component: "home", tabComponent: "tab", title: "Home",
-    position: { referencePanel: SIDE_ID, direction: "right" } });
+    position: { referencePanel: side.id, direction: "right" } });
   BOTTOM_PANELS.forEach(([id], index) => addBottomPanel(id, index === 0 ?
     { referencePanel: "home", direction: "below" } : { referencePanel: BOTTOM_IDS[0] }));
-  dock.getPanel(SIDE_ID).api.group.api.setSize({ width: SIDEBAR_WIDTH });
+  side.api.group.api.setSize({ width: SIDEBAR_WIDTH });
   dock.getPanel(BOTTOM_IDS[0]).api.group.api.setSize({ height: PANEL_HEIGHT });
   dock.getPanel(BOTTOM_IDS[0]).api.setActive();
   dock.getPanel("home").api.setActive();
   syncGroups();
 }
 
+// NOTE: Until 2026-11-29 the side bar was one locked panel that swapped its view. A layout saved
+// then is read as the same layout with that view as an ordinary panel.
+function migrateLayout(layout) {
+  const old = layout && layout.panels ? layout.panels[OLD_SIDE_ID] : null;
+  if (!old) {
+    return layout;
+  }
+  const view = old.params && SIDE_VIEWS[old.params.view] ? old.params.view : "market";
+  const id = sideId(view);
+  delete layout.panels[OLD_SIDE_ID];
+  layout.panels[id] = { id, contentComponent: "side", tabComponent: "tab", title: SIDE_VIEWS[view].title,
+    params: { view } };
+  const rename = (data) => {
+    data.views = data.views.map((name) => name === OLD_SIDE_ID ? id : name);
+    data.activeView = data.activeView === OLD_SIDE_ID ? id : data.activeView;
+    delete data.locked;
+  };
+  const walk = (node) => {
+    if (node.type === "leaf") {
+      rename(node.data);
+    } else {
+      node.data.forEach(walk);
+    }
+  };
+  walk(layout.grid.root);
+  for (const group of [...(layout.floatingGroups || []), ...(layout.popoutGroups || [])]) {
+    rename(group.data);
+  }
+  return layout;
+}
+
 function restoreLayout() {
   const saved = storageGet(LAYOUT_KEY);
   if (saved) {
     try {
-      dock.fromJSON(JSON.parse(saved));
+      dock.fromJSON(migrateLayout(JSON.parse(saved)));
       if (dock.panels.length !== 0) {
         syncGroups();
         return;
@@ -3684,7 +3824,7 @@ const commands = [
     run: () => toggleMaximize(dock.activePanel) },
   { id: "window.float", category: "Window", label: "Move to Floating Window", run: () => floatPanel(dock.activePanel) },
   { id: "window.close", category: "Window", label: "Close Panel", shortcut: "Ctrl+Alt+W",
-    run: () => dock.activePanel && dock.activePanel.id !== SIDE_ID && dock.activePanel.api.close() },
+    run: () => dock.activePanel && dock.activePanel.api.close() },
   { id: "window.closeOthers", category: "Window", label: "Close Other Panels in Group",
     run: () => dock.activePanel && closeOthers(dock.activePanel) },
   { id: "window.closeAll", category: "Window", label: "Close All Editors", run: closeEditors },
@@ -3745,7 +3885,7 @@ function commandItem(id, label) {
 
 function menubarEntries() {
   const side = (id, view) => ({ label: SIDE_VIEWS[view].title, shortcut: command(id).shortcut,
-    checked: sideView() === view, action: () => showSide(view) });
+    checked: sideShown(view), action: () => showSide(view) });
   return [
     { label: "File", items: () => [
       commandItem("trade.newOrder"),
@@ -3762,7 +3902,7 @@ function menubarEntries() {
     { label: "View", items: () => [
       commandItem("view.palette"),
       "-",
-      { label: "Side Bar", shortcut: "Ctrl+B", checked: !!dock.getPanel(SIDE_ID), action: () => toggleSide() },
+      { label: "Side Bar", shortcut: "Ctrl+B", checked: sideOpen(), action: () => toggleSide() },
       { label: "Panel", shortcut: "Ctrl+J", checked: !!bottomGroup(), action: toggleBottom },
       "-",
       side("view.market", "market"),
@@ -3952,8 +4092,8 @@ function createDock() {
     defaultTabComponent: "tab",
     createComponent: (options) => {
       switch (options.name) {
-        case "sidebar":
-          return new SideBarView();
+        case "side":
+          return new SidePanel();
         case "positions":
         case "orders":
         case "history":

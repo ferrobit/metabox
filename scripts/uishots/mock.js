@@ -578,6 +578,26 @@ function bench() {
     history, account: Object.assign(base.account, { balance: 1011.6, equity: 1021, profit: 9.4, leverage: 500 }) });
 }
 
+// NOTE: The test chart whose replay stopped: the last position was closed by a stop out and the server
+// refused the next order of the robot for lack of money.
+function broke() {
+  const base = bench();
+  const minute = 60000;
+  const robot = base.robots[0];
+  const opened = base.deals[base.deals.length - 1];
+  const halt = 'not enough money: balance 11.60, equity 11.60, free margin 11.60 USD';
+  const last = base.journal[base.journal.length - 1].id;
+  return Object.assign(base, { halt, positions: [],
+    deals: [...base.deals, Object.assign({}, opened, { ticket: opened.ticket + 1, order: opened.ticket + 1,
+      side: 'sell', entry: 'out', price: round(opened.price + 0.0012, 5), profit: -1000, time: DESK_TIME - 6 * minute,
+      comment: '[so]' })],
+    account: Object.assign(base.account, { balance: 11.6, equity: 11.6, profit: 0, margin: 0, free: 11.6, level: 0 }),
+    journal: [...base.journal,
+      { id: last + 1, time: DESK_TIME, source: 'MA Cross · EURUSD', robot: robot.id, level: 'error',
+        text: 'order rejected: Not enough money (retcode 10019, error 4756)' },
+      { id: last + 2, time: DESK_TIME, source: base.name, robot: '', level: 'error', text: `replay paused: ${halt}` }] });
+}
+
 const ABOUT = { version: '0.2.0', revision: '3f9c2a71d0be', built: '2026-11-28T23:40:12Z', modified: false,
   go: 'go1.27.4', system: 'linux/amd64', modules: [
     ['github.com/BurntSushi/toml', 'v1.4.0'], ['github.com/andybalholm/brotli', 'v1.2.2'],
@@ -684,5 +704,5 @@ function respond(method, url, overrides, delivered) {
   return { status: UNKNOWN_STATUS, json: { error: `no mock for ${key}` } };
 }
 
-module.exports = { respond, UNKNOWN_STATUS, benchmarkStatus, jobStatus, webStatus, emulator, bench, planFor, MESSAGES,
-  PROVIDERS, PLAN, SETTINGS };
+module.exports = { respond, UNKNOWN_STATUS, benchmarkStatus, jobStatus, webStatus, emulator, bench, broke, planFor,
+  MESSAGES, PROVIDERS, PLAN, SETTINGS };

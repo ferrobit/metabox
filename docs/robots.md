@@ -110,6 +110,12 @@ The window and `/api/desk/robots` pick the new robot up by themselves.
 - A stop loss is filled at the first price beyond it. A spike in the test data closes the
   position at the price of the spike, as a real server does on a gap.
 - The replay is exact: the same data and inputs give the same deals after every restart.
+- The replay stops when the money is over: the server refused an order of a robot with "Not
+  enough money", or the equity is gone. The terminal is paused, `Snapshot.Halt` holds the reason
+  (the strip shows "No money", the chart a red line at that moment and the error of the robot at
+  its time). "Start" plays on to the next refusal. An order sent by hand ends nothing.
+- "Restart" drops the journal with the account: the chart shows the errors of the current replay
+  only.
 - A terminal keeps its state over a restart of metabox. `replay.toml` next to `terminals.toml`
   holds how many ticks every terminal has played and what was done to it on the way (robots
   attached, removed, started, stopped, manual trades). After a start the terminal plays its data

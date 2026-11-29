@@ -108,6 +108,9 @@ const REFIT_GAP = 60;
 const MARK_ICONS = { info: "info", warning: "warning", error: "error", success: "pass" };
 const MARK_GLYPHS = { info: "", warning: "", error: "", success: "" };
 const MARK_TYPES = { trade: "trades", signal: "signals", note: "notes" };
+const TRADE_ENTRY_SIZE = 14;
+const TRADE_EXIT_SIZE = 13;
+const TRADE_ENTRY_GAP = 12;
 
 // NOTE: "fill" was one switch for every fill before each decoration got its own.
 const chartOptions = (() => {
@@ -1843,13 +1846,17 @@ class ChartStudy {
     for (const mark of this.marks) {
       const x = source.x[mark.index];
       if (mark.type === "trade") {
-        const color = mark.entry === "in" ? (mark.side === "buy" ? colors.up : colors.down) :
-          mark.profit >= 0 ? colors.up : colors.down;
-        data.push({ value: [x, mark.price], mark, symbol: mark.entry === "in" ? "triangle" : "diamond",
-          symbolSize: mark.entry === "in" ? 9 : 10, symbolRotate: mark.entry === "in" ? -90 : 0,
-          symbolOffset: [mark.entry === "in" ? -6 : 0, 0],
-          itemStyle: mark.entry === "in" ? { color, borderColor: colors.background, borderWidth: 1 } :
-            { color: colors.background, borderColor: color, borderWidth: 1.5 } });
+        // NOTE: An entry is an arrow that points at its price: a buy from below, a sell from above. An
+        // exit is a diamond on its price, so a turn (exit and entry on one tick) shows both. The outline
+        // in the color of the text keeps them apart from the price line, which has the same colors.
+        const enter = mark.entry === "in";
+        const buy = mark.side === "buy";
+        const color = enter ? (buy ? colors.up : colors.down) : mark.profit >= 0 ? colors.up : colors.down;
+        data.push({ value: [x, mark.price], mark, symbol: enter ? "triangle" : "diamond",
+          symbolSize: enter ? TRADE_ENTRY_SIZE : TRADE_EXIT_SIZE, symbolRotate: enter && !buy ? 180 : 0,
+          symbolOffset: [0, enter ? (buy ? TRADE_ENTRY_GAP : -TRADE_ENTRY_GAP) : 0],
+          itemStyle: { color, borderColor: colors.strong, borderWidth: 1.5, shadowColor: colors.background,
+            shadowBlur: 3 } });
         if (mark.link) {
           links.push([{ coord: [source.x[mark.link.index], mark.link.price] }, { coord: [x, mark.price],
             lineStyle: { color, type: "dotted", width: 1, opacity: 0.9 } }]);

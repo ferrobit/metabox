@@ -45,6 +45,8 @@ type Emulator struct {
 	kept        []Robot
 	state       State
 	failure     string
+	short       bool
+	broke       string
 	ticks       uint64
 	clock       int64
 	stop        chan struct{}
@@ -226,6 +228,7 @@ func (self *Emulator) Start() {
 	if self.settings.Paused = false; self.state != StatePaused || self.stop != nil {
 		return
 	}
+	self.broke = ""
 	self.state, self.anchored, self.stop = StateRunning, false, make(chan struct{})
 	self.running.Add(1)
 	go self.run(self.stop)
@@ -301,12 +304,15 @@ func (self *Emulator) Advance(count int) (int, error) {
 	if self.state == StateRestoring {
 		return 0, fmt.Errorf("desk.Advance failed: %w", errRestoring)
 	}
+	self.broke = ""
 	for index := range count {
 		if played, err := self.step(); err != nil {
 			self.fail(err)
 			return index, fmt.Errorf("desk.Advance failed: %w", err)
 		} else if !played {
 			return index, nil
+		} else if self.broke != "" {
+			return index + 1, nil
 		}
 	}
 	return count, nil
@@ -380,8 +386,9 @@ func (self *Emulator) Snapshot() Snapshot {
 	defer self.mutex.Unlock()
 	target := self.virtual
 	result := Snapshot{Settings: self.current(), State: self.state,
-		Error: self.failure, Time: self.now(), Ticks: self.ticks, Resume: self.resume,
-		Deals: append([]DealRecord{}, self.deals...), Journal: append([]JournalRecord{}, self.journal...),
+		Error: self.failure, Halt: self.broke, Time: self.now(), Ticks: self.ticks,
+		Resume: self.resume,
+		Deals:  append([]DealRecord{}, self.deals...), Journal: append([]JournalRecord{}, self.journal...),
 		History:   append([]AccountPoint{}, self.history...),
 		Symbols:   make([]SymbolRecord, 0, len(self.feed.streams)),
 		Positions: make([]PositionRecord, 0, int(target.PositionsTotal())),
@@ -458,6 +465,7 @@ func (self *Emulator) build() error {
 	}
 	self.sampleStep, self.sampleNext = HistoryStep, 0
 	self.workers, self.anchored, self.clock = self.workers[:0], false, 0
+	self.short, self.broke, self.journal = false, "", self.journal[:0]
 	self.events, self.applied, self.resume, self.kept = nil, 0, 0, nil
 	configs := self.settings.Robots
 	self.settings.Robots = make([]Robot, 0, len(configs))
@@ -616,11 +624,16 @@ func (self *Emulator) catchUp() (time.Duration, bool) {
 				self.resume, self.kept = 0, nil
 				self.fail(err)
 				return 0, false
+			} else if self.ticks < self.resume {
+				self.broke = ""
 			}
 		}
 		if !played {
 			self.repeat(math.MaxUint64)
 			self.resume, self.kept, self.anchored = 0, nil, false
+			if self.broke != "" {
+				self.settings.Paused = true
+			}
 			if self.state = StateRunning; self.settings.Paused {
 				self.state, self.stop = StatePaused, nil
 			}
@@ -737,6 +750,9 @@ func (self *Emulator) pace() (time.Duration, bool) {
 		if _, err = self.step(); err != nil {
 			self.fail(err)
 			return 0, false
+		} else if self.broke != "" {
+			self.state, self.stop, self.settings.Paused = StatePaused, nil, true
+			return 0, false
 		}
 	}
 	return 0, true
@@ -779,7 +795,30 @@ func (self *Emulator) step() (bool, error) {
 	if self.clock >= self.sampleNext {
 		self.sample()
 	}
+	self.audit()
 	return true, nil
+}
+
+// NOTE: audit ends the replay when the money is over: the server refused an order of a robot for
+// NOTE: lack of money, or the equity is gone. The terminal is paused with the reason, Start plays on.
+func (self *Emulator) audit() {
+	short, account := self.short, self.virtual
+	equity := float64(account.AccountInfoDouble(types.AccountEquity))
+	if self.short = false; !short && equity > 0 {
+		return
+	}
+	self.broke = fmt.Sprintf("not enough money: balance %.2f, equity %.2f, free margin %.2f %v",
+		float64(account.AccountInfoDouble(types.AccountBalance)), equity,
+		float64(account.AccountInfoDouble(types.AccountMarginFree)), self.settings.Currency)
+	self.record(self.settings.Name, robots.LevelError, "replay paused: "+self.broke)
+}
+
+// NOTE: refuse notes an order of a robot the server had no money for: see audit. An order sent by
+// NOTE: hand has no magic number and ends nothing.
+func (self *Emulator) refuse(request *types.MqlTradeRequest) {
+	if self.owner(uint64(request.Magic)) != nil {
+		self.short = true
+	}
 }
 
 // NOTE: sample keeps the balance and the equity once in sampleStep of model time. A full history
@@ -1144,6 +1183,9 @@ func (self *hub) OnTradeTransaction(trans *types.MqlTradeTransaction,
 	request *types.MqlTradeRequest, result *types.MqlTradeResult) {
 	if trans.Type == types.TradeTransactionDealAdd {
 		self.owner.recordDeal(trans.Deal)
+	} else if trans.Type == types.TradeTransactionRequest &&
+		types.EnumTradeRetcodes(result.Retcode) == types.TradeRetcodeNoMoney {
+		self.owner.refuse(request)
 	}
 	for _, target := range self.owner.workers {
 		if target.state == StateRunning {

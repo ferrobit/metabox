@@ -201,6 +201,76 @@ func TestEmulator_History(t *testing.T) {
 	}
 }
 
+func TestEmulator_Money(t *testing.T) {
+	library := makeLibrary(t)
+	settings := makeSettings(Source{Provider: "alpha", Symbols: []string{"eurusd"}})
+	settings.Balance, settings.Robots = 5, []Robot{makeRobot("EURUSD")}
+	emulator, err := NewEmulator(library, settings)
+	require.NoError(t, err)
+	defer emulator.Close()
+	var first Snapshot
+	{
+		count, err := emulator.Advance(TestTicks)
+		require.NoError(t, err)
+		require.Less(t, count, TestTicks)
+		first = emulator.Snapshot()
+		require.Equal(t, uint64(count), first.Ticks)
+		require.Contains(t, first.Halt, "not enough money: balance 5.00, equity 5.00")
+		require.Empty(t, first.Error)
+		require.Empty(t, first.Deals)
+		last := first.Journal[len(first.Journal)-1]
+		require.Equal(t, "replay paused: "+first.Halt, last.Text)
+		require.Equal(t, "Emulator", last.Source)
+		require.Empty(t, last.Robot)
+		require.Equal(t, string(robots.LevelError), last.Level)
+		require.Equal(t, first.Time, last.Time)
+		require.True(t, journalHas(first, "Not enough money"))
+	}
+	{
+		_, err := emulator.Trade(TradeRequest{Action: ActionOpen, Symbol: "EURUSD", Side: SideBuy,
+			Volume: 5})
+		require.ErrorIs(t, err, ErrRejected)
+		count, err := emulator.Advance(1)
+		require.NoError(t, err)
+		require.Equal(t, 1, count)
+		require.Empty(t, emulator.Snapshot().Halt)
+	}
+	{
+		emulator.Start()
+		require.Eventually(t, func() bool {
+			return emulator.Snapshot().Halt != ""
+		}, 10*time.Second, time.Millisecond)
+		require.Eventually(t, func() bool {
+			return emulator.Snapshot().State == StatePaused
+		}, 10*time.Second, time.Millisecond)
+		second := emulator.Snapshot()
+		require.True(t, second.Paused)
+		require.Greater(t, second.Ticks, first.Ticks+1)
+		require.Less(t, second.Ticks, uint64(TestTicks))
+		restored, err := NewEmulator(library, settings)
+		require.NoError(t, err)
+		defer restored.Close()
+		require.NoError(t, restored.Resume(emulator.Replay()))
+		actual := waitRestored(t, restored)
+		require.Equal(t, StatePaused, actual.State)
+		require.Equal(t, second.Halt, actual.Halt)
+		expected, last := second.Journal[len(second.Journal)-1], actual.Journal[len(actual.Journal)-1]
+		require.Equal(t, "replay paused: "+second.Halt, last.Text)
+		require.Equal(t, expected.Time, last.Time)
+		requireSameState(t, second, actual)
+		restored.Start()
+		require.Eventually(t, func() bool {
+			return restored.Snapshot().Ticks > second.Ticks && restored.Snapshot().Halt != ""
+		}, 10*time.Second, time.Millisecond)
+	}
+	{
+		require.NoError(t, emulator.Restart())
+		require.Empty(t, emulator.Snapshot().Halt)
+		require.False(t, journalHas(emulator.Snapshot(), "replay paused"))
+		require.Zero(t, emulator.Snapshot().Ticks)
+	}
+}
+
 func TestEmulator_Pacing(t *testing.T) {
 	library := makeLibrary(t)
 	{
@@ -947,6 +1017,10 @@ func TestManager_Terminals(t *testing.T) {
 		for _, item := range manager.entries {
 			waitRestored(t, item.emulator)
 		}
+		require.Eventually(t, func() bool {
+			terminal, err := manager.Terminal("emu-1")
+			return err == nil && terminal.State == saved.State
+		}, 20*time.Second, time.Millisecond)
 		restored, err := manager.Terminal("emu-1")
 		require.NoError(t, err)
 		require.Len(t, restored.Positions, 1)

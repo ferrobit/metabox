@@ -27,8 +27,8 @@ const TERMINAL_LINKS = [
     text: "REST and WebSocket with an API key." },
 ];
 const EMULATOR_LINK = "emulator";
-const EMULATOR_DEFAULTS = { sources: [], balance: 10000, currency: "USD", leverage: 100, hedging: false, speed: 60,
-  from: "" };
+const EMULATOR_DEFAULTS = { sources: [], balance: 10000, currency: "USD", leverage: 100, hedging: false,
+  speed: desk.SPEED_MAX, from: "" };
 const MARGIN_MODES = [["netting", "Netting: one position per symbol"],
   ["hedging", "Hedging: several positions per symbol"]];
 const ACCOUNT_MODES = [

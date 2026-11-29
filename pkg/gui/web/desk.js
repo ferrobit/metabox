@@ -45,7 +45,8 @@ const desk = (() => {
   const REMOTE_PROVIDER = "metatrader5";
   const REMOTE_LINK = "emulator";
   const REMOTE_STATUS = { running: "connected", finished: "connected" };
-  const BENCH_ACCOUNT = { balance: 1000, currency: "USD", leverage: 500, hedging: false, speed: 60 };
+  const SPEED_MAX = -1;
+  const BENCH_ACCOUNT = { balance: 1000, currency: "USD", leverage: 500, hedging: false, speed: SPEED_MAX };
   const BENCH_NAME = 48;
   const REMOTE_ROBOT_STATUS = { running: "running", error: "error" };
   const REMOTE_NOTES = { paused: "paused", finished: "test data is over", stopped: "stopped" };
@@ -54,7 +55,6 @@ const desk = (() => {
   const REMOTE_WINDOW_TRIES = 4;
   const REMOTE_WINDOW_ENOUGH = 500;
   const REMOTE_PAGES = 32;
-  const SPEED_MAX = -1;
   const SPEEDS = [[1, "×1, real time"], [10, "×10"], [60, "×60, a minute per second"], [600, "×600"],
     [3600, "×3600, an hour per second"], [SPEED_MAX, "Maximum"]];
   const LOG_LIMIT = 200;
@@ -1269,20 +1269,36 @@ const desk = (() => {
     }
   }
 
-  // NOTE: Journal lines of an emulator have growing ids. A rebuilt emulator starts from 1 again: that is
-  // seen by a known id with another text, and then every line is taken as new.
+  // NOTE: Journal lines of an emulator have growing ids. A terminal that was restarted drops its lines
+  // and goes on counting; an emulator built again after a start of the server counts from 1, which is
+  // seen by a known id with another text. Lines the server no longer has are dropped here too: a chart
+  // must not show the errors of a replay that is gone.
   function applyJournal(item, entries, result) {
     let seen = remote.notes.get(item.id) || { id: 0, text: "" };
+    let oldest = entries.length !== 0 ? entries[0].id : seen.id + 1;
     const same = entries.find((entry) => entry.id === seen.id);
     if (entries.length !== 0 && (entries[entries.length - 1].id < seen.id || (same && same.text !== seen.text))) {
       seen = { id: 0, text: "" };
+      oldest = Infinity;
+    }
+    const kept = (line) => line.terminal !== item.id || line.origin >= oldest;
+    if (!model.journal.every(kept)) {
+      model.journal = model.journal.filter(kept);
+      result.journal = true;
+    }
+    for (const worker of model.instances) {
+      if (worker.remote && worker.terminal === item.id && !worker.log.every((line) => line.origin >= oldest)) {
+        worker.log = worker.log.filter((line) => line.origin >= oldest);
+        result.robots = true;
+      }
     }
     for (const entry of entries) {
       if (entry.id <= seen.id) {
         continue;
       }
       seen = { id: entry.id, text: entry.text };
-      const line = { time: entry.time || item.clock, text: entry.text, level: entry.level || "info" };
+      const line = { time: entry.time || item.clock, text: entry.text, level: entry.level || "info",
+        origin: entry.id };
       model.journal.push({ ...line, id: ++model.note, source: entry.source, terminal: item.id });
       const worker = entry.robot ? instance(entry.robot) : null;
       if (worker && worker.remote) {
@@ -1317,15 +1333,16 @@ const desk = (() => {
     // had reached: it is shown as it will be after that, with the share of the way it has gone.
     const restoring = snapshot.state === "restoring";
     const restored = restoring && snapshot.resume > 0 ? Math.floor(snapshot.ticks / snapshot.resume * 100) : 0;
-    const signature = [snapshot.name, snapshot.state, snapshot.error, snapshot.speed, symbols.join(","),
-      snapshot.start || 0, restored].join("|");
+    const signature = [snapshot.name, snapshot.state, snapshot.error, snapshot.halt || "", snapshot.speed,
+      symbols.join(","), snapshot.start || 0, restored].join("|");
     Object.assign(item, { name: snapshot.name, status: restoring ? (snapshot.paused ? "disconnected" : "connected") :
       REMOTE_STATUS[snapshot.state] || "disconnected",
-      state: snapshot.state, error: snapshot.error || "", clock: snapshot.time, funds, symbols,
+      state: snapshot.state, error: snapshot.error || "", halt: snapshot.halt || "", clock: snapshot.time, funds,
+      symbols,
       history: snapshot.history || [], ticks: snapshot.ticks || 0, resume: snapshot.resume || 0,
       note: snapshot.state === "error" ? snapshot.error || "error" : restoring ? `restoring ${restored}%` :
         snapshot.state === "running" ? `replay ${speedLabel(snapshot.speed)}` :
-          REMOTE_NOTES[snapshot.state] || snapshot.state,
+          snapshot.halt ? "paused: not enough money" : REMOTE_NOTES[snapshot.state] || snapshot.state,
       address: `test data, ${speedLabel(snapshot.speed)}`, server: "Emulator",
       account: sources.map((source) => providerName(source.provider)).join(", "), currency: snapshot.currency,
       balance: funds.balance, leverage: `1:${snapshot.leverage}`,
@@ -1482,7 +1499,8 @@ const desk = (() => {
       cursors.push({ time: item.settings.start, label: "Start", level: "info", dashed: true });
     }
     if (item.ticks > 0 && item.clock > 0) {
-      cursors.push({ time: item.clock, label: item.state === "finished" ? "End" : "Replay", level: "warning" });
+      cursors.push(item.halt ? { time: item.clock, label: "No money", level: "error" } :
+        { time: item.clock, label: item.state === "finished" ? "End" : "Replay", level: "warning" });
     }
     return cursors;
   }
@@ -1772,11 +1790,13 @@ const desk = (() => {
           deal.time >= first && deal.time <= last && deal.price >= low && deal.price <= high) {
           const holder = deal.robot ? instance(deal.robot) : null;
           const reason = String(deal.comment || "").startsWith("[sl") ? "Stop loss" :
-            String(deal.comment || "").startsWith("[tp") ? "Take profit" : "Position closed";
+            String(deal.comment || "").startsWith("[tp") ? "Take profit" :
+              String(deal.comment || "").startsWith("[so") ? "Stop out" : "Position closed";
           const entry = entries.get(deal.position);
           marks.push({ ...common, source: holder ? instanceTitle(holder) : terminal(params.provider).name,
             robot: deal.robot, key: `${prefix}/deal/${deal.id}`, type: "trade", entry: "out",
-            level: reason === "Stop loss" ? "error" : deal.profit >= 0 ? "success" : "warning", side: deal.side,
+            level: reason === "Stop loss" || reason === "Stop out" ? "error" : deal.profit >= 0 ? "success" :
+              "warning", side: deal.side,
             index: indexOf(deal.time), time: deal.time, price: deal.price, profit: deal.profit,
             link: entry && entry.time <= deal.time ? { index: indexOf(entry.time), price: entry.price } : undefined,
             title: `${reason}, ${deal.profit >= 0 ? "+" : "−"}${Math.abs(deal.profit).toFixed(2)}`,
@@ -1861,7 +1881,7 @@ const desk = (() => {
 
   start();
   return {
-    TIMEFRAMES, PROVIDER_KINDS, SPEEDS, model, on, now, spec, quote, terminal, robot, instance,
+    TIMEFRAMES, PROVIDER_KINDS, SPEEDS, SPEED_MAX, model, on, now, spec, quote, terminal, robot, instance,
     instanceTitle, provider, providerName, account, summary, positionProfit, placeOrder, closePosition, closeAll,
     cancelOrder, setTerminalStatus, saveTerminal, removeTerminal, restartTerminal, setRobotStatus, setAllRobots, attachRobot,
     removeRobot, bench, openBench, setReplayStart, setTerminalSpeed,

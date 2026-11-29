@@ -28,6 +28,7 @@ const command = (id) => call('runCommand', id);
 const settings = (section) => call('openSettings', section);
 const side = (view) => call('showSide', view);
 const bottom = (id) => call('showBottom', id);
+const place = (view, position) => call('addSidePanel', view, position);
 const menu = (label) => (page) => page.locator('.menubar-item', { hasText: label }).click();
 const item = (page, label) => page.locator('.menu-item', { hasText: label }).last().hover();
 const steps = (...list) => async (page) => {
@@ -43,6 +44,7 @@ const steps = (...list) => async (page) => {
 // waits until the desk has mirrored it into its model.
 const EMULATOR = { 'GET /api/desk/terminals$': [mock.emulator()] };
 const BENCH = { 'GET /api/desk/terminals$': [mock.bench()] };
+const BROKE = { 'GET /api/desk/terminals$': [mock.broke()] };
 // NOTE: A scene without the demo starts like a window whose user has switched the demo off.
 const NO_DEMO = { 'metabox.demo': 'off' };
 const emulated = (page) => page.waitForFunction(() => desk.model.terminals.some((item) => item.remote) &&
@@ -323,6 +325,20 @@ const scenes = [
   { group: 'Workbench', name: 'main-no-panels', title: 'All editors closed', run: command('window.closeAll') },
   { group: 'Workbench', name: 'main-bare', title: 'Side bar and panel hidden', run: steps(desk, command('view.sidebar'),
     command('view.panel')) },
+  { group: 'Workbench', name: 'main-side-tabs', title: 'Side bar: three views as tabs, the one in front has a caption',
+    run: steps(desk, side('data'), side('robots')) },
+  { group: 'Workbench', name: 'main-side-many', title: 'Side bar: five views, every tab is an icon, light theme',
+    theme: 'themeModernLight', run: steps(side('robots'), side('tester'), side('terminals'), side('data')) },
+  { group: 'Workbench', name: 'main-side-moved',
+    title: 'Side bar views dragged apart: one under another, one in the bottom panel, one at the right edge',
+    run: steps(desk, place('robots', { referencePanel: 'side:market', direction: 'below' }),
+      place('tester', { referencePanel: 'positions' }), place('terminals', { direction: 'right' })) },
+  { group: 'Workbench', name: 'main-side-restored', title: 'Side bar hidden with Ctrl+B and shown again keeps its views',
+    run: steps(side('robots'), place('data', { referencePanel: 'side:market', direction: 'below' }),
+      command('view.sidebar'), command('view.sidebar')) },
+  { group: 'Workbench', name: 'main-activity-order', title: 'Activity bar: the buttons in the order they were dragged to',
+    storage: { 'metabox.activity.order': JSON.stringify(['data', 'market', 'tester', 'terminals', 'settings', 'spacer',
+      'theme', 'robots']) }, run: side('data') },
   { group: 'Workbench', name: 'main-error', title: 'Server error while opening a symbol',
     mock: { 'GET /api/test/providers/dukascopy/symbols/EURUSD$':
       { status: 500, json: { error: 'failed to open database: lock is held by another process' } } },
@@ -335,6 +351,11 @@ const scenes = [
     mock: EMULATOR, run: steps(emulated, chart(EMULATED, 'm5'), command('view.panel')) },
   { group: 'Chart', name: 'chart-test-robot', title: 'Test data: the robot of the chart, start and place of the replay',
     mock: BENCH, run: steps(emulated, chart(EURUSD)) },
+  { group: 'Chart', name: 'chart-test-robot-money',
+    title: 'Test data: the replay stopped for lack of money, the error of the robot at its time, a stop out',
+    mock: BROKE, run: steps(emulated, chart(EURUSD)) },
+  { group: 'Chart', name: 'chart-test-robot-money-light', title: 'Test data: replay stopped for lack of money, light theme',
+    theme: 'themeModernLight', mock: BROKE, run: steps(emulated, chart(EURUSD)) },
   { group: 'Chart', name: 'chart-test-robot-pick', title: 'Test data: choosing the moment the replay starts from',
     mock: BENCH, run: steps(emulated, chart(EURUSD), (page) => page.locator('.strip-pick').click()) },
   { group: 'Chart', name: 'chart-live-candles', title: 'Live candles: position lines, signals, notes',
@@ -653,6 +674,12 @@ const scenes = [
       page.locator('#about-dialog .dialog-tab', { hasText: 'Legal' }).click()) },
   { group: 'Dialogs', name: 'dialog-about-narrow', title: 'About metabox in a narrow window', size: [900, 700],
     run: command('help.about') },
+  { group: 'Dialogs', name: 'dialog-about-window', title: 'About metabox: a long license name wraps in its column',
+    run: steps(command('help.about'), (page) =>
+      page.locator('#about-dialog .about-row', { hasText: 'WebView2' }).scrollIntoViewIfNeeded()) },
+  { group: 'Dialogs', name: 'dialog-about-slim', title: 'About metabox in a slim window: the description has its own line',
+    size: [620, 700], run: steps(command('help.about'), (page) =>
+      page.locator('#about-dialog .about-row', { hasText: 'WebView2' }).scrollIntoViewIfNeeded()) },
   { group: 'Dialogs', name: 'dialog-formats', title: 'Supported import formats', run: command('help.formats') },
   { group: 'Dialogs', name: 'dialog-formats-tabs', title: 'Import formats: example of a tab separated file',
     run: steps(command('help.formats'), (page) =>

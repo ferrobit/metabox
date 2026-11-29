@@ -564,6 +564,21 @@ button {
 
 .activity-spacer {
   flex: 1;
+  align-self: stretch;
+}
+
+/* A dragged button of the activity bar: a line shows where it lands. */
+
+.activity-button.dragging {
+  opacity: var(--disabled-opacity);
+}
+
+.activitybar > .drop-before {
+  box-shadow: inset 0 2px 0 var(--mb-accent);
+}
+
+.activitybar.drop-end > :last-child {
+  box-shadow: inset 0 -2px 0 var(--mb-accent);
 }
 
 .dock {
@@ -745,12 +760,14 @@ html[data-window-edge="ne"] *, html[data-window-edge="sw"] * { cursor: nesw-resi
   height: unset !important;
 }
 
-.side-group > .dv-tabs-and-actions-container {
-  display: none;
-}
-
 .side-group .dv-content-container {
   background: var(--mb-sidebar);
+}
+
+.side-group > .dv-tabs-and-actions-container {
+  padding: 0 0 0 var(--space-4);
+  background: var(--mb-sidebar);
+  box-shadow: none;
 }
 
 .bottom-group .dv-content-container {
@@ -763,9 +780,9 @@ html[data-window-edge="ne"] *, html[data-window-edge="sw"] * { cursor: nesw-resi
   box-shadow: none;
 }
 
-.bottom-group .dv-tab,
-.bottom-group .dv-tab.dv-active-tab,
-.bottom-group .dv-tab.dv-inactive-tab {
+:is(.bottom-group, .side-group) .dv-tab,
+:is(.bottom-group, .side-group) .dv-tab.dv-active-tab,
+:is(.bottom-group, .side-group) .dv-tab.dv-inactive-tab {
   border-right: 0;
   background: none;
   box-shadow: none;
@@ -774,11 +791,11 @@ html[data-window-edge="ne"] *, html[data-window-edge="sw"] * { cursor: nesw-resi
   text-transform: uppercase;
 }
 
-.bottom-group .mb-tab {
+:is(.bottom-group, .side-group) .mb-tab {
   padding: 0 var(--space-8);
 }
 
-.bottom-group .mb-tab-label {
+:is(.bottom-group, .side-group) .mb-tab-label {
   box-sizing: border-box;
   height: 100%;
   display: flex;
@@ -787,13 +804,44 @@ html[data-window-edge="ne"] *, html[data-window-edge="sw"] * { cursor: nesw-resi
   border-top: 1px solid transparent;
 }
 
-.bottom-group .dv-active-tab .mb-tab-label {
+:is(.bottom-group, .side-group) .dv-active-tab .mb-tab-label {
   border-bottom-color: var(--mb-accent);
 }
 
-.bottom-group .mb-tab-icon,
-.bottom-group .mb-tab-close {
+:is(.bottom-group, .side-group) .mb-tab-icon,
+:is(.bottom-group, .side-group) .mb-tab-close {
   display: none;
+}
+
+/* Several views in one side bar: the tab in front keeps its caption, the others are icons. From four
+   views on the tab in front is an icon too, or the buttons of the view would push the tabs out. */
+
+.side-group .dv-tab.dv-inactive-tab:not(:only-child),
+.side-group .dv-tabs-container:has(> .dv-tab:nth-child(4)) .dv-tab {
+  padding: 0;
+}
+
+.side-group .dv-tab.dv-inactive-tab:not(:only-child) .mb-tab,
+.side-group .dv-tabs-container:has(> .dv-tab:nth-child(4)) .mb-tab {
+  padding: 0 var(--space-6);
+}
+
+.side-group .dv-tab.dv-inactive-tab:not(:only-child) .mb-tab-icon,
+.side-group .dv-tabs-container:has(> .dv-tab:nth-child(4)) .mb-tab-icon {
+  display: inline-block;
+}
+
+.side-group .dv-tab.dv-inactive-tab:not(:only-child) .mb-tab-label,
+.side-group .dv-tabs-container:has(> .dv-tab:nth-child(4)) .mb-tab-label {
+  display: none;
+}
+
+.side-group .dv-tabs-container:has(> .dv-tab:nth-child(4)) .dv-active-tab .mb-tab {
+  box-shadow: inset 0 -1px 0 var(--mb-accent);
+}
+
+.side-group .dv-tab.dv-inactive-tab:hover .mb-tab-icon {
+  color: var(--text);
 }
 
 .mb-tab {
@@ -841,8 +889,28 @@ html[data-window-edge="ne"] *, html[data-window-edge="sw"] * { cursor: nesw-resi
   padding: 0 var(--space-6);
 }
 
+/* The buttons of the side bar view whose tab is open, in front of the buttons of the group. */
+
+.view-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.view-actions .icon-button {
+  color: var(--mb-icon);
+}
+
+.view-actions .icon-button:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.side-group .header-actions > .icon-button:not(:last-child) {
+  display: none;
+}
+
 @container (max-width: 300px) {
-  .header-actions .icon-button:not(:last-child) {
+  .header-actions > .icon-button:not(:last-child) {
     display: none;
   }
 }
