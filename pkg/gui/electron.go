@@ -26,6 +26,7 @@ const (
 	DefaultEngine    = EngineElectron
 	ElectronName     = "electron"
 	ElectronVariable = "METABOX_ELECTRON"
+	ElectronPlatform = "METABOX_OZONE_PLATFORM"
 	ElectronCache    = "metabox"
 	GeometryMarker   = "metabox-geometry"
 	ElectronLog      = "electron.log"
@@ -95,18 +96,30 @@ func internalRunElectron(ctx context.Context, electron, title, url string,
 	}
 	defer func() { _ = logFile.Close() }()
 	var output bytes.Buffer
-	command := exec.CommandContext(ctx, electron, filepath.Join(directory, "app"),
-		"--metabox-url="+url, "--metabox-title="+title, "--metabox-watch=stdin",
-		"--metabox-icon="+filepath.Join(directory, "app", "icon.png"),
-		"--metabox-profile="+filepath.Join(directory, "profile"),
+	arguments := append([]string{filepath.Join(directory, "app"),
+		"--metabox-url=" + url, "--metabox-title=" + title, "--metabox-watch=stdin",
+		"--metabox-icon=" + filepath.Join(directory, "app", "icon.png"),
+		"--metabox-profile=" + filepath.Join(directory, "profile"),
 		fmt.Sprintf("--metabox-geometry=%v,%v,%v,%v,%v", geometry.X, geometry.Y, geometry.Width,
-			geometry.Height, maximized))
+			geometry.Height, maximized)}, ozoneSwitch()...)
+	command := exec.CommandContext(ctx, electron, arguments...)
 	command.Stdin, command.Stdout = reader, &output
 	command.Stderr = io.MultiWriter(quietWriter{os.Stderr}, quietWriter{logFile})
 	if err = command.Run(); err != nil {
 		return geometry, fmt.Errorf("failed to run '%v': %w", electron, err)
 	}
 	return parseGeometry(output.Bytes(), geometry), nil
+}
+
+func ozoneSwitch() []string {
+	if platform := os.Getenv(ElectronPlatform); platform != "" {
+		return []string{"--ozone-platform=" + platform}
+	} else if os.Getenv("DISPLAY") != "" {
+		// NOTE: Native Wayland Electron does not bind a dialog to its parent, so KWin lets the
+		// parent cover it. Under XWayland the dialog gets WM_TRANSIENT_FOR and stays above.
+		return []string{"--ozone-platform=x11"}
+	}
+	return nil
 }
 
 func findVersioned(directories []string) string {

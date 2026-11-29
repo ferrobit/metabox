@@ -136,6 +136,9 @@
   listeners keep working. `document.getElementById` / `querySelector(All)` of the main page also
   search these windows. Electron allows `dialog.html` in `setWindowOpenHandler` (modal child);
   WebView2 handles `NewWindowRequested` in `gui_windows.c` (owned window, owner disabled).
+- Electron runs under XWayland (`--ozone-platform=x11`) whenever `DISPLAY` is set: there a
+  dialog gets `WM_TRANSIENT_FOR` and the window manager keeps it above the main window; native
+  Wayland Electron does not bind it. `METABOX_OZONE_PLATFORM` (`wayland`, `auto`) overrides it.
 
 ## Database versions
 

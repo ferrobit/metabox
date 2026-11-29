@@ -130,11 +130,21 @@ function createWindow() {
   window.webContents.on("did-create-window", (child) => {
     child.removeMenu();
     // NOTE: modal alone does not block the parent under every window manager (Wayland).
+    // NOTE: KWin may still raise the parent above the dialog when it is clicked, so a parent that
+    // gets the focus hands it to its dialog at once.
     const parent = child.getParentWindow();
     if (parent && !parent.isDestroyed()) {
+      const raise = () => {
+        if (!child.isDestroyed()) {
+          child.moveTop();
+          child.focus();
+        }
+      };
       parent.setEnabled(false);
+      parent.on("focus", raise);
       child.once("closed", () => {
         if (!parent.isDestroyed()) {
+          parent.removeListener("focus", raise);
           parent.setEnabled(true);
           parent.focus();
         }

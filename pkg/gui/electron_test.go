@@ -70,6 +70,22 @@ func TestFindElectron_Path(t *testing.T) {
 	}
 }
 
+func TestOzoneSwitch_Display(t *testing.T) {
+	{
+		t.Setenv(ElectronPlatform, "")
+		t.Setenv("DISPLAY", "")
+		require.Empty(t, ozoneSwitch())
+	}
+	{
+		t.Setenv("DISPLAY", ":0")
+		require.Equal(t, []string{"--ozone-platform=x11"}, ozoneSwitch())
+	}
+	{
+		t.Setenv(ElectronPlatform, "wayland")
+		require.Equal(t, []string{"--ozone-platform=wayland"}, ozoneSwitch())
+	}
+}
+
 func TestParseEngine_Names(t *testing.T) {
 	for name, engine := range map[string]string{"electron": EngineElectron, "Electron": EngineElectron,
 		"native": EngineNative, "webkit": EngineNative, "WebView2": EngineNative} {
@@ -103,6 +119,7 @@ func TestParseGeometry_Lines(t *testing.T) {
 func TestRunElectron_Fake(t *testing.T) {
 	cache := t.TempDir()
 	t.Setenv("XDG_CACHE_HOME", cache)
+	t.Setenv(ElectronPlatform, "auto")
 	arguments := filepath.Join(t.TempDir(), "arguments")
 	electron := writeScript(t, "printf '%s\\n' \"$@\" > "+arguments+
 		"\necho starting\necho 'metabox-geometry 30 40 1100 760 0'\n")
@@ -118,7 +135,7 @@ func TestRunElectron_Fake(t *testing.T) {
 		"--metabox-title=metabox", "--metabox-watch=stdin",
 		"--metabox-icon=" + filepath.Join(directory, "app", "icon.png"),
 		"--metabox-profile=" + filepath.Join(directory, "profile"),
-		"--metabox-geometry=-1,-1,1280,800,1"}, strings.Fields(string(data)))
+		"--metabox-geometry=-1,-1,1280,800,1", "--ozone-platform=auto"}, strings.Fields(string(data)))
 	for _, name := range []string{"main.js", "preload.js", "package.json", "icon.png"} {
 		info, err := os.Stat(filepath.Join(directory, "app", name))
 		require.NoError(t, err)
