@@ -3622,9 +3622,7 @@ const commands = [
   { id: "view.themes", category: "View", label: "Color Themes…", run: () => openSettings("appearance") },
   { id: "help.formats", category: "Help", label: "Supported Import Formats…", run: openFormatsDialog },
   { id: "help.keyboard", category: "Help", label: "Keyboard Shortcuts…", run: () => openSettings("keyboard") },
-  { id: "help.about", category: "Help", label: "About metabox", run: () =>
-    log("metabox: trading robots desk and quotes database. Layout by dockview 8.8.3, charts by ECharts 6.1.0, " +
-      "icons by Codicons, fonts Inter and JetBrains Mono.") },
+  { id: "help.about", category: "Help", label: "About metabox", run: openAboutDialog },
 ];
 
 function activeChart() {

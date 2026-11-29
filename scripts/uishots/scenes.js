@@ -593,6 +593,15 @@ const scenes = [
       await page.locator('#import-provider').selectOption('histdata');
       await page.locator('#import-separate').check();
     }) },
+  { group: 'Dialogs', name: 'dialog-about', title: 'About metabox: libraries', run: command('help.about') },
+  { group: 'Dialogs', name: 'dialog-about-art', title: 'About metabox: fonts, icons and themes, light theme',
+    theme: 'themeModernLight', run: steps(command('help.about'), (page) =>
+      page.locator('#about-dialog .dialog-tab', { hasText: 'Fonts' }).click()) },
+  { group: 'Dialogs', name: 'dialog-about-legal', title: 'About metabox: license and trademarks',
+    run: steps(command('help.about'), (page) =>
+      page.locator('#about-dialog .dialog-tab', { hasText: 'Legal' }).click()) },
+  { group: 'Dialogs', name: 'dialog-about-narrow', title: 'About metabox in a narrow window', size: [900, 700],
+    run: command('help.about') },
   { group: 'Dialogs', name: 'dialog-formats', title: 'Supported import formats', run: command('help.formats') },
   { group: 'Dialogs', name: 'dialog-formats-tabs', title: 'Import formats: example of a tab separated file',
     run: steps(command('help.formats'), (page) =>

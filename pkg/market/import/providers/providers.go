@@ -7,6 +7,7 @@ func NewFactory() *imports.Factory {
 		dukascopyImporter{},
 		histDataImporter{},
 		trueFXImporter{},
+		exnessImporter{},
 		metaTrader5Importer{},
 		ninjaTraderImporter{},
 		leanImporter{},

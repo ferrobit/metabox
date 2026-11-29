@@ -342,7 +342,10 @@ const WEB = { folder: '/home/user/.cache/metabox/downloads', sources: [{ id: 'hi
 { id: 'dukascopy', title: 'Dukascopy', website: 'https://www.dukascopy.com', providerId: 'dukascopy',
   data: ['ticks', 'candles'], timeframe: 'm1', about: 'Free feed of the Swiss bank: FX, metals, indices, stocks ' +
   'and crypto with years of ticks. The site keeps one file per hour of ticks and per day of bars; a month of them is ' +
-  'packed into one archive.' }] };
+  'packed into one archive.' },
+{ id: 'exness', title: 'Exness', website: 'https://www.exness.com/tick-history/', providerId: 'exness',
+  data: ['ticks'], timeframe: 'm1', about: 'Free bid and ask ticks of the broker since August 2015 in monthly ' +
+  'archives: the 28 major and cross FX pairs.' }] };
 
 const WEB_SYMBOLS = [['AUDCAD', '2007/July'], ['AUDJPY', '2002/August'], ['AUDUSD', '2000/June'],
   ['BCOUSD', '2010/November'], ['ETXEUR', '2010/November', 1330552799], ['EURCHF', '2002/March'],
@@ -561,9 +564,21 @@ function emulator() {
       note(10, 6, 'Emulator', 'open GBPUSD rejected: Invalid volume (retcode 10014)', 'error')] };
 }
 
+const ABOUT = { version: '0.2.0', revision: '3f9c2a71d0be', built: '2026-11-28T23:40:12Z', modified: false,
+  go: 'go1.27.4', system: 'linux/amd64', modules: [
+    ['github.com/BurntSushi/toml', 'v1.4.0'], ['github.com/andybalholm/brotli', 'v1.2.2'],
+    ['github.com/bodgit/plumbing', 'v1.3.0'], ['github.com/bodgit/sevenzip', 'v1.6.5'],
+    ['github.com/bodgit/windows', 'v1.0.1'], ['github.com/ferrobit/go-series', 'v0.1.0', true],
+    ['github.com/ferrobit/go-setjmp', 'v0.2.0', true], ['github.com/hashicorp/golang-lru/v2', 'v2.0.7'],
+    ['github.com/klauspost/compress', 'v1.19.0'], ['github.com/pierrec/lz4/v4', 'v4.1.34'],
+    ['github.com/spf13/afero', 'v1.15.0'], ['github.com/stangelandcl/ppmd', 'v0.1.1'],
+    ['github.com/ulikunitz/xz', 'v0.5.15'], ['go4.org', 'v0.0.0-20260112195520-a5071408f32f'],
+    ['golang.org/x/text', 'v0.40.0']].map(([path, version, local]) => ({ path, version, local: !!local })) };
+
 const ROUTES = [
   ['POST', /^\/api\/ping$/, () => ({})],
   ['POST', /^\/api\/browser$/, () => ({})],
+  ['GET', /^\/api\/about$/, () => ABOUT],
   ['GET', /^\/api\/import\/formats$/, () => FORMATS],
   ['POST', /^\/api\/import\/detect$/, (match, query) => {
     const name = (query.get('file') || '').toUpperCase();

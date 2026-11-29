@@ -11,6 +11,8 @@ const DRAG_STYLE = ".titlebar[data-window-drag] { -webkit-app-region: drag; }" +
 
 window.metaboxGui = {
   engine: "electron",
+  versions: { electron: process.versions.electron, chrome: process.versions.chrome,
+    node: process.versions.node, v8: process.versions.v8 },
   maximized: false,
   listeners: [],
   post(message) {

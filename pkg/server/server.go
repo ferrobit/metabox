@@ -110,7 +110,8 @@ func NewHandler(catalog *catalog.Catalog, dictionary *symbols.Database,
 		&http.Client{Timeout: download.HistDataTimeout}, download.HistDataURL,
 		download.HistDataPause), download.NewDukascopy(&http.Client{
 		Timeout: download.DukascopyTimeout}, download.DukascopyFeed, download.DukascopyList,
-		download.DukascopyWorkers, download.DukascopyRetry)})
+		download.DukascopyWorkers, download.DukascopyRetry), download.NewExness(&http.Client{
+		Timeout: download.ExnessTimeout}, download.ExnessTicks)})
 }
 
 func makeHandler(catalog *catalog.Catalog, dictionary *symbols.Database,
@@ -123,6 +124,7 @@ func makeHandler(catalog *catalog.Catalog, dictionary *symbols.Database,
 	mux.Handle("GET /", http.FileServerFS(web.Files))
 	mux.HandleFunc("POST /api/ping", hub.watchdog.ping)
 	mux.HandleFunc("POST /api/browser", openBrowser)
+	mux.HandleFunc("GET /api/about", readAbout)
 	mux.HandleFunc("GET /api/messages", hub.messages.list)
 	mux.HandleFunc("POST /api/messages/{id}/confirm", hub.messages.confirm)
 	mux.HandleFunc("GET /api/import/formats", api.listFormats)

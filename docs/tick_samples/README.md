@@ -26,6 +26,7 @@ Compiled: 2026-11-25.
    - [3.1 Dukascopy](#31-dukascopy)
    - [3.2 HistData.com](#32-histdatacom)
    - [3.3 TrueFX](#33-truefx)
+   - [3.4 Exness](#34-exness)
 4. [Trading platform exports](#4-trading-platform-exports)
    - [4.1 MetaTrader 5](#41-metatrader-5)
    - [4.2 NinjaTrader 8](#42-ninjatrader-8)
@@ -118,6 +119,7 @@ Compiled: 2026-11-25.
 | 16 | [16_finam_SBER_ticks_id_oper.txt](./16_finam_SBER_ticks_id_oper.txt) | Finam | MOEX | trades + id + side | `,` (selectable) | yes (optional) | `yyyyMMdd`, `HHmmss` | Moscow |
 | 17 | [17_quantconnect_lean_20140501_spy_Trade_Tick.csv](./17_quantconnect_lean_20140501_spy_Trade_Tick.csv) | QuantConnect LEAN | US equities and others | trades | `,` | no | ms since midnight | America/New_York |
 | 18 | [18_moex_orderlog_typeA.txt](./18_moex_orderlog_typeA.txt) | Moscow Exchange | MOEX stocks, bonds, FX | full order log | `,` | see notes | `HHMMSSZZZ[XXX]` | Moscow |
+| 19 | [19_exness_Exness_EURUSD_2024_01.csv](./19_exness_Exness_EURUSD_2024_01.csv) | Exness | FX, metals, indices | quotes | `,` | yes | `yyyy-MM-dd HH:mm:ss.SSSZ` | UTC |
 
 ---
 
@@ -272,6 +274,42 @@ Free registration is required. Files are monthly ZIPs per pair.
 
 - QuestDB tutorial with real `head` output: <https://questdb.com/blog/exploring-high-resolution-fx-data/>
 - Import guide: <https://forexsb.com/wiki/fsb/manual/truefx_data>
+
+### 3.4 Exness
+
+**Provider.** Exness, a retail FX and CFD broker. Site:
+<https://www.exness.com/tick-history/>. It offers the bid and ask ticks of its
+symbols since August 2015 without registration, one ZIP file per symbol and
+month at `https://ticks.ex2archive.com/ticks/<SYMBOL>/<yyyy>/<MM>/Exness_<SYMBOL>_<yyyy>_<MM>.zip`.
+The running month is updated every day. Some months of some symbols are
+missing (status 404), for example NZDCHF 2020-06.
+
+**File properties.**
+
+| Property | Value |
+|---|---|
+| File name | `Exness_<SYMBOL>_<yyyy>_<MM>.csv`, e.g. `Exness_EURUSD_2024_01.csv` |
+| Delimiter | `,` |
+| Header | yes: `"Exness","Symbol","Timestamp","Bid","Ask"` |
+| Quoting | text fields in `"` |
+
+**Fields.**
+
+| # | Name | Type | Unit | Values / notes |
+|---|---|---|---|---|
+| 1 | Exness | `string` | - | Always `exness` |
+| 2 | Symbol | `string` | - | `EURUSD`; account variants carry a suffix (`EURUSDm`) |
+| 3 | Timestamp | `date:yyyy-MM-dd HH:mm:ss.SSSZ` | ms | UTC, `Z` at the end |
+| 4 | Bid | `decimal` | quote currency | Trailing zeros dropped: `1.102` |
+| 5 | Ask | `decimal` | quote currency | |
+
+**Parser notes.**
+
+- No volume column.
+- A month of EURUSD is about 1 to 1.4 million rows, 6 to 9 MB zipped.
+
+**Sample:** [19_exness_Exness_EURUSD_2024_01.csv](./19_exness_Exness_EURUSD_2024_01.csv),
+the first rows of `Exness_EURUSD_2024_01.zip` downloaded on 2026-11-28.
 
 ---
 
@@ -1095,6 +1133,7 @@ loses microseconds in a double. Split the string.
 | `Time,Ask,Bid,AskVolume,BidVolume` or `Gmt time,Ask,Bid,...` | Dukascopy |
 | `yyyyMMdd HHmmssSSS,d,d,0` (9-digit time, 4 fields) | HistData |
 | `XXX/YYY,yyyyMMdd HH:mm:ss.SSS,d,d` | TrueFX |
+| `"Exness","Symbol","Timestamp","Bid","Ask"` | Exness |
 | `<DATE>\t<TIME>\t<BID>` | MetaTrader 5 |
 | `yyyyMMdd HHmmss[ fffffff];...` with `;` | NinjaTrader |
 | `MM/dd/yyyy,HH:mm:ss,...` (4 or 6 fields) | Kibot |

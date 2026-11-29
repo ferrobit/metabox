@@ -127,7 +127,7 @@ func makeDukascopyInstrument(entry dukascopyEntry) (dukascopyInstrument, error) 
 	return result, nil
 }
 
-func dukascopyPeriod(year, month int) (time.Time, time.Time) {
+func utcPeriod(year, month int) (time.Time, time.Time) {
 	if month == 0 {
 		return time.Date(year, 1, 1, 0, 0, 0, 0, time.UTC),
 			time.Date(year+1, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -152,7 +152,7 @@ func (self *Dukascopy) Info() Info {
 }
 
 func (self *Dukascopy) Period(year, month int) (time.Time, time.Time) {
-	return dukascopyPeriod(year, month)
+	return utcPeriod(year, month)
 }
 
 func (self *Dukascopy) Symbols(ctx context.Context, data quote.Data) ([]Symbol, error) {
@@ -205,7 +205,7 @@ func (self *Dukascopy) internalArchives(ctx context.Context, data quote.Data, sy
 			continue
 		}
 		for month := 1; month <= 12; month++ {
-			from, to := dukascopyPeriod(year, month)
+			from, to := utcPeriod(year, month)
 			if !to.After(start) || from.After(now) {
 				continue
 			}

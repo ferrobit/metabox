@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -79,6 +80,24 @@ func makeTerminals(t *testing.T, library *catalog.Catalog) *desk.Manager {
 	require.NoError(t, err)
 	t.Cleanup(terminals.Close)
 	return terminals
+}
+
+func TestNewHandler_About(t *testing.T) {
+	library := catalog.NewCatalog(t.TempDir())
+	defer library.Free()
+	server := httptest.NewServer(NewHandler(library, makeDictionary(t), makeTerminals(t, library)))
+	defer server.Close()
+	status, body := doRequest(t, "GET", server.URL+"/api/about", "")
+	require.Equal(t, http.StatusOK, status)
+	var record aboutRecord
+	require.NoError(t, json.Unmarshal([]byte(body), &record))
+	require.Equal(t, Version, record.Version)
+	require.True(t, strings.HasPrefix(record.Go, "go"))
+	require.Contains(t, record.System, "/")
+	require.NotNil(t, record.Modules)
+	require.True(t, slices.IsSortedFunc(record.Modules, func(first, second moduleRecord) int {
+		return strings.Compare(first.Path, second.Path)
+	}))
 }
 
 func TestNewHandler_API(t *testing.T) {
@@ -531,7 +550,7 @@ func TestNewHandler_Import(t *testing.T) {
 		require.Equal(t, http.StatusOK, status)
 		var formats []imports.Info
 		require.NoError(t, json.Unmarshal([]byte(body), &formats))
-		require.Len(t, formats, 25)
+		require.Len(t, formats, 26)
 		require.Equal(t, quote.VersionV1, formats[0].Version)
 		require.Contains(t, body, `"providerId":"dukascopy"`)
 	}

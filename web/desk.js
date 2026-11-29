@@ -64,6 +64,8 @@ const desk = (() => {
       "Free archive of FX quotes: ticks and one-minute bars in monthly files."],
     ["truefx", "TrueFX", "https://www.truefx.com", "vendor", ["Forex"], "",
       "Free tick quotes of the major FX pairs in monthly archives."],
+    ["exness", "Exness", "https://www.exness.com", "broker", ["Forex", "CFD"], "",
+      "Broker. Free bid and ask ticks of FX pairs, metals and indices since 2015, monthly archives."],
     ["metatrader5", "MetaTrader 5", "https://www.metatrader5.com", "platform",
       ["Forex", "CFD", "Futures", "Stocks"], "bridge",
       "Trading platform of MetaQuotes. Any broker symbol: exported ticks and bars, and live " +

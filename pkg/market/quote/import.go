@@ -20,6 +20,7 @@ const (
 	FormatDukascopy     Format = "dukascopy"
 	FormatHistData      Format = "histdata"
 	FormatTrueFX        Format = "truefx"
+	FormatExness        Format = "exness"
 	FormatTardisQuotes  Format = "tardis-quotes"
 	FormatPolygonQuotes Format = "polygon-quotes"
 )

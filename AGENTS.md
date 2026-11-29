@@ -131,16 +131,20 @@
 
 ## Questions
 
-- If a task, a term or a part of it can be read in more than one way, or you do not know the
-  thing well (a method, a formula, a standard), ask the user BEFORE you build anything. A wrong
-  guess costs a rework and the user's time to check it; one question costs a minute.
-- The user dictates by voice: words may be misrecognized or the explanation may be incomplete.
-  If something does not fit, ask again instead of choosing a reading yourself.
+- Look up an unknown term, method, formula or fact yourself (the web, the repository, the
+  project files) and do not ask the user about it. Do not ask about what the project already
+  answers either (which libraries are used, licenses, versions, the language of the UI).
+- Ask only when the user's intent is truly ambiguous: the task can be read in more than one
+  way and a search does not settle it. A wrong guess costs a rework; one question costs a minute.
+- The user dictates by voice: words may be misrecognized. Read by meaning first; ask only if
+  the meaning still does not fit.
 - Ask in a plain message: short numbered questions, each with your default answer, so the user
   can reply "ok" or correct one number. Do not write to the user's computer until the answers
   are in.
-- Example of what went wrong: "a Fourier indicator of the visible window, drawn below" meant a
-  frequency analysis (the spectrum of the window); a smoothed price line was built instead.
+- Examples: "a Fourier indicator of the visible window" is a frequency analysis (the spectrum
+  of the window); a web search settles it, a smoothed price line was built instead. "An About
+  dialog with all copyrights and libraries" needs no questions: the libraries are in go.mod
+  and web/vendor.
 
 ## Mistakes
 

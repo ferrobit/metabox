@@ -90,6 +90,7 @@ func TestFactory_Detect(t *testing.T) {
 		{quote.FormatPolygonTrades, "A", 1}, {quote.FormatPolygonQuotes, "MSFT", 3},
 		{quote.FormatFinam, "SBER", 6}, {quote.FormatFinam, "", 6},
 		{quote.FormatLean, "spy", 6}, {quote.FormatMoexOrderLog, "LSRG", 1},
+		{quote.FormatExness, "EURUSD", 8},
 	}
 	for index, item := range expected {
 		name, data := readSample(t, fmt.Sprintf("%02d", index+1))
@@ -178,7 +179,7 @@ func TestFactory_Find(t *testing.T) {
 		require.False(t, formats[info.Format])
 		formats[info.Format] = true
 	}
-	require.Len(t, formats, 25)
+	require.Len(t, formats, 26)
 }
 
 func TestOpen_Candles(t *testing.T) {

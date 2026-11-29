@@ -219,7 +219,7 @@ the curve of the closed profit. The web interface asks for the snapshots once a 
 
 | Package | Role |
 |---|---|
-| `pkg/market/import/download` | `Source`: the symbols of a site, the archives of a symbol, the fetch of one archive. `HistData` is the source of HistData.com, `Dukascopy` the source of the Dukascopy feed. `CheckZip` checks a downloaded archive. |
+| `pkg/market/import/download` | `Source`: the symbols of a site, the archives of a symbol, the fetch of one archive. `HistData` is the source of HistData.com, `Dukascopy` the source of the Dukascopy feed, `Exness` the source of the Exness tick archive. `CheckZip` checks a downloaded archive. |
 | `pkg/catalog` (`download.go`) | `StartDownload` runs one job: list, download, check, import, mark, delete or keep. `DownloadSymbols` adds what the databases hold. |
 | `pkg/server` (`download.go`) | `GET /api/import/web`, `GET /api/import/web/{source}/symbols`, `POST /api/import/web/{source}`; the job is read and cancelled like an import job. |
 
@@ -239,6 +239,12 @@ The source fetches the files of a month with several workers and packs them into
 with a CSV file in the format of the Dukascopy export; bars without volume (closed market) are
 left out. A missing or empty file is a period without records; a failed file is asked for up to
 six times, with a growing pause.
+
+Exness keeps one zip file per symbol and month at
+`ticks.ex2archive.com/ticks/<SYMBOL>/<yyyy>/<mm>/Exness_<SYMBOL>_<yyyy>_<mm>.zip`, since August
+2015; the running month is updated every day. The CSV holds bid and ask with UTC times. The page
+that lists the symbols does not answer programs, so the source knows the 28 major and cross FX
+pairs itself; a month without a file (status 404) is a period without an archive.
 
 Rules of an update:
 
