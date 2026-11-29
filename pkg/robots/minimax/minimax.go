@@ -105,6 +105,14 @@ type minimax struct {
 	ready     bool
 	history   int
 	attempts  int
+	band      float64
+	above     float64
+	below     float64
+	gated     bool
+	entered   bool
+	rebuild   bool
+	entry     int
+	side      int
 	past      []types.MqlTick
 	tick      types.MqlTick
 	request   types.MqlTradeRequest
@@ -121,6 +129,7 @@ const (
 	MaxPeriod     = 1e7
 	MaxMemory     = 1000
 	MaxDepth      = 60
+	MaxBand       = 100
 	MaxHistory    = 1 << 20
 	Attempts      = 3
 	CurvePoints   = 160
@@ -134,6 +143,7 @@ const (
 	WaitDip    = "a dip in the spectrum"
 	WaitTurn   = "a turn of the filtered price"
 	WaitPrice  = "a turn of the price"
+	WaitBand   = "the price to leave the noise band"
 )
 
 const (
@@ -148,13 +158,21 @@ const (
 	MethodWavelets
 )
 
+// NOTE: What the robot does when the price leaves the band of the noise: goes with the price or
+// NOTE: against it.
+const (
+	EntryBreakout = iota
+	EntryReturn
+)
+
 // NOTE: Nothing of the method is a constant: every number of it is an input, to be tuned by hand.
 // NOTE: The spectrum is averaged over about `memory` windows. A dip of `depth` dB counts. The
 // NOTE: wanted period follows a dip that moved by more than `change` percent of it, the period of
 // NOTE: the filter goes to the wanted one by `glide` percent of itself per sample at most.
-var Program = robot.Program{ID: ID, Name: "Minimax", Version: "2.1.0", Style: "Cycles",
-	Description: "Trades the turns of the price filtered at the first dip of its spectrum " +
-		"(Fourier or wavelets). Buys when the filtered line turns up, sells when it turns down.",
+var Program = robot.Program{ID: ID, Name: "Minimax", Version: "2.2.0", Style: "Cycles",
+	Description: "Filters the price at the first dip of its spectrum (Fourier or wavelets). " +
+		"Trades when the price leaves the band of the noise around the filtered line; without " +
+		"the band, at the turns of the line.",
 	Inputs: []robot.Input{
 		{Key: "window", Title: "Length, seconds (0: by samples)", Value: 600, Group: GroupWindow},
 		{Key: "samples", Title: "Samples, at most", Value: 4096, Group: GroupWindow},
@@ -181,6 +199,9 @@ var Program = robot.Program{ID: ID, Name: "Minimax", Version: "2.1.0", Style: "C
 			Group: GroupSmoothing},
 		{Key: "restore", Title: "Restored price on the chart (0: off, 1: on)", Value: 1,
 			Group: GroupSmoothing},
+		{Key: "band", Title: "Noise band, multiplier (0: off)", Value: 1.2, Group: GroupTrading},
+		{Key: "entry", Title: "Beyond the band (0: follow the breakout, 1: trade the return)",
+			Value: 0, Group: GroupTrading},
 		{Key: "lots", Title: "Volume, lots", Value: 1, Group: GroupTrading},
 		{Key: "stop", Title: "Stop loss, points", Value: 300, Group: GroupTrading}}}
 
@@ -230,6 +251,10 @@ func New(settings robot.Settings) (mt5.Handler, error) {
 		return nil, fmt.Errorf("invalid spectrum averaging (%v)", inputs["memory"])
 	} else if !(inputs["depth"] >= 0 && inputs["depth"] <= MaxDepth) {
 		return nil, fmt.Errorf("invalid dip depth (%v)", inputs["depth"])
+	} else if !(inputs["band"] >= 0 && inputs["band"] <= MaxBand) {
+		return nil, fmt.Errorf("invalid noise multiplier (%v)", inputs["band"])
+	} else if inputs["entry"] != EntryBreakout && inputs["entry"] != EntryReturn {
+		return nil, fmt.Errorf("invalid entry beyond the band (%v)", inputs["entry"])
 	} else if !(inputs["change"] >= 0 && inputs["change"] <= 100) {
 		return nil, fmt.Errorf("invalid period dead band (%v)", inputs["change"])
 	} else if !(inputs["glide"] >= 0 && inputs["glide"] <= 100) {
@@ -281,8 +306,13 @@ func New(settings robot.Settings) (mt5.Handler, error) {
 	if result.clock {
 		result.moments, result.times = make([]float64, window), make([]float64, window)
 	}
-	if result.restore {
+	if !result.plain {
+		result.band, result.entry = inputs["band"], int(inputs["entry"])
+	}
+	if result.rebuild = result.restore || result.band > 0; result.rebuild {
 		result.restored = make([]float64, CurvePoints)
+	}
+	if result.restore {
 		result.curve = chart.Curve(robot.Plot{Key: "restored", Title: "Restored price",
 			Format: robot.FormatPrice})
 	}
@@ -345,30 +375,72 @@ func (self *minimax) OnTick() {
 	}
 	self.stamp = int64(self.tick.TimeMsc)
 	signal := self.update(int64(self.tick.Time), self.tick.Bid)
-	self.zone.Set(self.stamp, self.stamp-self.reach())
-	if self.turned = self.turned || signal != 0; self.waits != "" {
+	upper, lower := 0.0, 0.0
+	if self.gated {
+		upper, lower = self.line+self.above, self.line-self.below
+	}
+	self.zone.Set(self.stamp, self.stamp-self.reach(), upper, lower)
+	if self.gated {
+		self.trigger(upper, lower)
+	} else if signal != 0 && self.band == 0 {
+		self.turned = true
+		self.enter(signal > 0, self.turn())
+	}
+	if self.waits != "" {
 		self.tell()
 	}
-	if signal == 0 {
+}
+
+// NOTE: trigger is a Schmitt trigger over the band of the noise around the line: it switches up
+// NOTE: when the price has risen over the upper level and down when it has fallen under the lower
+// NOTE: one, and stays as it is in between. A switch is a trade: with the breakout up is a buy,
+// NOTE: with the return up is a sell. The price held against a level is the one the trade is made
+// NOTE: at: the ask for a buy, the bid for a sell.
+func (self *minimax) trigger(upper float64, lower float64) {
+	rise, fall := self.tick.Ask, self.tick.Bid
+	if self.entry == EntryReturn {
+		rise, fall = fall, rise
+	}
+	side := self.side
+	if float64(rise) > upper {
+		side = 1
+	} else if float64(fall) < lower {
+		side = -1
+	}
+	if side == self.side {
 		return
 	}
+	self.side, self.entered = side, true
+	reason := fmt.Sprintf("the price over the noise band (%v)", self.format(types.Double(upper)))
+	if side < 0 {
+		reason = fmt.Sprintf("the price under the noise band (%v)", self.format(types.Double(lower)))
+	}
+	self.enter((side > 0) == (self.entry == EntryBreakout), reason)
+}
+
+// NOTE: enter turns the robot to a side: a position of the other side is closed, a new one is
+// NOTE: opened unless the robot holds one of that side already.
+func (self *minimax) enter(buy bool, reason string) {
 	current, found := self.position()
-	if found && current.buy != (signal > 0) {
-		found = !self.close(&current)
+	if found && current.buy != buy {
+		found = !self.close(&current, reason)
 	}
 	if !found {
-		self.open(signal > 0)
+		self.open(buy)
 	}
 }
 
 // NOTE: waiting names what the robot waits for before its first trade: its window, then a dip of
-// NOTE: the spectrum to put the filter at, then the first turn of the filtered price.
+// NOTE: the spectrum to put the filter at, then the price beyond the band of the noise or, without
+// NOTE: the band, the first turn of the line.
 func (self *minimax) waiting() string {
 	if !self.begun && !self.plain {
 		return WaitWindow
 	} else if !self.drawn() {
 		return WaitDip
-	} else if self.turned {
+	} else if self.band > 0 && !self.entered {
+		return WaitBand
+	} else if self.band > 0 || self.turned {
 		return ""
 	} else if self.plain {
 		return WaitPrice
@@ -637,10 +709,39 @@ func (self *minimax) fit() {
 	self.picture.Set(self.stamp, shown.Level, float64(shown.Top), float64(shown.Length), picked,
 		span)
 	self.samples.Draw(self.stamp, self.reach(), self.thin())
-	if self.restore && self.filter.Ready() && self.spectrum.Span > 0 &&
-		self.spectrum.Restore(self.spectrum.Span/self.filter.Period(), self.restored) {
+	if !self.rebuild || !self.filter.Ready() || !(self.spectrum.Span > 0) ||
+		!self.spectrum.Restore(self.spectrum.Span/self.filter.Period(), self.restored) {
+		return
+	}
+	if self.restore {
 		self.curve.Draw(self.stamp, self.reach(), self.restored)
 	}
+	if self.band > 0 {
+		self.gauge()
+	}
+}
+
+// NOTE: gauge takes the noise of the window: what is left of its prices without the restored
+// NOTE: price (the window without its short waves). The largest rise over the restored price and
+// NOTE: the largest fall under it, times the multiplier, are the levels over and under the line
+// NOTE: that the price has to pass before a position is opened.
+func (self *minimax) gauge() {
+	last, points := len(self.window)-1, len(self.restored)-1
+	up, down, span := 0.0, 0.0, 0.0
+	if self.clock {
+		span = self.times[last] - self.times[0]
+	}
+	for index, value := range self.window {
+		place := float64(index) / float64(max(last, 1)) * float64(points)
+		if span > 0 {
+			place = (self.times[index] - self.times[0]) / span * float64(points)
+		}
+		lower := min(int(place), points-1)
+		smooth := self.restored[lower] +
+			(self.restored[lower+1]-self.restored[lower])*(place-float64(lower))
+		up, down = max(up, value-smooth), max(down, smooth-value)
+	}
+	self.above, self.below, self.gated = up*self.band, down*self.band, true
 }
 
 // NOTE: thin lays the window the spectrum was computed from over the points of its picture: evenly
@@ -684,7 +785,7 @@ func (self *minimax) choose() *Spectrum {
 		share = min(1, float64(self.refit)/(float64(self.length)*self.memory))
 	}
 	shown, computed := &self.spectrum, false
-	if self.method == MethodFourier || self.restore {
+	if self.method == MethodFourier || self.rebuild {
 		computed = self.spectrum.Compute(self.times, self.window, self.harmonics)
 	}
 	if self.method == MethodWavelets {
@@ -815,7 +916,7 @@ func (self *minimax) open(buy bool) bool {
 	return true
 }
 
-func (self *minimax) close(current *holding) bool {
+func (self *minimax) close(current *holding, reason string) bool {
 	kind, price := types.OrderTypeSell, self.tick.Bid
 	if !current.buy {
 		kind, price = types.OrderTypeBuy, self.tick.Ask
@@ -827,7 +928,7 @@ func (self *minimax) close(current *holding) bool {
 		return false
 	}
 	self.journal.Record(robot.LevelInfo, fmt.Sprintf("position #%v closed at %v by %v",
-		current.ticket, self.format(self.pick(self.result.Price, price)), self.turn()))
+		current.ticket, self.format(self.pick(self.result.Price, price)), reason))
 	return true
 }
 

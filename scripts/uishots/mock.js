@@ -495,9 +495,9 @@ const DESK_ROBOTS = [{ id: 'ma-cross', name: 'MA Cross', version: '1.5.0', style
     { key: 'lots', title: 'Volume, lots', value: 0.1 }, { key: 'stop', title: 'Stop loss, points', value: 350 },
     { key: 'take', title: 'Take profit, points', value: 700 },
     { key: 'trail', title: 'Trailing stop, points', value: 200 }] },
-{ id: 'minimax', name: 'Minimax', version: '2.1.0', style: 'Cycles',
-  description: 'Trades the turns of the price filtered at the first dip of its spectrum (Fourier or wavelets). ' +
-    'Buys when the filtered line turns up, sells when it turns down.',
+{ id: 'minimax', name: 'Minimax', version: '2.2.0', style: 'Cycles',
+  description: 'Filters the price at the first dip of its spectrum (Fourier or wavelets). Trades when the price ' +
+    'leaves the band of the noise around the filtered line; without the band, at the turns of the line.',
   inputs: [{ key: 'window', title: 'Length, seconds (0: by samples)', value: 600, group: 'Window' },
     { key: 'samples', title: 'Samples, at most', value: 4096, group: 'Window' },
     { key: 'least', title: 'Filled before trading, %', value: 100, group: 'Window' },
@@ -519,6 +519,9 @@ const DESK_ROBOTS = [{ id: 'ma-cross', name: 'MA Cross', version: '1.5.0', style
     { key: 'change', title: 'Period dead band, %', value: 20, group: 'Smoothing' },
     { key: 'glide', title: 'Period glide, % per sample (0: at once)', value: 2, group: 'Smoothing' },
     { key: 'restore', title: 'Restored price on the chart (0: off, 1: on)', value: 1, group: 'Smoothing' },
+    { key: 'band', title: 'Noise band, multiplier (0: off)', value: 1.2, group: 'Trading' },
+    { key: 'entry', title: 'Beyond the band (0: follow the breakout, 1: trade the return)', value: 0,
+      group: 'Trading' },
     { key: 'lots', title: 'Volume, lots', value: 1, group: 'Trading' },
     { key: 'stop', title: 'Stop loss, points', value: 300, group: 'Trading' }] }];
 const DESK_SYMBOLS = [['dukascopy', 'EURUSD', 100000], ['dukascopy', 'GBPUSD', 100000], ['dukascopy', 'USDJPY', 100000],
@@ -651,9 +654,9 @@ function pair() {
 }
 
 // NOTE: The same bench with a Minimax that has not traded yet: it tells what it waits for.
-function waiting() {
+function waiting(wait) {
   const base = pair();
-  Object.assign(base.instances[base.instances.length - 1], { wait: 'a dip in the spectrum', first: 0, trades: 0,
+  Object.assign(base.instances[base.instances.length - 1], { wait: wait || 'a dip in the spectrum', first: 0, trades: 0,
     wins: 0, profit: 0, drawdown: 0, curve: [] });
   return base;
 }
@@ -751,6 +754,7 @@ function spectra(query) {
 
 // NOTE: The lines the robots of an emulator draw on the chart of EURUSD, up to the clock of the desk:
 // two averages of MA Cross and, when asked, the filtered price of Minimax and its last Fourier spectrum.
+// 'minimax-turns' is Minimax without its band of the noise: its window is a shaded stretch.
 function plots(query, programs) {
   const ticks = ticksOf('EURUSD');
   const after = Number(query && query.get('epoch')) === PLOT_EPOCH ? Number(query.get('after')) : 0;
@@ -768,7 +772,8 @@ function plots(query, programs) {
     return { time, value };
   };
   // NOTE: The window of Minimax is its last 512 ticks: an area that ends at each tick, its length in seconds.
-  const zone = () => {
+  // With a band it has the levels of the noise over and under the last value of the filtered line.
+  const zone = (line, band) => {
     const time = [];
     const value = [];
     for (let index = 0; index < TICK_COUNT && ticks[index * 3] <= DESK_TIME; index++) {
@@ -777,15 +782,19 @@ function plots(query, programs) {
         value.push(round((ticks[index * 3] - ticks[Math.max(0, index - 511) * 3]) / 1000, 3));
       }
     }
-    return { time, value };
+    const level = line.value[line.value.length - 1];
+    return band && level ? { time, value, upper: round(level + 0.00016, 7), lower: round(level - 0.00012, 7) } :
+      { time, value };
   };
+  const filtered = smooth(1 / 25);
+  const minimax = (band) => ({ robot: 'bot-5002', program: 'minimax', name: 'Minimax', symbol: 'EURUSD', plots: [
+    Object.assign({ key: 'line', title: 'Filtered price', pane: '', format: 'price' }, filtered),
+    Object.assign({ key: 'zone', title: 'Window', pane: '', format: '', kind: 'area' }, zone(filtered, band))],
+  spectra: [spectrumAt(DESK_TIME), windowAt(DESK_TIME), curveAt(DESK_TIME)] });
   const all = { 'ma-cross': { robot: 'bot-5001', program: 'ma-cross', name: 'MA Cross', symbol: 'EURUSD', plots: [
     Object.assign({ key: 'fast', title: 'Fast average 12', pane: '', format: 'price' }, smooth(1 / 60)),
     Object.assign({ key: 'slow', title: 'Slow average 48', pane: '', format: 'price' }, smooth(1 / 240))] },
-  minimax: { robot: 'bot-5002', program: 'minimax', name: 'Minimax', symbol: 'EURUSD', plots: [
-    Object.assign({ key: 'line', title: 'Filtered price', pane: '', format: 'price' }, smooth(1 / 25)),
-    Object.assign({ key: 'zone', title: 'Window', pane: '', format: '', kind: 'area' }, zone())],
-  spectra: [spectrumAt(DESK_TIME), windowAt(DESK_TIME), curveAt(DESK_TIME)] } };
+  minimax: minimax(true), 'minimax-turns': minimax(false) };
   return { epoch: PLOT_EPOCH, time: DESK_TIME, robots: (programs || ['ma-cross']).map((name) => all[name]) };
 }
 

@@ -565,7 +565,7 @@ func TestEmulator_Plots(t *testing.T) {
 			map[string]float64{"window": 0, "samples": 64, "harmonics": 16, "refit": 4,
 				"lots": 0.01}
 		require.NoError(t, emulator.AttachRobot(other))
-		require.Equal(t, minimax.WaitTurn, emulator.Snapshot().Instances[1].Wait)
+		require.Equal(t, minimax.WaitBand, emulator.Snapshot().Instances[1].Wait)
 		require.Empty(t, emulator.Snapshot().Instances[0].Wait)
 		_, err = emulator.Advance(500)
 		require.NoError(t, err)
@@ -582,6 +582,10 @@ func TestEmulator_Plots(t *testing.T) {
 		require.Equal(t, both.Robots[1].Plots[0].Time[500], zone.Time[499])
 		require.Equal(t, 63.0, zone.Value[0])
 		require.Equal(t, 63.0, zone.Value[499])
+		require.Greater(t, zone.Upper, both.Robots[1].Plots[0].Value[500])
+		require.Less(t, zone.Lower, both.Robots[1].Plots[0].Value[500])
+		require.Zero(t, both.Robots[0].Plots[0].Upper)
+		require.Zero(t, both.Robots[0].Plots[0].Lower)
 		require.True(t, journalHas(emulator.Snapshot(), "64 ticks of the history taken: 64 of 64"))
 		require.Empty(t, both.Robots[0].Spectra)
 		require.Len(t, both.Robots[1].Spectra, 3)

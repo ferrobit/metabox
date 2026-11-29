@@ -48,10 +48,12 @@ type Curve interface {
 }
 
 // NOTE: Area takes the stretch of time a robot works on: at the moment `time` it looks at the
-// NOTE: prices since `start` (milliseconds). The chart shades the stretch of the moment on the
-// NOTE: screen over the prices: a robot that tells it with every tick has it up to the last tick.
+// NOTE: prices since `start` (milliseconds). With levels (upper > lower, prices) the chart draws
+// NOTE: two lines over the stretch, at these levels: the band the robot acts beyond. Without
+// NOTE: them it shades the stretch over the whole height. A robot that tells it with every tick
+// NOTE: has it up to the last tick.
 type Area interface {
-	Set(time int64, start int64)
+	Set(time int64, start int64, upper float64, lower float64)
 }
 
 // NOTE: Chart is where a robot declares what it draws. It asks once, when it is created.
@@ -163,7 +165,7 @@ func (self NilChart) Area(plot Plot) Area {
 	return NilArea{}
 }
 
-func (self NilArea) Set(time int64, start int64) {
+func (self NilArea) Set(time int64, start int64, upper float64, lower float64) {
 }
 
 func (self NilStatus) Wait(text string) {

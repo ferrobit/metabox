@@ -113,6 +113,8 @@ const SPECTRUM_TICKS = 6;
 const ROBOT_LABEL_GAP = 0.06;
 const ZONE_TONE = 0.1;
 const ZONE_EDGE = 0.45;
+const BAND_WIDTH = 1.5;
+const BAND_TONE = 0.85;
 const SPECTRUM_SAME = 0.04;
 const SPECTRUM_FLOOR = -60;
 const WINDOW_EDGE = 0.08;
@@ -749,7 +751,8 @@ function robotIndicator(group) {
         ...(indicator.plots.curves || []).map((curve, index) => line(curve.title,
           robotCurve(source, curve.last), { color: indicator.plots.lines.length + index,
             style: { type: "dashed", width: 1.25 } }))],
-        zones: (indicator.plots.zones || []).map(robotZone) } };
+        zones: (indicator.plots.zones || []).map(robotZone),
+        detail: () => bandText(indicator.plots.zones || [], source.point) } };
     ROBOT_INDICATORS.set(group.id, indicator);
   }
   const curves = group.curves || [];
@@ -763,7 +766,7 @@ function robotIndicator(group) {
     about: spectrum ? "The window of the robot (thin line) and the spectrum it computed from it, in dB. The " +
       "dashed line is the period of its filter." :
       `Drawn by the robot: ${titles}${(group.zones || []).length > 0 ?
-        "; the shaded stretch of the prices is its window" : ""}.` });
+        "; its window is the stretch under the two lines of its band, shaded when it has no band" : ""}.` });
 }
 
 // NOTE: A curve of a robot is a whole line for one moment: its values lie evenly in time over the `span`
@@ -864,13 +867,22 @@ function robotWindow(title, shown, color) {
     style: { width: 1.25, opacity: 0.9 } });
 }
 
-// NOTE: The stretch of time a robot works on now (an area of the robot, see desk.chartPlots): [start, end]
-// in milliseconds, null when the robot has told none. A robot tells it with every tick, so the stretch
-// ends at its last tick.
+// NOTE: The stretch of time a robot works on now (an area of the robot, see desk.chartPlots): [start, end,
+// upper, lower], the times in milliseconds, null when the robot has told none. A robot tells it with
+// every tick, so the stretch ends at its last tick. The levels are a band of prices over the stretch:
+// both are 0 when the robot has none.
 function robotZone(zone) {
   const index = zone.time.length - 1;
   const length = index >= 0 ? zone.value[index] : NaN;
-  return length >= 0 ? [zone.time[index] - length * 1000, zone.time[index]] : null;
+  return length >= 0 ? [zone.time[index] - length * 1000, zone.time[index], zone.upper || 0, zone.lower || 0] :
+    null;
+}
+
+// NOTE: The band of the first area that has one, for the hint of the chip of a robot.
+function bandText(zones, point) {
+  const zone = zones.find((entry) => entry.upper > entry.lower);
+  const digits = Math.max(0, Math.round(-Math.log10(point || 1)));
+  return zone ? `Band of the robot: ${zone.lower.toFixed(digits)} – ${zone.upper.toFixed(digits)}` : "";
 }
 
 // NOTE: The places of the points of a still picture across its pane: 0 at the left edge, 1 at the right.
@@ -2250,15 +2262,22 @@ class ChartStudy {
         { name: "text", type: "ordinal" }, "marked"], encode: { x: "x", y: "zero" }, data: result.labels, renderItem: labelsRenderer(colors, STUDY_COLORS[item.color %
         STUDY_COLORS.length]), clip: false, animation: false, z: 4 });
     }
-    // NOTE: The window of a robot is a shaded stretch of the prices, from its far edge to its last tick.
+    // NOTE: The window of a robot runs from its far edge to its last tick. With a band of prices it is
+    // two lines, the upper level and the lower one; without one it is a shaded stretch of the prices.
     if (result.zones && result.zones.length > 0) {
       const color = this.partColor(item, {}, 0, colors);
+      const zones = result.zones.filter(Boolean).map(([start, end, upper, lower]) =>
+        [this.placeOf(start), this.placeOf(end), upper, lower])
+        .filter(([start, end]) => Number.isFinite(start) && end > start);
+      const banded = ([, , upper, lower]) => upper > lower;
       list.push({ ...base, id: `${item.id}/zones`, type: "line", data: [], animation: false,
         markArea: { silent: true, animation: false, itemStyle: { color: alphaColor(color, ZONE_TONE),
           borderColor: alphaColor(color, ZONE_EDGE), borderWidth: 1 },
-        data: result.zones.filter(Boolean).map(([start, end]) => [this.placeOf(start), this.placeOf(end)])
-          .filter(([start, end]) => Number.isFinite(start) && end > start)
-          .map(([start, end]) => [{ xAxis: start }, { xAxis: end }]) } });
+        data: zones.filter((zone) => !banded(zone)).map(([start, end]) => [{ xAxis: start }, { xAxis: end }]) },
+        markLine: { silent: true, symbol: "none", animation: false, label: { show: false },
+          lineStyle: { color, type: "solid", width: BAND_WIDTH, opacity: BAND_TONE },
+          data: zones.filter(banded).flatMap(([start, end, upper, lower]) => [upper, lower].map((level) =>
+            [{ coord: [start, level] }, { coord: [end, level] }])) } });
     }
     const levels = indicator.levels || [];
     if (levels.length || indicator.zone) {

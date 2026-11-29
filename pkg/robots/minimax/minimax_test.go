@@ -46,6 +46,8 @@ type testArea struct {
 	plot   robot.Plot
 	times  []int64
 	starts []int64
+	uppers []float64
+	lowers []float64
 }
 
 type testStatus struct {
@@ -124,8 +126,9 @@ func (self *testChart) Area(plot robot.Plot) robot.Area {
 	return self.areas[len(self.areas)-1]
 }
 
-func (self *testArea) Set(time int64, start int64) {
+func (self *testArea) Set(time int64, start int64, upper float64, lower float64) {
 	self.times, self.starts = append(self.times, time), append(self.starts, start)
+	self.uppers, self.lowers = append(self.uppers, upper), append(self.lowers, lower)
 }
 
 func (self *testStatus) Wait(text string) {
@@ -164,6 +167,7 @@ func testInputs(changes map[string]float64) map[string]float64 {
 		result[input.Key] = input.Value
 	}
 	result["clock"], result["restore"], result["history"], result["window"] = 0, 0, 0, 0
+	result["band"] = 0
 	for key, value := range changes {
 		result[key] = value
 	}
@@ -239,6 +243,16 @@ func dealComments(t *testing.T, server *virtual.Virtual) []string {
 		}
 	}
 	return result
+}
+
+func heldSide(server *virtual.Virtual) int {
+	if server.PositionsTotal() == 0 || server.PositionGetTicket(0) == 0 {
+		return 0
+	} else if types.EnumPositionType(server.PositionGetInteger(types.PositionType)) ==
+		types.PositionTypeBuy {
+		return 1
+	}
+	return -1
 }
 
 func TestFamilyName_Values(t *testing.T) {
@@ -412,7 +426,8 @@ func TestNew_Errors(t *testing.T) {
 		{"clock": 2}, {"clock": 0.5}, {"method": 2}, {"method": 0.5}, {"method": -1},
 		{"cycles": 0.25}, {"cycles": MaxCycles + 1}, {"memory": -1}, {"memory": MaxMemory + 1},
 		{"depth": -1}, {"depth": MaxDepth + 1}, {"change": -1}, {"change": 101}, {"glide": -1},
-		{"glide": 101}, {"restore": 2}} {
+		{"glide": 101}, {"restore": 2}, {"band": -1}, {"band": MaxBand + 1}, {"entry": 2},
+		{"entry": 0.5}, {"entry": -1}} {
 		_, err := New(robot.Settings{Symbol: TestSymbol, Inputs: testInputs(changes)})
 		require.Error(t, err)
 	}
@@ -420,6 +435,128 @@ func TestNew_Errors(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, int64(1), handler.(*minimax).timeframe)
 	require.Equal(t, robot.NilJournal{}, handler.(*minimax).journal)
+}
+
+func TestMinimax_Band(t *testing.T) {
+	series := testSeries(TestTicks)
+	inputs := map[string]float64{"window": 63, "samples": 64, "harmonics": 16, "refit": 4,
+		"stop": 0, "band": 1.2, "lots": 0.01}
+	{
+		chart, status, journal := &testChart{}, &testStatus{}, &testJournal{}
+		server := makeServer(t, virtual.DefaultSymbol(TestSymbol))
+		handler, err := New(robot.Settings{Symbol: TestSymbol, Timeframe: 5, Magic: 7,
+			Inputs: testInputs(inputs), Chart: chart, Status: status, Journal: journal})
+		require.NoError(t, err)
+		handler.(expert.Binder).Bind(server)
+		require.Empty(t, chart.curves)
+		require.Equal(t, types.Int(types.InitSucceeded), handler.OnInit())
+		playSince(t, server, handler, series[:1000], 0)
+		target, zone, line := handler.(*minimax), chart.areas[0], chart.lines[0]
+		require.Equal(t, WaitWindow, status.texts[0])
+		require.Equal(t, WaitBand, status.texts[1])
+		require.Equal(t, "", status.texts[len(status.texts)-1])
+		require.Len(t, zone.uppers, 1000)
+		for index := range 63 {
+			require.Zero(t, zone.uppers[index])
+			require.Zero(t, zone.lowers[index])
+		}
+		for index := 63; index < 1000; index++ {
+			require.Greater(t, zone.uppers[index], line.values[index-63])
+			require.Less(t, zone.lowers[index], line.values[index-63])
+		}
+		require.InDelta(t, target.line+target.above, zone.uppers[999], 1e-12)
+		require.InDelta(t, target.line-target.below, zone.lowers[999], 1e-12)
+		require.True(t, journal.has("by the price over the noise band ("))
+		require.True(t, journal.has("by the price under the noise band ("))
+		require.False(t, journal.has("by the turn of"))
+		require.False(t, journal.has("error:"))
+		require.Equal(t, target.side, heldSide(server))
+		comments := dealComments(t, server)
+		require.Greater(t, len(comments), 4)
+		for index := 2; index < len(comments); index += 2 {
+			require.Equal(t, CommentPrefix+" turn", comments[index-1])
+			require.NotEqual(t, comments[index-2], comments[index])
+		}
+		stamp := int64(TestStart+1000) * 1000
+		high := target.line + target.above + 0.01
+		playAt(t, server, handler, stamp, high)
+		require.Equal(t, 1, heldSide(server))
+		count := len(dealComments(t, server))
+		playAt(t, server, handler, stamp+1000, high)
+		playAt(t, server, handler, stamp+2000, high+0.001)
+		require.Equal(t, 1, heldSide(server))
+		require.Len(t, dealComments(t, server), count)
+		playAt(t, server, handler, stamp+3000, target.line-target.below-0.01)
+		require.Equal(t, -1, heldSide(server))
+		require.Len(t, dealComments(t, server), count+2)
+	}
+	{
+		inputs["entry"] = EntryReturn
+		server := makeServer(t, virtual.DefaultSymbol(TestSymbol))
+		handler := makeRobot(t, server, nil, inputs)
+		require.Equal(t, types.Int(types.InitSucceeded), handler.OnInit())
+		playSince(t, server, handler, series[:1000], 0)
+		target, stamp := handler.(*minimax), int64(TestStart+1000)*1000
+		require.Equal(t, -target.side, heldSide(server))
+		playAt(t, server, handler, stamp, target.line+target.above+0.01)
+		require.Equal(t, -1, heldSide(server))
+		playAt(t, server, handler, stamp+1000, target.line-target.below-0.01)
+		require.Equal(t, 1, heldSide(server))
+		inputs["entry"] = EntryBreakout
+	}
+	{
+		inputs["band"] = MaxBand
+		status := &testStatus{}
+		server := makeServer(t, virtual.DefaultSymbol(TestSymbol))
+		handler, err := New(robot.Settings{Symbol: TestSymbol, Timeframe: 5, Magic: 7,
+			Inputs: testInputs(inputs), Status: status})
+		require.NoError(t, err)
+		handler.(expert.Binder).Bind(server)
+		require.Equal(t, types.Int(types.InitSucceeded), handler.OnInit())
+		playSince(t, server, handler, series[:1000], 0)
+		require.Equal(t, []string{WaitWindow, WaitBand}, status.texts)
+		require.Empty(t, dealComments(t, server))
+		inputs["band"] = 1.2
+	}
+	for _, changes := range []map[string]float64{{"clock": 1}, {"method": MethodWavelets},
+		{"restore": 1}} {
+		chart := &testChart{}
+		server := makeServer(t, virtual.DefaultSymbol(TestSymbol))
+		for key, value := range changes {
+			inputs[key] = value
+		}
+		handler, err := New(robot.Settings{Symbol: TestSymbol, Timeframe: 5, Magic: 7,
+			Inputs: testInputs(inputs), Chart: chart})
+		require.NoError(t, err)
+		target := handler.(*minimax)
+		handler.(expert.Binder).Bind(server)
+		require.Equal(t, types.Int(types.InitSucceeded), handler.OnInit())
+		playSince(t, server, handler, series[:1000], 0)
+		require.True(t, target.gated)
+		require.Greater(t, target.above, 0.0)
+		require.Greater(t, target.below, 0.0)
+		require.NotEmpty(t, dealComments(t, server))
+		for key := range changes {
+			inputs[key] = 0
+		}
+	}
+	{
+		inputs["family"] = float64(FamilyNone)
+		chart, journal := &testChart{}, &testJournal{}
+		server := makeServer(t, virtual.DefaultSymbol(TestSymbol))
+		handler, err := New(robot.Settings{Symbol: TestSymbol, Timeframe: 5, Magic: 7,
+			Inputs: testInputs(inputs), Chart: chart, Journal: journal})
+		require.NoError(t, err)
+		handler.(expert.Binder).Bind(server)
+		require.Equal(t, types.Int(types.InitSucceeded), handler.OnInit())
+		playSince(t, server, handler, series[:300], 0)
+		require.Zero(t, handler.(*minimax).band)
+		require.False(t, handler.(*minimax).gated)
+		require.True(t, journal.has("by the turn of the price"))
+		for _, upper := range chart.areas[0].uppers {
+			require.Zero(t, upper)
+		}
+	}
 }
 
 func TestMinimax_History(t *testing.T) {

@@ -64,6 +64,11 @@ const PAIR = { 'GET /api/desk/terminals$': [mock.pair()],
   'GET /api/desk/terminals/[^/]+/plots$': (query) => mock.plots(query, ['ma-cross', 'minimax']),
   'GET /api/desk/terminals/[^/]+/spectra$': (query) => mock.spectra(query) };
 const WAITING = Object.assign({}, PAIR, { 'GET /api/desk/terminals$': [mock.waiting()] });
+const BAND_WAIT = Object.assign({}, PAIR, { 'GET /api/desk/terminals$': [mock.waiting('the price to leave the ' +
+  'noise band')] });
+// NOTE: Minimax that trades the turns of its line has no band: its window is a shaded stretch.
+const TURNS = Object.assign({}, PAIR, { 'GET /api/desk/terminals/[^/]+/plots$': (query) =>
+  mock.plots(query, ['ma-cross', 'minimax-turns']) });
 // NOTE: A scene without the demo starts like a window whose user has switched the demo off.
 const NO_DEMO = { 'metabox.demo': 'off' };
 const emulated = (page) => page.waitForFunction(() => desk.model.terminals.some((item) => item.remote) &&
@@ -467,8 +472,18 @@ const scenes = [
       'one is its filter that trades',
     mock: PAIR, run: steps(emulated, chart(EURUSD), replayed(14, 2), robotLines(3)) },
   { group: 'Chart', name: 'chart-test-robot-window',
-    title: 'Test data: the shaded stretch of the prices is the window of the robot, it ends at its last tick',
-    mock: PAIR, run: steps(emulated, chart(EURUSD), replayed(40, 4), robotLines(3)) },
+    title: 'Test data: the shaded stretch of the prices is the window of a robot without a band, it ends at ' +
+      'its last tick',
+    mock: TURNS, run: steps(emulated, chart(EURUSD), replayed(40, 4), robotLines(3)) },
+  { group: 'Chart', name: 'chart-test-robot-band',
+    title: 'Test data: two lines over the window of the robot are its band of the noise, it trades when the ' +
+      'price leaves the band',
+    mock: PAIR, run: steps(emulated, chart(EURUSD), replayed(14, 2), robotLines(3)) },
+  { group: 'Chart', name: 'chart-test-robot-band-light', title: 'Test data: band of the noise of a robot, light theme',
+    theme: 'themeModernLight', mock: PAIR, run: steps(emulated, chart(EURUSD), replayed(14, 2), robotLines(3)) },
+  { group: 'Chart', name: 'chart-test-robot-band-waits',
+    title: 'Test data: a robot that waits for the price to leave its band tells so in the strip',
+    mock: BAND_WAIT, run: steps(emulated, chart(EURUSD), replayed(14, 2), robotLines(3)) },
   { group: 'Chart', name: 'chart-test-robot-chip', title: 'Test data: the chip of a robot under the pointer has ' +
       'the buttons of the robot: hide, lines, inputs, remove',
     mock: PAIR, run: steps(emulated, chart(EURUSD), robotLines(3), chipOf('Minimax')) },

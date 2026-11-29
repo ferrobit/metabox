@@ -45,8 +45,16 @@ so the same code runs on a terminal emulator and on a real terminal.
    (`Filter.Tune`), so the line has no jumps. With the clock the filter runs over the time between
    two ticks with the price that stood there (`Filter.Advance`): a pause moves the line to the
    price as far as the pause was long.
-5. The filtered line turns up: buy `lots`; turns down: sell. The opposite turn closes the
-   position, the stop loss closes it earlier.
+5. The entry is a Schmitt trigger over the band of the noise (`gauge`, `trigger`). The noise is
+   the window without its restored price (`Spectrum.Restore`, an inverse Fourier transform in
+   both modes of the spectrum). Its largest rise and its largest fall over the window, each
+   times the input `band` (1.2), are the levels over and under the filtered line. The price over
+   the upper level switches the robot up, under the lower one down; between them it stays as it
+   is. A switch closes the position and opens the other one: with `entry` 0 (breakout) up is a
+   buy, with `entry` 1 (return) up is a sell. The price held against a level is the price of
+   the trade: the ask for a buy, the bid for a sell. The stop loss closes a position earlier.
+6. `band` 0 is Minimax 2.1: the filtered line turns up: buy `lots`; turns down: sell; the
+   opposite turn closes the position.
 
 The window of the spectrum is a span of time, not a number of samples: input `window`, seconds
 (600 by default). A busy market puts many ticks into it, a calm one few; the periods the robot
@@ -84,9 +92,11 @@ together): a dashed line over the last window that has no lag and is drawn anew 
 fit. It shows what the filter is after; nobody can trade by it, its right end moves.
 
 Minimax draws what it looks at. Over the prices: the filtered price (green while it rises, red
-while it falls: a change of the color is a signal), the dashed restored price and its window: a
-shaded stretch of the chart from the oldest sample to the tick it works on, which moves with
-every tick and grows while the window fills. In a pane: its last spectrum, in dB, long waves on
+while it falls), the dashed restored price and its window, from the oldest sample to the tick it
+works on: two lines, the upper and the lower level of the band of the noise (the hint of the
+chip tells their prices). Without a band (`band` 0, no smoothing, no filter yet) the window is a
+shaded stretch. It moves with every tick and grows while the window fills. Only the levels the
+robot has now are kept: the chart shows no levels of the past. In a pane: its last spectrum, in dB, long waves on
 the left, with a dashed line and a label at the period of its filter. The periods are told in
 time (the window of the robot is the last `window` seconds, not the screen), so they compare
 with the indicator FT.
@@ -95,7 +105,8 @@ Why Minimax does not trade at once. It tells what it waits for (`robot.Status`, 
 "Waits for ..." in its strip): "its window to fill" (no history, so `window` seconds of ticks
 must come first: give it `history` or a smaller `least`), "a dip in the spectrum" (no dip of
 `depth` dB yet: the pane says "no filter"; a spectrum of wavelets is smooth,
-so a `depth` of 20 dB may never come, take 0 to 3) or "a turn of the filtered price". The stand
+so a `depth` of 20 dB may never come, take 0 to 3), "the price to leave the noise band" (a
+larger `band` waits longer) or, with `band` 0, "a turn of the filtered price". The stand
 prints it for any inputs: `node scripts/deskcheck.js --robots minimax --input minimax.depth=20`
 prints a line `start Minimax ...: no line, no deals, 0 trades, still waits for a dip in the
 spectrum` (with `depth` 3: `line 513 s after its first tick, ... 2302 trades`).
@@ -109,13 +120,14 @@ The inputs stand in four sections of the dialog (`Input.Group`): Window (what th
 at), Spectrum (the transform: Fourier of the window or running wavelets, one at a time),
 Smoothing (the filter the price is smoothed with) and Trading. The dialog shows an input only
 when it is in use (`INPUT_WHEN` of `deskdialogs.js`): `cycles` with wavelets, `clock` with ticks,
-`least` with a window in time, the numbers of the filter with a filter.
+`least` with a window in time, the numbers of the filter and `band` with a filter, `entry` with
+a band.
 
 Smoothing can be switched off: `family` 3 ("No smoothing", `FamilyNone`). The robot then trades
 the turns of the price itself: the line it draws is the price of every sample, it needs no dip
 and no whole window and begins with the second sample; the spectrum is still drawn in its pane,
 without a period. On raw ticks that is a trade at nearly every tick: take more `ticks` per
-sample.
+sample. There is no band of the noise then: without a filter there is no restored price.
 
 Do not put the filter back into sections `[b0, b1, b2, a1, a2]`: their state is a mix of the
 coefficients and of the price level, a change of the period then throws the line by points. The
@@ -219,9 +231,10 @@ them as the replay goes; several robots on one chart draw each its own.
    `Key: "window"`, `Title: "Price in the window"`): the chart lays it over the whole width of
    that pane, fitted to its height, under the spectrum, and the legend tells its real price
    under the cursor. So the pane shows what the robot had, not what the screen holds.
-7. An area is a stretch of time the robot works on, shaded on the chart: `settings.Chart.Area(
-   robot.Plot{Key: "zone", Title: "Window"})`, then `Set(time, start)` on every tick: the
-   stretch from `start` to `time`, both in milliseconds. The chart shades the last one.
+7. An area is a stretch of time the robot works on: `settings.Chart.Area(robot.Plot{Key: "zone",
+   Title: "Window"})`, then `Set(time, start, upper, lower)` on every tick: the stretch from
+   `start` to `time`, both in milliseconds, and a band of prices over it. The chart draws the
+   last one: two lines at `upper` and `lower`, or a shaded stretch when both are 0.
 8. Tell what the robot waits for before its first trade: `settings.Status.Wait("its window to
    fill")`, the text goes on "Waits for"; `Wait("")` when it waits for nothing. Call it only when
    the text changes. The strip of the robot shows it while the robot has not traded.

@@ -192,7 +192,8 @@
 - `make` (`all`) builds everything, so one run shows whether the whole project builds: `prepare`,
   `mql5` (generators and `format`), `samples`, `metabox`, `metabox.exe`, `mt5expert`,
   `commit`. A new generator or build target goes into `all` too. Checks (`test`, `shots`,
-  `deskcheck`) and long runs (`stress`, `profile`) stay separate.
+  `deskcheck`, `lint`) and long runs (`stress`, `profile`) stay separate. `make lint` runs
+  golangci-lint (built with a Go not older than go.mod's) and shows every issue as a yellow remark.
 - The user makes commits through `make`: the phony target `commit`, the last step of `all`, runs
   after `metabox`, `metabox.exe` and `mt5expert` are built. If `scripts/commit.txt` exists, it runs
   `git add -A`, `git commit -F scripts/commit.txt`, deletes the file; after a new commit it runs

@@ -189,16 +189,17 @@ function openOrderDialog(preset) {
 // Minimax) is shown as a list of the names.
 const INPUT_CHOICES = { minimax: { family: ["Bessel", "Butterworth", "Chebyshev", "No smoothing"],
   clock: ["Number of the tick", "Clock"], method: ["Fourier of the window", "Running wavelets"],
-  restore: ["Off", "On"] } };
+  restore: ["Off", "On"], entry: ["Follow the breakout", "Trade the return"] } };
 
 // NOTE: An input that only one mode of a robot reads is shown with that mode only: the length of a wavelet
 // with the wavelets, the clock with samples of ticks, the share of the window with a window in time, the
-// numbers of the filter with a filter (not with "No smoothing").
+// numbers of the filter and the band of the noise with a filter (not with "No smoothing"), the side of
+// an entry beyond the band with a band.
 const MINIMAX_PLAIN = 3;
 const smoothed = (inputs) => inputs.family !== MINIMAX_PLAIN;
 const INPUT_WHEN = { minimax: { cycles: (inputs) => inputs.method === 1, clock: (inputs) => inputs.ticks !== 0,
   least: (inputs) => inputs.window !== 0, order: smoothed, period: smoothed, depth: smoothed, change: smoothed,
-  glide: smoothed, restore: smoothed } };
+  glide: smoothed, restore: smoothed, band: smoothed, entry: (inputs) => smoothed(inputs) && inputs.band > 0 } };
 
 // NOTE: The inputs of a robot stand in sections of the dialog: the group of an input (the 4th item of
 // its record, given by the program of the robot) is the title of its section. No group: "Inputs".

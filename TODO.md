@@ -54,6 +54,8 @@ move to the sections below.
 - [x] GitHub sign-in: the owner of the remote is the user name, only the token is asked, the link
       to make the token is printed.
 - [x] scripts/repo.list: push URLs from git; a new one is added and pushed, `#<url>` is skipped.
+- [x] `make lint`: golangci-lint, issues in yellow; not in `all` yet.
+- [ ] Look through the issues of `make lint` with the user.
 - [ ] Check the libsecret sign-in on the real desktop (only Ubuntu build and a fake server tried).
 
 ### Now: Minimax late start, its window on the chart, calm panes (2026-11-29)
@@ -103,8 +105,35 @@ move to the sections below.
       begins at once.
 - [x] The chip of a robot on a chart has a button "Inputs of the robot".
 
+### Now: noise band of Minimax, a Schmitt trigger (2026-11-29)
+
+- [x] Noise of the window: its prices without the restored price; the
+      largest rise and fall, times the input `band` (1.2), are the levels
+      over and under the filtered line.
+- [x] The entry is a Schmitt trigger: the price over the upper level or
+      under the lower one switches the robot, the turn of the line trades
+      only with `band` 0. Ask for a buy, bid for a sell.
+- [x] Input `entry`: 0 follows the breakout, 1 trades the return.
+- [x] The window of the robot on the chart is two lines at the levels
+      (`Area.Set(time, start, upper, lower)`), shaded only without a band.
+- [x] Status "Waits for the price to leave the noise band"; stands:
+      scenes `chart-test-robot-band*`, deskcheck checks the band.
+
 ### Remarks found on the way
 
+- [ ] Minimax with a band closes a position only by the opposite switch
+      or the stop loss. Ask the user whether the turn of the line or the
+      return into the band should close it too.
+- [ ] The chart shows the levels of the band the robot has now, not the
+      levels of the past: the emulator keeps the last pair only. A history
+      of the levels needs two more lines of the robot.
+- [ ] The restored price of Minimax is an inverse Fourier transform in
+      both modes: there is no inverse of the running wavelets. With
+      wavelets and a band the robot computes both spectra.
+- [ ] Robots saved before Minimax 2.2 get `band` 1.2 by default and trade
+      by the band, not by the turns: set `band` 0 to keep the old trading.
+- [ ] No band of the noise with "No smoothing" (no filter period, so no
+      restored price): a band in points could serve there.
 - [x] Minimax started at the very beginning of the test data has no history
       to take (`0 ticks of the history taken`) and waits for its window:
       the input `least` lets it begin on a part of the window (50: a half).

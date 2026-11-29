@@ -221,6 +221,16 @@ function checkPlots(report, plots, robots, range) {
       report.check(plot.time.length === 0 || (plot.time[0] >= range.from && plot.time[plot.time.length - 1] <=
         plots.time), `${record.name} line "${plot.title}" lies inside the time of the replay`);
     }
+    // NOTE: A band of an area is a pair of prices around the line the robot trades: the upper level over
+    // it and the lower one under it, both near the prices.
+    for (const plot of record.plots.filter((item) => item.kind === 'area' && (item.upper || item.lower))) {
+      const line = record.plots.find((item) => item.kind !== 'area' && item.format === 'price' &&
+        item.value.length > 0);
+      const level = line ? line.value[line.value.length - 1] : NaN;
+      report.check(plot.upper > level && level > plot.lower && plot.lower >= range.low * (1 - PRICE_MARGIN) &&
+        plot.upper <= range.high * (1 + PRICE_MARGIN), `${record.name} (${robot.id}) band of "${plot.title}": ` +
+        `${plot.lower} .. ${plot.upper} around its line at ${level}`);
+    }
     for (const shown of (record.spectra || []).filter((item) => item.kind === 'curve')) {
       const values = shown.levels.filter((level) => level !== null).map((level) => shown.base + level);
       const low = values.reduce((result, value) => Math.min(result, value), Infinity);
@@ -336,7 +346,9 @@ function startOf(robot, terminal, plots) {
   const origin = zone ? zone.time[0] : line ? line.time[0] : 0;
   const since = (time) => `${((time - origin) / 1000).toFixed(0)} s after its first tick`;
   const first = robot.first ? `first deal ${since(robot.first)}` : 'no deals';
-  return `${line ? `line ${since(line.time[0])}` : 'no line'}, ${first}, ${robot.trades} trades` +
+  const band = zone && zone.upper > zone.lower ? `, band ${Number(zone.lower.toPrecision(7))} .. ` +
+    `${Number(zone.upper.toPrecision(7))}` : '';
+  return `${line ? `line ${since(line.time[0])}` : 'no line'}, ${first}, ${robot.trades} trades${band}` +
     `${robot.wait ? `, still waits for ${robot.wait}` : ''}`;
 }
 
@@ -439,18 +451,22 @@ async function shoot(report, options, origin, plots, folder) {
     await page.screenshot({ path: path.join(folder, 'chart.png') });
     const spectra = plots.robots.reduce((count, robot) => count + (robot.spectra || []).length, 0);
     // NOTE: The pictures of a robot are not pictures of the screen: a zoom of the prices leaves the pane of
-    // its spectrum as it is, point for point, and the shaded window of the robot ends at its last tick.
+    // its spectrum as it is, point for point, and the window of the robot ends at its last tick. The
+    // window is a shaded stretch or, when the robot has a band of prices, the two lines of that band.
     const still = () => page.evaluate(() => {
       const view = [...views.values()].find((item) => item.study && item.study.stills && item.study.stills.size > 0);
       const model = view ? view.chart.getModel() : null;
       const lines = model ? model.getSeries().filter((series) => [...view.study.stills.values()]
         .includes(series.get('xAxisIndex')) && series.subType === 'line') : [];
       const zone = model ? model.getSeries().find((series) => String(series.id).endsWith('/zones') &&
-        series.get('markArea').data.length > 0) : null;
+        series.get('markArea').data.length + series.get('markLine').data.length > 0) : null;
       const area = zone ? zone.get('markArea').data[0] : null;
+      const band = zone ? zone.get('markLine').data : [];
+      const edge = area ? area[1].xAxis : band.length > 0 ? band[0][1].coord[0] : NaN;
       return { points: JSON.stringify(lines.map((series) => Array.from(series.getData().getLayout('points') || [],
-        (value) => Math.round(value * 10)))), count: lines.length,
-      end: area ? Math.round(view.study.timeAt(area[1].xAxis)) : 0, clock: desk.bench(view.params).clock };
+        (value) => Math.round(value * 10)))), count: lines.length, band: band.map((entry) => entry[0].coord[1]),
+      shaded: !!area, end: edge >= 0 ? Math.round(view.study.timeAt(edge)) : 0,
+      clock: desk.bench(view.params).clock };
     });
     const before = await notes();
     const calm = await still();
@@ -469,8 +485,14 @@ async function shoot(report, options, origin, plots, folder) {
         `its pane as it is: ${before}`);
       report.check(calm.count > 0 && moved.points === calm.points, `the ${calm.count} lines of the pane stay ` +
         'point for point where they were');
-      report.check(calm.end > 0 && Math.abs(calm.end - calm.clock) < 1000, 'the shaded window of the robot ends ' +
+      report.check(calm.end > 0 && Math.abs(calm.end - calm.clock) < 1000, 'the window of the robot ends ' +
         `at its last tick: ${calm.end} against the clock ${calm.clock}`);
+      const levels = plots.robots.flatMap((robot) => robot.plots).find((plot) => plot.kind === 'area' &&
+        plot.upper > plot.lower);
+      report.check(levels ? !calm.shaded && calm.band.length === 2 && calm.band[0] === levels.upper &&
+        calm.band[1] === levels.lower : calm.shaded && calm.band.length === 0, levels ? 'the band of the robot ' +
+        `is two lines over its window, not a shaded stretch: ${calm.band.join(' and ')}` :
+        'the window of a robot without a band is a shaded stretch');
     }
     await page.evaluate(() => setChartOption('robotLines', false));
     await page.waitForTimeout(800);

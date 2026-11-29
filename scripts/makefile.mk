@@ -11,6 +11,7 @@ MT5CC := x86_64-w64-mingw32-gcc
 WINCC := x86_64-w64-mingw32-gcc
 WINDRES := x86_64-w64-mingw32-windres
 CLANG_FORMAT := clang-format
+GOLANGCI_LINT := golangci-lint
 WINE := wine
 METAEDITOR := $(HOME)/.wine/drive_c/Program Files/MetaTrader 5/MetaEditor64.exe
 
@@ -182,12 +183,24 @@ clean:
 		$(WINDOWS_RESOURCES) metabox_debug && rm -rf $(MQL5_BUILD)"
 	@$(MAKE) --no-print-directory -C $(SERIES_DIR) clean
 
+# NOTE: The issues are remarks: they go to the standard error and mark the step yellow; only a
+# failure of golangci-lint itself makes it red. All issues are shown, none is cut by the limits.
+# golangci-lint must be built with a Go not older than the one of go.mod.
+lint:
+	@$(SAY) if ! command -v $(GOLANGCI_LINT) > /dev/null; then \
+		fail "No $(GOLANGCI_LINT), install it with go:"; \
+		info "go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest"; \
+		exit 1; \
+	fi; \
+	stream "Lint the Go packages" $(GOLANGCI_LINT) run --issues-exit-code=0 --output.text.path=stderr \
+		--output.text.colors=false --max-issues-per-linter=0 --max-same-issues=0 ./...
+
 tidy:
 	@$(SAY) run "Tidy go.mod" $(GO) mod tidy
 
 vendor:
 	@$(SAY) run "Vendor the modules" $(GO) mod vendor
 
-.PHONY: all prepare metabox metabox.exe commit push run serve mql5 format ex5 mt5expert \
+.PHONY: all prepare metabox metabox.exe commit push run serve mql5 format ex5 mt5expert lint \
 	test shots deskcheck samples \
 	stress profile clean tidy vendor
