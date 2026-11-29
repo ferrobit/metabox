@@ -1,6 +1,6 @@
 # UI development guide
 
-How to change the metabox interface (`web/`). The rules of how it must look are in
+How to change the metabox interface (`pkg/gui/web/`). The rules of how it must look are in
 `docs/ui-guidelines.md`; this file tells where things live and how to add a new one. Read both
 before the first change.
 
@@ -8,9 +8,10 @@ before the first change.
 
 - **No build step.** Plain JavaScript, plain CSS, one `index.html`. Files are loaded with
   `<script>` tags in a fixed order and share the global scope. No frameworks, no bundler, no
-  packages from the network: everything third party is vendored in `web/vendor`.
-- **Every new file is named in three places:** `web/index.html` (the tag), `web/web.go` (the
-  `//go:embed` list, lines up to 100 characters) and section 2 of this guide.
+  packages from the network: everything third party is vendored in `pkg/gui/web/vendor`.
+- **Every new file is named in three places:** `pkg/gui/web/index.html` (the tag),
+  `pkg/gui/web/web.go` (the `//go:embed` list, lines up to 100 characters) and section 2 of this
+  guide.
 - **File and folder names are lowercase.**
 - **A view never talks to the server or to another view directly.** It runs a command, calls
   `api(...)` for test data, or reads the desk through `desk.*` and its events.
@@ -58,7 +59,7 @@ loaded. Code that runs while the file is loaded may use only what is above it.
 
 ## 3. A command
 
-Every action starts here. Add one entry to `commands` in `web/app.js`:
+Every action starts here. Add one entry to `commands` in `pkg/gui/web/app.js`:
 
 ```js
 { id: "robots.pauseAll", category: "Robots", label: "Pause All Robots", shortcut: "Ctrl+Alt+P",
@@ -68,7 +69,7 @@ Every action starts here. Add one entry to `commands` in `web/app.js`:
 - The id is `<menu>.<verb><Object>`. The label ends with `…` when a dialog follows.
 - The palette shows the command at once. Put it into a menu with `commandItem("robots.pauseAll")`
   in `menubarEntries()`; context menus and buttons call `runCommand(id)` or the same function.
-- A shortcut must be free: search `shortcut:` in `web/app.js`. The Keyboard page of Settings
+- A shortcut must be free: search `shortcut:` in `pkg/gui/web/app.js`. The Keyboard page of Settings
   lists commands by itself.
 
 ## 4. A dialog
@@ -123,7 +124,7 @@ Rules of the code:
 
 - The dialog gets its title bar, close button, moving and focus by itself (`dialogs.decorate`
   runs in `showModal`). Do not add a close button and do not style `h2`.
-- A static dialog in `web/index.html` has the same skeleton: `dialog[data-icon] > form > h2,
+- A static dialog in `pkg/gui/web/index.html` has the same skeleton: `dialog[data-icon] > form > h2,
   .dialog-lead, .dialog-body, p.error, menu`. Add the class `resizable` and an `id` to a dialog
   that may be resized.
 - Left part of the footer: `context.side`. Never put a secondary button between Cancel and the
@@ -135,26 +136,26 @@ Rules of the code:
 ## 5. A side view, a page, a bottom tab
 
 - **Side view** (a list or a tree): a class with `element`, `actions` (icon buttons of the
-  header) and `dispose()`, registered in `SIDE_VIEWS` of `web/deskviews.js` with a title and an
-  icon. Add the icon to `items` in `web/workbench.js` and a command `view.<name>`. Rows are built
-  with `listRow`; an empty list with `emptyState`.
-- **Page** (one thing in detail): a class like `RobotView` in `web/deskviews.js`, registered in
-  `createComponent` of `web/app.js`, opened with `openPage(id, component, title, params)`. The
-  page id is `<kind>:<id>`, so that the same thing is never opened twice.
+  header) and `dispose()`, registered in `SIDE_VIEWS` of `pkg/gui/web/deskviews.js` with a title and
+  an icon. Add the icon to `items` in `pkg/gui/web/workbench.js` and a command `view.<name>`. Rows
+  are built with `listRow`; an empty list with `emptyState`.
+- **Page** (one thing in detail): a class like `RobotView` in `pkg/gui/web/deskviews.js`, registered
+  in `createComponent` of `pkg/gui/web/app.js`, opened with `openPage(id, component, title,
+  params)`. The page id is `<kind>:<id>`, so that the same thing is never opened twice.
 - **Bottom tab**: a mode of `TradeView`; add its id to `BOTTOM_IDS`.
 - A view subscribes with `desk.on(name, handler)`, keeps the returned function and calls it in
   `dispose()`. A view that is not disposed leaks a subscription and repaints a dead element.
-- **Facts of stored data are asked lazily.** The Test Data view (`NavigatorView` in `web/app.js`)
-  shows the number of records of a symbol: it calls `requestSymbolInfo(params)` when the row comes
-  into view (an `IntersectionObserver`), at most four requests at a time; the answers live in
-  `state.infos` until the providers are loaded again. Never ask every symbol of a provider at
-  once: a provider may hold thousands of them.
+- **Facts of stored data are asked lazily.** The Test Data view (`NavigatorView` in
+  `pkg/gui/web/app.js`) shows the number of records of a symbol: it calls
+  `requestSymbolInfo(params)` when the row comes into view (an `IntersectionObserver`), at most four
+  requests at a time; the answers live in `state.infos` until the providers are loaded again. Never
+  ask every symbol of a provider at once: a provider may hold thousands of them.
 - A number of the summary of a view may be a filter (the Ticks and Candles cells of Test Data):
   then it is a `button` with `aria-pressed` and a tooltip that tells what the click does.
 
 ## 6. The desk model
 
-`web/desk.js` is the stand-in for the server API of trading. Views use only what it exports.
+`pkg/gui/web/desk.js` is the stand-in for the server API of trading. Views use only what it exports.
 
 - Read: `desk.model.*`, `desk.quote(terminal, symbol)`, `desk.instance(id)`, `desk.provider(id)`,
   `desk.summary()`, `desk.chartMarks(params, source, digits)`.
@@ -170,11 +171,12 @@ Rules of the code:
 - The demo can be switched off: `desk.demo`, `desk.setDemo(value)` (kept in localStorage under
   `metabox.demo`). Without it the model holds only the `remote` records, `desk.robots` gives only
   the robots of the server and `desk.chartMarks` invents nothing. `setDemo` sends `demo` and then
-  the events of everything that changed; `syncDemo` (web/app.js) closes the panels whose terminal,
-  robot or test run is gone. What works in the demo only is left out without it: wrap a button
-  or a menu item in `...demoOnly(item)` (web/deskviews.js), give a command `demo: true` (it is
-  disabled in the menus and missing in the palette), guard the entry function (`openRunDialog`).
-  A new demo part gets a line in `DEMO_PARTS` (web/settings.js), a new real one in `REAL_PARTS`.
+  the events of everything that changed; `syncDemo` (pkg/gui/web/app.js) closes the panels whose
+  terminal, robot or test run is gone. What works in the demo only is left out without it: wrap a
+  button or a menu item in `...demoOnly(item)` (pkg/gui/web/deskviews.js), give a command `demo:
+  true` (it is disabled in the menus and missing in the palette), guard the entry function
+  (`openRunDialog`). A new demo part gets a line in `DEMO_PARTS` (pkg/gui/web/settings.js), a new
+  real one in `REAL_PARTS`.
 - An action on a remote record is a request: `desk.saveTerminal`, `desk.attachRobot` and
   `desk.placeOrder` then return a promise (give it to `formDialog` or show its error), the
   actions of buttons (`closePosition`, `cancelOrder`, `setTerminalStatus`, `setRobotStatus`,
@@ -186,12 +188,12 @@ Rules of the code:
 - The chart of an emulator symbol reads the test data itself, cut at the clock of the terminal
   (`remoteSeries` in `desk.js`), and grows by the new records after every answer of the server
   (`SymbolView.extend`).
-- Test data is real already: `api("GET", "/api/...")` in `web/app.js`. A new endpoint gets a mock
-  in `scripts/uishots/mock.js` in the same change.
+- Test data is real already: `api("GET", "/api/...")` in `pkg/gui/web/app.js`. A new endpoint gets a
+  mock in `scripts/uishots/mock.js` in the same change.
 
 ## 7. The chart
 
-- A new indicator is one entry of `INDICATORS` in `web/chart.js`: `key`, `short`, `title`,
+- A new indicator is one entry of `INDICATORS` in `pkg/gui/web/chart.js`: `key`, `short`, `title`,
   `group` (`price` or `pane`), `format`, `about`, `inputs` (`[name, label, default, min, max,
   step]`) and `compute(source, inputs)` that returns `{ parts }`. A part is a `line`, `bars` or
   a `band`; `colored: true` paints it by direction. Nothing else has to change: the picker, the
@@ -239,9 +241,9 @@ Rules of the code:
   window is set in percent, so "Follow the Latest Price" keeps working. A change of the zoom is
   measured with real wheel events: the pixel of the value under the pointer before and after
   (below half a pixel), in Chromium (`page.mouse.wheel`) and in WebKitGTK (`xdotool click 4/5`).
-- **The server thins the ticks, the browser keeps what it got** (`web/series.js`). A tick chart
-  of a database never holds all ticks of its window. `TickDetail` asks for buckets of about one
-  pixel: `GET .../quotes?from&to&step` (microseconds, `step` is a power of two) answers with the
+- **The server thins the ticks, the browser keeps what it got** (`pkg/gui/web/series.js`). A tick
+  chart of a database never holds all ticks of its window. `TickDetail` asks for buckets of about
+  one pixel: `GET .../quotes?from&to&step` (microseconds, `step` is a power of two) answers with the
   first, the last, the lowest and the highest tick of every bucket (`catalog.ReduceQuotes`), so
   the line is the one all ticks would draw; an average would cut the spikes off. The time axis
   covers the whole history (`GET .../range`, `view.span`), the ticks cover the window and one
@@ -252,8 +254,8 @@ Rules of the code:
   the key holds the version of the database (`seriesVersion`: records, UUID, time of change). A
   live series is never cached. A new reader of quotes uses `cachedSeries(path, version)`, not
   `apiSeries`.
-- **The time axis of a tick chart is packed** (`TimeGaps` in `web/series.js`). Every pause of
-  the market that lasts an hour or more (`GAP_LEAST`) is cut out: the axis is a value axis and a
+- **The time axis of a tick chart is packed** (`TimeGaps` in `pkg/gui/web/series.js`). Every pause
+  of the market that lasts an hour or more (`GAP_LEAST`) is cut out: the axis is a value axis and a
   value of it is a place, not a time. `gaps.pack(time)` gives the place, `study.timeAt(place)` the
   time; `source.x` holds places, `source.time` times. The window of the zoom, `view.span` and
   everything in `TickDetail` are places, only the requests to the server name times. The pauses
@@ -285,7 +287,8 @@ Rules of the code:
 
 ## 8. Settings
 
-A page of Settings is `{ id, label, icon, build }` in `SETTINGS_SECTIONS` of `web/settings.js`.
+A page of Settings is `{ id, label, icon, build }` in `SETTINGS_SECTIONS` of
+`pkg/gui/web/settings.js`.
 
 - A row is `settingsRow(title, description, control)`: text on the left, control on the right.
 - A caption of a section is `settingsCaption(icon, title)`.
@@ -296,12 +299,13 @@ A page of Settings is `{ id, label, icon, build }` in `SETTINGS_SECTIONS` of `we
 
 ## 9. Color themes
 
-`themes` (`web/themes.js`) knows three kinds of themes; `themes.list()` returns them in this order.
+`themes` (`pkg/gui/web/themes.js`) knows three kinds of themes; `themes.list()` returns them in this
+order.
 
 | Origin | Where it lives | Key |
 | --- | --- | --- |
-| `builtin` | a dockview theme object and CSS classes (`web/workbench.css`, the vendor file) | `themeModernDark`, … |
-| `bundled` | a VS Code color theme in `web/themes/*.json`, named in `BUNDLED_FILES` | `vscode:bundled/<id>` |
+| `builtin` | a dockview theme object and CSS classes (`pkg/gui/web/workbench.css`, the vendor file) | `themeModernDark`, … |
+| `bundled` | a VS Code color theme in `pkg/gui/web/themes/*.json`, named in `BUNDLED_FILES` | `vscode:bundled/<id>` |
 | `user` | a VS Code color theme added in Settings → Appearance, kept in the storage of the browser (`metabox.themes.user`) | `vscode:user/<id>` |
 
 - A VS Code theme is JSON with `name`, `type` (`dark` or `light`) and `colors`; comments and
@@ -327,26 +331,34 @@ A page of Settings is `{ id, label, icon, build }` in `SETTINGS_SECTIONS` of `we
   derived instead. A new token of `workbench.css` that depends on the theme gets a line in
   `compile`.
 - The result is one `<style id="theme-custom">` rule for `body.theme-custom`; the dock keeps the
-  class of the base theme. `applyTheme(key)` in `web/app.js` is the only way to switch; a view
-  that draws on a canvas has `recolor()`.
-- To ship one more theme: put the file into `web/themes`, add its name to `BUNDLED_FILES`, keep
-  the license of its author next to it (`<name>.license.md`) and add a scene with
+  class of the base theme. `applyTheme(key)` in `pkg/gui/web/app.js` is the only way to switch; a
+  view that draws on a canvas has `recolor()`.
+- To ship one more theme: put the file into `pkg/gui/web/themes`, add its name to `BUNDLED_FILES`,
+  keep the license of its author next to it (`<name>.license.md`) and add a scene with
   `theme: 'vscode:bundled/<id>'`.
 - Settings → Appearance shows every theme as a card with a swatch (`themes.preview(entry)`) and,
   under the cards, a small window drawn with the tokens of the page: it shows the applied theme.
+- System Default: until the user picks a theme, `state.themeChoice` is `SYSTEM_THEME` and the window
+  follows `prefers-color-scheme` (Dark Modern or Light Modern), at start and live. The choice is
+  kept in `metabox.theme.choice`; no key means System Default. The old key `metabox.theme` is
+  read once: its old default `themeModernDark` counts as System Default. `applyTheme` posts
+  `theme:system|dark|light` to the window; Electron sets `nativeTheme.themeSource` from it, so the
+  border of the Windows window matches the theme. `onTheme(listener)` reports every switch.
+  Stand scenes set the system mode with `scheme: 'light'` (dark by default).
 
 ## 10. Check
 
 ```
-node --check web/<file>.js                 syntax of the changed script
+node --check pkg/gui/web/<file>.js                 syntax of the changed script
 go build ./web                             the embed list is complete
 make shots SHOTS="dialog settings"         shoot the scenes whose name has one of the words
 make shots                                 shoot everything
 node scripts/uiaudit.js                    heights, paddings, radii, font sizes of the controls
 ```
 
-- The stand serves `web/` with a mocked API and a frozen demo desk, so the screenshots repeat.
-  Output: `/tmp/metabox-ui/shots/<tag>/*.png`, the gallery `/tmp/metabox-ui/shots/index.html`.
+- The stand serves `pkg/gui/web/` with a mocked API and a frozen demo desk, so the screenshots
+  repeat. Output: `/tmp/metabox-ui/shots/<tag>/*.png`, the gallery
+  `/tmp/metabox-ui/shots/index.html`.
 - Shoot `--tag before` first, then the default tag; keys 1–9 of the gallery switch the sets.
 - A new dialog, page, popover or state gets a scene in `scripts/uishots/scenes.js`:
 
@@ -392,10 +404,11 @@ node scripts/uiaudit.js                    heights, paddings, radii, font sizes 
   name, not by reading `offsetWidth`.
 - A decoration of a chart without its own switch. Everything a chart draws beyond the price (a
   fill, a gradient, a band, the grid, the crosshair, the zoom bar) is one line in
-  `CHART_DECORATIONS` (web/chart.js): the option, the label and the description. Settings and the
-  menu "Draw" of a chart are built from that list; the default goes to `CHART_OPTION_DEFAULTS`.
-- A file added to `web/` and not to `web/web.go`: it works on the stand and is missing in the
-  program.
+  `CHART_DECORATIONS` (pkg/gui/web/chart.js): the option, the label and the description. Settings
+  and the menu "Draw" of a chart are built from that list; the default goes to
+  `CHART_OPTION_DEFAULTS`.
+- A file added to `pkg/gui/web/` and not to `pkg/gui/web/web.go`: it works on the stand and is
+  missing in the program.
 - `overflow: auto` on a box that is sized by script or by its own content. The views of the dock
   (`.dv-view`, sized by dockview) had it from the library: once the content was larger for a
   moment, WebKit kept both scroll bars forever, because each bar takes 10 px from the box and so
@@ -407,10 +420,11 @@ node scripts/uiaudit.js                    heights, paddings, radii, font sizes 
   --serve`.
 - An example of a file typed by hand into the UI. The examples of Help → Supported Import Formats
   are the files of `docs/tick_samples` and `docs/candle_samples`, the same ones the importers are
-  tested with. `make samples` (`node scripts/websamples.js`) packs them into `web/samples.js`
-  (`FORMAT_SAMPLES`, file name → lines); an importer names its file in `Info.Sample`, and
-  `sampleBlock` (web/app.js) colors the columns (`--csv-0` … `--csv-5`, one color per column, the
-  header in bold). A new or changed sample: run `make samples` again, never edit `web/samples.js`.
+  tested with. `make samples` (`node scripts/websamples.js`) packs them into
+  `pkg/gui/web/samples.js` (`FORMAT_SAMPLES`, file name → lines); an importer names its file in
+  `Info.Sample`, and `sampleBlock` (pkg/gui/web/app.js) colors the columns (`--csv-0` … `--csv-5`,
+  one color per column, the header in bold). A new or changed sample: run `make samples` again,
+  never edit `pkg/gui/web/samples.js`.
 - A state class with a common name on an element that has a layout of its own. The message of the
   status bar got the class `error`, and the shared rule `.error` (the red line under a form) gave
   it 8 px of margin above: the red message hung below the other items and the bar cut it off. A

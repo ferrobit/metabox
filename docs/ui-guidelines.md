@@ -1,10 +1,10 @@
 # UI guidelines
 
-The rules of the metabox interface (`web/`). They describe the product as it is built now, not a
-wish list: every value below is a token in `web/workbench.css` or `web/dialogs.css`, or a class
-in the style sheets. A value that is not listed here is a bug. When a rule and the code disagree,
-fix one of them in the same change. How to add things in code is told in
-`docs/ui-development.md`.
+The rules of the metabox interface (`pkg/gui/web/`). They describe the product as it is built now,
+not a wish list: every value below is a token in `pkg/gui/web/workbench.css` or
+`pkg/gui/web/dialogs.css`, or a class in the style sheets. A value that is not listed here is a bug.
+When a rule and the code disagree, fix one of them in the same change. How to add things in code is
+told in `docs/ui-development.md`.
 
 The interface is a trading desk in the style of an IDE (VS Code is the reference): dense, flat,
 quiet. Color means something (direction of the price, state, the primary action) and is never
@@ -28,8 +28,8 @@ status bar    terminals · robots · equity · last message · demo mark · them
 - The panel shows what changes all the time: trades and logs.
 - The status bar is the summary of the desk. The first item has the accent background and tells
   how many terminals are connected. An error replaces the message with a red item.
-- Every action has one command (`commands` in `web/app.js`). Menus, the palette, shortcuts and
-  buttons run commands, they do not own logic. A new action starts with a command.
+- Every action has one command (`commands` in `pkg/gui/web/app.js`). Menus, the palette, shortcuts
+  and buttons run commands, they do not own logic. A new action starts with a command.
 - Nine menus in this order: File, View, Trade, Robots, Tester, Terminals, Tools, Window, Help.
 
 ## 2. Tokens
@@ -70,7 +70,7 @@ Only these steps: `2, 4, 6, 8, 12, 16, 20, 24, 32, 40` (`--space-N`).
 ### Type
 
 - UI font Inter (`--font`), numbers and paths JetBrains Mono (`--mono`). Both are vendored in
-  `web/vendor/fonts`, nothing is loaded from the network.
+  `pkg/gui/web/vendor/fonts`, nothing is loaded from the network.
 - Sizes: 13 base, 12 small (toolbars, tables, popovers), 11 caption (table heads, hints),
   15 title of a section, 20 title of a page, 22 the number of a tile.
 - Weights: 400 text, 600 titles and the active item. No other weight, no italics.
@@ -87,7 +87,7 @@ Only these steps: `2, 4, 6, 8, 12, 16, 20, 24, 32, 40` (`--space-N`).
 Colors come from the theme: use the derived tokens of `body` (`--background`, `--mb-chrome`,
 `--mb-sidebar`, `--mb-card`, `--mb-input`, `--text`, `--text-strong`, `--text-secondary`,
 `--muted`, `--border`, `--border-strong`, `--mb-accent`, `--row-hover`, `--mb-menu`). A hex value
-in a component style is a bug; the palette of indicator lines in `web/chart.js` is the only
+in a component style is a bug; the palette of indicator lines in `pkg/gui/web/chart.js` is the only
 exception.
 
 | Meaning | Token | Where |
@@ -102,9 +102,9 @@ exception.
 - Two own themes: Dark Modern (default) and Light Modern. Eight dockview themes stay as a
   choice; a screen must be readable in all ten.
 - A color theme of Visual Studio Code (a `.json` file) is a theme too: Arc+ and Arc+ (Light) are
-  shipped in `web/themes`, the user adds and removes own files in Settings → Appearance. Its
-  colors are mapped to the same tokens (`web/themes.js`), so a component that uses only tokens
-  needs nothing to support it. A component with its own hex value breaks in such a theme.
+  shipped in `pkg/gui/web/themes`, the user adds and removes own files in Settings → Appearance.
+  Its colors are mapped to the same tokens (`pkg/gui/web/themes.js`), so a component that uses only
+  tokens needs nothing to support it. A component with its own hex value breaks in such a theme.
 - The status bar may be colored by a theme. Inside it use `--status-text`, `--status-muted`,
   `--status-up`, `--status-down`, `--status-hover`, `--status-remote-background` and
   `--status-remote-text`, never `--text-secondary`, `--up` or `--hover`.
@@ -121,10 +121,10 @@ exception.
 - One primary button per dialog or page. Destructive actions are `.danger` and never primary.
 - A choice of two to four exclusive options is a segmented control; when every option needs an
   icon and a sentence, it is a row of option cards. More options are a select.
-- A setting that applies at once is a switch (`switchControl` in `web/chart.js`). A checkbox
+- A setting that applies at once is a switch (`switchControl` in `pkg/gui/web/chart.js`). A checkbox
   lives only inside a form that has a submit button.
-- Icons are Codicons (`web/vendor/codicon.css`), 16 px, the color of the text. An icon-only button
-  has a `title` and an `aria-label`. No emoji and no letters instead of icons.
+- Icons are Codicons (`pkg/gui/web/vendor/codicon.css`), 16 px, the color of the text. An icon-only
+  button has a `title` and an `aria-label`. No emoji and no letters instead of icons.
 - Disabled controls keep their place and get `--disabled-opacity`. Tell why in a hint or a title.
 - Every interactive element is reachable by Tab and shows the focus ring.
 
@@ -175,8 +175,8 @@ footer      notes and secondary buttons on the left · Cancel · primary button
 - Tone is told by the icon and the color together: `tone-warning`, `tone-error`,
   `tone-success` on the dialog, the lead, a group or an option card.
 - Build dialogs with `formDialog`, `confirmDialog`, `group`, `field`, `fieldRow`, `optionCards`,
-  `stepList`, `splitPane` (`web/dialogs.js`); static dialogs of `web/index.html` use the same
-  classes. Deleting something asks first and says what stays.
+  `stepList`, `splitPane` (`pkg/gui/web/dialogs.js`); static dialogs of `pkg/gui/web/index.html` use
+  the same classes. Deleting something asks first and says what stays.
 - **Files and folders are chosen with the system dialog**, through `window.metaboxGui.chooseFile`
   and `chooseFolder` of the desktop window. In a plain browser the path is typed into a mono
   field with completion; a Browse button is hidden there. Never build an own file browser.
@@ -185,8 +185,8 @@ footer      notes and secondary buttons on the left · Cancel · primary button
 
 ## 5. Popovers and menus
 
-- A menu lists commands. A popover (`popover.open` in `web/chart.js`) explains one thing and lets
-  the user act on it: title with an icon, one line "what and from whom", text, facts, switches,
+- A menu lists commands. A popover (`popover.open` in `pkg/gui/web/chart.js`) explains one thing and
+  lets the user act on it: title with an icon, one line "what and from whom", text, facts, switches,
   buttons. It is 328 px wide, opens next to its anchor and closes on Escape, on a click outside
   and when the chart moves.
 - A popover is the answer to "what is this mark?". It always offers the way further: the journal
@@ -213,7 +213,7 @@ footer      notes and secondary buttons on the left · Cancel · primary button
 ## 7. Charts
 
 One chart is one price plot with linked panes below it. The code is `ChartStudy` in
-`web/chart.js`; `SymbolView` in `web/app.js` only loads the data.
+`pkg/gui/web/chart.js`; `SymbolView` in `pkg/gui/web/app.js` only loads the data.
 
 - **Legend instead of a readout.** The top left corner of every pane names what is drawn and
   shows the values under the cursor (the last visible bar without it). The floating tooltip
@@ -265,9 +265,9 @@ One chart is one price plot with linked panes below it. The code is `ChartStudy`
 
 ## 8. Demo data and the real server
 
-- `web/desk.js` is the demo model of the desk (terminals, quotes, robots, runs, trades, journal,
-  provider catalog, chart marks). Views read it only through `desk.*` and its events, so that
-  the server can replace it without touching the views.
+- `pkg/gui/web/desk.js` is the demo model of the desk (terminals, quotes, robots, runs, trades,
+  journal, provider catalog, chart marks). Views read it only through `desk.*` and its events, so
+  that the server can replace it without touching the views.
 - Everything that is not real yet says so where the user would trust it: the `Demo desk` mark
   in the status bar, the subtitle of the home page, the hint in the order dialog, the alert of
   the download source.

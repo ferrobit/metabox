@@ -18,26 +18,28 @@ next to a MetaTrader 5 terminal. The terminal side is a small MQL5 expert; the G
 | `pkg/market/providers/mt5/terminal` | Go emulator of the MQL5 side on top of any `mt5.API` (normally `virtual.Virtual`), with direct, UDP and loopback links. Used by tests and by the terminal emulators of `pkg/desk`. `functions.go`, `trading.go`, `account.go`, `environment.go`, `symbols.go` and `events.go` are generated; `terminal.go`, `links.go`, `types.go` are hand-written. |
 | `cmd/mql5gen` | Generator: reads the Go sources with `go/ast` and writes the MQL5 side, the Go handlers of `terminal` and `proxy/hash.go`. |
 | `cmd/mt5expert` | Example DLL (`-buildmode=c-shared`) that exports `MetaboxEntry`. |
-| `ports/mql5/include/metabox` | MQL5 includes: generated `wire.mqh` (ids, header structs, enum converters), `structs.mqh`, `trading.mqh`, `account.mqh`, `environment.mqh`, `symbols.mqh` (one per `proxy` file), `functions.mqh` (`MetaboxExecute` dispatcher) and `events.mqh`, hand-written `packet.mqh`, `bridge.mqh`, `direct.mqh`, `remote.mqh`, `expert.mqh`. |
-| `ports/mql5/experts/metabox` | Example experts: `direct.mq5` (DLL) and `remote.mq5` (UDP). |
+| `pkg/ports/mql5/include/metabox` | MQL5 includes: generated `wire.mqh` (ids, header structs, enum converters), `structs.mqh`, `trading.mqh`, `account.mqh`, `environment.mqh`, `symbols.mqh` (one per `proxy` file), `functions.mqh` (`MetaboxExecute` dispatcher) and `events.mqh`, hand-written `packet.mqh`, `bridge.mqh`, `direct.mqh`, `remote.mqh`, `expert.mqh`. |
+| `pkg/ports/mql5/experts/metabox` | Example experts: `direct.mq5` (DLL) and `remote.mq5` (UDP). |
 
 ### Source of truth and generation
 
 Everything that must match on both sides lives in Go files of `proxy`, one file per interface:
-`trading.go`, `account.go`, `environment.go`, `symbols.go`, `events.go`, plus `wire.go` (header, record, kinds,
-constants) and `structs.go` (wire forms of the `Mql*` structs).
+`trading.go`, `account.go`, `environment.go`, `symbols.go`, `events.go`, plus `wire.go` (header,
+record, kinds, constants) and `structs.go` (wire forms of the `Mql*` structs).
 
 - A function id is a `Function` constant: `Function<Method> Function = <number>`. The method
   name must exist in `Trading`, `Account`, `Environment`, `Symbols` (package `types`) or `Handler`
   (package `mt5`).
 - Ids: `1` is the return record, `10..` events, `100..` Trading, `200..` Account,
-  `300..` Environment, `400..` Symbols. Values are explicit, so reordering never changes the protocol.
+  `300..` Environment, `400..` Symbols. Values are explicit, so reordering never changes the
+  protocol.
 - Arguments of a call are `<Method>Request`, results are `<Method>Response`, event arguments
   are `<Method>Message`. A field is the parameter name with the first letter in upper case;
   the return value is `Returned`.
 - `make mql5` runs `cmd/mql5gen`. It checks the layout rules below, computes the protocol hash
   (FNV-1a 64 of all struct layouts, function ids, magic and version), writes `proxy/hash.go`,
-  the MQL5 files and the call/event handlers of the Go emulator `terminal`. Run it after any change of a wire struct or an id.
+  the MQL5 files and the call/event handlers of the Go emulator `terminal`. Run it after any change
+  of a wire struct or an id.
 - MQL5 names are derived: `OrderTypeFilling` becomes `order_type_filling`,
   `EnumOrderType` becomes `ENUM_ORDER_TYPE`, `FunctionOrderSend` becomes `METABOX_ORDER_SEND`.
   A method `XValue` is called as the MQL5 overload `X`.
@@ -184,10 +186,10 @@ Symbol names of a terminal are the names of the test data as the symbol dictiona
 (the folder `eurusd` is the symbol `EURUSD`, `eurusd.m1` too; a symbol the dictionary does not
 know is written in upper case); a second symbol with the same name gets the timeframe or the
 provider as a suffix. A database that was imported without merging keeps its mark
-(`EURUSD@20261127`). Digits are detected from the prices. The contract is guessed from the name: a currency
-pair is 100000 units with forex margin, gold and silver are CFDs of 100 and 5000 units, anything
-else is a CFD with the contract of 1. When no symbol converts the profit currency to the account
-currency, the profit is taken one to one and the journal gets a warning.
+(`EURUSD@20261127`). Digits are detected from the prices. The contract is guessed from the name: a
+currency pair is 100000 units with forex margin, gold and silver are CFDs of 100 and 5000 units,
+anything else is a CFD with the contract of 1. When no symbol converts the profit currency to the
+account currency, the profit is taken one to one and the journal gets a warning.
 
 Limits: the selection state of `virtual.Virtual` (`PositionSelect`, `OrderSelect`, last error) is
 shared by all robots of one terminal; the account of an emulator is not stored, so after a restart
@@ -210,7 +212,7 @@ of metabox the replay starts from the beginning.
 A snapshot (`desk.Snapshot`) is the settings plus the state: clock, account, symbols with the last
 quote, positions, orders, the last 200 deals and journal lines, robots with their statistics and
 the curve of the closed profit. The web interface asks for the snapshots once a second
-(`web/desk.js`).
+(`pkg/gui/web/desk.js`).
 
 ## Import from the web
 

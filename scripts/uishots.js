@@ -1,13 +1,13 @@
 'use strict';
 
-// NOTE: Screenshot stand of the web UI. It loads web/ in headless Chromium with a mocked API
+// NOTE: Screenshot stand of the web UI. It loads pkg/gui/web/ in headless Chromium with a mocked API
 // (scripts/uishots/mock.js), shoots every scene of scripts/uishots/scenes.js in parallel and
 // writes PNG files, report.json and a gallery (index.html) outside of the source tree.
 //
 //   node scripts/uishots.js                     all scenes into /tmp/metabox-ui/shots/current
 //   node scripts/uishots.js settings dialog-    only scenes whose name contains a filter
 //   node scripts/uishots.js --tag before        another set, the gallery compares sets (keys 1-9)
-//   node scripts/uishots.js --watch main-       shoot again after every change in web/
+//   node scripts/uishots.js --watch main-       shoot again after every change in pkg/gui/web/
 //   node scripts/uishots.js --serve             the UI with mocked data at http://127.0.0.1:8810/
 //   node scripts/uishots.js --list              print scene names
 
@@ -23,7 +23,7 @@ const SCENE_HEADER = 'x-uishots-scene';
 const BLANK_PAGE = '/uishots-blank';
 const CONTENT_TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json' };
-const THEME_KEY = 'metabox.theme';
+const THEME_KEY = 'metabox.theme.choice';
 // NOTE: The demo desk stops ticking and uses a fixed clock, so that screenshots are repeatable.
 const DEMO_TICKING_KEY = 'metabox.demo.ticking';
 const SCENE_TIMEOUT = 8000;
@@ -36,7 +36,7 @@ const USAGE = `usage: node scripts/uishots.js [options] [filter ...]
   --list          print scene names and exit
   --tag NAME      name of the screenshot set (default: current)
   --out DIR       output folder (default: $OUT or ${path.join(os.tmpdir(), 'metabox-ui', 'shots')})
-  --root DIR      folder with the web UI (default: web)
+  --root DIR      folder with the web UI (default: pkg/gui/web)
   --size WxH      window size (default: 1400x860)
   --scale N       device pixel ratio (default: 1)
   --theme KEY     theme for scenes without their own, e.g. themeModernLight
@@ -48,7 +48,7 @@ const USAGE = `usage: node scripts/uishots.js [options] [filter ...]
 
 function parseArguments(list) {
   const options = { tag: 'current', out: process.env.OUT || path.join(os.tmpdir(), 'metabox-ui', 'shots'),
-    root: path.join(__dirname, '..', 'web'), size: [1400, 860], scale: 1, theme: '',
+    root: path.join(__dirname, '..', 'pkg', 'gui', 'web'), size: [1400, 860], scale: 1, theme: '',
     jobs: Math.max(1, Math.min(os.cpus().length, 8)), port: 0, watch: false, open: false, list: false, serve: false,
     filters: [] };
   for (let index = 0; index < list.length; index++) {
@@ -255,6 +255,7 @@ async function shoot(worker, scene, options) {
       }
     }, [[THEME_KEY, theme], [DEMO_TICKING_KEY, 'off'], ...Object.entries(scene.storage || {})]);
     await page.setViewportSize({ width, height });
+    await page.emulateMedia({ colorScheme: scene.scheme || 'dark' });
     await page.setExtraHTTPHeaders({ [SCENE_HEADER]: scene.name });
     tracker.active = 0;
     worker.record = record;

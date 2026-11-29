@@ -30,8 +30,11 @@ const CANDLE_STYLES = [
 ];
 const LITTLE_ENDIAN = new Uint8Array(new Float64Array([1]).buffer)[7] === 0x3f;
 const LAYOUT_KEY = "metabox.layout.v2";
-const THEME_KEY = "metabox.theme";
+const THEME_KEY = "metabox.theme.choice";
+const OLD_THEME_KEY = "metabox.theme";
+const SYSTEM_THEME = "system";
 const DEFAULT_THEME = "themeModernDark";
+const DEFAULT_LIGHT_THEME = "themeModernLight";
 const SIDEBAR_WIDTH = 304;
 const PANEL_HEIGHT = 232;
 const LOG_LIMIT = 500;
@@ -75,6 +78,7 @@ const state = {
   collapsed: new Set(),
   selected: null,
   theme: DEFAULT_THEME,
+  themeChoice: SYSTEM_THEME,
   candleStyle: DEFAULT_CANDLE_STYLE,
   logs: [],
 };
@@ -82,6 +86,8 @@ const state = {
 const views = new Map();
 const tabs = new Map();
 const byId = (id) => document.getElementById(id);
+const systemDark = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+const themeListeners = new Set();
 let dock = null;
 let saveTimer = 0;
 
@@ -2011,17 +2017,56 @@ function themeLabel(key) {
   return found ? found.label : key;
 }
 
+function systemTheme() {
+  return systemDark && !systemDark.matches ? DEFAULT_LIGHT_THEME : DEFAULT_THEME;
+}
+
+// NOTE: Until the user picks a theme the window follows the light or dark mode of the system.
+// Before the choice was stored, every start wrote the old default theme under OLD_THEME_KEY: that
+// value is not a choice of the user, any other one is.
+function storedTheme() {
+  const stored = storageGet(THEME_KEY);
+  if (stored) {
+    return stored;
+  }
+  const old = storageGet(OLD_THEME_KEY);
+  storageSet(OLD_THEME_KEY, null);
+  if (old && old !== DEFAULT_THEME) {
+    storageSet(THEME_KEY, old);
+    return old;
+  }
+  return SYSTEM_THEME;
+}
+
+function onTheme(listener) {
+  themeListeners.add(listener);
+  return () => themeListeners.delete(listener);
+}
+
 // NOTE: A key that is not known yet (a shipped VS Code theme on the first start) stays stored:
 // it is applied when the theme files are read.
 function applyTheme(key) {
-  const entry = themes.find(key) || themes.find(DEFAULT_THEME);
+  const system = key === SYSTEM_THEME;
+  const entry = themes.find(system ? systemTheme() : key) || themes.find(systemTheme()) ||
+    themes.find(DEFAULT_THEME);
   const theme = entry.dock;
   state.theme = entry.key;
+  state.themeChoice = system ? SYSTEM_THEME : entry.key;
   themes.paint(entry);
   document.body.className = themes.bodyClass(entry);
-  byId("status-theme-label").textContent = entry.label;
-  if (entry.key === key) {
+  byId("status-theme-label").textContent = system ? `${entry.label} (System)` : entry.label;
+  byId("status-theme").title = system ? `Color theme: ${entry.label}, follows the ${entry.scheme} mode of the ` +
+    "system" : `Color theme: ${entry.label}`;
+  if (system) {
+    storageSet(THEME_KEY, null);
+  } else if (entry.key === key) {
     storageSet(THEME_KEY, state.theme);
+  }
+  if (window.metaboxGui && window.metaboxGui.post) {
+    window.metaboxGui.post(`theme:${system ? "system" : entry.scheme}`);
+  }
+  for (const listener of themeListeners) {
+    listener();
   }
   if (dock) {
     dock.updateOptions({ theme });
@@ -2168,29 +2213,32 @@ function candleStyleItems() {
 }
 
 function themeItems() {
-  const item = (entry) => ({ label: entry.label, checked: state.theme === entry.key,
+  const item = (entry) => ({ label: entry.label, checked: state.themeChoice === entry.key,
     action: () => applyTheme(entry.key) });
   const list = themes.list();
   const added = list.filter((entry) => entry.origin === "user");
-  return [...list.filter((entry) => entry.origin !== "user").map(item), ...(added.length ? ["-"] : []),
+  return [{ label: "System Default", checked: state.themeChoice === SYSTEM_THEME,
+    action: () => applyTheme(SYSTEM_THEME) }, "-", ...list.filter((entry) => entry.origin !== "user").map(item), ...(added.length ? ["-"] : []),
     ...added.map(item), "-", { label: "Manage Themes…", action: () => openSettings("appearance") }];
 }
 
 function themeCommands() {
-  return themes.list().map((entry) => ({ id: `theme.${entry.key}`, category: "Theme", label: entry.label,
-    run: () => applyTheme(entry.key) }));
+  return [{ id: "theme.system", category: "Theme", label: "System Default", run: () => applyTheme(SYSTEM_THEME) },
+    ...themes.list().map((entry) => ({ id: `theme.${entry.key}`, category: "Theme", label: entry.label,
+      run: () => applyTheme(entry.key) }))];
 }
 
 // NOTE: Runs when the list of themes changes: a shipped theme file is read, a theme is added or removed.
 function syncThemes() {
-  const wanted = storageGet(THEME_KEY);
+  const wanted = storageGet(THEME_KEY) || SYSTEM_THEME;
   for (let index = commands.length - 1; index >= 0; index--) {
     if (commands[index].category === "Theme") {
       commands.splice(index, 1);
     }
   }
   commands.push(...themeCommands());
-  applyTheme(themes.find(wanted) ? wanted : themes.find(state.theme) ? state.theme : DEFAULT_THEME);
+  applyTheme(wanted === SYSTEM_THEME || themes.find(wanted) ? wanted :
+    themes.find(state.themeChoice) ? state.themeChoice : SYSTEM_THEME);
 }
 
 function fillImportProviders(select, wanted) {
@@ -3953,10 +4001,17 @@ function start() {
   themes.start();
   themes.on(syncThemes);
   commands.push(...themeCommands());
-  state.theme = storageGet(THEME_KEY) || DEFAULT_THEME;
+  state.themeChoice = storedTheme();
   state.candleStyle = CANDLE_STYLES.some(([key]) => key === storageGet(CANDLE_STYLE_KEY)) ?
     storageGet(CANDLE_STYLE_KEY) : DEFAULT_CANDLE_STYLE;
-  applyTheme(state.theme);
+  applyTheme(state.themeChoice);
+  if (systemDark) {
+    systemDark.addEventListener("change", () => {
+      if (state.themeChoice === SYSTEM_THEME) {
+        applyTheme(SYSTEM_THEME);
+      }
+    });
+  }
   createMenubar(byId("menubar"), menubarEntries());
   createDock();
   restoreLayout();

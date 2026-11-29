@@ -217,16 +217,16 @@
       change and the format.
 - [ ] TODO: First and last key of a database in `Status`.
 
-## Web interface (`web`, `pkg/server`)
+## Web interface (`pkg/gui/web`, `pkg/server`)
 
 - [x] Serve the web interface from the `metabox` executable on HTTP port 8800.
-- [x] Embed files from `web/` into the binary; show a test page for now.
+- [x] Embed files from `pkg/gui/web/` into the binary; show a test page for now.
 - [x] MetaTrader-like layout: navigator on the left with "Test data" and
       "Real-time" tabs, chart and quote table on the right.
 - [x] Dialogs to create a test data provider and to import a symbol; the
       file format is detected automatically (see Import).
 - [x] VS Code-like workbench on dockview 8.8.3 (MIT, vendored in
-      `web/vendor`, no npm build): draggable and dockable panels, splitters,
+      `pkg/gui/web/vendor`, no npm build): draggable and dockable panels, splitters,
       floating windows, menu bar, context menus with split commands,
       command palette (F1), panel colors, themes, saved layout.
 - [x] Demo mode switch (Settings → Miscellaneous, on by default): without
@@ -347,7 +347,7 @@
 - [ ] MOEX futures list from ISS; price level check to reject false
       candidates.
 
-### Candles and ticks (`pkg/market/imports/candles.go`, `pkg/catalog`, `web`)
+### Candles and ticks (`pkg/market/imports/candles.go`, `pkg/catalog`, `pkg/gui/web`)
 
 - [x] Data is stored in the type of its format: ticks as `quote.Tick`
       (24 bytes), candles as `quote.MqlRate` (64 bytes, key = bar open time in
@@ -363,7 +363,7 @@
       database is named `<symbol>.<timeframe>` (`eurusd.m1`, `spy.d1`).
 - [x] API: `GET .../symbols/{symbol}` (data, timeframe, count, first key),
       `GET .../symbols/{symbol}/candles?from=<seconds>&count=`.
-- [x] Chart on Apache ECharts 6.1.0 (`web/vendor/echarts.min.js`, Apache
+- [x] Chart on Apache ECharts 6.1.0 (`pkg/gui/web/vendor/echarts.min.js`, Apache
       2.0): candlesticks for candles, bid and ask lines for ticks, crosshair
       with tooltip, wheel zoom, drag, slider, next page loads at the right
       edge; the quotes table shows OHLC or bid and ask.
@@ -387,8 +387,8 @@
       zoom, so the chart does not jitter. Tick lines use minmax sampling.
 - [x] Candle styles: Gradient (default), Classic, Hollow, Wick Caps, OHLC
       Bars, Neon, Glass, Capsule, Outline, Pastel, Monochrome.
-- [x] Settings dialog (File → Settings…, Ctrl+,; `web/settings.js`,
-      `web/settings.css`): sections on the left (Appearance, Charts,
+- [x] Settings dialog (File → Settings…, Ctrl+,; `pkg/gui/web/settings.js`,
+      `pkg/gui/web/settings.css`): sections on the left (Appearance, Charts,
       Keyboard), editor on the right; Charts shows a live preview of the
       candle style on random data.
 - [x] Settings → Database: database folder with Browse (saved to
@@ -424,8 +424,8 @@
       million ticks a second on packed data); `GET .../range` gives the first
       and the last key (`catalog.QuoteRange`). The tick chart asks for
       buckets of about one pixel in tiles of 512 buckets, its time axis
-      covers the whole history (`TickDetail` in `web/series.js`).
-- [x] Cache of quotes in the browser (`seriesCache` in `web/series.js`,
+      covers the whole history (`TickDetail` in `pkg/gui/web/series.js`).
+- [x] Cache of quotes in the browser (`seriesCache` in `pkg/gui/web/series.js`,
       64 MB, least recently used, keyed by the version of the database):
       tiles of ticks, pages of the table and of candles are asked once.
 - [ ] Indicators of a tick chart are computed from the thinned ticks, so a
@@ -440,7 +440,7 @@
 
 - [x] Package `mt5` (`interfaces.go`): only `API`, `Handler` and their stubs.
 - [x] Package `types` (`mt5/types`): MQL5 types, constants, enumerations,
-      structures, `Vector` and `Matrix` from `ports/mql5/include/mql5book.mqh`.
+      structures, `Vector` and `Matrix` from `pkg/ports/mql5/include/mql5book.mqh`.
 - [x] `API`: all terminal functions in 30 group interfaces, one file per
       group (`strings.go`, `arrays.go`, `timeseries.go`, `trading.go`, ...).
 - [x] `Handler`: event handlers called by the terminal (`OnInit`, `OnTick`,

@@ -3,7 +3,7 @@
 // NOTE: One scene = one screenshot. Every scene starts from a freshly loaded page, so scenes do
 // not depend on each other and can run in parallel. Add a scene here to cover a new screen.
 // The trading desk (terminals, robots, runs, live quotes) is the in-browser demo model of
-// web/desk.js with a frozen clock; test data providers and import come from the mock server.
+// pkg/gui/web/desk.js with a frozen clock; test data providers and import come from the mock server.
 
 const mock = require('./mock');
 
@@ -440,6 +440,8 @@ const scenes = [
     page.locator('.mb-tab', { hasText: 'EURUSD' }).click({ button: 'right' })) },
   { group: 'Menus', name: 'menu-context-chart', title: 'Chart context menu', run: steps(desk, (page) =>
     page.locator('.chart-canvas').click({ button: 'right', position: { x: 300, y: 150 } })) },
+  { group: 'Menus', name: 'menu-status-theme-system', title: 'Theme menu of the status bar, System Default',
+    theme: 'system', scheme: 'light', run: (page) => page.locator('#status-theme').click() },
   { group: 'Menus', name: 'menu-status-theme', title: 'Theme menu of the status bar', run: (page) =>
     page.locator('#status-theme').click() },
   { group: 'Menus', name: 'palette', title: 'Command palette', run: command('view.palette') },
@@ -638,6 +640,11 @@ const scenes = [
     messages: [mock.MESSAGES.info, mock.MESSAGES.console] },
 
   { group: 'Settings', name: 'settings-appearance', title: 'Settings: appearance', run: settings('appearance') },
+  { group: 'Settings', name: 'settings-appearance-system', title: 'Settings: appearance, System Default, dark system',
+    theme: 'system', run: settings('appearance') },
+  { group: 'Settings', name: 'settings-appearance-system-light',
+    title: 'Settings: appearance, System Default, light system', theme: 'system', scheme: 'light',
+    run: settings('appearance') },
   { group: 'Settings', name: 'settings-appearance-arc', title: 'Settings: appearance, VS Code theme Arc+',
     theme: 'vscode:bundled/arcplus', run: settings('appearance') },
   { group: 'Settings', name: 'settings-appearance-arc-light', title: 'Settings: appearance, VS Code theme Arc+ (Light)',

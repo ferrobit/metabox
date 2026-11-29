@@ -286,12 +286,9 @@ function buildAppearanceSettings(page) {
   const grid = element("div", "theme-grid");
   const about = element("div", "settings-description theme-about");
   const preview = themeWindow();
-  const choose = (key) => {
-    applyTheme(key);
-    render();
-  };
+  const choose = (key) => applyTheme(key);
   const remove = (entry) => {
-    const active = state.theme === entry.key;
+    const active = state.themeChoice === entry.key;
     const removed = themes.remove(entry.key);
     if (!removed) {
       return;
@@ -308,15 +305,18 @@ function buildAppearanceSettings(page) {
     notice.replaceChildren(alertBox("info", `Theme “${removed.label}” is removed.`, undo));
   };
   const card = (entry) => {
-    const box = element("div", state.theme === entry.key ? "theme-card active" : "theme-card");
+    const system = entry.key === SYSTEM_THEME;
+    const active = state.themeChoice === entry.key;
+    const box = element("div", active ? "theme-card active" : system ? "theme-card system" : "theme-card");
     const pick = element("button", "theme-pick");
     pick.type = "button";
-    pick.title = `${entry.label}: ${entry.scheme}, ${THEME_ORIGINS[entry.origin]}`;
-    pick.setAttribute("aria-pressed", String(state.theme === entry.key));
+    pick.title = system ? `System Default: ${entry.theme.label} now, follows the light or dark mode of the system` :
+      `${entry.label}: ${entry.scheme}, ${THEME_ORIGINS[entry.origin]}`;
+    pick.setAttribute("aria-pressed", String(active));
     const label = element("span", "theme-name");
-    label.append(icon(state.theme === entry.key ? "pass-filled" : entry.origin === "builtin" ? "circle-large-outline" :
-      "json"), element("span", "", entry.label));
-    pick.append(themeSwatch(entry), label);
+    label.append(icon(active ? "pass-filled" : system ? "color-mode" : entry.origin === "builtin" ?
+      "circle-large-outline" : "json"), element("span", "", entry.label));
+    pick.append(themeSwatch(system ? entry.theme : entry), label);
     pick.addEventListener("click", () => choose(entry.key));
     box.append(pick);
     if (entry.origin === "user") {
@@ -327,13 +327,15 @@ function buildAppearanceSettings(page) {
   const render = () => {
     const list = themes.list();
     const current = themes.find(state.theme) || list[0];
-    grid.replaceChildren(...list.map(card));
+    const system = { key: SYSTEM_THEME, label: "System", origin: "system", theme: current };
+    grid.replaceChildren(card(system), ...list.map(card));
     const active = grid.querySelector(".theme-card.active");
     if (active && grid.scrollHeight > grid.clientHeight) {
       grid.scrollTop = Math.max(0, active.offsetTop - grid.offsetTop - active.offsetHeight);
     }
     preview.setName(current.label);
-    about.textContent = `${current.label}: ${current.scheme}, ${THEME_ORIGINS[current.origin]}` +
+    about.textContent = (state.themeChoice === SYSTEM_THEME ? `System Default: the system is in ${current.scheme} ` +
+      "mode, so the window uses " : "") + `${current.label}: ${current.scheme}, ${THEME_ORIGINS[current.origin]}` +
       (current.file ? ` (${current.file}, ${current.colors} colors).` : ".");
   };
   const addFiles = async (files) => {
@@ -367,11 +369,12 @@ function buildAppearanceSettings(page) {
   });
   const add = actionButton("Add Theme…", "add", () => picker.click(), "settings-button");
   add.title = "A color theme of Visual Studio Code: the .json file from the folder “themes” of its extension";
-  zone.append(settingsRow("Color Theme", "Colors of the window, panels, menus and charts. A color theme file of " +
-    "VS Code (.json) can be added with the button or dropped here.", add), picker, grid, notice,
+  zone.append(settingsRow("Color Theme", "Colors of the window, panels, menus and charts. System Default follows the " +
+    "light or dark mode of the system until a theme is picked. A color theme file of VS Code (.json) can be added " +
+    "with the button or dropped here.", add), picker, grid, notice,
   settingsCaption("eye", "Preview"), preview, about);
   page.append(zone);
-  settings.watch.push(themes.on(render));
+  settings.watch.push(themes.on(render), onTheme(render));
   render();
 }
 

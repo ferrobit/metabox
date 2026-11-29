@@ -40,8 +40,9 @@ if (profile) {
   app.setPath("userData", profile);
 }
 app.setName("metabox");
-// NOTE: The UI is dark; a light system theme draws a light window border on Windows.
-nativeTheme.themeSource = "dark";
+// NOTE: The page follows prefers-color-scheme until the user picks a theme; then it sends
+// "theme:dark" or "theme:light" so the window border on Windows matches the picked theme.
+nativeTheme.themeSource = "system";
 
 function sameOrigin(target) {
   try {
@@ -73,7 +74,8 @@ function toggleMaximize() {
 
 function createWindow() {
   const options = { title, width: geometry.width, height: geometry.height, minWidth: MINIMUM_SIZE,
-    minHeight: MINIMUM_SIZE, frame: false, show: false, backgroundColor: "#181818",
+    minHeight: MINIMUM_SIZE, frame: false, show: false,
+    backgroundColor: nativeTheme.shouldUseDarkColors ? "#181818" : "#f8f8f8",
     webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: false, nodeIntegration: false,
       sandbox: false, spellcheck: false } };
   if (icon) {
@@ -125,6 +127,11 @@ ipcMain.on("metabox:command", (event, name) => {
       break;
     case "state":
       sendState();
+      break;
+    case "theme:system":
+    case "theme:dark":
+    case "theme:light":
+      nativeTheme.themeSource = name.slice(6);
       break;
   }
 });

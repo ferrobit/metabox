@@ -19,12 +19,12 @@ import (
 	"orion.io/tools/metabox/pkg/catalog"
 	"orion.io/tools/metabox/pkg/config"
 	"orion.io/tools/metabox/pkg/desk"
+	"orion.io/tools/metabox/pkg/gui/web"
 	imports "orion.io/tools/metabox/pkg/market/import"
 	"orion.io/tools/metabox/pkg/market/import/download"
 	"orion.io/tools/metabox/pkg/market/import/providers"
 	"orion.io/tools/metabox/pkg/market/import/symbols"
 	"orion.io/tools/metabox/pkg/market/quote"
-	"orion.io/tools/metabox/web"
 )
 
 type apiHandler struct {

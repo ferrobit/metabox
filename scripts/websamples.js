@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 
-// NOTE: Writes web/samples.js: the sample files of docs/tick_samples and docs/candle_samples as
+// NOTE: Writes pkg/gui/web/samples.js: the sample files of docs/tick_samples and docs/candle_samples as
 // text, so that Help → Supported Import Formats can show an example of every format. The server
 // names the sample of a format (imports.Info.Sample); the page finds its lines by that name.
 // Run it after a sample file is added or changed: node scripts/websamples.js
@@ -11,7 +11,7 @@ const path = require('path');
 
 const ROOT = path.join(__dirname, '..');
 const FOLDERS = ['docs/tick_samples', 'docs/candle_samples'];
-const TARGET = path.join(ROOT, 'web', 'samples.js');
+const TARGET = path.join(ROOT, 'pkg', 'gui', 'web', 'samples.js');
 const SAMPLE = /\.(csv|txt)$/;
 const HEAD = `"use strict";
 

@@ -2,7 +2,7 @@ package types
 
 import "orion.io/tools/metabox/pkg/market/quote"
 
-// NOTE: Declarations follow ports/mql5/include/mql5book.mqh; descriptions are there.
+// NOTE: Declarations follow pkg/ports/mql5/include/mql5book.mqh; descriptions are there.
 // NOTE: Constants with real values are in constants.go, exported by experts/metabox/constants.mq5.
 type Char int8
 type Uchar uint8

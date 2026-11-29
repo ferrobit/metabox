@@ -37,7 +37,7 @@ metabox: prepare electron
 	$(GO) build -ldflags "$(LDFLAGS)" -o $@ ./cmd/metabox
 
 metabox.exe: prepare electron
-	$(WINDRES) -I ports/windows -O coff -o $(WINDOWS_RESOURCES) ports/windows/metabox.rc
+	$(WINDRES) -I pkg/ports/windows -O coff -o $(WINDOWS_RESOURCES) pkg/ports/windows/metabox.rc
 	CGO_ENABLED=1 GOOS=windows GOARCH=amd64 CC=$(WINCC) \
 		$(GO) build -ldflags "$(LDFLAGS) -H windowsgui" -o $@ ./cmd/metabox
 

@@ -37,7 +37,7 @@
 
 - Everything shared with MQL5 (ids, wire structs, constants) is declared in Go in
   `pkg/market/providers/mt5/proxy`. After changing it, run `make mql5`; it checks the
-  packing rules and regenerates `proxy/hash.go`, `ports/mql5/include/metabox` and
+  packing rules and regenerates `proxy/hash.go`, `pkg/ports/mql5/include/metabox` and
   the handlers of `terminal`.
 - Do not edit generated MQL5 files: `wire.mqh`, `structs.mqh`, `trading.mqh`, `account.mqh`,
   `environment.mqh`, `symbols.mqh`, `functions.mqh`, `events.mqh` (one file per `proxy` file) and
@@ -53,26 +53,26 @@
 
 ## User interface
 
-- Follow `docs/ui-guidelines.md` for every change in `web/`: window anatomy, tokens, control
+- Follow `docs/ui-guidelines.md` for every change in `pkg/gui/web/`: window anatomy, tokens, control
   classes, dialogs, popovers, charts. Values outside it are bugs.
 - `docs/ui-development.md` tells where things live and how to add a command, a dialog, a view,
   an indicator, a settings page and a scene of the stand. Read it before the first change.
 - A dialog is a small window: build it with `formDialog`, `group`, `optionCards` and the other
-  builders of `web/dialogs.js`; never style a dialog in place.
-- Every action is a command (`commands` in `web/app.js`); menus, the palette, shortcuts and
+  builders of `pkg/gui/web/dialogs.js`; never style a dialog in place.
+- Every action is a command (`commands` in `pkg/gui/web/app.js`); menus, the palette, shortcuts and
   buttons only run commands.
-- `web/desk.js` is the model of the trading desk (terminals, quotes, robots, runs, trades,
+- `pkg/gui/web/desk.js` is the model of the trading desk (terminals, quotes, robots, runs, trades,
   journal, chart marks). Views read it only through `desk.*` and its events. Most of it is a demo
   that the server replaces later. Terminal emulators are real already: they live in `pkg/desk`
   (`/api/desk`), the model mirrors them once a second, their records carry `remote: true` and
   their actions are requests to the server. Test data (providers, symbols, import, database) is
   real and comes from the API.
-- Charts are built by `ChartStudy` in `web/chart.js` (indicators, linked panes, marks, popovers);
-  `SymbolView` in `web/app.js` only loads the data.
+- Charts are built by `ChartStudy` in `pkg/gui/web/chart.js` (indicators, linked panes, marks,
+  popovers); `SymbolView` in `pkg/gui/web/app.js` only loads the data.
 - Files and folders are chosen with the system dialog of the desktop window
   (`metaboxGui.chooseFile`, `chooseFolder` in `pkg/gui/gui.c` and `pkg/gui/electron/preload.js`).
   Never build an own file browser.
-- Look at the result before reporting a change in `web/`: `make shots` (or
+- Look at the result before reporting a change in `pkg/gui/web/`: `make shots` (or
   `node scripts/uishots.js <filter>`) shoots every screen with a mocked API into
   `/tmp/metabox-ui/shots` and builds a gallery there (`index.html`). Shoot a set before the
   change with `--tag before`; keys 1-9 in the gallery switch between the sets. A new screen,
@@ -144,7 +144,7 @@
 - Examples: "a Fourier indicator of the visible window" is a frequency analysis (the spectrum
   of the window); a web search settles it, a smoothed price line was built instead. "An About
   dialog with all copyrights and libraries" needs no questions: the libraries are in go.mod
-  and web/vendor.
+  and pkg/gui/web/vendor.
 
 ## Mistakes
 

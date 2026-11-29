@@ -55,8 +55,8 @@ const (
 
 const (
 	sourcePath = "pkg/market/providers/mt5/types"
-	bookPath   = "ports/mql5/include/mql5book.mqh"
-	targetPath = "ports/mql5/experts/metabox/constants.mq5"
+	bookPath   = "pkg/ports/mql5/include/mql5book.mqh"
+	targetPath = "pkg/ports/mql5/experts/metabox/constants.mq5"
 )
 
 var (

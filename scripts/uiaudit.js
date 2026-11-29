@@ -1,6 +1,6 @@
 const { chromium } = require('playwright');
 const path = require('path'), fs = require('fs');
-const root = process.env.ROOT || path.join(__dirname, '..', 'web');
+const root = process.env.ROOT || path.join(__dirname, '..', 'pkg', 'gui', 'web');
 const tag = process.argv[2] || 'before';
 const out = path.join(process.env.OUT || '/tmp/metabox-ui', tag);
 fs.mkdirSync(out, { recursive: true });
