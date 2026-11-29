@@ -100,8 +100,9 @@
   the Windows resources `windows/metabox.syso` (linked by the
   external linker because Go takes a `.syso` only from the package folder). The make rules
   create the folder. Generated sources (`mql5`, `samples`) stay in the project.
-- `make` prints one line per step. On a terminal it is the same line: `▶ <step>…` while the step
-  runs, then `✔ <step> <time>` in its place, or a red `✘` with the error output under it. A new
+- `make` prints one line per step. On a terminal it is the same line: a blue `▶ <step> …` while
+  the step runs, then a white `✔ <step> · <N>s` in its place. A step that wrote to the standard
+  error is a yellow `⚠` with those remarks under it; a failed one is a red `✘` with its output. A new
   target calls the functions of `scripts/makefile.sh` (`run`, `stream`, `start`, `stop`) after
   `$(SAY)`; keep shell code there, not in `scripts/makefile.mk`. `make V=1` also prints the
   commands; colors are off when the output is not a terminal, with `make COLOR=0` or with

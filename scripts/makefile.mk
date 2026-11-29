@@ -44,7 +44,7 @@ all: prepare mql5 samples metabox metabox.exe mt5expert commit
 
 prepare:
 	@$(SAY) if [ -f $(COMMIT_RUN) ]; then \
-		run "Run $(COMMIT_RUN)" bash -ex $(COMMIT_RUN) && rm -f $(COMMIT_RUN); \
+		run "Run $(COMMIT_RUN)" bash -e $(COMMIT_RUN) && rm -f $(COMMIT_RUN); \
 	fi
 
 # NOTE: Linux metabox runs the Electron installed in the system; Windows metabox uses WebView2.

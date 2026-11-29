@@ -36,6 +36,8 @@ move to the sections below.
 - [x] A step is one terminal line: `▶ <step>…` becomes `✔ <step> <time>`
       when done, no second line; the ellipsis goes away at the end.
 - [x] Shell functions of the make rules in scripts/makefile.sh.
+- [x] Colors of a step: blue `▶ <step> …` while running, white `✔ <step> · <N>s`
+      when done, yellow `⚠` with the remarks (standard error), red `✘` on failure.
 
 ### Remarks found on the way
 

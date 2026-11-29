@@ -1,43 +1,49 @@
 # Shell functions of scripts/makefile.mk. Every recipe line sources this file first.
 #
-# On a terminal a step is one line: `begin` writes `▶ <label>…` and `finish` puts
-# `✔ <label> <time>` (or `✘`) in its place. Elsewhere, and with `make V=1`, they are two lines.
+# On a terminal a step is one line: `begin` writes `▶ <label> …` in blue and `finish` puts
+# `✔ <label> · <time>` in white in its place: `⚠` in yellow when the command wrote remarks to
+# its standard error, `✘` in red when it failed. Elsewhere, and with `make V=1`, they are two lines.
 # `run [--file <path>] <label> <command...>` keeps the output of the command and shows it under
-# the step: dimmed after a success, red after a failure. `stream` lets the output of a long
+# the step: the standard output dimmed, the remarks yellow, everything red after a failure. `stream` lets the output of a long
 # command through at once.
 #
 # The makefile passes: MAKE_VERBOSE (1 prints the commands), MAKE_COLOR (1 for colors),
 # MAKE_LIVE (1 to rewrite the step line), MAKE_BUILD_NAME (the build folder as shown).
 
 if [ "${MAKE_COLOR:-}" = 1 ]; then
-	color_step=$'\033[1;36m'
-	color_ok=$'\033[1;32m'
+	color_step=$'\033[34m'
+	color_ok=$'\033[37m'
 	color_error=$'\033[1;31m'
+	color_warning=$'\033[33m'
 	color_info=$'\033[0;37m'
 	color_dim=$'\033[2m'
 	color_off=$'\033[0m'
 else
-	color_step="" color_ok="" color_error="" color_info="" color_dim="" color_off=""
+	color_step="" color_ok="" color_error="" color_warning="" color_info="" color_dim=""
+	color_off=""
 fi
 
 begin() {
 	if [ "${MAKE_LIVE:-}" = 1 ]; then
-		printf '%s▶ %s…%s' "$color_step" "$*" "$color_off"
+		printf '%s▶ %s …%s' "$color_step" "$*" "$color_off"
 	else
-		printf '%s▶ %s…%s\n' "$color_step" "$*" "$color_off"
+		printf '%s▶ %s …%s\n' "$color_step" "$*" "$color_off"
 	fi
 }
 
-# finish <color> <mark> <text> [<note>]
+# finish <color> <mark> <text> [<seconds> [<note>]]
 finish() {
 	if [ "${MAKE_LIVE:-}" = 1 ]; then
 		printf '\r\033[K'
 	fi
-	printf '%s%s %s%s' "$1" "$2" "$3" "$color_off"
+	printf '%s%s %s' "$1" "$2" "$3"
 	if [ -n "${4:-}" ]; then
-		printf ' %s%s%s' "$color_dim" "$4" "$color_off"
+		printf ' · %ss' "$4"
 	fi
-	printf '\n'
+	if [ -n "${5:-}" ]; then
+		printf ' %s' "$5"
+	fi
+	printf '%s\n' "$color_off"
 }
 
 ok() {
@@ -72,7 +78,7 @@ verbose() {
 }
 
 run() {
-	local file="" label log status start=$SECONDS note
+	local file="" label output remarks status start=$SECONDS note=""
 	if [ "$1" = --file ]; then
 		file=$2
 		shift 2
@@ -81,36 +87,50 @@ run() {
 	shift
 	begin "$label"
 	verbose "$@"
-	log=$(mktemp)
-	if "$@" > "$log" 2>&1; then
-		note="$((SECONDS - start))s"
+	output=$(mktemp)
+	remarks=$(mktemp)
+	if "$@" > "$output" 2> "$remarks"; then
 		if [ -n "$file" ]; then
-			note="$note (${MAKE_BUILD_NAME:-.}/$(basename "$file"), $(size "$file"))"
+			note="(${MAKE_BUILD_NAME:-.}/$(basename "$file"), $(size "$file"))"
 		fi
-		finish "$color_ok" ✔ "$label" "$note"
-		show "$color_dim" "$log"
-		rm -f "$log"
+		if [ -s "$remarks" ]; then
+			finish "$color_warning" ⚠ "$label" "$((SECONDS - start))" "$note"
+		else
+			finish "$color_ok" ✔ "$label" "$((SECONDS - start))" "$note"
+		fi
+		show "$color_dim" "$output"
+		show "$color_warning" "$remarks"
+		rm -f "$output" "$remarks"
 	else
 		status=$?
-		finish "$color_error" ✘ "$label failed (exit $status)" "$((SECONDS - start))s" >&2
-		show "$color_error" "$log" >&2
-		rm -f "$log"
+		finish "$color_error" ✘ "$label failed (exit $status)" "$((SECONDS - start))" >&2
+		show "$color_error" "$output" >&2
+		show "$color_error" "$remarks" >&2
+		rm -f "$output" "$remarks"
 		return $status
 	fi
 }
 
+# NOTE: The standard error goes through at once in yellow and is also kept to tell remarks.
 stream() {
-	local label=$1 status start=$SECONDS
+	local label=$1 remarks status start=$SECONDS line
 	shift
-	printf '%s▶ %s…%s\n' "$color_step" "$label" "$color_off"
+	printf '%s▶ %s …%s\n' "$color_step" "$label" "$color_off"
 	verbose "$@"
-	if "$@"; then
-		finish "$color_ok" ✔ "$label" "$((SECONDS - start))s"
+	remarks=$(mktemp)
+	{ "$@" 2>&1 1>&3 3>&- | tee "$remarks" | while IFS= read -r line; do
+		printf '%s%s%s\n' "$color_warning" "$line" "$color_off"
+	done >&2; } 3>&1
+	status=${PIPESTATUS[0]}
+	if [ "$status" -ne 0 ]; then
+		finish "$color_error" ✘ "$label failed (exit $status)" "$((SECONDS - start))" >&2
+	elif [ -s "$remarks" ]; then
+		finish "$color_warning" ⚠ "$label" "$((SECONDS - start))"
 	else
-		status=$?
-		finish "$color_error" ✘ "$label failed (exit $status)" "$((SECONDS - start))s" >&2
-		return $status
+		finish "$color_ok" ✔ "$label" "$((SECONDS - start))"
 	fi
+	rm -f "$remarks"
+	return $status
 }
 
 # start <label> <url> <log> <command...>: starts a server in the background and waits until it
@@ -125,12 +145,12 @@ start() {
 		sleep 0.1
 		pgrep -x metabox > /dev/null || break
 		if curl -s "$url" | grep -qi '<title>metabox</title>'; then
-			finish "$color_ok" ✔ "$label at $url" "$((SECONDS - start))s"
+			finish "$color_ok" ✔ "$label at $url" "$((SECONDS - start))"
 			return 0
 		fi
 	done
 	finish "$color_error" ✘ "$label failed, see ${MAKE_BUILD_NAME:-.}/$(basename "$log"):" \
-		"$((SECONDS - start))s" >&2
+		"$((SECONDS - start))" >&2
 	show "$color_error" "$log" >&2
 	return 1
 }
