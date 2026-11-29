@@ -30,12 +30,13 @@ type Line interface {
 }
 
 // NOTE: Spectrum takes a picture that is not a line over time: the amplitude spectrum a robot has
-// NOTE: computed. The levels stand at len(levels) frequencies from 1 to top waves per window on a
-// NOTE: log scale, window is the length of the window in samples, picked is the period in samples
-// NOTE: the robot took from the spectrum (0: none). A new picture replaces the old one; the levels
-// NOTE: are copied.
+// NOTE: computed at the moment `time`. The levels stand at len(levels) frequencies from 1 to top
+// NOTE: waves per window on a log scale, window is the length of the window in samples, span is
+// NOTE: the time the window covers (milliseconds), picked is the period in samples the robot took
+// NOTE: from the spectrum (0: none). The levels are copied. The chart shows the picture of the
+// NOTE: moment on the screen, so the earlier pictures are kept.
 type Spectrum interface {
-	Set(time int64, levels []float64, top, window, picked float64)
+	Set(time int64, levels []float64, top, window, picked float64, span int64)
 }
 
 // NOTE: Chart is where a robot declares what it draws. It asks once, when it is created.
@@ -111,5 +112,6 @@ func (self NilChart) Spectrum(plot Plot) Spectrum {
 	return NilSpectrum{}
 }
 
-func (self NilSpectrum) Set(time int64, levels []float64, top, window, picked float64) {
+func (self NilSpectrum) Set(time int64, levels []float64, top, window, picked float64,
+	span int64) {
 }

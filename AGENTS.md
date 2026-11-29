@@ -229,9 +229,12 @@ reporting the change.
   minimax.lots=0.01`), plays the data at full speed and prints one line per check:
   the replay ended, every tick was played, every robot is still running, no errors in the
   journal, every line has points in the order of time inside the replay, a price line stays
-  near the prices, a spectrum has levels and a picked period inside it. Then it opens the chart of the test data in headless Chromium and checks that
-  every group of lines is on it, that the switch "Lines of Robots" takes them away and brings
-  them back, and that the page logs no errors.
+  near the prices and has no jumps, a spectrum has levels, a picked period inside it and the
+  time its window covers, the spectra of the start, the middle and the end of the replay are
+  of those moments. Then it opens the chart of the test data in headless Chromium and checks
+  that every group of lines is on it, that a chart moved back shows the spectrum of that
+  moment, that the switch "Lines of Robots" takes the lines away and brings them back, and that
+  the page logs no errors.
 - Read the output: `ok` / `FAIL` per check, exit code 0 / 1 (2: the stand could not run, see
   `server.log` in the work folder). Look at `shots/chart.png`, `shots/chart-zoom.png` and
   `shots/chart-lines-off.png` in the work folder before reporting: the lines must follow the

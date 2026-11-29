@@ -174,7 +174,7 @@ func TestMaCross_Plots(t *testing.T) {
 	require.Equal(t, fast.times[len(fast.times)-1], slow.times[len(slow.times)-1])
 	{
 		NilChart{}.Line(Plot{Key: "none"}).Add(1, 2)
-		NilChart{}.Spectrum(Plot{Key: "none"}).Set(1, []float64{1}, 2, 3, 4)
+		NilChart{}.Spectrum(Plot{Key: "none"}).Set(1, []float64{1}, 2, 3, 4, 5)
 		require.Equal(t, NilSpectrum{}, (&testChart{}).Spectrum(Plot{}))
 		robot, err := New(MaCrossID, Settings{Symbol: TestSymbol})
 		require.NoError(t, err)

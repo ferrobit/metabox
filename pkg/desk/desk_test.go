@@ -161,7 +161,7 @@ func TestEmulator_History(t *testing.T) {
 		defer emulator.Close()
 		require.NoError(t, emulator.AttachRobot(Robot{ID: "bot-2", Program: minimax.ID,
 			Symbol: "EURUSD", Timeframe: "s5", Magic: 78, Inputs: map[string]float64{"window": 64,
-				"harmonics": 16, "refit": 4, "stop": 40}}))
+				"harmonics": 16, "refit": 4, "stop": 5}}))
 		count, err := emulator.Advance(TestTicks + 1)
 		require.NoError(t, err)
 		require.Equal(t, TestTicks, count)
@@ -425,6 +425,23 @@ func TestEmulator_Plots(t *testing.T) {
 		require.LessOrEqual(t, shown.Time, both.Time)
 		require.Greater(t, shown.Time, both.Time-10000)
 		require.Equal(t, shown, emulator.Plots(both.Epoch, both.Time+1).Robots[1].Spectra[0])
+		require.Greater(t, shown.Span, int64(0))
+		require.Less(t, shown.Span, int64(100000))
+		last := emulator.Spectra(math.MaxInt64)
+		require.Equal(t, both.Epoch, last.Epoch)
+		require.Len(t, last.Robots, 1)
+		require.Equal(t, "bot-2", last.Robots[0].Robot)
+		require.Empty(t, last.Robots[0].Plots)
+		require.Equal(t, shown, last.Robots[0].Spectra[0])
+		first := emulator.Spectra(0).Robots[0].Spectra[0]
+		require.Less(t, first.Time, shown.Time)
+		require.Len(t, first.Levels, 64)
+		middle := (first.Time + shown.Time) / 2
+		earlier := emulator.Spectra(middle).Robots[0].Spectra[0]
+		require.LessOrEqual(t, earlier.Time, middle)
+		require.Greater(t, earlier.Time, first.Time)
+		require.NotEqual(t, shown.Levels, earlier.Levels)
+		require.Equal(t, first, emulator.Spectra(first.Time).Robots[0].Spectra[0])
 		require.NoError(t, emulator.RemoveRobot("bot-1"))
 		require.Len(t, emulator.Plots(both.Epoch, 0).Robots, 1)
 		require.NoError(t, emulator.Restart())
@@ -432,6 +449,7 @@ func TestEmulator_Plots(t *testing.T) {
 		require.Greater(t, again.Epoch, both.Epoch)
 		require.Empty(t, again.Robots[0].Plots[0].Time)
 		require.Empty(t, again.Robots[0].Spectra[0].Levels)
+		require.Empty(t, emulator.Spectra(math.MaxInt64).Robots)
 		require.NoError(t, emulator.SetRobotActive("bot-2", false))
 		require.NoError(t, emulator.SetRobotActive("bot-2", true))
 		require.Len(t, emulator.Plots(again.Epoch, 0).Robots[0].Spectra, 1)
@@ -1014,6 +1032,8 @@ func TestManager_Errors(t *testing.T) {
 	require.ErrorIs(t, err, ErrNotFound)
 	_, err = manager.Plots("emu-1", 0, 0)
 	require.ErrorIs(t, err, ErrNotFound)
+	_, err = manager.Spectra("emu-1", 0)
+	require.ErrorIs(t, err, ErrNotFound)
 	_, err = manager.Update("emu-1", makeSettings(Source{Provider: "alpha"}))
 	require.ErrorIs(t, err, ErrNotFound)
 	require.ErrorIs(t, manager.Remove("emu-1"), ErrNotFound)
@@ -1278,6 +1298,74 @@ func TestResolveCurrencies_Fallback(t *testing.T) {
 	require.Equal(t, types.SymbolCalcModeCfdleverage, specs[4].CalcMode)
 	require.Equal(t, "USD", specs[4].CurrencyMargin)
 	require.Empty(t, specs[5].CurrencyProfit)
+}
+
+func TestLevelValues_MarshalJSON(t *testing.T) {
+	data, err := json.Marshal(LevelValues{1.0868212, float32(math.NaN()), 37.5,
+		float32(math.Inf(-1)), 0, 2e-7})
+	require.NoError(t, err)
+	require.Equal(t, "[1.08682,null,37.5,null,0,2e-07]", string(data))
+	data, err = json.Marshal(SpectrumRecord{Plot: robots.Plot{Key: "spectrum"}, Time: 5, Top: 64,
+		Window: 511, Picked: 37.5, Span: 9000, Levels: LevelValues{}})
+	require.NoError(t, err)
+	require.Equal(t, `{"key":"spectrum","title":"","pane":"","format":"","kind":"","unit":"",`+
+		`"time":5,"top":64,"window":511,"picked":37.5,"span":9000,"levels":[]}`, string(data))
+}
+
+func TestPicture_Frames(t *testing.T) {
+	{
+		shown := makePicture(robots.Plot{Key: "spectrum"})
+		empty, found := shown.at(100)
+		require.False(t, found)
+		require.Equal(t, SpectrumRecord{Plot: shown.plot, Levels: LevelValues{}}, empty)
+		require.Equal(t, empty, shown.read())
+		shown.Set(1000, []float64{3, 2, 1}, 16, 63, 20, 9000)
+		shown.Set(2000, []float64{4, 5}, 16, 63, 21, 9500)
+		first, found := shown.at(1999)
+		require.True(t, found)
+		require.Equal(t, SpectrumRecord{Plot: shown.plot, Time: 1000, Top: 16, Window: 63,
+			Picked: 20, Span: 9000, Levels: LevelValues{3, 2, 1}}, first)
+		early, found := shown.at(5)
+		require.True(t, found)
+		require.Equal(t, first, early)
+		require.Equal(t, LevelValues{4, 5}, shown.read().Levels)
+		require.Equal(t, int64(2000), shown.read().Time)
+	}
+	{
+		shown := makePicture(robots.Plot{Key: "spectrum"})
+		count := PictureRecent + 3*PictureHistory + 7
+		levels := make([]float64, 8)
+		for index := range count {
+			levels[0] = float64(index)
+			shown.Set(int64(index)*10, levels, 16, 63, 20, 9000)
+		}
+		require.Equal(t, 4, shown.stride)
+		require.LessOrEqual(t, len(shown.frames), PictureHistory)
+		require.GreaterOrEqual(t, len(shown.frames), PictureHistory/2)
+		require.Equal(t, PictureRecent, shown.filled)
+		for index := 1; index < len(shown.frames); index++ {
+			require.Greater(t, shown.frames[index].time, shown.frames[index-1].time)
+			require.Len(t, shown.frames[index].levels, 8)
+		}
+		require.Equal(t, int64(count-1)*10, shown.read().Time)
+		require.Equal(t, float32(count-1), shown.read().Levels[0])
+		for _, moment := range []int64{0, 5, 12345, 20000, int64(count-PictureRecent) * 10,
+			int64(count-PictureRecent)*10 - 1, int64(count-3)*10 + 4, int64(count) * 100} {
+			record, found := shown.at(moment)
+			require.True(t, found)
+			require.Equal(t, float32(record.Time/10), record.Levels[0])
+			if moment < shown.frames[0].time {
+				require.Equal(t, shown.frames[0].time, record.Time)
+			} else {
+				require.LessOrEqual(t, record.Time, moment)
+				require.Less(t, min(moment, int64(count-1)*10)-record.Time, int64(80))
+			}
+		}
+		require.Less(t, len(shown.spare), PictureHistory)
+		require.Less(t, testing.AllocsPerRun(200, func() {
+			shown.Set(int64(count)*10, levels, 16, 63, 20, 9000)
+		}), 1.0)
+	}
 }
 
 func TestPlotValues_MarshalJSON(t *testing.T) {

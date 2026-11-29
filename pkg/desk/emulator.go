@@ -434,6 +434,15 @@ func (self *Emulator) Snapshot() Snapshot {
 // NOTE: Plots gives the points of the lines of the robots that are not older than the moment
 // NOTE: after (milliseconds). A reader that has another epoch gets every point.
 func (self *Emulator) Plots(epoch uint64, after int64) Plots {
+	return self.read(epoch, after, math.MaxInt64, true)
+}
+
+// NOTE: Spectra gives the spectra the robots had at the moment (milliseconds), without the lines.
+func (self *Emulator) Spectra(moment int64) Plots {
+	return self.read(0, 0, moment, false)
+}
+
+func (self *Emulator) read(epoch uint64, after, moment int64, lines bool) Plots {
 	self.mutex.Lock()
 	defer self.mutex.Unlock()
 	if epoch != self.epoch {
@@ -450,10 +459,17 @@ func (self *Emulator) Plots(epoch uint64, after int64) Plots {
 			Plots:   make([]PlotRecord, 0, len(source.traces)),
 			Spectra: make([]SpectrumRecord, 0, len(source.pictures))}
 		for _, line := range source.traces {
-			record.Plots = append(record.Plots, line.read(after))
+			if lines {
+				record.Plots = append(record.Plots, line.read(after))
+			}
 		}
 		for _, shown := range source.pictures {
-			record.Spectra = append(record.Spectra, shown.read())
+			if spectrum, found := shown.at(moment); found || lines {
+				record.Spectra = append(record.Spectra, spectrum)
+			}
+		}
+		if !lines && len(record.Spectra) == 0 {
+			continue
 		}
 		result.Robots = append(result.Robots, record)
 	}
@@ -1259,7 +1275,7 @@ func (self *worker) Spectrum(plot robots.Plot) robots.Spectrum {
 			return shown
 		}
 	}
-	created := &picture{plot: plot}
+	created := makePicture(plot)
 	self.pictures = append(self.pictures, created)
 	return created
 }

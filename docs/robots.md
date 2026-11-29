@@ -29,18 +29,29 @@ so the same code runs on a terminal emulator and on a real terminal.
 1. `update` takes a sample of the bid: every N-th tick (input `ticks`, default 1) or, with
    `ticks` 0, the close of a bar of the timeframe; `add` keeps the last `window` samples.
 2. Every `refit` samples `fit` computes the Fourier spectrum of the window, the same as the chart
-   indicator FT (`Spectrum.Compute`), and finds its first dip from the long waves (`FirstDip`).
-3. The period of the dip becomes the cut-off of the low-pass filter of the chosen family and
-   order (`Filter.Design`: Bessel, Butterworth or Chebyshev 0.5 dB).
-4. The filter runs forward only (`Filter.Step`): a live robot cannot look ahead, so the line lags.
-   The chart runs the same sections forward and backward and has no lag.
+   indicator FT (`Spectrum.Compute`), blends it into the average of the recent spectra
+   (`Spectrum.Average`, about `SpectrumMemory` windows) and finds the first dip of the average
+   from the long waves (`FirstDip`). One window of a noisy price has ripples that move with
+   every sample; the average keeps what lasts. Input `period` gives the period by hand instead.
+3. The dip is the period the filter is wanted at. It changes only when the dip moved by more
+   than `PeriodChange` of it. The filter of the chosen family and order (`Filter.Design`: Bessel,
+   Butterworth or Chebyshev 0.5 dB) is one for the whole run: its period glides to the wanted
+   one by `PeriodGlide` of itself per sample (`Filter.Tune`), so the line has no jumps.
+4. The filter runs forward only (`Filter.Step`): a live robot cannot look ahead, so the line lags
+   by about 0.22 of the period (Bessel of order 2). The chart runs the same filter forward and
+   backward, looks at the ticks after the point and has no lag; nobody can trade by that line.
 5. The filtered line turns up: buy 1 lot; turns down: sell. The opposite turn closes the position,
-   the stop loss closes it earlier. A refit that replaces the filter is not a turn by itself.
+   the stop loss closes it earlier.
 
 Minimax draws what it looks at. Over the prices: the filtered price (green while it rises, red
-while it falls: a change of the color is a signal). In a pane: the Fourier spectrum it computed
-at the last refit, in dB, long waves on the left, with a dashed line and a label at the period it
-took for the filter.
+while it falls: a change of the color is a signal). In a pane: the averaged Fourier spectrum it
+had at the moment at the right edge of the screen, in dB, long waves on the left, with a dashed
+line and a label at the period its filter had then. The periods are told in time (the window of
+the robot is `window` samples, not the screen), so they compare with the indicator FT.
+
+Do not put the filter back into sections `[b0, b1, b2, a1, a2]`: their state is a mix of the
+coefficients and of the price level, a change of the period then throws the line by points. The
+state of a section of `Filter` is its own output and the speed of it.
 
 Attach Robot… takes the filter, the order and the waves of the FT indicator saved with the charts.
 1 lot of EURUSD needs about 220 USD of margin at 1:500: with a balance of 1000 USD use a leverage
@@ -117,15 +128,17 @@ them as the replay goes; several robots on one chart draw each its own.
 4. A single line over the prices is colored by its direction; several lines get colors of their own.
 5. A spectrum is not a line over time: ask for it with `settings.Chart.Spectrum(robot.Plot{Key:
    "spectrum", Title: "Amplitude", Pane: "Fourier spectrum", Unit: "ticks"})` and show a new one
-   with `Set(time, levels, top, window, picked)`: the amplitudes at frequencies from 1 to `top`
-   waves per window on a log scale, the length of the window in samples and the period the robot
-   picked (0: none). The pane shows the last one, like the chart indicator FT, and marks the
-   picked period.
+   with `Set(time, levels, top, window, picked, span)`: the amplitudes at frequencies from 1 to
+   `top` waves per window on a log scale, the length of the window in samples, the period the
+   robot picked (0: none) and the time the window covers in milliseconds. The pane is drawn like
+   the chart indicator FT, marks the picked period and tells the periods in time.
 
 The emulator keeps the last 4096 points of a line as they came and a thinned history (131072
-points at most), breaks the line where the robot was stopped, keeps the last spectrum and gives
-all of it to the window
-through `GET /api/desk/terminals/{id}/plots?epoch=&after=`. The switch "Lines of Robots" (chart
+points at most), breaks the line where the robot was stopped and gives the lines with the last
+spectrum to the window through `GET /api/desk/terminals/{id}/plots?epoch=&after=`. It keeps the
+spectra too (the last 64 and a thinned history of 1024): a chart scrolled back asks
+`GET /api/desk/terminals/{id}/spectra?at=<ms>` and shows the spectrum the robot had at the right
+edge of the screen (`desk.chartPlots` group `at(moment)`). The switch "Lines of Robots" (chart
 menu and Settings → Charts) takes all of them away; the eye of a chip in the legend hides one.
 
 ## Check the change

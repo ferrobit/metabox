@@ -30,6 +30,7 @@ const REPLAY_TIMEOUT = 180000;
 const PAGE_TIMEOUT = 20000;
 const POLL = 250;
 const PRICE_MARGIN = 0.01;
+const STEP_SHARE = 0.05;
 const ZOOM_NOTCHES = 14;
 const USAGE = `usage: node scripts/deskcheck.js [options]
   --binary PATH     the built server (default: ../metabox-build/metabox, then ./metabox)
@@ -174,7 +175,8 @@ function makeReport() {
     } };
 }
 
-// NOTE: A spectrum of a robot must have levels and a picked period that lies inside it.
+// NOTE: A spectrum of a robot must have levels and a picked period that lies inside it. A line over the
+// prices must not jump: a step of more than STEP_SHARE of the range of the prices is a jump.
 // NOTE: The lines of a robot must have points in the order of time. A line of the price format lies near
 // the prices of the data. A null is a break of the line (the robot was stopped) and is not a failure.
 function checkPlots(report, plots, robots, range) {
@@ -196,6 +198,15 @@ function checkPlots(report, plots, robots, range) {
       if (plot.format === 'price' && values.length !== 0) {
         report.check(low >= range.low * (1 - PRICE_MARGIN) && high <= range.high * (1 + PRICE_MARGIN),
           `${record.name} line "${plot.title}" stays near the prices ${range.low} .. ${range.high}`);
+        let step = 0;
+        for (let index = 1; index < plot.value.length; index++) {
+          if (plot.value[index] !== null && plot.value[index - 1] !== null) {
+            step = Math.max(step, Math.abs(plot.value[index] - plot.value[index - 1]));
+          }
+        }
+        report.check(step <= (range.high - range.low) * STEP_SHARE, `${record.name} line "${plot.title}" has no ` +
+          `jumps: its largest step is ${step.toPrecision(3)}, ${(100 * step / (range.high - range.low)).toFixed(2)} % ` +
+          'of the range of the prices');
       }
       report.check(plot.time.length === 0 || (plot.time[0] >= range.from && plot.time[plot.time.length - 1] <=
         plots.time), `${record.name} line "${plot.title}" lies inside the time of the replay`);
@@ -207,9 +218,38 @@ function checkPlots(report, plots, robots, range) {
         `per window of ${shown.window} ${shown.unit}`);
       report.check(shown.picked >= shown.window / shown.top && shown.picked <= shown.window,
         `${record.name} picked the period of ${shown.picked} ${shown.unit} inside the spectrum`);
-      report.check(shown.time >= range.from && shown.time <= plots.time,
-        `${record.name} spectrum is of a moment inside the replay`);
+      report.check(shown.time >= range.from && shown.time <= plots.time && shown.span > 0,
+        `${record.name} spectrum is of a moment inside the replay, its window covers ${shown.span / 1000} s`);
     }
+  }
+}
+
+// NOTE: A chart scrolled back asks for the spectra of that moment: the emulator keeps the earlier ones.
+// The spectrum of a moment is the last one not later than it; a moment after the replay gives the last.
+async function checkSpectra(report, call, terminal, plots) {
+  const last = plots.robots.flatMap((record) => (record.spectra || []).map((shown) => ({ record, shown })));
+  if (last.length === 0) {
+    return;
+  }
+  const address = `/api/desk/terminals/${terminal.id}/spectra?at=`;
+  const end = await call('GET', `${address}${plots.time + 1}`);
+  const first = await call('GET', `${address}0`);
+  for (const { record, shown } of last) {
+    const find = (answer) => ((answer.robots.find((item) => item.robot === record.robot) || {}).spectra || [])
+      .find((item) => item.key === shown.key);
+    const [latest, earliest] = [find(end), find(first)];
+    report.check(!!latest && latest.time === shown.time && latest.picked === shown.picked,
+      `${record.name} spectrum of a moment after the replay is the last one`);
+    if (!earliest) {
+      report.check(false, `${record.name} has a spectrum of the start of the replay`);
+      continue;
+    }
+    const moment = Math.floor((earliest.time + shown.time) / 2);
+    const middle = find(await call('GET', `${address}${moment}`));
+    report.check(!!middle && middle.time <= moment && middle.time > earliest.time && middle.time < shown.time &&
+      middle.levels.length === shown.levels.length && middle.span > 0,
+    `${record.name} spectrum of the middle of the replay is of that moment: ${earliest.time} < ` +
+      `${middle ? middle.time : 'none'} <= ${moment}, period ${middle ? middle.picked : 0} ${shown.unit}`);
   }
 }
 
@@ -244,6 +284,8 @@ async function shoot(report, options, origin, plots, folder) {
       openSymbol('chart', { kind: 'test', provider, symbol });
     }, [PROVIDER, options.symbol]);
     const chips = () => page.locator('.chart-chip[data-id^="robot-"]').count();
+    const notes = () => page.evaluate(() => [...document.querySelectorAll('.muted')].map((item) => item.textContent)
+      .filter((text) => text.includes(' · window ')).map((text) => text.split(' · window ')[1]).join(' | '));
     const shown = await page.waitForFunction((count) =>
       document.querySelectorAll('.chart-chip[data-id^="robot-"]').length >= count, groups.size,
     { timeout: PAGE_TIMEOUT }).then(() => true, () => false);
@@ -251,6 +293,8 @@ async function shoot(report, options, origin, plots, folder) {
       `the chart shows ${await chips()} of ${groups.size} groups of lines of the robots`);
     await page.waitForTimeout(1500);
     await page.screenshot({ path: path.join(folder, 'chart.png') });
+    const spectra = plots.robots.reduce((count, robot) => count + (robot.spectra || []).length, 0);
+    const before = await notes();
     const box = await page.locator('.chart-plot').first().boundingBox();
     await page.mouse.move(box.x + box.width * 0.6, box.y + box.height * 0.3);
     for (let index = 0; index < ZOOM_NOTCHES; index++) {
@@ -259,6 +303,11 @@ async function shoot(report, options, origin, plots, folder) {
     }
     await page.waitForTimeout(1500);
     await page.screenshot({ path: path.join(folder, 'chart-zoom.png') });
+    if (spectra > 0) {
+      const after = await notes();
+      report.check(before !== '' && after !== '' && after !== before, 'a chart moved back shows the spectrum the ' +
+        `robot had at that moment: window ${before} became ${after}`);
+    }
     await page.evaluate(() => setChartOption('robotLines', false));
     await page.waitForTimeout(800);
     report.check(await chips() === 0, 'the switch "Lines of Robots" takes the lines away');
@@ -332,6 +381,7 @@ async function run(options, call, report) {
     }
   }
   checkPlots(report, plots, terminal.instances, range);
+  await checkSpectra(report, call, terminal, plots);
   console.log(`last bid ${bid.bid}, lines of ${plots.robots.length} robots, epoch ${plots.epoch}`);
   return plots;
 }

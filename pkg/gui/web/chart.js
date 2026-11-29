@@ -96,6 +96,7 @@ const FOURIER_LEAST = 8;
 const SPECTRUM_SAMPLES = 4096;
 const SPECTRUM_POINTS = 600;
 const SPECTRUM_TICKS = 6;
+const ROBOT_LABEL_GAP = 0.06;
 const SPECTRUM_SAME = 0.04;
 const SPECTRUM_FLOOR = -60;
 const FILTER_FAMILIES = ["Bessel", "Butterworth", "Chebyshev"];
@@ -718,7 +719,7 @@ function robotIndicator(group) {
   if (!indicator) {
     indicator = { key: group.id, robot: true, inputs: [],
       compute: (source, inputs, frame) => indicator.plots.spectrum ?
-        robotSpectrum(source, frame, indicator.plots.spectrum) :
+        robotSpectrum(source, frame, indicator.plots) :
         { parts: indicator.plots.lines.map((plot, index) => line(plot.title,
           robotValues(source, plot, indicator.plots.clock), { color: index,
             colored: !indicator.plots.pane && indicator.plots.lines.length === 1 })) } };
@@ -730,17 +731,23 @@ function robotIndicator(group) {
     title: group.pane ? `${group.name}: ${group.pane}` : `${group.name}: lines over the prices`,
     group: group.pane ? "pane" : "price", format: group.format, windowed: spectrum,
     bounds: spectrum ? [SPECTRUM_FLOOR, 0] : undefined,
-    about: spectrum ? "The amplitude spectrum the robot has computed from its own window of the price, in dB: " +
-      "long waves on the left, short ones on the right, periods at the bottom. The dashed line is the period " +
-      "the robot took for its filter." :
+    about: spectrum ? "The amplitude spectrum the robot had computed from its own window of the price by the " +
+      "moment at the right edge of the screen, in dB: long waves on the left, short ones on the right, periods " +
+      "in time at the bottom. The dashed line is the period its filter had then. The window of the robot is " +
+      "not the screen: compare the periods, not the places." :
       `Drawn by the robot, this is what it looks at when it decides: ${titles}.` });
 }
 
 // NOTE: The spectrum of a robot is drawn like the indicator FT: the frequencies from 1 to `top` waves per
 // window of the robot lie on a log scale over the bars on the screen, the levels are in dB below the
-// strongest wave. The period the robot picked gets a marked label with a line across the pane.
-function robotSpectrum(source, frame, shown) {
+// strongest wave. The period the robot picked gets a marked label with a line across the pane. The
+// picture is the one the robot had at the right edge of the screen, so a chart scrolled back shows what
+// the robot saw then. The periods are told in time: the window of the robot covers `span` milliseconds.
+function robotSpectrum(source, frame, plots) {
   const [first, last] = frame || [0, source.count - 1];
+  const moment = last < 0 || last >= source.count ? Infinity : last + 1 < source.count ?
+    source.time[last + 1] - 1 : source.time[last] + (source.candles && source.interval ? source.interval - 1 : 0);
+  const shown = plots.at ? plots.at(moment) : plots.spectrum;
   const size = last - first + 1;
   const values = emptySeries(source.count);
   const levels = shown.levels;
@@ -749,7 +756,10 @@ function robotSpectrum(source, frame, shown) {
   if (points < 2 || size < 2 || !(shown.top > 1) || last < 0) {
     return { parts, labels: [], note: () => "no spectrum yet" };
   }
-  const text = (period) => `${formatPeriod(period)} ${shown.unit}`;
+  const step = shown.span > 0 && shown.window > 0 ? shown.span / shown.window : 0;
+  const count = (period) => `${formatPeriod(period)} ${shown.unit}`;
+  const text = (period) => step > 0 ? formatDuration(period * step) : count(period);
+  const both = (period) => step > 0 ? `${text(period)} (${count(period)})` : count(period);
   const frequencyAt = (index) => shown.top ** ((index - first) / (size - 1));
   let loudest = 0;
   for (const level of levels) {
@@ -763,18 +773,25 @@ function robotSpectrum(source, frame, shown) {
     values[index] = loudest > 0 ? Math.max(SPECTRUM_FLOOR, 20 * Math.log10(level / loudest)) : SPECTRUM_FLOOR;
   }
   const labels = [];
-  for (let tick = 0; tick < SPECTRUM_TICKS; tick++) {
-    const index = first + Math.round(tick * (size - 1) / (SPECTRUM_TICKS - 1));
-    labels.push([source.x[index], 0, formatPeriod(shown.window / frequencyAt(index)), 0]);
-  }
+  let marked = -1;
   if (shown.picked > 0) {
     const place = Math.log(shown.window / shown.picked) / Math.log(shown.top);
-    const index = first + Math.round(Math.min(1, Math.max(0, place)) * (size - 1));
-    labels.push([source.x[index], 0, text(shown.picked), 1]);
+    marked = first + Math.round(Math.min(1, Math.max(0, place)) * (size - 1));
+    labels.push([source.x[marked], 0, text(shown.picked), 1]);
   }
-  const picked = shown.picked > 0 ? `filter at the period of ${text(shown.picked)}` : "no dip: no filter";
+  // NOTE: A label of the scale that would stand under the marked one gives way to it.
+  for (let tick = 0; tick < SPECTRUM_TICKS; tick++) {
+    const index = first + Math.round(tick * (size - 1) / (SPECTRUM_TICKS - 1));
+    if (marked < 0 || Math.abs(index - marked) > size * ROBOT_LABEL_GAP) {
+      labels.push([source.x[index], 0, step > 0 ? text(shown.window / frequencyAt(index)) :
+        formatPeriod(shown.window / frequencyAt(index)), 0]);
+    }
+  }
+  const window = step > 0 ? ` · window ${formatDuration(shown.span)} to ${new Date(shown.time).toISOString()
+    .slice(11, 19)}` : "";
+  const picked = `${shown.picked > 0 ? `filter at ${both(shown.picked)}` : "no dip: no filter"}${window}`;
   return { parts, labels, note: (index) => index >= first && index <= last ?
-    `period ${text(shown.window / frequencyAt(index))} · ${picked}` : picked };
+    `period ${both(shown.window / frequencyAt(index))} · ${picked}` : picked };
 }
 
 // NOTE: The value of a line of a robot at every bar: its last point before the end of the bar. A line

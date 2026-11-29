@@ -18,9 +18,11 @@ type holding struct {
 
 // NOTE: Minimax trades the turns of the price filtered at the first dip of its Fourier spectrum.
 // NOTE: A sample of the price is every N-th tick, or the close of a bar when N is 0. Every few
-// NOTE: samples it computes the spectrum of the last samples, finds the first dip from the long
-// NOTE: waves, puts the low-pass filter of the chosen family and order at that period and buys
-// NOTE: when the filtered line turns up, sells when it turns down. One position, stop loss.
+// NOTE: samples it computes the spectrum of the last samples, blends it into the average of the
+// NOTE: recent spectra and finds the first dip of the average from the long waves. The period of
+// NOTE: the low-pass filter of the chosen family and order glides to that dip (or stays at the
+// NOTE: period given by hand): the filter is one, its line has no jumps. The robot buys when the
+// NOTE: line turns up, sells when it turns down. One position, stop loss.
 type minimax struct {
 	expert.NilHandler
 	symbol    string
@@ -36,6 +38,10 @@ type minimax struct {
 	refit     int
 	every     int
 	count     int
+	manual    float64
+	target    float64
+	share     float64
+	stamps    []int64
 	lots      types.Double
 	stop      types.Double
 	closes    []float64
@@ -68,23 +74,34 @@ const (
 	MinWindow     = 32
 	MaxWindow     = 1 << 16
 	MaxTicks      = 1 << 20
-	PeriodChange  = 0.1
 	CommentPrefix = "minimax"
 )
 
-var Program = robot.Program{ID: ID, Name: "Minimax", Version: "1.1.0", Style: "Cycles",
+// NOTE: The spectrum is averaged over about SpectrumMemory windows. A dip of DipDepth dB counts.
+// NOTE: The wanted period follows a dip that moved by more than PeriodChange of it, the period of
+// NOTE: the filter goes to the wanted one by PeriodGlide of itself per sample at most.
+const (
+	SpectrumMemory = 2.0
+	DipDepth       = 0.0
+	PeriodChange   = 0.2
+	PeriodGlide    = 0.02
+)
+
+var Program = robot.Program{ID: ID, Name: "Minimax", Version: "1.2.0", Style: "Cycles",
 	Description: "Finds the first dip of the Fourier spectrum of the last samples of the price " +
-		"(the same spectrum as the chart indicator FT), puts a low-pass filter at that period " +
-		"and trades the turns of the filtered price: buys when it turns up, sells when it turns " +
-		"down. A sample is every N-th tick, or the close of a bar of the timeframe when N is 0. " +
-		"The filter runs forward only, so the line lags. Filter: 0 Bessel, 1 Butterworth, " +
-		"2 Chebyshev.",
+		"(the spectrum of the chart indicator FT, averaged over the recent windows), moves a " +
+		"low-pass filter to that period and trades the turns of the filtered price: buys when " +
+		"it turns up, sells when it turns down. The period may be given by hand instead. A " +
+		"sample is every N-th tick, or the close of a bar of the timeframe when N is 0. The " +
+		"filter runs forward only, so the line lags by about a fifth of the period. Filter: " +
+		"0 Bessel, 1 Butterworth, 2 Chebyshev.",
 	Inputs: []robot.Input{{Key: "window", Title: "Spectrum window, samples", Value: 512},
 		{Key: "ticks", Title: "Ticks per sample (0: bars)", Value: 1},
 		{Key: "harmonics", Title: "Waves", Value: 64},
 		{Key: "family", Title: "Filter", Value: 0},
 		{Key: "order", Title: "Filter order", Value: 2},
 		{Key: "refit", Title: "Refit every N samples", Value: 16},
+		{Key: "period", Title: "Filter period, samples (0: first dip)", Value: 0},
 		{Key: "lots", Title: "Volume, lots", Value: 1},
 		{Key: "stop", Title: "Stop loss, points", Value: 300}}}
 
@@ -97,7 +114,7 @@ func New(settings robot.Settings) (mt5.Handler, error) {
 	inputs := settings.Inputs
 	window, harmonics := int(inputs["window"]), int(inputs["harmonics"])
 	family, order, refit := Family(inputs["family"]), int(inputs["order"]), int(inputs["refit"])
-	every := int(inputs["ticks"])
+	every, manual := int(inputs["ticks"]), inputs["period"]
 	if window < MinWindow || window > MaxWindow {
 		return nil, fmt.Errorf("invalid window (%v)", inputs["window"])
 	} else if every < 0 || every > MaxTicks || float64(every) != inputs["ticks"] {
@@ -110,6 +127,8 @@ func New(settings robot.Settings) (mt5.Handler, error) {
 		return nil, fmt.Errorf("invalid filter order (%v)", inputs["order"])
 	} else if refit < 1 {
 		return nil, fmt.Errorf("invalid refit (%v)", inputs["refit"])
+	} else if manual != 0 && !(manual > 2 && manual <= MaxWindow) {
+		return nil, fmt.Errorf("invalid filter period (%v)", inputs["period"])
 	} else if inputs["lots"] <= 0 {
 		return nil, fmt.Errorf("invalid volume (%v)", inputs["lots"])
 	} else if inputs["stop"] < 0 {
@@ -128,8 +147,10 @@ func New(settings robot.Settings) (mt5.Handler, error) {
 			Format: robot.FormatPrice}),
 		picture: chart.Spectrum(robot.Plot{Key: "spectrum", Title: "Amplitude",
 			Pane: "Fourier spectrum", Unit: unit(every)}),
-		harmonics: harmonics, refit: refit, every: every, lots: types.Double(inputs["lots"]),
-		stop: types.Double(inputs["stop"]), closes: make([]float64, window),
+		harmonics: harmonics, refit: refit, every: every, manual: manual,
+		share: min(1, float64(refit)/(float64(window)*SpectrumMemory)),
+		lots:  types.Double(inputs["lots"]), stop: types.Double(inputs["stop"]),
+		closes: make([]float64, window), stamps: make([]int64, window),
 		window: make([]float64, window), spectrum: MakeSpectrum(window)}, nil
 }
 
@@ -230,9 +251,7 @@ func (self *minimax) update(seconds int64, price types.Double) int {
 }
 
 // NOTE: add takes a sample and returns +1 when the filtered line turns up, -1 when it turns down
-// NOTE: and 0 otherwise. A turn is a change of the direction of one line: when a refit replaces
-// NOTE: the filter, the new line gives a signal only if it turns on this very sample. The jump
-// NOTE: from the old line to the new one is not a turn of the price. The line goes to the chart.
+// NOTE: and 0 otherwise. The line goes to the chart.
 func (self *minimax) add(sample float64) int {
 	result := self.advance(sample)
 	if self.filter.Ready() {
@@ -242,7 +261,7 @@ func (self *minimax) add(sample float64) int {
 }
 
 func (self *minimax) advance(sample float64) int {
-	self.closes[self.next] = sample
+	self.closes[self.next], self.stamps[self.next] = sample, self.stamp
 	if self.next++; self.next == len(self.closes) {
 		self.next = 0
 	}
@@ -251,16 +270,13 @@ func (self *minimax) advance(sample float64) int {
 	}
 	previous := self.slope
 	if self.filter.Ready() {
+		self.glide()
 		line := self.filter.Step(sample)
 		self.slope, self.line = direction(line-self.line, self.slope), line
 	}
 	if self.elapsed++; !self.filter.Ready() || self.elapsed >= self.refit {
 		self.elapsed = 0
-		if replaced, turned := self.fit(); replaced && turned {
-			return self.slope
-		} else if replaced {
-			return 0
-		}
+		self.fit()
 	}
 	if self.filter.Ready() && previous != 0 && self.slope != previous {
 		return self.slope
@@ -268,61 +284,77 @@ func (self *minimax) advance(sample float64) int {
 	return 0
 }
 
-// NOTE: fit looks at the spectrum again and shows it on the chart with the period of the filter
-// NOTE: that is in use, 0 while there is none.
-func (self *minimax) fit() (bool, bool) {
-	replaced, turned := self.choose()
+// NOTE: glide moves the period of the filter a step towards the wanted one. The filter keeps its
+// NOTE: state, so the line bends to the new period, it does not jump.
+func (self *minimax) glide() {
+	if period := self.filter.Period(); period != self.target && self.target > 2 {
+		self.filter.Tune(period * min(max(self.target/period, 1/(1+PeriodGlide)), 1+PeriodGlide))
+	}
+}
+
+// NOTE: fit looks at the spectrum again and shows it on the chart with the period the filter has
+// NOTE: now, 0 while there is none, and the time the window of the spectrum covers.
+func (self *minimax) fit() {
+	self.choose()
 	picked := 0.0
 	if self.filter.Ready() {
 		picked = self.filter.Period()
 	}
-	self.picture.Set(self.stamp, self.spectrum.Amplitude, float64(self.spectrum.Top),
-		float64(self.spectrum.Length), picked)
-	return replaced, turned
+	self.picture.Set(self.stamp, self.spectrum.Level, float64(self.spectrum.Top),
+		float64(self.spectrum.Length), picked, self.stamp-self.stamps[self.next])
 }
 
-// NOTE: choose finds the period of the first dip. A period that moved away from the cut-off of the
-// NOTE: filter replaces the filter: the new one runs over the whole window, so its line starts
-// NOTE: without a jump. Returns whether the filter was replaced and whether its line turns on the
-// NOTE: last sample. A filter that stays goes on from its own state.
-func (self *minimax) choose() (bool, bool) {
+// NOTE: choose finds the period the filter is wanted at: the first dip of the averaged spectrum,
+// NOTE: or the period given by hand. A dip that moved less than PeriodChange keeps the period.
+// NOTE: The first filter runs over the whole window so that its line starts settled, later the
+// NOTE: same filter glides to the new period.
+func (self *minimax) choose() {
 	count := copy(self.window, self.closes[self.next:])
 	copy(self.window[count:], self.closes[:self.next])
 	period, point, found := 0.0, -1, false
 	if self.spectrum.Compute(self.window, self.harmonics) {
-		period, point, found = self.spectrum.FirstDip()
+		self.spectrum.Average(self.share)
+		period, point, found = self.spectrum.FirstDip(DipDepth)
+	}
+	if self.manual > 0 {
+		period, found = self.manual, true
 	}
 	if !found || !(period > 2) {
-		if !self.silent {
+		if !self.silent && !self.filter.Ready() {
 			self.silent = true
 			self.journal.Record(robot.LevelWarning, "the spectrum has no dip: no filter, no trades")
 		}
-		return false, false
+		return
 	}
-	if self.silent = false; self.filter.Ready() &&
-		math.Abs(period-self.filter.Period()) <= self.filter.Period()*PeriodChange {
-		return false, false
-	} else if !self.filter.Design(self.family, self.order, period) {
-		return false, false
+	if self.silent = false; self.target > 0 &&
+		math.Abs(period-self.target) <= self.target*PeriodChange {
+		return
 	}
-	self.journal.Record(robot.LevelInfo, fmt.Sprintf("first dip at %.1f waves per window: "+
-		"%v filter of order %v at the period of %.1f samples", self.spectrum.Frequency(point),
-		FamilyName(self.family), self.order, period))
-	return true, self.refilter()
+	if self.target = period; !self.filter.Ready() {
+		if !self.filter.Design(self.family, self.order, period) {
+			return
+		}
+		self.start()
+	}
+	if self.manual > 0 {
+		self.journal.Record(robot.LevelInfo, fmt.Sprintf("%v filter of order %v at the period of "+
+			"%.1f samples, given by hand", FamilyName(self.family), self.order, period))
+	} else {
+		self.journal.Record(robot.LevelInfo, fmt.Sprintf("first dip at %.1f waves per window: "+
+			"%v filter of order %v goes to the period of %.1f samples",
+			self.spectrum.Frequency(point), FamilyName(self.family), self.order, period))
+	}
 }
 
-// NOTE: refilter runs the filter over the window and returns whether its line turns on the last
-// NOTE: sample.
-func (self *minimax) refilter() bool {
+// NOTE: start runs the new filter over the window: the line begins where a filter that has
+// NOTE: always been there would be.
+func (self *minimax) start() {
 	self.filter.Reset(self.window[0])
-	before, previous, line := self.window[0], self.window[0], self.window[0]
+	previous, line := self.window[0], self.window[0]
 	for _, value := range self.window {
-		before, previous, line = previous, line, self.filter.Step(value)
+		previous, line = line, self.filter.Step(value)
 	}
-	slope := direction(line-previous, self.slope)
-	turned := direction(previous-before, slope) != slope
-	self.slope, self.line = slope, line
-	return turned
+	self.slope, self.line = direction(line-previous, self.slope), line
 }
 
 func direction(change float64, fallback int) int {

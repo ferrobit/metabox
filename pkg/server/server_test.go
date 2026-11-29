@@ -461,6 +461,15 @@ func TestNewHandler_Desk(t *testing.T) {
 		require.Contains(t, body, `"spectra":[]`)
 		status, _ = doRequest(t, "GET", api+"/terminals/emu-9/plots", "")
 		require.Equal(t, http.StatusNotFound, status)
+		status, body = doRequest(t, "GET", api+"/terminals/emu-1/spectra?at=0", "")
+		require.Equal(t, http.StatusOK, status)
+		require.NoError(t, json.Unmarshal([]byte(body), &plots))
+		require.NotZero(t, plots.Epoch)
+		require.Empty(t, plots.Robots)
+		status, _ = doRequest(t, "GET", api+"/terminals/emu-1/spectra", "")
+		require.Equal(t, http.StatusBadRequest, status)
+		status, _ = doRequest(t, "GET", api+"/terminals/emu-9/spectra?at=5", "")
+		require.Equal(t, http.StatusNotFound, status)
 	}
 	{
 		status, _ := doRequest(t, "POST", api+"/terminals/emu-1/trade", `{`)

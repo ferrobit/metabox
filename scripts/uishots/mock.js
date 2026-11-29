@@ -603,7 +603,8 @@ function broke() {
 function pair() {
   const base = bench();
   const robot = { id: 'bot-5002', program: 'minimax', symbol: 'EURUSD', timeframe: 'M1', magic: 5002,
-    inputs: { window: 512, ticks: 1, harmonics: 64, family: 0, order: 2, refit: 16, lots: 0.01, stop: 300 },
+    inputs: { window: 512, ticks: 1, harmonics: 64, family: 0, order: 2, refit: 16, period: 0, lots: 0.01,
+      stop: 300 },
     stopped: false };
   return Object.assign(base, { robots: [...base.robots, robot],
     instances: [...base.instances, Object.assign({ name: 'Minimax', state: 'running', error: '',
@@ -611,9 +612,37 @@ function pair() {
       curve: [0, 1.1, -0.4, 0.9, 3.0, 2.4] }, robot)] });
 }
 
+// NOTE: The Fourier spectrum Minimax had at a moment, with the period it picked at the first dip: the
+// spectrum moves with the moment, so a chart scrolled back shows another picture than the last one. The
+// window of the robot is its last 512 ticks.
+function spectrumAt(moment) {
+  const ticks = ticksOf('EURUSD');
+  const top = 64;
+  const window = 511;
+  let last = 0;
+  while (last + 1 < TICK_COUNT && ticks[(last + 1) * 3] <= moment) {
+    last++;
+  }
+  const time = Math.floor(ticks[last * 3]);
+  const shift = (DESK_TIME - time) / 3600000;
+  const levels = Array.from({ length: 600 }, (unused, point) => {
+    const frequency = top ** (point / 599);
+    return round(1.6 / frequency * (0.3 + Math.abs(Math.sin(1.9 * Math.log(frequency) + 0.4 + shift))), 6);
+  });
+  const dip = levels.findIndex((level, point) => point > 0 && level < levels[point - 1] && level <= levels[point + 1]);
+  return { key: 'spectrum', title: 'Amplitude', pane: 'Fourier spectrum', format: '', kind: 'spectrum',
+    unit: 'ticks', time, top, window, picked: round(window / top ** (dip / 599), 3),
+    span: Math.floor(time - ticks[Math.max(0, last - window) * 3]), levels };
+}
+
+// NOTE: What GET /api/desk/terminals/{id}/spectra?at= answers for the bench with Minimax.
+function spectra(query) {
+  return { epoch: PLOT_EPOCH, time: DESK_TIME, robots: [{ robot: 'bot-5002', program: 'minimax', name: 'Minimax',
+    symbol: 'EURUSD', plots: [], spectra: [spectrumAt(Number(query && query.get('at')) || 0)] }] };
+}
+
 // NOTE: The lines the robots of an emulator draw on the chart of EURUSD, up to the clock of the desk:
-// two averages of MA Cross and, when asked, the filtered price of Minimax and its Fourier spectrum with
-// the period it picked at the first dip.
+// two averages of MA Cross and, when asked, the filtered price of Minimax and its last Fourier spectrum.
 function plots(query, programs) {
   const ticks = ticksOf('EURUSD');
   const after = Number(query && query.get('epoch')) === PLOT_EPOCH ? Number(query.get('after')) : 0;
@@ -630,20 +659,12 @@ function plots(query, programs) {
     }
     return { time, value };
   };
-  const top = 64;
-  const window = 511;
-  const levels = Array.from({ length: 600 }, (unused, point) => {
-    const frequency = top ** (point / 599);
-    return round(0.0021 / frequency * (0.3 + Math.abs(Math.sin(1.9 * Math.log(frequency) + 0.4))), 9);
-  });
-  const dip = levels.findIndex((level, point) => point > 0 && level < levels[point - 1] && level <= levels[point + 1]);
   const all = { 'ma-cross': { robot: 'bot-5001', program: 'ma-cross', name: 'MA Cross', symbol: 'EURUSD', plots: [
     Object.assign({ key: 'fast', title: 'Fast average 12', pane: '', format: 'price' }, smooth(1 / 60)),
     Object.assign({ key: 'slow', title: 'Slow average 48', pane: '', format: 'price' }, smooth(1 / 240))] },
   minimax: { robot: 'bot-5002', program: 'minimax', name: 'Minimax', symbol: 'EURUSD', plots: [
     Object.assign({ key: 'line', title: 'Filtered price', pane: '', format: 'price' }, smooth(1 / 25))],
-  spectra: [{ key: 'spectrum', title: 'Amplitude', pane: 'Fourier spectrum', format: '', kind: 'spectrum',
-    unit: 'ticks', time: DESK_TIME, top, window, picked: round(window / top ** (dip / 599), 3), levels }] } };
+  spectra: [spectrumAt(DESK_TIME)] } };
   return { epoch: PLOT_EPOCH, time: DESK_TIME, robots: (programs || ['ma-cross']).map((name) => all[name]) };
 }
 
@@ -660,6 +681,7 @@ const ABOUT = { version: '0.2.0', revision: '3f9c2a71d0be', built: '2026-11-28T2
 
 const ROUTES = [
   ['GET', /^\/api\/desk\/terminals\/[^/]+\/plots$/, (match, query) => plots(query)],
+  ['GET', /^\/api\/desk\/terminals\/[^/]+\/spectra$/, () => ({ epoch: PLOT_EPOCH, time: DESK_TIME, robots: [] })],
   ['POST', /^\/api\/ping$/, () => ({})],
   ['POST', /^\/api\/browser$/, () => ({})],
   ['GET', /^\/api\/about$/, () => ABOUT],
@@ -754,5 +776,5 @@ function respond(method, url, overrides, delivered) {
   return { status: UNKNOWN_STATUS, json: { error: `no mock for ${key}` } };
 }
 
-module.exports = { respond, UNKNOWN_STATUS, benchmarkStatus, jobStatus, webStatus, emulator, bench, broke, pair, plots, planFor,
+module.exports = { respond, UNKNOWN_STATUS, benchmarkStatus, jobStatus, webStatus, emulator, bench, broke, pair, plots, spectra, planFor,
   MESSAGES, PROVIDERS, PLAN, SETTINGS };

@@ -7,13 +7,22 @@ import (
 
 type Family int
 
-// NOTE: A section is [b0, b1, b2, a1, a2] with the gain of 1 at zero frequency. A real pole gives
-// NOTE: a section of the first order (b2 = a2 = 0).
-type section [5]float64
+// NOTE: A section is a pair of poles of the analog prototype (cut-off at 1 rad/s): speed is the
+// NOTE: natural frequency of the pair, damping is 1/Q. A real pole gives a section of the first
+// NOTE: order (pair is false, speed is the pole). The rates are the section at the period in use.
+type section struct {
+	speed   float64
+	damping float64
+	pair    bool
+	rates   [3]float64
+}
 
-// NOTE: Filter is a causal low-pass filter of the price: the same sections as the chart filter of
-// NOTE: the Fourier spectrum, run forward only. A live robot cannot look into the future, so the
-// NOTE: line lags behind the price (the chart runs the sections forward and backward, without lag).
+// NOTE: Filter is a causal low-pass filter of the price: the same transfer function as the chart
+// NOTE: filter of the Fourier spectrum, run forward only. A live robot cannot look into the future,
+// NOTE: so the line lags behind the price (the chart runs the sections forward and backward,
+// NOTE: without lag). The sections are state variable filters with trapezoidal integrators: the
+// NOTE: state of a section is its own output and the speed of it, not a mix of coefficients, so
+// NOTE: Tune moves the cut-off while the filter runs and the line goes on without a jump.
 type Filter struct {
 	sections [MaxOrder/2 + 1]section
 	states   [MaxOrder/2 + 1][2]float64
@@ -25,13 +34,18 @@ type Filter struct {
 // NOTE: Spectrum is the amplitude spectrum of a window of prices, computed like the chart indicator
 // NOTE: "Fourier Spectrum of the Window": the line through the first and the last price is taken
 // NOTE: away, the window is averaged down to SpectrumSamples points and weighted by a Hann window,
-// NOTE: the amplitude is sampled at Points frequencies from 1 to Top waves per window on a log scale.
+// NOTE: the amplitude is sampled at Points frequencies from 1 to Top waves per window on a log
+// NOTE: scale. Level is the spectrum averaged over the recent windows (see Average): one window
+// NOTE: of a noisy price has ripples that move with every new sample, the average keeps what
+// NOTE: lasts.
 type Spectrum struct {
 	Amplitude []float64
+	Level     []float64
 	Top       int
 	Length    int
 	residual  []float64
 	counts    []float64
+	power     []float64
 }
 
 const (
@@ -62,8 +76,9 @@ func FamilyName(family Family) string {
 
 func MakeSpectrum(window int) Spectrum {
 	samples := min(max(window-1, 1), SpectrumSamples)
-	return Spectrum{Amplitude: make([]float64, 0, SpectrumPoints), residual: make([]float64, samples),
-		counts: make([]float64, samples)}
+	return Spectrum{Amplitude: make([]float64, 0, SpectrumPoints),
+		Level: make([]float64, 0, SpectrumPoints), residual: make([]float64, samples),
+		counts: make([]float64, samples), power: make([]float64, 0, SpectrumPoints)}
 }
 
 func analogPoles(family Family, order int, target *[MaxOrder]complex128) {
@@ -150,8 +165,8 @@ func (self *Filter) Ready() bool {
 	return self.ready
 }
 
-// NOTE: Design moves the poles of the analog prototype to the cut-off of the period (in bars) and
-// NOTE: turns them into digital sections by the bilinear transform with prewarping.
+// NOTE: Design takes the poles of the analog prototype of the family and puts the cut-off at the
+// NOTE: period (in samples). The state is kept.
 func (self *Filter) Design(family Family, order int, period float64) bool {
 	var poles [MaxOrder]complex128
 	if order < 1 || order > MaxOrder || family < FamilyBessel || family > FamilyChebyshev ||
@@ -160,43 +175,68 @@ func (self *Filter) Design(family Family, order int, period float64) bool {
 		return false
 	}
 	analogPoles(family, order, &poles)
-	warped := 2 * math.Tan(math.Pi/period)
-	self.count, self.period = 0, period
+	self.count = 0
 	for index := range order {
 		if pole := poles[index]; imag(pole) < -PoleTolerance {
 			continue
-		} else if real := real(pole) * warped; math.Abs(imag(pole)) <= PoleTolerance {
-			base := 2 - real
-			self.sections[self.count] = section{-real / base, -real / base, 0, (-real - 2) / base, 0}
+		} else if math.Abs(imag(pole)) <= PoleTolerance {
+			self.sections[self.count] = section{speed: -real(pole)}
 			self.count++
 		} else {
-			imaginary := imag(pole) * warped
-			square := real*real + imaginary*imaginary
-			base := 4 - 4*real + square
-			self.sections[self.count] = section{square / base, 2 * square / base, square / base,
-				(2*square - 8) / base, (4 + 4*real + square) / base}
+			speed := cmplx.Abs(pole)
+			self.sections[self.count] = section{speed: speed, damping: -2 * real(pole) / speed,
+				pair: true}
 			self.count++
 		}
 	}
 	self.ready = true
+	return self.Tune(period)
+}
+
+// NOTE: Tune moves the cut-off to another period: the bilinear transform with prewarping of every
+// NOTE: section. The state is kept, so the output goes on from where it is.
+func (self *Filter) Tune(period float64) bool {
+	if !self.ready || !(period > 2) {
+		return false
+	}
+	warped := math.Tan(math.Pi / period)
+	self.period = period
+	for index := range self.count {
+		target := &self.sections[index]
+		if rate := target.speed * warped; target.pair {
+			first := 1 / (1 + rate*(rate+target.damping))
+			target.rates = [3]float64{first, rate * first, rate * rate * first}
+		} else {
+			target.rates = [3]float64{rate / (1 + rate), 0, 0}
+		}
+	}
 	return true
 }
 
 // NOTE: Reset puts every section into the steady state of a constant price.
 func (self *Filter) Reset(value float64) {
 	for index := range self.count {
-		target := &self.sections[index]
-		self.states[index] = [2]float64{value * (1 - target[0]), value * (target[2] - target[4])}
+		if self.sections[index].pair {
+			self.states[index] = [2]float64{0, value}
+		} else {
+			self.states[index] = [2]float64{value, 0}
+		}
 	}
 }
 
 func (self *Filter) Step(value float64) float64 {
 	for index := range self.count {
 		target, state := &self.sections[index], &self.states[index]
-		output := target[0]*value + state[0]
-		state[0] = target[1]*value - target[3]*output + state[1]
-		state[1] = target[2]*value - target[4]*output
-		value = output
+		if target.pair {
+			rest := value - state[1]
+			band := target.rates[0]*state[0] + target.rates[1]*rest
+			value = state[1] + target.rates[1]*state[0] + target.rates[2]*rest
+			state[0], state[1] = 2*band-state[0], 2*value-state[1]
+		} else {
+			change := (value - state[0]) * target.rates[0]
+			value = state[0] + change
+			state[0] = value + change
+		}
 	}
 	return value
 }
@@ -245,13 +285,45 @@ func (self *Spectrum) Frequency(point int) float64 {
 	return math.Pow(float64(self.Top), float64(point)/float64(len(self.Amplitude)-1))
 }
 
-// NOTE: FirstDip finds the first local minimum of the spectrum from the long waves on the left,
-// NOTE: the dip a trader sees first on the chart, and returns its period in bars.
-func (self *Spectrum) FirstDip() (float64, int, bool) {
-	for point := 1; point+1 < len(self.Amplitude); point++ {
-		if amplitude := self.Amplitude[point]; amplitude < self.Amplitude[point-1] &&
-			amplitude <= self.Amplitude[point+1] {
-			return float64(self.Length) / self.Frequency(point), point, true
+// NOTE: Average blends the last spectrum into Level with the given share (1 takes it alone). The
+// NOTE: powers are blended, each spectrum scaled to the mean power of 1, so a calm window weighs
+// NOTE: as much as a wild one.
+func (self *Spectrum) Average(share float64) {
+	total := 0.0
+	for _, amplitude := range self.Amplitude {
+		total += amplitude * amplitude
+	}
+	if len(self.power) != len(self.Amplitude) {
+		self.power, share = self.power[:len(self.Amplitude)], 1
+	}
+	scale := 0.0
+	if total > 0 {
+		scale = float64(len(self.Amplitude)) / total
+	}
+	self.Level = self.Level[:len(self.Amplitude)]
+	for index, amplitude := range self.Amplitude {
+		self.power[index] += share * (amplitude*amplitude*scale - self.power[index])
+		self.Level[index] = math.Sqrt(self.power[index])
+	}
+}
+
+// NOTE: FirstDip finds the first dip of Level from the long waves on the left, the dip a trader
+// NOTE: sees first on the chart, and returns its period in samples. A dip counts when the level
+// NOTE: falls into it by `depth` dB from the peak before it and rises by `depth` dB after it:
+// NOTE: 0 takes the first local minimum, however shallow.
+func (self *Spectrum) FirstDip(depth float64) (float64, int, bool) {
+	if len(self.Level) < 3 {
+		return 0, -1, false
+	}
+	ratio := math.Pow(10, depth/20)
+	peak, low, place := self.Level[0], self.Level[0], 0
+	for point := 1; point < len(self.Level); point++ {
+		if level := self.Level[point]; level < low {
+			low, place = level, point
+		} else if low < peak && level >= low*ratio && peak >= low*ratio {
+			return float64(self.Length) / self.Frequency(place), place, true
+		} else if level > peak {
+			peak, low, place = level, level, point
 		}
 	}
 	return 0, -1, false

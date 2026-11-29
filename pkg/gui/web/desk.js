@@ -1405,7 +1405,7 @@ const desk = (() => {
     let state = remote.plots.get(id);
     if (!state) {
       state = { epoch: 0, after: 0, clock: 0, stamp: "", watched: 0, busy: false, lines: new Map(),
-        spectra: new Map() };
+        spectra: new Map(), past: { moment: NaN, wanted: NaN, epoch: -1, busy: false, spectra: new Map() } };
       remote.plots.set(id, state);
     }
     return state;
@@ -1455,15 +1455,7 @@ const desk = (() => {
       state.epoch = data.epoch;
     }
     const seen = new Set();
-    state.spectra.clear();
-    for (const record of data.robots || []) {
-      for (const shown of record.spectra || []) {
-        state.spectra.set(`${record.robot}/${shown.key}`, { robot: record.robot, program: record.program,
-          name: record.name, symbol: record.symbol, key: shown.key, title: shown.title, pane: shown.pane || shown.title,
-          unit: shown.unit || "samples", time: shown.time, top: shown.top, window: shown.window, picked: shown.picked,
-          levels: shown.levels || [] });
-      }
-    }
+    readSpectra(state.spectra, data);
     for (const record of data.robots || []) {
       for (const plot of record.plots || []) {
         const key = `${record.robot}/${plot.key}`;
@@ -1499,6 +1491,58 @@ const desk = (() => {
     state.clock = data.time || 0;
   }
 
+  function readSpectra(target, data) {
+    target.clear();
+    for (const record of data.robots || []) {
+      for (const shown of record.spectra || []) {
+        target.set(`${record.robot}/${shown.key}`, { robot: record.robot, program: record.program,
+          name: record.name, symbol: record.symbol, key: shown.key, title: shown.title, pane: shown.pane || shown.title,
+          unit: shown.unit || "samples", time: shown.time, top: shown.top, window: shown.window, picked: shown.picked,
+          span: shown.span || 0, levels: shown.levels || [] });
+      }
+    }
+  }
+
+  // NOTE: The spectrum a robot had at a moment of the chart. The last one is at hand; an earlier one is
+  // asked from the terminal, one moment at a time, and the chart is told when it has come. Until then,
+  // and with a server that keeps no earlier spectra, the chart gets what the desk has.
+  function spectrumAt(item, state, shown, moment) {
+    if (!(moment < shown.time)) {
+      return shown;
+    }
+    const past = state.past;
+    if (past.moment !== moment || past.epoch !== state.epoch) {
+      past.wanted = moment;
+      loadSpectra(item, state);
+    }
+    return (past.epoch === state.epoch && past.spectra.get(`${shown.robot}/${shown.key}`)) || shown;
+  }
+
+  async function loadSpectra(item, state) {
+    const past = state.past;
+    if (past.busy) {
+      return;
+    }
+    past.busy = true;
+    const moment = past.wanted;
+    const epoch = state.epoch;
+    let data = {};
+    try {
+      data = await call("GET", `/terminals/${encodeURIComponent(item.id)}/spectra?at=${Math.floor(moment)}`);
+    } catch (error) {
+      data = {};
+    }
+    readSpectra(past.spectra, data && data.epoch === epoch ? data : {});
+    past.moment = moment;
+    past.epoch = epoch;
+    past.busy = false;
+    if (past.wanted !== moment) {
+      loadSpectra(item, state);
+    } else {
+      emit("plots", item.id);
+    }
+  }
+
   // NOTE: A very long line loses every second point of its older half. A break of the line stays.
   function thinPlot(line) {
     const half = line.time.length >> 1;
@@ -1516,7 +1560,8 @@ const desk = (() => {
   // NOTE: What the robots of a chart draw on it: the lines they look at when they decide. A group is
   // the lines of one robot that share a place: over the prices (an empty pane) or in a pane of their
   // own. A line holds its value until its next point and up to the clock of the terminal. A spectrum
-  // (kind "spectrum") is a group of its own: the last picture the robot has shown, not a line over time.
+  // (kind "spectrum") is a group of its own, not a line over time: `at(moment)` gives the picture the
+  // robot had at that moment of the chart, `spectrum` is the last one.
   function chartPlots(params) {
     const stand = bench(params);
     const holder = stand || (params && params.kind === "live" ? terminal(params.provider) : null);
@@ -1546,7 +1591,8 @@ const desk = (() => {
       if (String(shown.symbol).toLowerCase() === symbol) {
         const id = `robot:${holder.id}/${shown.robot}/${shown.pane}`;
         groups.set(id, { id, saved: `${shown.program}/${shown.pane}`, name: shown.name, pane: shown.pane,
-          kind: "spectrum", format: "decibel", clock: state.clock, lines: [shown], spectrum: shown });
+          kind: "spectrum", format: "decibel", clock: state.clock, lines: [shown], spectrum: shown,
+          at: (moment) => spectrumAt(holder, state, shown, moment) });
       }
     }
     // NOTE: Two robots of one program on a chart are told apart by their magic numbers.

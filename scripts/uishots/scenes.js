@@ -59,7 +59,8 @@ const EMULATOR = { 'GET /api/desk/terminals$': [mock.emulator()] };
 const BENCH = { 'GET /api/desk/terminals$': [mock.bench()] };
 const BROKE = { 'GET /api/desk/terminals$': [mock.broke()] };
 const PAIR = { 'GET /api/desk/terminals$': [mock.pair()],
-  'GET /api/desk/terminals/[^/]+/plots$': (query) => mock.plots(query, ['ma-cross', 'minimax']) };
+  'GET /api/desk/terminals/[^/]+/plots$': (query) => mock.plots(query, ['ma-cross', 'minimax']),
+  'GET /api/desk/terminals/[^/]+/spectra$': (query) => mock.spectra(query) };
 // NOTE: A scene without the demo starts like a window whose user has switched the demo off.
 const NO_DEMO = { 'metabox.demo': 'off' };
 const emulated = (page) => page.waitForFunction(() => desk.model.terminals.some((item) => item.remote) &&
@@ -119,6 +120,26 @@ const wholeHistory = () => async (page, id) => {
     return view.detail.step !== 0 && view.detail.level(window.endValue - window.startValue) === view.detail.step &&
       view.badge.textContent.includes(' of ');
   }, id);
+  return id;
+};
+
+// NOTE: Narrows the window of the chart to its earliest part, as a zoom and a drag back do, and waits until
+// the pane of the robot shows the spectrum of that moment: its legend tells the time its window ends at.
+const earlier = (share) => async (page, id) => {
+  await page.waitForFunction(() => [...document.querySelectorAll('.muted')].some((item) =>
+    item.textContent.includes(' · window ')));
+  const before = await page.evaluate(([id, share]) => {
+    const view = views.get(id);
+    const window = view.study.range();
+    view.chart.dispatchAction({ type: 'dataZoom', startValue: window.startValue,
+      endValue: window.startValue + (window.endValue - window.startValue) * share });
+    return [...document.querySelectorAll('.muted')].map((item) => item.textContent)
+      .find((text) => text.includes(' · window ')) || '';
+  }, [id, share]);
+  await page.waitForFunction((before) => [...document.querySelectorAll('.muted')].some((item) =>
+    item.textContent.includes(' · window ') && item.textContent.split(' · window ')[1] !==
+    before.split(' · window ')[1]), before);
+  await page.waitForTimeout(LAYOUT_PAUSE);
   return id;
 };
 
@@ -383,6 +404,9 @@ const scenes = [
     mock: PAIR, run: steps(emulated, chart(EURUSD), robotLines(3)) },
   { group: 'Chart', name: 'chart-test-robots-two-light', title: 'Test data: lines of two robots, light theme',
     theme: 'themeModernLight', mock: PAIR, run: steps(emulated, chart(EURUSD), robotLines(3)) },
+  { group: 'Chart', name: 'chart-test-robot-spectrum-past',
+    title: 'Test data: a chart scrolled back shows the spectrum the robot had at that moment, periods in time',
+    mock: PAIR, run: steps(emulated, chart(EURUSD), earlier(0.3)) },
   { group: 'Chart', name: 'chart-test-robot-money',
     title: 'Test data: the replay stopped for lack of money, the error of the robot at its time, a stop out',
     mock: BROKE, run: steps(emulated, chart(EURUSD)) },

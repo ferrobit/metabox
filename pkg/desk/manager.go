@@ -312,6 +312,18 @@ func (self *Manager) Plots(id string, epoch uint64, after int64) (Plots, error) 
 	return item.emulator.Plots(epoch, after), nil
 }
 
+func (self *Manager) Spectra(id string, moment int64) (Plots, error) {
+	self.mutex.Lock()
+	item, err := self.find(id)
+	self.mutex.Unlock()
+	if err != nil {
+		return Plots{}, fmt.Errorf("desk.Spectra failed: %w", err)
+	} else if item.emulator == nil {
+		return Plots{Robots: []RobotPlots{}}, nil
+	}
+	return item.emulator.Spectra(moment), nil
+}
+
 func (self *Manager) Trade(id string, request TradeRequest) (TradeResult, error) {
 	self.mutex.Lock()
 	item, err := self.ready(id)
