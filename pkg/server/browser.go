@@ -49,21 +49,23 @@ func startCommand(command *exec.Cmd) error {
 }
 
 func folderCommand(path string) *exec.Cmd {
-	if runtime.GOOS == "windows" {
+	switch runtime.GOOS {
+	case "windows":
 		return exec.Command("explorer", path)
-	} else if runtime.GOOS == "darwin" {
+	case "darwin":
 		return exec.Command("open", path)
-	} else {
+	default:
 		return exec.Command("xdg-open", path)
 	}
 }
 
 func browserCommand(address string) *exec.Cmd {
-	if runtime.GOOS == "windows" {
+	switch runtime.GOOS {
+	case "windows":
 		return exec.Command("rundll32", "url.dll,FileProtocolHandler", address)
-	} else if runtime.GOOS == "darwin" {
+	case "darwin":
 		return exec.Command("open", address)
-	} else {
+	default:
 		return exec.Command("xdg-open", address)
 	}
 }

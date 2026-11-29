@@ -86,9 +86,9 @@ func (self *fakeSite) ServeHTTP(writer http.ResponseWriter, request *http.Reques
 	if self.broken == "pages" || request.Header.Get("User-Agent") != download.Agent {
 		http.Error(writer, "no pages", http.StatusServiceUnavailable)
 	} else if self.broken == "list" {
-		fmt.Fprint(writer, "<html></html>")
+		_, _ = fmt.Fprint(writer, "<html></html>")
 	} else {
-		fmt.Fprint(writer, self.page(section, strings.FieldsFunc(rest, func(char rune) bool {
+		_, _ = fmt.Fprint(writer, self.page(section, strings.FieldsFunc(rest, func(char rune) bool {
 			return char == '/'
 		})))
 	}
@@ -101,18 +101,18 @@ func (self *fakeSite) serveArchive(writer http.ResponseWriter, request *http.Req
 		http.Error(writer, "no archive", http.StatusForbidden)
 	case self.broken == "html" || request.PostFormValue("tk") != "token-"+period ||
 		!strings.Contains(request.Referer(), "/ascii/"):
-		fmt.Fprint(writer, "<html>error</html>")
+		_, _ = fmt.Fprint(writer, "<html>error</html>")
 	case self.broken == "empty":
 	case self.broken == "short":
 		writer.Header().Set("Content-Length", "100")
-		fmt.Fprint(writer, download.ZipMagic)
+		_, _ = fmt.Fprint(writer, download.ZipMagic)
 	default:
 		var buffer bytes.Buffer
 		archive := zip.NewWriter(&buffer)
 		name := fmt.Sprintf("DAT_ASCII_%v_%v_%v", request.PostFormValue("fxpair"),
 			request.PostFormValue("timeframe"), period)
 		file, _ := archive.Create(name + ".csv")
-		fmt.Fprint(file, "data of "+name)
+		_, _ = fmt.Fprint(file, "data of "+name)
 		_ = archive.Close()
 		_, _ = writer.Write(buffer.Bytes())
 	}
@@ -253,6 +253,7 @@ func TestSource_Info(t *testing.T) {
 		require.Equal(t, "2024-02-01T05:00:00Z", from.UTC().Format(time.RFC3339))
 		require.Equal(t, "2024-03-01T05:00:00Z", to.UTC().Format(time.RFC3339))
 		from, to = source.Period(2024, 12)
+		require.Equal(t, "2024-12-01T05:00:00Z", from.UTC().Format(time.RFC3339))
 		require.Equal(t, "2025-01-01T05:00:00Z", to.UTC().Format(time.RFC3339))
 		from, to = source.Period(2024, 0)
 		require.Equal(t, "2024-01-01T05:00:00Z", from.UTC().Format(time.RFC3339))

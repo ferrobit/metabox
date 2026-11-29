@@ -950,6 +950,13 @@ const scenes = [
     storage: { 'metabox.chart.options': '{"askColor":"#b388ff"}' },
     run: steps(settings('charts'), (page) => page.locator('.settings-row', { hasText: 'Falling Candle' })
       .scrollIntoViewIfNeeded()) },
+  { group: 'Settings', name: 'settings-charts-animation', title: 'Settings: speeds of the chart and the quote highlight',
+    run: steps(settings('charts'), (page) => page.locator('.settings-row', { hasText: 'Quote Highlight' })
+      .scrollIntoViewIfNeeded()) },
+  { group: 'Settings', name: 'settings-charts-animation-custom', title: 'Settings: custom times of the animation',
+    storage: { 'metabox.chart.options': '{"animationSpeed":"custom","animationMove":120,"flashSpeed":"custom"}' },
+    run: steps(settings('charts'), (page) => page.locator('.settings-row', { hasText: 'Stays Lit' })
+      .scrollIntoViewIfNeeded()) },
   { group: 'Settings', name: 'settings-providers', title: 'Settings: provider catalog', run: settings('providers') },
   { group: 'Settings', name: 'settings-providers-live', title: 'Settings: providers with live trading', run: steps(
     settings('providers'), (page) => page.locator('.provider-toolbar .segment', { hasText: 'Live trading' }).click()) },

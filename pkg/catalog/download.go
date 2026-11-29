@@ -489,7 +489,7 @@ func (self *downloadRun) append(name, line string) {
 	if err != nil {
 		return
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	_, _ = fmt.Fprintln(file, line)
 }
 

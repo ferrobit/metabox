@@ -70,7 +70,7 @@ func internalFindElectron() (string, error) {
 	} else if path = findVersioned(filepath.SplitList(os.Getenv("PATH"))); path != "" {
 		return path, nil
 	}
-	return "", errors.New("Electron is not installed")
+	return "", errors.New("cannot find an installed Electron")
 }
 
 func internalRunElectron(ctx context.Context, electron, title, url string,
@@ -87,13 +87,13 @@ func internalRunElectron(ctx context.Context, electron, title, url string,
 	if err != nil {
 		return geometry, fmt.Errorf("failed to create pipe for '%v': %w", electron, err)
 	}
-	defer reader.Close()
-	defer writer.Close()
+	defer func() { _ = reader.Close() }()
+	defer func() { _ = writer.Close() }()
 	logFile, err := os.Create(filepath.Join(directory, ElectronLog))
 	if err != nil {
 		return geometry, fmt.Errorf("failed to create log for '%v': %w", electron, err)
 	}
-	defer logFile.Close()
+	defer func() { _ = logFile.Close() }()
 	var output bytes.Buffer
 	command := exec.CommandContext(ctx, electron, filepath.Join(directory, "app"),
 		"--metabox-url="+url, "--metabox-title="+title, "--metabox-watch=stdin",

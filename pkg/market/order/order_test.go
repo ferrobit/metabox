@@ -127,11 +127,16 @@ func TestManager_Allocations(t *testing.T) {
 	require.NoError(t, position.SetTrailingStop(0.002, 0.0005))
 	require.NoError(t, market.manager.Sync())
 	tick := MqlTick{Time: StartTime + 3600, Bid: 1.1, Ask: 1.1001}
+	var failure error
 	allocations := testing.AllocsPerRun(100, func() {
-		market.manager.Tick(&tick)
-		market.manager.Sync()
+		if err := market.manager.Tick(&tick); err != nil {
+			failure = err
+		} else if err = market.manager.Sync(); err != nil {
+			failure = err
+		}
 	})
 	require.Equal(t, float64(0), allocations)
+	require.NoError(t, failure)
 }
 
 func TestNew_Errors(t *testing.T) {

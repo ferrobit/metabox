@@ -237,15 +237,20 @@ func TestProxy_Symbols(t *testing.T) {
 		require.NoError(t, api.Err())
 	}
 	{
+		var failure error
 		allocations := testing.AllocsPerRun(100, func() {
 			info := api.DeferSymbolInfoTick(TestSymbol)
 			point := api.DeferSymbolInfoDouble(TestSymbol, types.SymbolPoint)
-			info.Get(&tick)
-			point.Get()
+			if _, err := info.Get(&tick); err != nil {
+				failure = err
+			} else if _, err = point.Get(); err != nil {
+				failure = err
+			}
 			api.SymbolInfoInteger(TestSymbol, types.SymbolTradeStopsLevel)
 			api.SymbolInfoString(TestSymbol, types.SymbolCurrencyBase)
 		})
 		require.Zero(t, allocations)
+		require.NoError(t, failure)
 	}
 }
 
@@ -413,14 +418,19 @@ func TestProxy_Trading(t *testing.T) {
 func TestProxy_Allocations(t *testing.T) {
 	_, api, _ := makeLocal(t)
 	var margin Double
+	var failure error
 	allocations := testing.AllocsPerRun(100, func() {
 		calc := api.DeferOrderCalcMargin(types.OrderTypeBuy, TestSymbol, 1, 1.1)
 		balance := api.DeferAccountInfoDouble(types.AccountBalance)
-		calc.Get(&margin)
-		balance.Get()
+		if _, err := calc.Get(&margin); err != nil {
+			failure = err
+		} else if _, err = balance.Get(); err != nil {
+			failure = err
+		}
 		api.AccountInfoString(types.AccountCurrency)
 	})
 	require.Equal(t, float64(0), allocations)
+	require.NoError(t, failure)
 }
 
 func TestProxy_Memory(t *testing.T) {
@@ -456,7 +466,7 @@ func TestRemote_Scenario(t *testing.T) {
 	target := makeVirtual(t)
 	link, err := DialRemote("127.0.0.1:0", "127.0.0.1:1", 5*time.Second)
 	require.NoError(t, err)
-	defer link.Close()
+	defer func() { require.NoError(t, link.Close()) }()
 	config := remote.DefaultConfig()
 	config.Listen, config.Terminal = "127.0.0.1:0", link.Address().String()
 	server, err := remote.Listen(config)

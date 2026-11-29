@@ -6,7 +6,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -14,9 +13,6 @@ import (
 )
 
 func writeScript(t *testing.T, body string) string {
-	if runtime.GOOS == "windows" {
-		t.Skip("shell scripts need a Unix shell")
-	}
 	path := filepath.Join(t.TempDir(), "electron")
 	require.NoError(t, os.WriteFile(path, []byte("#!/bin/sh\n"+body), 0o755))
 	return path
@@ -46,7 +42,7 @@ func TestFindElectron_Missing(t *testing.T) {
 	t.Setenv(ElectronVariable, "")
 	t.Setenv("PATH", t.TempDir())
 	_, err := FindElectron()
-	require.ErrorContains(t, err, "Electron is not installed")
+	require.ErrorContains(t, err, "cannot find an installed Electron")
 }
 
 func TestFindElectron_Path(t *testing.T) {

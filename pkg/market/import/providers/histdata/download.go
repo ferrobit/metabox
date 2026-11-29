@@ -233,7 +233,7 @@ func (self *Source) internalFetch(ctx context.Context, archive download.Archive,
 	if err != nil {
 		return fmt.Errorf("failed to request the archive: %w", err)
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode != http.StatusOK {
 		return fmt.Errorf("unexpected status '%v'", response.Status)
 	}
@@ -257,7 +257,7 @@ func (self *Source) page(ctx context.Context, address string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("failed to request page '%v': %w", address, err)
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("unexpected status '%v' of page '%v'", response.Status, address)
 	}

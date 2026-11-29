@@ -129,17 +129,17 @@ func (self *Proxy) Handle(packet []byte) ([]byte, error) {
 
 func (self *Proxy) GetLastError() Int {
 	if !self.calls.Empty() {
-		self.flush()
+		_ = self.flush()
 	}
 	return self.lastError
 }
 
 func (self *Proxy) begin(function Function, fixed, dynamic int) (unsafe.Pointer, Deferred) {
 	if !self.calls.Fits(fixed, dynamic) && !self.calls.Empty() {
-		self.flush()
+		_ = self.flush()
 	}
 	if !self.calls.Fits(fixed, dynamic) {
-		self.fail(fmt.Errorf("call '%v' does not fit into the call buffer (%v)", function,
+		_ = self.fail(fmt.Errorf("call '%v' does not fit into the call buffer (%v)", function,
 			RecordSize+fixed+dynamic))
 		return nil, Deferred{proxy: self}
 	}
@@ -173,7 +173,7 @@ func (self *Proxy) flush() error {
 func (self *Proxy) done(result Return, status Int) []byte {
 	size := int(unsafe.Sizeof(Return{}))
 	if !self.calls.Fits(size, 0) {
-		self.flush()
+		_ = self.flush()
 	}
 	*(*Return)(self.calls.Begin(FunctionReturn, self.calls.Count(), status, size)) = result
 	self.calls.End()
@@ -190,7 +190,7 @@ func (self *Proxy) fail(err error) error {
 
 func (self *Proxy) check(err error) {
 	if err != nil {
-		self.fail(err)
+		_ = self.fail(err)
 	}
 }
 
@@ -200,9 +200,10 @@ func (self Deferred) Ready() bool {
 
 func (self Deferred) fixed(size int) (unsafe.Pointer, error) {
 	proxy := self.proxy
-	if self.batch == 0 {
+	switch self.batch {
+	case 0:
 		return nil, fmt.Errorf("failed to defer call: %w", proxy.err)
-	} else if self.batch == proxy.batch {
+	case proxy.batch:
 		if err := proxy.flush(); err != nil {
 			return nil, err
 		}

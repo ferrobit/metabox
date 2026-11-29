@@ -83,7 +83,7 @@ func quoteString(text string) string {
 			builder.WriteByte('\\')
 			builder.WriteRune(char)
 		} else if char < 0x20 || char == 0x7f {
-			builder.WriteString(fmt.Sprintf("\\u%04X", char))
+			_, _ = fmt.Fprintf(&builder, "\\u%04X", char)
 		} else {
 			builder.WriteRune(char)
 		}

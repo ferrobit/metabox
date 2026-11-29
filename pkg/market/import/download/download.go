@@ -83,7 +83,7 @@ func CheckZip(path string) error {
 	if err != nil {
 		return fmt.Errorf("failed to open zip archive '%v': %w", path, err)
 	}
-	defer reader.Close()
+	defer func() { _ = reader.Close() }()
 	if len(reader.File) == 0 {
 		return errors.New("zip archive has no files")
 	}
@@ -100,7 +100,7 @@ func checkZipFile(file *zip.File) error {
 	if err != nil {
 		return fmt.Errorf("failed to open entry: %w", err)
 	}
-	defer reader.Close()
+	defer func() { _ = reader.Close() }()
 	if _, err = io.Copy(io.Discard, reader); err != nil {
 		return fmt.Errorf("failed to read entry: %w", err)
 	}

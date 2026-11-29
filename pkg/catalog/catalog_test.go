@@ -1301,12 +1301,12 @@ func TestStartBenchmark_Run(t *testing.T) {
 		require.Empty(t, entries)
 	}
 	{
-		status, err := catalog.StartBenchmark(BenchmarkRequest{Database: database,
+		_, err := catalog.StartBenchmark(BenchmarkRequest{Database: database,
 			DataSize: 64 << 20})
 		require.NoError(t, err)
 		_, err = catalog.CancelBenchmark()
 		require.NoError(t, err)
-		status = waitBenchmark(t, catalog)
+		status := waitBenchmark(t, catalog)
 		require.Equal(t, JobCancelled, status.State)
 		require.Nil(t, status.Result)
 	}

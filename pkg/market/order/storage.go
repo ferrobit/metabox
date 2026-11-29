@@ -244,7 +244,7 @@ func syncDirectory(path string) error {
 	if err != nil {
 		return fmt.Errorf("failed to open '%v': %w", path, err)
 	}
-	defer directory.Close()
+	defer func() { _ = directory.Close() }()
 	if err = directory.Sync(); err != nil {
 		return fmt.Errorf("failed to sync '%v': %w", path, err)
 	}

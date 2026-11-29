@@ -12,7 +12,7 @@ import (
 func TestMetabox_PortBusy(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	if listener, err := net.Listen("tcp", server.DefaultAddress); err == nil {
-		defer listener.Close()
+		defer func() { require.NoError(t, listener.Close()) }()
 	}
 	require.Equal(t, 1, run([]string{"--serve"}))
 }

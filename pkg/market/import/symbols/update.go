@@ -119,7 +119,7 @@ func download(ctx context.Context, client *http.Client, source string) ([]byte, 
 	if err != nil {
 		return nil, fmt.Errorf("failed to send request: %w", err)
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("unexpected HTTP status '%v'", response.Status)
 	} else if data, err := io.ReadAll(io.LimitReader(response.Body, MaxDownload+1)); err != nil {

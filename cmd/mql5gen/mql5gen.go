@@ -540,17 +540,18 @@ func (self *model) names() []string {
 
 func (self *model) hash() uint64 {
 	result := fnv.New64a()
-	fmt.Fprintf(result, "magic=%v;version=%v;", self.constants["Magic"], self.constants["Version"])
+	_, _ = fmt.Fprintf(result, "magic=%v;version=%v;", self.constants["Magic"],
+		self.constants["Version"])
 	for _, name := range self.names() {
 		info := self.structs[name]
-		fmt.Fprintf(result, "%v:%v{", name, info.size)
+		_, _ = fmt.Fprintf(result, "%v:%v{", name, info.size)
 		for _, field := range info.fields {
-			fmt.Fprintf(result, "%v %v %v;", field.name, field.kind, field.offset)
+			_, _ = fmt.Fprintf(result, "%v %v %v;", field.name, field.kind, field.offset)
 		}
-		fmt.Fprint(result, "}")
+		_, _ = fmt.Fprint(result, "}")
 	}
 	for _, function := range self.functions {
-		fmt.Fprintf(result, "%v=%v;", function.name, function.value)
+		_, _ = fmt.Fprintf(result, "%v=%v;", function.name, function.value)
 	}
 	return result.Sum64()
 }

@@ -109,12 +109,16 @@ func TestPool_Allocations(t *testing.T) {
 	pool, err := NewPool(4096, 4)
 	require.NoError(t, err)
 	source := []byte("EURUSD comment")
+	var failure error
 	allocations := testing.AllocsPerRun(1000, func() {
 		for range 100 {
-			pool.String(unsafe.Pointer(&source[0]), len(source))
+			if _, err := pool.String(unsafe.Pointer(&source[0]), len(source)); err != nil {
+				failure = err
+			}
 		}
 		pool.Free()
 	})
 	require.Equal(t, float64(0), allocations)
+	require.NoError(t, failure)
 	require.Equal(t, 0, pool.Stats().Grown)
 }

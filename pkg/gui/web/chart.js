@@ -9,9 +9,10 @@ const CHART_STUDY_KEY = "metabox.chart.study";
 const CHART_ROBOT_KEY = "metabox.chart.robots";
 const CHART_OPTION_DEFAULTS = { smoothing: 0, animation: true, follow: true, tooltip: true, ask: true, area: true,
   gradient: true, spread: true, bands: true, zones: true, grid: true, crosshair: true, slider: true,
-  trades: true, signals: true, notes: true, lines: true, last: true, flashHold: 0.2, flashFade: 0.5, muted: [],
+  trades: true, signals: true, notes: true, lines: true, last: true, flashHold: 0.1, flashFade: 0.25, muted: [],
   pauses: true, pauseMarks: true, calm: true, robotLines: true, prices: "quotes", shape: "steps", bidColor: "",
-  askColor: "", midColor: "", upColor: "", downColor: "" };
+  askColor: "", midColor: "", upColor: "", downColor: "", animationSpeed: "normal", animationAppear: 225,
+  animationMove: 60, animationScale: 80, animationEasing: "cubicOut", flashSpeed: "normal" };
 // NOTE: Everything a chart draws beyond the price itself has its own switch: [option, label, description].
 // Settings and the chart menu are built from this list, so a new decoration is one line here.
 const CHART_DECORATIONS = [
@@ -28,6 +29,29 @@ const CHART_DECORATIONS = [
   ["pauseMarks", "Marks of Market Pauses", "A small notch on the time scale with the length of the pause, where " +
     "the market stood still for more than an hour."],
 ];
+// NOTE: A speed sets all the times of one animation at once: [value, label, share of the time of Slow].
+// Slow is the speed of the old versions. Custom takes the times the user set with the sliders.
+const ANIMATION_SPEEDS = [["off", "Off", 0], ["slow", "Slow", 1], ["normal", "Normal", 0.5], ["fast", "Fast", 0.25],
+  ["custom", "Custom", 0]];
+// NOTE: The times of the animation of a chart in milliseconds: [option, label, description, slow, limit, step].
+// 0 ms switches that one animation off.
+const ANIMATION_TIMES = [
+  ["animationAppear", "Appearing", "How long the lines and marks take to come in when a chart opens or " +
+    "gets new data from a step of the time frame, the zoom or a new indicator.", 450, 900, 25],
+  ["animationMove", "Moving", "How long the lines and marks take to move to their new place after the " +
+    "zoom, a click or a changed setting.", 120, 240, 10],
+  ["animationScale", "Price Scale", "How long the price scale glides to its new range while the chart is " +
+    "zoomed or dragged. 0 ms: it jumps at once.", 160, 320, 10],
+];
+// NOTE: The times of the quote highlight of Market Watch in seconds, in the same form.
+const FLASH_TIMES = [
+  ["flashHold", "Stays Lit", "How long a row stays lit after its price changed.", 0.2, 1, 0.05],
+  ["flashFade", "Fades", "How long the light fades after that. 0 s: it goes out at once. Both at 0 s: no " +
+    "highlight.", 0.5, 1, 0.05],
+];
+// NOTE: How the animations of a chart start and stop: [value, label] of the easing names of ECharts.
+const ANIMATION_EASINGS = [["linear", "Even"], ["quadraticOut", "Soft Stop"], ["cubicOut", "Smooth Stop"],
+  ["quinticOut", "Quick Start, Long Stop"]];
 // NOTE: How a chart treats its data: [option, label, description]. Settings and the chart menu are built
 // from this list too.
 const CHART_BEHAVIORS = [
@@ -48,8 +72,6 @@ const PRICE_COLORS = [["bidColor", "Bid Line", "bid"], ["askColor", "Ask Line", 
 const AREA_TONE = 0.22;
 const AREA_FLAT = 0.1;
 const SPREAD_TONE = 0.14;
-const FLASH_LIMIT = 1;
-const FLASH_STEP = 0.05;
 const FLASH_LEAST = 0.001;
 const CHART_OPTION_LABELS = [["trades", "Trades"], ["signals", "Signals"], ["notes", "Robot Notes"],
   ["lines", "Position and Order Lines"], ["last", "Last Price Line"], ["robotLines", "Lines of Robots"]];
@@ -58,7 +80,7 @@ const SMOOTHING_TICKS = [0, 6, 24];
 const DEFAULT_STUDY = [{ key: "sma", inputs: { period: 20 } }, { key: "rsi", inputs: { period: 14 } }];
 const STUDY_COLORS = ["#e2b93d", "#b388ff", "#4fc1ff", "#ff8a65", "#4dd0b1", "#f06292"];
 const SCALE_PAD = 0.06;
-const SCALE_TIME = 160;
+const SCALE_TAIL = 5;
 const SCALE_NEAR = 0.002;
 const SCALE_HOLD = 600;
 const SCALE_FRAME = 16;
@@ -152,11 +174,53 @@ const chartOptions = (() => {
 // how long a changed quote stays lit and how long it fades. A fade of 0 s is one step.
 function applyHighlight() {
   const root = document.documentElement;
-  const hold = Math.min(Math.max(Number(chartOptions.flashHold) || 0, 0), FLASH_LIMIT);
-  const fade = Math.min(Math.max(Number(chartOptions.flashFade) || 0, 0), FLASH_LIMIT);
+  const hold = speedTime(FLASH_TIMES, "flashSpeed", "flashHold");
+  const fade = speedTime(FLASH_TIMES, "flashSpeed", "flashFade");
   root.style.setProperty("--flash-hold", `${hold}s`);
   root.style.setProperty("--flash-fade", `${Math.max(fade, FLASH_LEAST)}s`);
   root.dataset.quoteHighlight = hold + fade > 0 ? "on" : "off";
+}
+
+// NOTE: The time of one animation by its speed: a share of the time of Slow, or the time of the slider for
+// Custom. A share is taken to the step of its slider.
+function speedTime(times, option, name) {
+  const [, , , slow, limit, step] = times.find((entry) => entry[0] === name);
+  const value = Number(chartOptions[name]);
+  if (chartOptions[option] === "custom") {
+    return Number.isFinite(value) ? Math.min(Math.max(value, 0), limit) : CHART_OPTION_DEFAULTS[name];
+  }
+  const speed = ANIMATION_SPEEDS.find((entry) => entry[0] === chartOptions[option]) || ANIMATION_SPEEDS[2];
+  return Number((Math.round(slow * speed[2] / step) * step).toFixed(3));
+}
+
+// NOTE: The speed of a chart is Off while the switch Animation of the chart menu is off.
+function chartSpeed() {
+  return chartOptions.animation ? chartOptions.animationSpeed : "off";
+}
+
+// NOTE: Custom starts from the times of the speed it replaces. Off of a chart is the switch Animation.
+function chooseSpeed(times, option, value) {
+  if (value === "custom") {
+    for (const [name] of times) {
+      chartOptions[name] = speedTime(times, option, name);
+    }
+  }
+  if (option === "animationSpeed" && value === "off") {
+    setChartOption("animation", false);
+    return;
+  } else if (option === "animationSpeed") {
+    chartOptions.animation = true;
+  }
+  setChartOption(option, value);
+}
+
+function animationTime(name) {
+  return speedTime(ANIMATION_TIMES, "animationSpeed", name);
+}
+
+function animationEasing() {
+  const value = chartOptions.animationEasing;
+  return ANIMATION_EASINGS.some((entry) => entry[0] === value) ? value : CHART_OPTION_DEFAULTS.animationEasing;
 }
 
 function robotChoices() {
@@ -179,7 +243,7 @@ function chartStore(key, value) {
 function setChartOption(name, value) {
   chartOptions[name] = value;
   chartStore(CHART_OPTIONS_KEY, chartOptions);
-  if (name === "flashHold" || name === "flashFade") {
+  if (name === "flashHold" || name === "flashFade" || name === "flashSpeed") {
     applyHighlight();
     return;
   }
@@ -2544,9 +2608,10 @@ class ChartStudy {
     const option = {
       backgroundColor: "transparent",
       animation,
-      animationDuration: 450,
-      animationDurationUpdate: 120,
-      animationEasing: "cubicOut",
+      animationDuration: animationTime("animationAppear"),
+      animationDurationUpdate: animationTime("animationMove"),
+      animationEasing: animationEasing(),
+      animationEasingUpdate: animationEasing(),
       textStyle: { fontFamily: colors.font, color: colors.text, fontSize: 11 },
       grid: info.grids.map((grid, index) => ({ id: `g${index}`, left: info.left, right: info.right, top: grid.top,
         height: grid.height, containLabel: false, outerBoundsMode: "none", show: index > 0, borderWidth: 0,
@@ -2625,12 +2690,13 @@ class ChartStudy {
     if (!this.settling) {
       this.driven = now;
     }
-    if (!state || !chartOptions.animation || !(this.settling || now - this.touched < SCALE_HOLD)) {
+    const glide = animationTime("animationScale");
+    if (!state || !chartOptions.animation || glide === 0 || !(this.settling || now - this.touched < SCALE_HOLD)) {
       this.scales.set(key, { value: target, speed: 0, time: now });
       this.moving.delete(key);
       return target;
     }
-    const rate = 2 / SCALE_TIME;
+    const rate = 2 / glide;
     const time = this.moving.has(key) ? Math.min(now - state.time, SCALE_STEP) : SCALE_FRAME;
     const offset = state.value - target;
     const push = (state.speed + rate * offset) * time;
@@ -2638,7 +2704,7 @@ class ChartStudy {
     state.speed = (state.speed - rate * push) * fade;
     state.value = target + (offset + push) * fade;
     state.time = now;
-    if (Math.abs(state.value - target) < span * SCALE_NEAR && Math.abs(state.speed) * SCALE_TIME < span * SCALE_NEAR) {
+    if (Math.abs(state.value - target) < span * SCALE_NEAR && Math.abs(state.speed) * glide < span * SCALE_NEAR) {
       state.value = target;
       state.speed = 0;
       this.moving.delete(key);
@@ -2807,7 +2873,7 @@ class ChartStudy {
       return;
     }
     const start = performance.now();
-    if (start - this.stepped > SCALE_HOLD) {
+    if (start - this.stepped > Math.max(SCALE_HOLD, SCALE_TAIL * animationTime("animationScale"))) {
       this.moving.clear();
       return;
     }
@@ -2830,7 +2896,7 @@ class ChartStudy {
   }
 
   // NOTE: A redraw that the user did not ask for (a new tick, a deal of a robot) is not animated:
-  // an animation of 120 ms paints the whole canvas six times more per tick.
+  // an animation of 60 ms paints the whole canvas six times more per tick.
   animated() {
     return chartOptions.animation && !this.still && !this.panning;
   }

@@ -96,8 +96,8 @@ func writeToml(directory, name string, value any) error {
 	if err != nil {
 		return fmt.Errorf("failed to open file '%v': %w", temp, err)
 	}
-	defer os.Remove(temp)
-	defer file.Close()
+	defer func() { _ = os.Remove(temp) }()
+	defer func() { _ = file.Close() }()
 	if err = toml.NewEncoder(file).Encode(value); err != nil {
 		return fmt.Errorf("failed to encode '%v': %w", name, err)
 	} else if err = file.Close(); err != nil {

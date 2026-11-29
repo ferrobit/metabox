@@ -409,7 +409,7 @@ func (self *Source) get(ctx context.Context, address string, limit int64,
 	if err != nil {
 		return nil, fmt.Errorf("failed to request '%v': %w", address, err)
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode == http.StatusNotFound && !list {
 		return nil, nil
 	} else if response.StatusCode != http.StatusOK {

@@ -56,7 +56,7 @@ move to the sections below.
 - [x] scripts/repo.list: push URLs from git; a new one is added and pushed, `#<url>` is skipped.
 - [x] `make lint`: golangci-lint, issues in yellow; not in `all` yet.
 - [x] `.golangci.yml`: staticcheck ST1006 off (receivers are `self`).
-- [ ] Look through the issues of `make lint` with the user.
+- [x] `make lint` issues fixed in the code (75 → 0), no exclusions in `.golangci.yml`.
 - [ ] Check the libsecret sign-in on the real desktop (only Ubuntu build and a fake server tried).
 
 ### Now: Minimax late start, its window on the chart, calm panes (2026-11-29)
@@ -133,6 +133,15 @@ move to the sections below.
 - [x] Entry after a stop is a mode (`again`): back inside the band
       (default), the other side only, at once.
 - [x] Inputs dialog: section Protection.
+
+### Now: speed of the animation of charts and Market Watch (2026-11-29)
+
+- [x] Settings → Charts gets the group Animation before Market Watch:
+      Speed Off / Slow (old times) / Normal (twice as fast, default) /
+      Fast / Custom; the sliders Appearing (450 ms before), Moving
+      (120 ms), Price Scale (glide, 160 ms) show only for Custom; Easing.
+- [x] Market Watch quote highlight gets the same list of speeds; Stays Lit
+      and Fades show only for Custom.
 
 ### Remarks found on the way
 

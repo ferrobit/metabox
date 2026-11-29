@@ -407,8 +407,6 @@ function buildChartSettings(page) {
     });
     return control;
   };
-  const flash = (name) => settingsSlider(chartOptions[name], 0, FLASH_LIMIT, FLASH_STEP,
-    (value) => `${value.toFixed(2)} s`, (value) => setChartOption(name, value));
   const swatches = [];
   const color = ([name, label, key]) => {
     const control = element("div", "settings-inline");
@@ -447,7 +445,6 @@ function buildChartSettings(page) {
       "rounded. Ticks drawn as steps stay as they came.",
       settingsSelect(SMOOTHING_LABELS.map((label, level) => [String(level), label]), String(chartOptions.smoothing),
         (level) => setChartOption("smoothing", Number(level)))),
-    settingsRow("Animation", "Lines and marks appear and move smoothly.", check("animation")),
     settingsRow("Follow the Latest Price", "A live chart keeps its right edge on the newest tick.", check("follow")),
     ...CHART_BEHAVIORS.map(([name, label, about]) => settingsRow(label, about, check(name))),
     settingsRow("Tooltip near the Cursor", "The legend in the corner shows the same values without it.",
@@ -468,10 +465,16 @@ function buildChartSettings(page) {
     ...CHART_DECORATIONS.map(([name, label, about]) => settingsRow(label, about, check(name))),
     settingsCaption("tag", "Marks"),
     ...CHART_OPTION_LABELS.map(([name, label]) => settingsRow(label, "", check(name))),
+    settingsCaption("play", "Animation"),
+    ...settingsSpeed("Speed", "How smoothly lines and marks appear and move. Slow: as in the old versions. " +
+      "Normal: twice as fast. Fast: four times. Custom: the times below.", ANIMATION_TIMES, "animationSpeed",
+    chartSpeed, (value) => `${value} ms`),
+    settingsRow("Easing", "How an animation starts and stops.", settingsSelect(ANIMATION_EASINGS,
+      animationEasing(), (value) => setChartOption("animationEasing", value))),
     settingsCaption("pulse", "Market Watch"),
-    settingsRow("Quote Highlight: Stays Lit", "How long a row stays lit after its price changed.", flash("flashHold")),
-    settingsRow("Quote Highlight: Fades", "How long the light fades after that. 0 s: it goes out at once. " +
-      "Both at 0 s: no highlight.", flash("flashFade")));
+    ...settingsSpeed("Quote Highlight", "A row lights up when its price changes. Slow: as in the old versions. " +
+      "Normal: twice as fast. Fast: four times. Custom: the times below.", FLASH_TIMES, "flashSpeed",
+    () => chartOptions.flashSpeed, (value) => `${value.toFixed(2)} s`));
   swatches.forEach((sync) => sync());
   settings.preview = { host, chart: null };
   settings.observer = new ResizeObserver(() => settings.preview && settings.preview.chart &&
@@ -668,6 +671,32 @@ function settingsSlider(value, min, max, step, format, onChange) {
   });
   root.append(input, text);
   return root;
+}
+
+// NOTE: A list of speeds and the sliders of the times under it. The sliders show only for Custom.
+function settingsSpeed(title, description, times, option, current, format) {
+  const syncs = [];
+  const rows = times.map(([name, label, about, , limit, step]) => {
+    const control = settingsSlider(speedTime(times, option, name), 0, limit, step, format,
+      (value) => setChartOption(name, value));
+    const input = control.querySelector("input");
+    const text = control.querySelector(".slider-value");
+    syncs.push(() => {
+      input.value = speedTime(times, option, name);
+      text.textContent = format(Number(input.value));
+    });
+    return settingsRow(label, about, control);
+  });
+  const show = () => rows.forEach((row) => {
+    row.style.display = current() === "custom" ? "" : "none";
+  });
+  const select = settingsSelect(ANIMATION_SPEEDS.map(([value, label]) => [value, label]), current(), (value) => {
+    chooseSpeed(times, option, value);
+    syncs.forEach((sync) => sync());
+    show();
+  });
+  show();
+  return [settingsRow(title, description, select), ...rows];
 }
 
 function settingsNumber(value, min, max, step) {

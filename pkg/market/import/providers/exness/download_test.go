@@ -69,11 +69,11 @@ func TestSource_Fetch(t *testing.T) {
 		case request.URL.Path != "/ticks/EURUSD/2024/01/Exness_EURUSD_2024_01.zip":
 			http.NotFound(response, request)
 		case mode == "html":
-			fmt.Fprint(response, "<html></html>")
+			_, _ = fmt.Fprint(response, "<html></html>")
 		case mode == "empty":
 		case mode == "short":
 			response.Header().Set("Content-Length", "100")
-			fmt.Fprint(response, download.ZipMagic)
+			_, _ = fmt.Fprint(response, download.ZipMagic)
 		default:
 			_, _ = response.Write(buffer.Bytes())
 		}

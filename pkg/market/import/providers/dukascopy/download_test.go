@@ -38,11 +38,11 @@ func (self *fakeFeed) ServeHTTP(writer http.ResponseWriter, request *http.Reques
 	case path == "/list" && request.Referer() != Referer:
 		http.Error(writer, "no referer", http.StatusForbidden)
 	case path == "/list" && self.broken == "json":
-		fmt.Fprint(writer, "jsonp({)")
+		_, _ = fmt.Fprint(writer, "jsonp({)")
 	case path == "/list" && self.broken == "empty":
-		fmt.Fprint(writer, `jsonp({"instruments":{}})`)
+		_, _ = fmt.Fprint(writer, `jsonp({"instruments":{}})`)
 	case path == "/list":
-		fmt.Fprint(writer, `jsonp({"instruments":{`+
+		_, _ = fmt.Fprint(writer, `jsonp({"instruments":{`+
 			`"EUR/USD":{"name":"EUR/USD","description":"Euro vs US Dollar",`+
 			`"historical_filename":"EURUSD","pipValue":0.0001,`+
 			`"history_start_tick":"1325376000000","history_start_60sec":"1328054400000"},`+
@@ -60,7 +60,7 @@ func (self *fakeFeed) ServeHTTP(writer http.ResponseWriter, request *http.Reques
 		delete(self.flaky, path)
 		http.Error(writer, "busy", http.StatusServiceUnavailable)
 	case self.broken == "packed":
-		fmt.Fprint(writer, "not lzma")
+		_, _ = fmt.Fprint(writer, "not lzma")
 	default:
 		data, ok := self.files[path]
 		if !ok {

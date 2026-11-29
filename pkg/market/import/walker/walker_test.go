@@ -189,7 +189,7 @@ func TestWalk_Errors(t *testing.T) {
 		directory := filepath.Join(root, "locked")
 		require.NoError(t, os.MkdirAll(filepath.Join(directory, "inner"), 0o755))
 		require.NoError(t, os.Chmod(filepath.Join(directory, "inner"), 0))
-		defer os.Chmod(filepath.Join(directory, "inner"), 0o755)
+		defer func() { require.NoError(t, os.Chmod(filepath.Join(directory, "inner"), 0o755)) }()
 		if os.Getuid() != 0 {
 			require.Error(t, Walk(directory, func(file *File) error {
 				return nil

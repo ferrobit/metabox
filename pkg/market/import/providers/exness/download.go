@@ -120,7 +120,7 @@ func (self *Source) internalFetch(ctx context.Context, archive download.Archive,
 	if err != nil {
 		return fmt.Errorf("failed to request the archive: %w", err)
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode == http.StatusNotFound {
 		return download.ErrNoArchive
 	} else if response.StatusCode != http.StatusOK {

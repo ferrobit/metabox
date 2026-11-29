@@ -205,7 +205,7 @@ func TestChain_Remote(t *testing.T) {
 	target := makeChainVirtual(t)
 	link, err := terminal.DialRemote("127.0.0.1:0", "127.0.0.1:1", 5*time.Second)
 	require.NoError(t, err)
-	defer link.Close()
+	defer func() { require.NoError(t, link.Close()) }()
 	config := remote.DefaultConfig()
 	config.Listen, config.Terminal = "127.0.0.1:0", link.Address().String()
 	server, err := remote.Listen(config)

@@ -205,8 +205,8 @@ func (self *lookup) trimExtensions(name string) string {
 func (self *lookup) words(text string) []string {
 	result := []string{}
 	for _, field := range strings.FieldsFunc(text, func(char rune) bool {
-		return !(char >= 'a' && char <= 'z' || char >= 'A' && char <= 'Z' ||
-			char >= '0' && char <= '9')
+		return (char < 'a' || char > 'z') && (char < 'A' || char > 'Z') &&
+			(char < '0' || char > '9')
 	}) {
 		if word := strings.ToUpper(field); len(word) >= MinBase && !isDigits(word) &&
 			!self.stopwords[word] {

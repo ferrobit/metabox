@@ -56,7 +56,7 @@ func internalSaveGeometry(path string, geometry Geometry) error {
 	if err != nil {
 		return fmt.Errorf("failed to create file '%v': %w", path, err)
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	if err = toml.NewEncoder(file).Encode(geometry); err != nil {
 		return fmt.Errorf("failed to encode window geometry: %w", err)
 	}

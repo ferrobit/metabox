@@ -120,10 +120,14 @@ func TestExpert_Allocations(t *testing.T) {
 	endpoint := &loopEndpoint{api: api, events: makeSession(1000)}
 	require.NoError(t, instance.Attach(api))
 	require.NoError(t, instance.Step(endpoint))
+	var failure error
 	allocations := testing.AllocsPerRun(200, func() {
-		instance.Step(endpoint)
+		if err := instance.Step(endpoint); err != nil {
+			failure = err
+		}
 	})
 	require.Zero(t, allocations)
+	require.NoError(t, failure)
 	require.NoError(t, handler.err)
 	require.NoError(t, api.Err())
 	require.Equal(t, endpoint.next, endpoint.kinds)
@@ -221,12 +225,12 @@ func TestExpert_Loopback(t *testing.T) {
 func TestExpert_Remote(t *testing.T) {
 	link, err := terminal.DialRemote("127.0.0.1:0", "127.0.0.1:1", 5*time.Second)
 	require.NoError(t, err)
-	defer link.Close()
+	defer func() { require.NoError(t, link.Close()) }()
 	config := remote.DefaultConfig()
 	config.Listen, config.Terminal = "127.0.0.1:0", link.Address().String()
 	server, err := remote.Listen(config)
 	require.NoError(t, err)
-	defer server.Close()
+	defer func() { require.NoError(t, server.Close()) }()
 	link.SetServer(server.Address())
 	target, handler := &fakeTerminal{}, &tickHandler{}
 	instance, err := expert.New(handler)

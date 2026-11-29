@@ -1043,10 +1043,14 @@ func TestEmulator_TickAllocations(t *testing.T) {
 	count, err := emulator.Advance(100)
 	require.NoError(t, err)
 	require.Equal(t, 100, count)
+	var failure error
 	allocations := testing.AllocsPerRun(2000, func() {
-		emulator.Advance(1)
+		if _, err := emulator.Advance(1); err != nil {
+			failure = err
+		}
 	})
 	require.Zero(t, allocations)
+	require.NoError(t, failure)
 	snapshot := emulator.Snapshot()
 	require.Equal(t, uint64(2101), snapshot.Ticks)
 	require.Equal(t, StateRunning, snapshot.Instances[0].State)
@@ -1388,7 +1392,7 @@ func TestManager_Breaks(t *testing.T) {
 		require.NoError(t, manager.Close())
 		manager, err = NewManager(library, directory)
 		require.NoError(t, err)
-		defer manager.Close()
+		defer func() { require.NoError(t, manager.Close()) }()
 		snapshot, err := manager.Terminal("emu-1")
 		require.NoError(t, err)
 		require.Equal(t, []int64{start + 20000, start + 50000}, snapshot.Breaks)
@@ -1401,7 +1405,7 @@ func TestManager_Errors(t *testing.T) {
 	require.Error(t, err)
 	manager, err := NewManager(library, "")
 	require.NoError(t, err)
-	defer manager.Close()
+	defer func() { require.NoError(t, manager.Close()) }()
 	require.Equal(t, []Kind{{ID: KindEmulator, Name: "Terminal emulator",
 		Description: Kinds()[0].Description}}, Kinds())
 	require.Empty(t, manager.Terminals())

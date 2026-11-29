@@ -60,10 +60,10 @@ func ticksChunk(capacity int) Uint {
 func (self *Proxy) CopyTicks(symbol string, ticks *[]MqlTick, flags Uint, from Ulong,
 	count Uint) Int {
 	if ticks == nil {
-		self.fail(errors.New("unexpected <nil> ticks for CopyTicks"))
+		_ = self.fail(errors.New("unexpected <nil> ticks for CopyTicks"))
 		return -1
 	}
-	self.Flush()
+	_ = self.Flush()
 	pointer, deferred := self.begin(FunctionCopyTicks, int(unsafe.Sizeof(CopyTicksRequest{})),
 		len(symbol))
 	if pointer != nil {
@@ -80,10 +80,10 @@ func (self *Proxy) CopyTicks(symbol string, ticks *[]MqlTick, flags Uint, from U
 func (self *Proxy) CopyTicksRange(symbol string, ticks *[]MqlTick, flags Uint, from,
 	to Ulong) Int {
 	if ticks == nil {
-		self.fail(errors.New("unexpected <nil> ticks for CopyTicksRange"))
+		_ = self.fail(errors.New("unexpected <nil> ticks for CopyTicksRange"))
 		return -1
 	}
-	self.Flush()
+	_ = self.Flush()
 	pointer, deferred := self.begin(FunctionCopyTicksRange,
 		int(unsafe.Sizeof(CopyTicksRangeRequest{})), len(symbol))
 	if pointer != nil {

@@ -647,9 +647,10 @@ func (self *minimax) retry() bool {
 }
 
 func unit(every int) string {
-	if every == 0 {
+	switch every {
+	case 0:
 		return "bars"
-	} else if every == 1 {
+	case 1:
 		return "ticks"
 	}
 	return "samples"
@@ -692,9 +693,10 @@ func (self *minimax) extent() string {
 }
 
 func (self *minimax) sampling() string {
-	if self.every == 0 {
+	switch self.every {
+	case 0:
 		return fmt.Sprintf("closes of bars of %v s", self.timeframe)
-	} else if self.every == 1 {
+	case 1:
 		return "every tick"
 	}
 	return fmt.Sprintf("every %v ticks", self.every)

@@ -101,7 +101,7 @@ func writeConfig(directory, path string, config Config) error {
 	if err != nil {
 		return fmt.Errorf("failed to open file '%v': %w", path, err)
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	if err = toml.NewEncoder(file).Encode(config); err != nil {
 		return fmt.Errorf("failed to encode config: %w", err)
 	}

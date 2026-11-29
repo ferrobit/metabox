@@ -157,7 +157,7 @@ func (self *walker) walkPath(source, name string) error {
 	if err != nil {
 		return fmt.Errorf("failed to open '%v': %w", source, err)
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	info, err := file.Stat()
 	if err != nil {
 		return fmt.Errorf("failed to stat '%v': %w", source, err)
@@ -189,8 +189,8 @@ func (self *walker) spool(name string, kind Kind, reader io.Reader, depth int) e
 	if err != nil {
 		return fmt.Errorf("failed to create temporary file for '%v': %w", name, err)
 	}
-	defer os.Remove(temporary.Name())
-	defer temporary.Close()
+	defer func() { _ = os.Remove(temporary.Name()) }()
+	defer func() { _ = temporary.Close() }()
 	if size, err := io.Copy(temporary, reader); err != nil {
 		return fmt.Errorf("failed to copy '%v': %w", name, err)
 	} else if _, err = temporary.Seek(0, io.SeekStart); err != nil {

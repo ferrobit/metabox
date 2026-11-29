@@ -536,9 +536,9 @@ func writeStore(path string, stored any) error {
 	if err != nil {
 		return fmt.Errorf("failed to create temporary file in '%v': %w", directory, err)
 	}
-	defer os.Remove(file.Name())
+	defer func() { _ = os.Remove(file.Name()) }()
 	if err = toml.NewEncoder(file).Encode(stored); err != nil {
-		file.Close()
+		_ = file.Close()
 		return fmt.Errorf("failed to encode '%v': %w", name, err)
 	} else if err = file.Close(); err != nil {
 		return fmt.Errorf("failed to write file '%v': %w", file.Name(), err)
