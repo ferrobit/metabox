@@ -1204,7 +1204,8 @@ class RobotStrip {
       const inputs = this.inputsText(worker);
       const tune = iconButton("settings", `Inputs of the robot…${inputs ? `\n${inputs}` : ""}`,
         () => openInputsDialog(worker.id));
-      chip.append(toggle, tune, more, name, state, element("span", "strip-caption", "Profit"), record.profit,
+      const remove = iconButton("trash", "Remove the robot…", () => confirmRemoveRobot(worker.id));
+      chip.append(toggle, tune, remove, more, name, state, element("span", "strip-caption", "Profit"), record.profit,
         record.trades);
       parts.robots.push(record);
       nodes.push(chip);

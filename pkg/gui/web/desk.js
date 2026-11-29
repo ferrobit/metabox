@@ -1626,6 +1626,7 @@ const desk = (() => {
         line.program === first.program && String(line.symbol).toLowerCase() === symbol)) {
         group.name = `${first.name} #${worker.magic}`;
       }
+      group.robot = first.robot;
     }
     return [...groups.values()];
   }

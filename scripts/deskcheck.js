@@ -424,8 +424,9 @@ async function shoot(report, options, origin, plots, folder) {
       openSymbol('chart', { kind: 'test', provider, symbol });
     }, [PROVIDER, options.symbol]);
     const chips = () => page.locator('.chart-chip[data-id^="robot-"]').count();
-    const notes = () => page.evaluate(() => [...document.querySelectorAll('.muted')].map((item) => item.textContent)
-      .filter((text) => text.includes(' · window ')).map((text) => text.split(' · window ')[1]).join(' | '));
+    const notes = () => page.evaluate(() => [...document.querySelectorAll('.chart-chip-values')].map((item) =>
+      item.title).filter((text) => text.includes(' · window ')).map((text) => text.split(' · window ')[1])
+      .join(' | '));
     const shown = await page.waitForFunction((count) =>
       document.querySelectorAll('.chart-chip[data-id^="robot-"]').length >= count, groups.size,
     { timeout: PAGE_TIMEOUT }).then(() => true, () => false);

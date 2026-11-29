@@ -663,7 +663,7 @@ const INDICATORS = [
       return { parts: [{ kind: "bars", name: "Range", values, tone }] };
     } },
   { key: "spectrum", short: "FT", title: "Fourier Spectrum of the Window", group: "pane", format: "decibel",
-    windowed: true, bounds: [SPECTRUM_FLOOR, 0],
+    windowed: true, bounds: [SPECTRUM_FLOOR, 0], brief: 1,
     about: "The amplitude spectrum of the price in the window, in dB: long waves on the left, short ones on " +
       "the right. A click on a frequency puts a low-pass filter of that period on the price, one more click " +
       "takes it away.",
@@ -700,14 +700,18 @@ const INDICATORS = [
         }
       }
       const cut = window.cut ? `, window cut to ${formatDuration(window.step * spectrum.length)}` : "";
-      const note = (place) => {
+      const detail = (place) => {
         const period = spectrum.length / frequencyAt(place);
-        return `period ${periodText(period)}${window.step > 0 ? ` (${formatPeriod(period)} ${unit})` : ""}${cut}`;
+        return `Period under the cursor: ${periodText(period)}${window.step > 0 ?
+          ` (${formatPeriod(period)} ${unit})` : ""}${cut}`;
       };
+      const inside = (place) => place >= 0 && place <= 1 && points > 0;
+      const short = window.duration > 0 && points === 0;
       return { still: true, parts: [line("Amplitude", values, { area: true })], labels, spectrum, frequencyAt,
-        note: (place) => place >= 0 && place <= 1 && points > 0 ? note(place) :
-          window.duration > 0 && points === 0 ? `window too short: ${window.last - window.first + 1} of ${
-            FOURIER_LEAST} ${unit}` : "" };
+        note: (place) => inside(place) ? periodText(spectrum.length / frequencyAt(place)) :
+          short ? "window too short" : "",
+        detail: (place) => inside(place) ? detail(place) : short ? "The window is too short: " +
+          `${window.last - window.first + 1} of ${FOURIER_LEAST} ${unit}` : "" };
     },
     click: (point, state, inputs, result) => {
       if (!(point.place >= 0 && point.place <= 1) || result.spectrum.amplitude.length === 0) {
@@ -751,7 +755,8 @@ function robotIndicator(group) {
   const curves = group.curves || [];
   const titles = [...group.lines, ...curves].map((plot) => plot.title).join(", ");
   const spectrum = !!group.spectrum;
-  return Object.assign(indicator, { plots: group, short: group.pane ? `${group.name} · ${group.pane}` : group.name,
+  // NOTE: The chip of a robot is its name: the pane it draws in is told by the hint.
+  return Object.assign(indicator, { plots: group, short: group.name,
     title: group.pane ? `${group.name}: ${group.pane}` : `${group.name}: lines over the prices`,
     group: group.pane ? "pane" : "price", format: group.format,
     bounds: spectrum ? [SPECTRUM_FLOOR, 0] : undefined,
@@ -822,14 +827,19 @@ function robotSpectrum(plots) {
         formatPeriod(shown.window / frequencyAt(place)), 0]);
     }
   }
-  // NOTE: The legend tells what the robot had: the period under the cursor, the period of its filter and
-  // the window its prices cover. With the time known the periods are told in time only, to keep it short.
+  // NOTE: The legend is short: the period under the cursor and the period of the filter. The hint of the
+  // values tells the rest: why there is no filter and the window the prices cover.
   const clock = (time) => new Date(time).toISOString().slice(11, 19);
   const window = step > 0 ? ` · window ${clock(shown.time - shown.span)}–${clock(shown.time)}, ${
     formatDuration(shown.span)}, ${count(shown.window)}` : "";
-  const picked = `${shown.picked > 0 ? `filter ${text(shown.picked)}` : "no dip: no filter, no trades"}${window}`;
-  return { still: true, parts, labels, note: (place) => place >= 0 && place <= 1 ?
-    `period ${text(shown.window / frequencyAt(place))} · ${picked}` : picked };
+  const picked = shown.picked > 0 ? `filter ${text(shown.picked)}` : "no dip";
+  const whole = `${shown.picked > 0 ? `filter at the period of ${text(shown.picked)}` :
+    "no dip: no filter, no trades"}${window}`;
+  const inside = (place) => place >= 0 && place <= 1;
+  return { still: true, parts, labels,
+    note: (place) => inside(place) ? `${text(shown.window / frequencyAt(place))} · ${picked}` : picked,
+    detail: (place) => inside(place) ? `Period under the cursor: ${text(shown.window / frequencyAt(place))} · ` +
+      `${whole}` : whole };
 }
 
 // NOTE: The window of a robot in the pane of its spectrum: the prices the spectrum was computed from, laid
@@ -1466,7 +1476,9 @@ class ChartStudy {
     this.draw(false);
   }
 
-  label(item) {
+  // NOTE: The name of an indicator in a chip: its short name and its first `brief` inputs (all of them
+  // without it). The whole label is for hints and questions.
+  label(item, whole) {
     const indicator = indicatorOf(item.key);
     const values = new Map();
     for (const [name, , fallback, text, , , options] of indicator.inputs) {
@@ -1476,8 +1488,29 @@ class ChartStudy {
         values.set(text.replaces || name, item.inputs[name]);
       }
     }
-    const result = [...values.values()].join(", ");
+    const result = [...values.values()].slice(0, whole ? undefined : indicator.brief).join(", ");
     return result ? `${indicator.short} ${result}` : indicator.short;
+  }
+
+  // NOTE: The hint of a chip tells what the chip leaves out: the full name, every input, what is drawn.
+  hint(item) {
+    const indicator = indicatorOf(item.key);
+    const whole = this.label(item, true);
+    return `${indicator.title}${whole === indicator.short ? "" : ` (${whole})`}\n${indicator.about}\n` +
+      "Click: settings";
+  }
+
+  // NOTE: Nothing leaves a chart without a question: an indicator loses its settings, a robot is taken
+  // off its terminal.
+  confirmRemove(item) {
+    if (item.guest) {
+      confirmRemoveRobot(indicatorOf(item.key).plots.robot);
+      return;
+    }
+    confirmDialog({ title: "Remove Indicator", icon: "trash", tone: "warning", danger: true, label: "Remove",
+      labelIcon: "trash", question: `Remove “${this.label(item, true)}” from this chart?`,
+      text: "Its settings go with it. The eye hides an indicator and keeps them.",
+      action: () => this.remove(item.id) });
   }
 
   create() {
@@ -2877,7 +2910,7 @@ class ChartStudy {
   renderOverlay(colors) {
     const view = this.view;
     const info = this.info;
-    const key = JSON.stringify([this.items.map((item) => [item.id, this.label(item), item.hidden, item.placement,
+    const key = JSON.stringify([this.items.map((item) => [item.id, this.label(item, true), item.hidden, item.placement,
       item.direction, item.color]), info.grids.map((grid) => [grid.top, grid.height]), info.right,
     view.params.symbol, view.mode, view.timeframe, view.params.kind]);
     if (key !== this.legendKey) {
@@ -2921,7 +2954,7 @@ class ChartStudy {
     chip.dataset.id = item.id;
     const name = element("button", "chart-chip-name");
     name.type = "button";
-    name.title = `${indicatorOf(item.key).title}: settings`;
+    name.title = this.hint(item);
     const swatch = element("span", "chart-swatch");
     swatch.style.background = STUDY_COLORS[item.color % STUDY_COLORS.length];
     name.append(swatch, this.label(item));
@@ -2930,10 +2963,9 @@ class ChartStudy {
     const actions = element("span", "chart-chip-actions");
     actions.append(iconButton(item.hidden ? "eye-closed" : "eye", item.hidden ? "Show" : "Hide",
       () => this.change(item.id, { hidden: !item.hidden })),
-    iconButton("settings-gear", "Settings", () => openIndicatorPopover(this, item.id, name)));
-    if (!item.guest) {
-      actions.append(iconButton("close", "Remove", () => this.remove(item.id)));
-    }
+    iconButton("settings-gear", "Settings", () => openIndicatorPopover(this, item.id, name)),
+    iconButton("trash", item.guest ? "Remove the robot…" : "Remove the indicator…",
+      () => this.confirmRemove(item)));
     chip.append(name, values, actions);
     this.chips.push({ item, values });
     return chip;
@@ -2976,8 +3008,13 @@ class ChartStudy {
         value.style.color = this.valueColor(item, part, place, colors);
         return value;
       }));
+      const place = result.still ? this.placeAt(index) : index;
       if (result.note) {
-        values.append(element("span", "muted", result.note(result.still ? this.placeAt(index) : index)));
+        values.append(element("span", "muted", result.note(place)));
+      }
+      const detail = result.detail ? result.detail(place) : "";
+      if (values.title !== detail) {
+        values.title = detail;
       }
     }
   }
@@ -3127,9 +3164,9 @@ function openIndicatorPopover(study, id, anchor) {
       }
       body.append(switchControl("Visible", "A hidden indicator keeps its settings.", !item.hidden,
         (value) => study.change(item.id, { hidden: !value })));
-      body.append(popoverActions([...(item.guest ? [] : [{ label: "Remove", className: "danger",
-        action: () => study.remove(item.id) }]), { label: "Add Another…", action: () => openIndicatorPicker(study, anchor.isConnected ? anchor :
-          study.view.indicatorButton), keep: true }]));
+      body.append(popoverActions([{ label: item.guest ? "Remove Robot…" : "Remove…", className: "danger",
+        action: () => study.confirmRemove(item) }, { label: "Add Another…", action: () =>
+        openIndicatorPicker(study, anchor.isConnected ? anchor : study.view.indicatorButton), keep: true }]));
     } });
 }
 

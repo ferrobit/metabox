@@ -176,9 +176,10 @@ stop() {
 	fi
 }
 
-# push <folder>: pushes the current branch of the git repository in <folder> to every remote.
+# push <folder>: pushes the current branch of the git repository in <folder> to origin first,
+# then to every other remote. Git never asks for a password: without stored credentials it fails.
 push() {
-	local folder=$1 branch remote failed=0 name=""
+	local folder=$1 branch remote remotes failed=0 name=""
 	if [ "$folder" != . ]; then
 		name="$folder "
 	fi
@@ -186,9 +187,10 @@ push() {
 		info "Detached HEAD${name:+ in $folder}, nothing to push"
 		return 0
 	fi
-	for remote in $(git -C "$folder" remote); do
+	remotes=$(git -C "$folder" remote)
+	for remote in $(grep -x origin <<< "$remotes"; grep -vx origin <<< "$remotes"); do
 		run "Push $name$branch to $remote" \
-			git -C "$folder" push -q "$remote" "$branch" || failed=1
+			env GIT_TERMINAL_PROMPT=0 git -C "$folder" push -q "$remote" "$branch" || failed=1
 	done
 	return $failed
 }

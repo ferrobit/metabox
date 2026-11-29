@@ -230,7 +230,21 @@ One chart is one price plot with linked panes below it. The code is `ChartStudy`
   shows the values under the cursor (the last visible bar without it). The floating tooltip
   repeats it and can be turned off.
 - **Indicators** are added with the picker (type a name, Enter adds the first match). An
-  indicator is a chip in the legend: a click opens its settings, hover shows hide and remove.
+  indicator is a chip in the legend: a click opens its settings, hover shows hide, settings and
+  remove.
+- **A chip is short.** A chip of the legend, over the prices and in a pane alike, is a color, a
+  short name and the values: `FT 2h  -41 dB  6.1 min`, `Minimax  -33 dB  1.08825  8 s · filter
+  53 s`. The name is the short name of the indicator and its first `brief` inputs (`label(item)`;
+  without `brief` all of them: `MACD 12, 26, 9`); the chip of a robot is the name of the robot.
+  The note after the values (`note` of the result) is a few words without labels. Everything else
+  goes into hints: the hint of the name tells the full title, every input and what is drawn
+  (`Study.hint`), the hint of the values tells the details (`detail` of the result: the window of
+  a robot, why there is no filter).
+- **Removing asks first.** The trash button of a chip, "Remove" of its settings and the trash
+  button of a robot in the strip open a confirmation (`Study.confirmRemove`,
+  `confirmRemoveRobot`): an indicator loses its settings, a robot is taken off its terminal. The
+  chip of a robot removes the robot, not only its lines: the switch "Lines of Robots" and the eye
+  hide lines.
 - **Where an indicator lives.** Averages and channels are drawn on the price. Oscillators open a
   pane below, tied to the same time axis, crosshair and zoom. Any indicator can be moved: an
   oscillator into the price plot (it gets its own hidden scale), an average into its own pane.
@@ -273,8 +287,8 @@ One chart is one price plot with linked panes below it. The code is `ChartStudy`
   on the scale.
 - **Lines of robots.** A robot attached to the chart draws what it decides by (`desk.chartPlots`):
   its lines over the prices are one chip of the legend named after the robot, every pane of it is
-  another. The chart adds and removes them by itself; a chip has an eye and settings and no
-  "Remove". A single line over the prices is colored by its direction. A line ends at the place
+  another. The chart adds and removes them by itself; a chip has an eye, settings and a trash
+  button that removes the robot after a question. A single line over the prices is colored by its direction. A line ends at the place
   of the replay and breaks where the robot was stopped. A spectrum of a robot is a pane drawn like
   the indicator FT (dB over a log frequency scale across the pane, periods at the bottom); the
   period the robot picked has a marked label and a dashed line. It is the last spectrum of the
@@ -282,8 +296,8 @@ One chart is one price plot with linked panes below it. The code is `ChartStudy`
   last tick (`robot.Area`, series `<id>/zones`): an area, not marks. Under the spectrum a thin line
   shows the prices of the window the spectrum was computed from, laid over the whole width of the
   pane and fitted to its height: the pane is a picture of the data of the robot, not of the
-  screen. The legend tells the period under the cursor, the period of the filter and the window
-  (from, to, length, samples), all in time. The switch "Lines of Robots" takes all of them away.
+  screen. The legend tells the period under the cursor and the period of the filter, in time; the
+  hint of the values tells the window (from, to, length, samples). The switch "Lines of Robots" takes all of them away.
 - **Still pictures.** A picture that is not a line over time (the spectrum of FT, the pane of a
   robot) has its own hidden x axis from 0 to 1 in its pane (`still: true` in the result of
   `compute`, `Study.stills`, `stillPlaces`): a zoom or a scroll of the prices does not lay it out

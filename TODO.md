@@ -46,6 +46,7 @@ move to the sections below.
 - [x] Results on the step line in gray: `✔ <step> · <N>s · <result>`; generators print a
       short summary without their name, built files without parentheses.
 - [x] After a commit `make` pushes the current branch to every remote (libraries too).
+- [x] Push goes to origin first; git never asks for a password (fails instead).
 
 ### Now: Minimax late start, its window on the chart, calm panes (2026-11-29)
 
@@ -72,6 +73,15 @@ move to the sections below.
 - [x] Minimax without a filter looked at its spectrum on every tick (a
       waiting robot with wavelets: the replay of 60000 ticks took 40 s
       instead of 3 s): now every `refit` samples.
+
+### Now: short chips of indicators and robots, remove buttons (2026-11-29)
+
+- [x] A chip of the legend is short, in a pane and over the prices: a
+      short name and the values (`FT 2h -41 dB 6.1 min`, `Minimax -33 dB
+      1.08825 8 s · filter 53 s`); the rest is in the hints of the name
+      and of the values.
+- [x] Remove button (trash) on the chip of an indicator and of a robot
+      and in the strip of a robot; removing asks first, an indicator too.
 
 ### Remarks found on the way
 
@@ -129,6 +139,12 @@ move to the sections below.
       longer than 120 characters from before.
 - [ ] The still panes and the shaded window are checked in Chromium of the
       stands only, not in WebKitGTK and Electron.
+- [ ] The chip of the FT indicator with the window of the screen reads
+      "FT Visible area": a shorter word for that window ("screen")?
+- [ ] A robot with two panes has two chips with the same name; only the
+      hint tells the panes apart.
+- [ ] Hints of the chips are plain `title` texts: they show after a delay
+      and not on a touch screen.
 
 ## Series database (`pkg/database/series`)
 

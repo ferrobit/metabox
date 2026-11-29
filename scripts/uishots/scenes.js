@@ -169,10 +169,10 @@ const replayed = (before, after) => async (page, id) => {
 // NOTE: Narrows the window of the chart to its earliest part, as a zoom and a drag back do. The pane of a
 // robot is not a picture of the screen: its legend must tell the same window of the robot as before.
 const earlier = (share) => async (page, id) => {
-  await page.waitForFunction(() => [...document.querySelectorAll('.muted')].some((item) =>
-    item.textContent.includes(' · window ')));
-  const read = () => page.evaluate(() => ([...document.querySelectorAll('.muted')].map((item) => item.textContent)
-    .find((text) => text.includes(' · window ')) || '').split(' · window ')[1] || '');
+  await page.waitForFunction(() => [...document.querySelectorAll('.chart-chip-values')].some((item) =>
+    item.title.includes(' · window ')));
+  const read = () => page.evaluate(() => ([...document.querySelectorAll('.chart-chip-values')].map((item) =>
+    item.title).find((text) => text.includes(' · window ')) || '').split(' · window ')[1] || '');
   const before = await read();
   await page.evaluate(([id, share]) => {
     const view = views.get(id);
@@ -186,6 +186,12 @@ const earlier = (share) => async (page, id) => {
     throw new Error(`the pane of the robot changed with the window of the chart: "${before}" became "${after}"`);
   }
   return id;
+};
+
+// NOTE: Puts the pointer on the chip of an indicator or of a robot: its buttons show up.
+const chipOf = (text) => async (page) => {
+  const chip = page.locator('.chart-chip', { has: page.locator('.chart-chip-name', { hasText: text }) }).last();
+  await chip.hover();
 };
 
 // NOTE: A candle chart opens on its latest candles; this moves the window to a mark of the kind.
@@ -459,6 +465,10 @@ const scenes = [
   { group: 'Chart', name: 'chart-test-robot-window',
     title: 'Test data: the shaded stretch of the prices is the window of the robot, it ends at its last tick',
     mock: PAIR, run: steps(emulated, chart(EURUSD), replayed(40, 4), robotLines(3)) },
+  { group: 'Chart', name: 'chart-test-robot-remove', title: 'Test data: the remove button of the chip of a robot ' +
+      'asks before the robot is taken off its terminal',
+    mock: PAIR, run: steps(emulated, chart(EURUSD), robotLines(3), chipOf('Minimax'),
+      (page) => page.locator('button[title="Remove the robot…"]:visible').last().click()) },
   { group: 'Chart', name: 'chart-test-robot-waits',
     title: 'Test data: a robot that has not traded yet tells in the strip what it waits for',
     mock: WAITING, run: steps(emulated, chart(EURUSD), robotLines(3)) },
@@ -539,8 +549,16 @@ const scenes = [
       async (page) => {
         const chip = page.locator('.chart-chip', { has: page.locator('.chart-chip-name', { hasText: 'FT' }) });
         await chip.hover();
-        await chip.locator('button[title="Remove"]').click();
+        await chip.locator('button[title="Remove the indicator…"]').click();
+        await page.locator('dialog[open] button.danger, dialog[open] button.primary').last().click();
+        await page.waitForFunction(() => !document.querySelector('dialog[open]'));
       }) },
+  { group: 'Chart', name: 'chart-chip-actions', title: 'A chip under the pointer: a short name, the values and ' +
+      'its buttons (hide, settings, remove)',
+    size: TALL, run: steps(chart(EURUSD), indicators('spectrum', 'rsi'), command('view.panel'), chipOf('FT')) },
+  { group: 'Chart', name: 'chart-remove-indicator', title: 'Removing an indicator asks first',
+    size: TALL, run: steps(chart(EURUSD), indicators('spectrum', 'rsi'), command('view.panel'), chipOf('FT'),
+      (page) => page.locator('button[title="Remove the indicator…"]:visible').click()) },
   { group: 'Chart', name: 'chart-tabs-switch', title: 'Back to a chart tab after another chart: the chart is drawn',
     size: TALL, run: async (page) => {
       const first = await chart(EURUSD, 'm15')(page);
