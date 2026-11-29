@@ -55,6 +55,7 @@ move to the sections below.
       to make the token is printed.
 - [x] scripts/repo.list: push URLs from git; a new one is added and pushed, `#<url>` is skipped.
 - [x] `make lint`: golangci-lint, issues in yellow; not in `all` yet.
+- [x] `.golangci.yml`: staticcheck ST1006 off (receivers are `self`).
 - [ ] Look through the issues of `make lint` with the user.
 - [ ] Check the libsecret sign-in on the real desktop (only Ubuntu build and a fake server tried).
 

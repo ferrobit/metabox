@@ -192,6 +192,7 @@ lint:
 		info "go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest"; \
 		exit 1; \
 	fi; \
+	run "Check .golangci.yml" $(GOLANGCI_LINT) config verify && \
 	stream "Lint the Go packages" $(GOLANGCI_LINT) run --issues-exit-code=0 --output.text.path=stderr \
 		--output.text.colors=false --max-issues-per-linter=0 --max-same-issues=0 ./...
 
