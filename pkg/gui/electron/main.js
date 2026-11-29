@@ -129,6 +129,17 @@ function createWindow() {
   });
   window.webContents.on("did-create-window", (child) => {
     child.removeMenu();
+    // NOTE: modal alone does not block the parent under every window manager (Wayland).
+    const parent = child.getParentWindow();
+    if (parent && !parent.isDestroyed()) {
+      parent.setEnabled(false);
+      child.once("closed", () => {
+        if (!parent.isDestroyed()) {
+          parent.setEnabled(true);
+          parent.focus();
+        }
+      });
+    }
     child.webContents.setWindowOpenHandler(({ url: target }) => {
       openOutside(target);
       return { action: "deny" };

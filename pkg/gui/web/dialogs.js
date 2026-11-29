@@ -260,6 +260,56 @@ const dialogs = (() => {
     return (text ? text.textContent : "") || (typeof APP_NAME === "string" ? APP_NAME : "");
   }
 
+  // NOTE: The window under a dialog window stays visible but takes no input: a shade covers it and
+  // brings the dialog window forward, keys are swallowed. The system alone does not block the owner
+  // everywhere (Electron on Wayland).
+  function topPortal() {
+    const list = [...portals.values()];
+    return list.length ? list[list.length - 1] : null;
+  }
+
+  function raise() {
+    const portal = topPortal();
+    if (portal && portal.child && !portal.child.closed) {
+      portal.child.focus();
+    }
+  }
+
+  function swallowKey(event) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    raise();
+  }
+
+  function shade(target, on) {
+    const current = Document.prototype.querySelector.call(target, ":scope > body > .dialog-shade");
+    if (on && !current) {
+      const node = target.createElement("div");
+      node.className = "dialog-shade";
+      node.addEventListener("pointerdown", (event) => {
+        event.preventDefault();
+        raise();
+      });
+      target.body.append(node);
+      target.documentElement.classList.add("dialog-blocked");
+      target.addEventListener("keydown", swallowKey, true);
+    } else if (!on && current) {
+      current.remove();
+      target.documentElement.classList.remove("dialog-blocked");
+      target.removeEventListener("keydown", swallowKey, true);
+    }
+  }
+
+  function updateShades() {
+    const list = [...portals.values()];
+    shade(document, list.length > 0);
+    list.forEach((portal, index) => {
+      if (portal.attached && !portal.child.closed) {
+        shade(portal.child.document, index < list.length - 1);
+      }
+    });
+  }
+
   function openWindow(dialog) {
     const previous = portals.get(dialog);
     if (previous) {
@@ -278,6 +328,7 @@ const dialogs = (() => {
     dialog.setAttribute("open", "");
     dialog.addEventListener("close", portal.onClose);
     portals.set(dialog, portal);
+    updateShades();
     const left = Math.round(window.screenX + (window.outerWidth - size.width) / 2);
     const top = Math.round(window.screenY + (window.outerHeight - size.height) / 2);
     const features = `popup,width=${size.width},height=${size.height},left=${left},top=${top}` +
@@ -287,6 +338,7 @@ const dialogs = (() => {
       // NOTE: The window was refused: the dialog stays inside the page.
       dialog.removeEventListener("close", portal.onClose);
       portals.delete(dialog);
+      updateShades();
       portal.anchor.remove();
       dialog.classList.remove("dialog-pending");
       dialog.removeAttribute("open");
@@ -309,9 +361,11 @@ const dialogs = (() => {
     for (const node of document.head.querySelectorAll("style")) {
       head.append(target.importNode(node, true));
     }
-    const classes = [...document.documentElement.classList].filter((name) =>
-      name !== "gui" && name !== "maximized" && name !== "system-titlebar");
+    const blocked = target.documentElement.classList.contains("dialog-blocked");
+    const classes = [...document.documentElement.classList].filter((name) => name !== "gui" &&
+      name !== "maximized" && name !== "system-titlebar" && name !== "dialog-blocked");
     target.documentElement.className = [...classes, "dialog-window"].join(" ");
+    target.documentElement.classList.toggle("dialog-blocked", blocked);
     target.documentElement.setAttribute("style", document.documentElement.getAttribute("style") || "");
     target.body.className = document.body.className;
   }
@@ -347,6 +401,7 @@ const dialogs = (() => {
     dialog.removeAttribute("open");
     target.body.append(dialog);
     portal.attached = true;
+    updateShades();
     watchStyles();
     showModal.call(dialog);
     focus(dialog);
@@ -380,6 +435,7 @@ const dialogs = (() => {
       return;
     }
     portals.delete(dialog);
+    updateShades();
     if (portal.attached && !portal.child.closed && dialog.classList.contains("resizable") && dialog.id) {
       storageSet(DIALOG_SIZE_KEY + dialog.id, JSON.stringify({ width: portal.child.innerWidth,
         height: portal.child.innerHeight }));
@@ -399,6 +455,7 @@ const dialogs = (() => {
       return;
     }
     portals.delete(dialog);
+    updateShades();
     dialog.removeEventListener("close", portal.onClose);
     restore(portal);
     if (!dialog.open) {
