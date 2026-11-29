@@ -181,7 +181,7 @@ stop() {
 # then to every other remote. Git does not ask for a password on the first try; when it needs one
 # and make runs on a terminal, `signin` sets up libsecret and the push is tried again with prompts.
 push() {
-	local folder=$1 branch remote remotes failed=0 name="" log
+	local folder=$1 branch remote remotes failed=0 name="" log user
 	if [ "$folder" != . ]; then
 		name="$folder "
 	fi
@@ -192,11 +192,12 @@ push() {
 	remotes=$(git -C "$folder" remote)
 	log=$(mktemp)
 	for remote in $(grep -x origin <<< "$remotes"; grep -vx origin <<< "$remotes"); do
+		user=$(githubuser "$folder" "$remote")
 		if run "Push $name$branch to $remote" pushonce "$folder" "$remote" "$branch" "$log"; then
 			continue
 		elif grep -q 'terminal prompts disabled' "$log" && [ -t 0 ] && signin "$folder" "$remote" &&
-			stream "Push $name$branch to $remote after the sign-in" \
-				env GIT_TERMINAL_PROMPT=1 git -C "$folder" push -q "$remote" "$branch"; then
+			stream "Push $name$branch to $remote after the sign-in" env GIT_TERMINAL_PROMPT=1 \
+				git -C "$folder" ${user:+-c credential.username=$user} push -q "$remote" "$branch"; then
 			continue
 		fi
 		failed=1
@@ -221,7 +222,7 @@ pushonce() {
 # have the package git-credential-libsecret; Debian and Ubuntu ship only its source with git, so it
 # is built into ~/.local/bin.
 signin() {
-	local folder=$1 remote=$2 helper url
+	local folder=$1 remote=$2 helper url user token
 	if ! helper=$(libsecrethelper); then
 		run "Install libsecret for git" installlibsecret || return 1
 		helper=$(libsecrethelper) || { fail "git-credential-libsecret does not work"; return 1; }
@@ -231,10 +232,28 @@ signin() {
 			return 1
 	fi
 	url=$(git -C "$folder" remote get-url --push "$remote")
-	info "Sign in to $url; git keeps the password in the keyring"
+	if user=$(githubuser "$folder" "$remote"); then
+		info "Sign in to $url as $user with a token as the password; git keeps it in the keyring."
+		token="https://github.com/settings/tokens/new?scopes=repo&description=$(basename "$url" .git)"
+		info "Make the token (scope repo) at $token"
+	else
+		info "Sign in to $url; git keeps the password in the keyring"
+	fi
+}
+
+# githubuser <folder> <remote>: prints the owner of a GitHub remote, the account that pushes there.
+githubuser() {
+	local url
+	url=$(git -C "$1" remote get-url --push "$2") || return 1
+	url=${url#*://}
+	url=${url#*@}
 	case $url in
-	*github.com*)
-		info "The GitHub password is a token: Settings → Developer settings → Personal access tokens"
+	github.com/*/* | github.com:*/*)
+		url=${url#github.com?}
+		echo "${url%%/*}"
+		;;
+	*)
+		return 1
 		;;
 	esac
 }

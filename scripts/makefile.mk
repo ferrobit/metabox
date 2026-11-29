@@ -21,6 +21,7 @@ METABOX := $(BUILD_DIR)/metabox
 METABOX_EXE := $(BUILD_DIR)/metabox.exe
 METABOX_DLL := $(BUILD_DIR)/metabox.dll
 METABOX_LOG := $(BUILD_DIR)/metabox.log
+PUSH_PENDING := $(BUILD_DIR)/push.pending
 MQL5_DIR := pkg/ports/mql5
 MQL5_BUILD := $(BUILD_DIR)/mql5
 
@@ -69,7 +70,9 @@ metabox.exe: prepare mql5 samples
 		-ldflags "$(LDFLAGS) -H windowsgui -linkmode external -extldflags $(WINDOWS_RESOURCES)" \
 		-o $(METABOX_EXE) ./cmd/metabox
 
+# NOTE: A push follows only a new commit; a failed push stays pending for the next `make commit`.
 commit: metabox metabox.exe mt5expert ex5
+	@mkdir -p $(BUILD_DIR)
 	@$(SAY) for library in $(LIBRARIES); do \
 		file=scripts/commit.$$library.txt; \
 		if [ ! -f $$file ]; then \
@@ -79,15 +82,26 @@ commit: metabox metabox.exe mt5expert ex5
 		else \
 			run "Commit lib/$$library: $$(head -n 1 $$file)" bash -c "git -C lib/$$library add -A && \
 				git -C lib/$$library commit -q -F $(CURDIR)/$$file" && rm -f $$file && \
-				push lib/$$library || exit 1; \
+				touch $(PUSH_PENDING) || exit 1; \
 		fi; \
 	done
 	@$(SAY) if [ -f $(COMMIT_FILE) ]; then \
 		run "Commit: $$(head -n 1 $(COMMIT_FILE))" bash -c "git add -A && \
-			git commit -q -F $(COMMIT_FILE)" && rm -f $(COMMIT_FILE) && push .; \
+			git commit -q -F $(COMMIT_FILE)" && rm -f $(COMMIT_FILE) && touch $(PUSH_PENDING); \
 	else \
 		info "No $(COMMIT_FILE), nothing to commit"; \
 	fi
+	@if [ -f $(PUSH_PENDING) ]; then \
+		$(MAKE) --no-print-directory push && rm -f $(PUSH_PENDING); \
+	fi
+
+push:
+	@$(SAY) for library in $(LIBRARIES); do \
+		if [ -e lib/$$library/.git ]; then \
+			push lib/$$library || exit 1; \
+		fi; \
+	done
+	@$(SAY) push .
 
 run:
 	@$(SAY) stop
@@ -173,6 +187,6 @@ tidy:
 vendor:
 	@$(SAY) run "Vendor the modules" $(GO) mod vendor
 
-.PHONY: all prepare metabox metabox.exe commit run serve mql5 format ex5 mt5expert \
+.PHONY: all prepare metabox metabox.exe commit push run serve mql5 format ex5 mt5expert \
 	test shots deskcheck samples \
 	stress profile clean tidy vendor

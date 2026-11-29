@@ -49,6 +49,10 @@ move to the sections below.
 - [x] Push goes to origin first; git never asks for a password (fails instead).
 - [x] Push without rights: install libsecret (Arch/Manjaro, Fedora, openSUSE, Debian/Ubuntu),
       set credential.helper if none, push again asking the name and password.
+- [x] `make push`: push the libraries and the project without a commit.
+- [x] `make commit` pushes only after a new commit; a failed push stays pending.
+- [x] GitHub sign-in: the owner of the remote is the user name, only the token is asked, the link
+      to make the token is printed.
 - [ ] Check the libsecret sign-in on the real desktop (only Ubuntu build and a fake server tried).
 
 ### Now: Minimax late start, its window on the chart, calm panes (2026-11-29)
