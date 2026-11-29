@@ -10,11 +10,12 @@ const CHART_ROBOT_KEY = "metabox.chart.robots";
 const CHART_OPTION_DEFAULTS = { smoothing: 0, animation: true, follow: true, tooltip: true, ask: true, area: true,
   gradient: true, spread: true, bands: true, zones: true, grid: true, crosshair: true, slider: true,
   trades: true, signals: true, notes: true, lines: true, last: true, flashHold: 0.2, flashFade: 0.5, muted: [],
-  pauses: true, pauseMarks: true, calm: true, robotLines: true };
+  pauses: true, pauseMarks: true, calm: true, robotLines: true, prices: "quotes", shape: "steps", bidColor: "",
+  askColor: "", midColor: "", upColor: "", downColor: "" };
 // NOTE: Everything a chart draws beyond the price itself has its own switch: [option, label, description].
 // Settings and the chart menu are built from this list, so a new decoration is one line here.
 const CHART_DECORATIONS = [
-  ["ask", "Ask Line", "The second line of a tick chart, above the bid."],
+  ["ask", "Ask Line", "The second line of a tick chart, above the bid. The middle price has no such line."],
   ["area", "Area under the Price Line", "The tone between the bid line and the bottom of a tick chart."],
   ["gradient", "Gradient in the Area", "The area fades to the bottom. Off: one flat tone."],
   ["spread", "Fill between Bid and Ask", "The spread as a band between the two lines of a tick chart."],
@@ -35,6 +36,15 @@ const CHART_BEHAVIORS = [
   ["calm", "Ignore Price Spikes in the Scale", "A short spike far away from the other prices does not squeeze " +
     "the chart: the price scale fits the rest and the spike runs out of the plot."],
 ];
+// NOTE: What a tick chart draws as its price and how: [value, label]. The fine tuning of a chart lives
+// in Settings only, the chart itself keeps its short menu.
+const PRICE_MODES = [["quotes", "Bid and Ask"], ["mid", "Middle Price only"]];
+const PRICE_SHAPES = [["steps", "Steps"], ["lines", "Lines"]];
+// NOTE: The colors of a chart that the user may set: [option, label, color of the palette]. An empty
+// option takes the color of the theme.
+const PRICE_COLORS = [["bidColor", "Bid Line", "bid"], ["askColor", "Ask Line", "ask"],
+  ["midColor", "Middle Price Line", "mid"], ["upColor", "Rising Candle", "rise"],
+  ["downColor", "Falling Candle", "fall"]];
 const AREA_TONE = 0.22;
 const AREA_FLAT = 0.1;
 const SPREAD_TONE = 0.14;
@@ -1206,6 +1216,7 @@ class ChartStudy {
     this.results = new Map();
     this.source = null;
     this.display = EMPTY_SERIES;
+    this.middle = null;
     this.marks = [];
     this.cursors = [];
     this.picker = null;
@@ -1472,6 +1483,7 @@ class ChartStudy {
       low: new Float64Array(count), close: new Float64Array(count) };
     this.display = data;
     this.band = null;
+    this.middle = null;
     if (view.candles) {
       for (let index = 0; index < count; index++) {
         const offset = index * CANDLE_STRIDE;
@@ -1503,11 +1515,13 @@ class ChartStudy {
         TimeGaps.of(source.time, count, GAP_LEAST);
       this.gaps = gaps;
       source.x = gaps.count > 0 ? gaps.packAll(source.time, count) : source.time;
-      if (level > 0 && count > 0) {
+      // NOTE: Steps show every tick as it came: a price stands until the next one, nothing is averaged.
+      const smoothed = level > 0 && chartOptions.shape !== "steps" && count > 0;
+      if (smoothed) {
         bid = emaOf(bid, SMOOTHING_TICKS[level], false);
         ask = emaOf(ask, SMOOTHING_TICKS[level], false);
       }
-      if (count > 0 && (level > 0 || gaps.count > 0)) {
+      if (count > 0 && (smoothed || gaps.count > 0)) {
         this.display = packSeries(source.x, bid, ask);
       }
       for (let index = 0; index < count; index++) {
@@ -1518,7 +1532,9 @@ class ChartStudy {
       }
       source.top = ask;
       source.bottom = bid;
-      if (chartOptions.spread && count > 0) {
+      if (chartOptions.prices === "mid" && count > 0) {
+        this.middle = packSeries(source.x, source.close);
+      } else if (chartOptions.spread && count > 0) {
         this.band = packSeries(source.x, bid, ask.map((value, index) => value - bid[index]));
       }
     }
@@ -2115,22 +2131,31 @@ class ChartStudy {
         encode: { x: "index", y: ["open", "close", "low", "high"] }, data: this.display,
         renderItem: candleRenderer(state.candleStyle, colors), clip: true, animation: false, z: 4, markLine: lines });
     } else {
+      const stepped = chartOptions.shape === "steps";
       const tick = (id, field, color, extra) => ({ id, name: field, type: "line", showSymbol: false,
         sampling: "minmax", dimensions: TICK_FIELDS, encode: { x: "time", y: field }, data: this.display, animation,
-        smooth, lineStyle: { width: 1.25, color }, itemStyle: { color }, z: 4, emphasis: { disabled: true }, ...extra });
+        smooth: stepped ? 0 : smooth, step: stepped ? "end" : false, lineStyle: { width: 1.25, color },
+        itemStyle: { color }, z: 4, emphasis: { disabled: true }, ...extra });
+      const base = this.middle ? colors.mid : colors.bid;
       const tone = chartOptions.gradient ? { type: "linear", x: 0, y: 0, x2: 0, y2: 1, colorStops: [
-        { offset: 0, color: alphaColor(colors.bid, AREA_TONE) }, { offset: 1, color: alphaColor(colors.bid, 0) }] } :
-        alphaColor(colors.bid, AREA_FLAT);
+        { offset: 0, color: alphaColor(base, AREA_TONE) }, { offset: 1, color: alphaColor(base, 0) }] } :
+        alphaColor(base, AREA_FLAT);
       const band = this.band;
-      series.push(tick("price", "bid", colors.bid, { markLine: lines, stack: band ? "spread" : undefined,
-        areaStyle: chartOptions.area ? { origin: "start", color: tone, opacity: 1 } : undefined }));
+      const area = chartOptions.area ? { origin: "start", color: tone, opacity: 1 } : undefined;
+      if (this.middle) {
+        series.push(tick("price", "mid", colors.mid, { dimensions: ["time", "mid"], data: this.middle,
+          markLine: lines, areaStyle: area }));
+      } else {
+        series.push(tick("price", "bid", colors.bid, { markLine: lines, stack: band ? "spread" : undefined,
+          areaStyle: area }));
+      }
       if (band) {
         // NOTE: The band is the spread stacked on the bid: a line without a stroke, only its area is seen.
         series.push(tick("spread", "spread", colors.ask, { dimensions: ["time", "bid", "spread"], data: band,
           stack: "spread", silent: true, lineStyle: { opacity: 0 }, tooltip: { show: false }, z: 2,
           areaStyle: { color: alphaColor(colors.ask, SPREAD_TONE), opacity: 1 } }));
       }
-      if (chartOptions.ask) {
+      if (chartOptions.ask && !this.middle) {
         series.push(tick("ask", "ask", colors.ask));
       }
     }
@@ -2522,7 +2547,8 @@ class ChartStudy {
         `Low ${record.low.toFixed(digits)}`, `Close ${record.close.toFixed(digits)}`,
         `Change ${change >= 0 ? "+" : ""}${change.toFixed(digits)}`);
     } else {
-      rows.push(`Bid ${record.bid.toFixed(digits)}`, `Ask ${record.ask.toFixed(digits)}`,
+      rows.push(...(this.middle ? [`Middle ${((record.bid + record.ask) / 2).toFixed(digits + 1)}`] : []),
+        `Bid ${record.bid.toFixed(digits)}`, `Ask ${record.ask.toFixed(digits)}`,
         `Spread ${Math.round((record.ask - record.bid) * 10 ** digits)}`);
     }
     for (const item of this.items.filter((study) => !study.hidden)) {

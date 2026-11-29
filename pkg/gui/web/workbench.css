@@ -1085,7 +1085,7 @@ dialog menu button.primary,
 
 .input,
 .select,
-dialog input:not([type="radio"], [type="checkbox"], [type="range"], [type="file"]),
+dialog input:not([type="radio"], [type="checkbox"], [type="range"], [type="file"], [type="color"]),
 dialog select,
 dialog textarea,
 .palette input {
@@ -1184,6 +1184,36 @@ dialog textarea {
   font-family: var(--mono);
   font-size: var(--font-size-small);
   text-align: right;
+}
+
+/* A color of the user's choice: the system color dialog behind a small sample of the color. */
+
+.swatch {
+  -webkit-appearance: none;
+  appearance: none;
+  flex: none;
+  box-sizing: border-box;
+  width: var(--space-40);
+  height: var(--control-height);
+  padding: var(--space-2);
+  border: 1px solid var(--input-border);
+  border-radius: var(--radius-control);
+  background: var(--mb-input);
+  cursor: pointer;
+}
+
+.swatch::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+
+.swatch::-webkit-color-swatch {
+  border: 0;
+  border-radius: var(--space-2);
+}
+
+.swatch::-moz-color-swatch {
+  border: 0;
+  border-radius: var(--space-2);
 }
 
 input[type="number"]::-webkit-inner-spin-button,

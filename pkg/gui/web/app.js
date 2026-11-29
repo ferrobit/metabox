@@ -915,7 +915,7 @@ class SymbolView {
       this.indicatorButton.append(icon("pulse"), "Indicators");
       this.indicatorButton.addEventListener("click", () => openIndicatorPicker(this.study, this.indicatorButton));
       this.smoothing = element("select", "series-smoothing");
-      this.smoothing.title = "Smoothing of prices and indicator lines";
+      this.smoothing.title = "Smoothing of prices and indicator lines. Ticks drawn as steps are not smoothed";
       SMOOTHING_LABELS.forEach((label, level) => {
         const option = element("option", "", label);
         option.value = String(level);
@@ -1440,8 +1440,12 @@ class SymbolView {
     const value = (name, fallback) => style.getPropertyValue(name).trim() || fallback;
     return {
       text: value("--muted", "#8b8b8b"), grid: value("--grid", "rgba(128,128,128,0.15)"),
-      bid: value("--bid", "#4fc1ff"), ask: value("--ask", "#f48771"),
+      bid: chartOptions.bidColor || value("--bid", "#4fc1ff"),
+      ask: chartOptions.askColor || value("--ask", "#f48771"),
+      mid: chartOptions.midColor || chartOptions.bidColor || value("--bid", "#4fc1ff"),
       up: value("--up", "#26a69a"), down: value("--down", "#ef5350"),
+      rise: chartOptions.upColor || value("--up", "#26a69a"),
+      fall: chartOptions.downColor || value("--down", "#ef5350"),
       background: value("--mb-card", "#252526"), border: value("--border-strong", "#444"),
       strong: value("--text", "#cccccc"), accent: value("--mb-accent", "#0078d4"),
       warning: value("--warning-color", "#cca700"), error: value("--error-color", "#f14c4c"),
@@ -2301,6 +2305,11 @@ function parseColor(text) {
   return match ? match.slice(1, 4).map(Number) : null;
 }
 
+function hexColor(color) {
+  const source = parseColor(color) || [0, 0, 0];
+  return `#${source.map((value) => Math.round(value).toString(16).padStart(2, "0")).join("")}`;
+}
+
 function mixColor(color, target, amount) {
   const source = parseColor(color);
   const other = parseColor(target);
@@ -2346,7 +2355,8 @@ function candleRenderer(style, colors) {
   const line = Math.max(1, Math.round(ratio)) / ratio;
   const snap = (value) => Math.round(value * ratio) / ratio;
   const crisp = (value) => (Math.floor(value * ratio) + 0.5) / ratio;
-  const tone = { up: candleTone(style, colors, colors.up), down: candleTone(style, colors, colors.down) };
+  const tone = { up: candleTone(style, colors, colors.rise || colors.up),
+    down: candleTone(style, colors, colors.fall || colors.down) };
   const glow = (color) => style === "neon" ? { shadowBlur: 6, shadowColor: color } : {};
   const stroke = (color) => ({ stroke: color, lineWidth: line, ...glow(color) });
   const segment = (x1, y1, x2, y2, color) => ({ type: "line", silent: true, shape: { x1, y1, x2, y2 },

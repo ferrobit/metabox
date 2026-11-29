@@ -127,7 +127,8 @@ exception.
   `.compact`, `.large`), `.text-button` (toolbar), `.icon-button`, `.link-button`, `.input`,
   `.select`, `.segmented` + `.segment`, `.switch`, `.pill`, `.dot`, `.field` + `.field-label`,
   `.form-grid`, `.check`, `.group` + `.group-head`, `.option-cards` + `.option-card`, `.icon-tile`,
-  `.input-icon`, `.side-nav` + `.side-nav-item`, `.steps`, `.alert`.
+  `.input-icon`, `.side-nav` + `.side-nav-item`, `.steps`, `.alert`, `.slider`, `.swatch` (a color
+  of the user's choice: `input type="color"` with a "Theme Color" button next to it).
 - One primary button per dialog or page. Destructive actions are `.danger` and never primary.
 - A choice of two to four exclusive options is a segmented control; when every option needs an
   icon and a sentence, it is a row of option cards. More options are a select.
@@ -238,8 +239,14 @@ One chart is one price plot with linked panes below it. The code is `ChartStudy`
   in `--down` while it falls; bars grow from zero, bright while growing and pale while fading.
   Parts that have no direction use the indicator palette. The switch "Color by direction" turns
   it off for one indicator.
-- **Smoothing** has three levels for every chart: ticks are averaged, candles become Heikin-Ashi,
-  lines are rounded. The legend and the tooltip always show the real prices.
+- **Ticks are steps.** A price stands until the next tick comes, so a tick chart draws steps by
+  default and never smooths them. The other shape, lines from tick to tick, is a setting. The
+  chart shows the bid and the ask, or the middle price alone (`PRICE_MODES`, `PRICE_SHAPES`).
+- **Fine tuning lives in Settings.** The toolbar and the menu of a chart stay short: what a tick
+  chart draws, its shape and the colors of the price lines and candles (`PRICE_COLORS`) are rows
+  of Settings → Charts only. A color set there stays with every theme.
+- **Smoothing** has three levels for every chart: ticks drawn as lines are averaged, candles
+  become Heikin-Ashi, lines are rounded. The legend and the tooltip always show the real prices.
 - **Fills** carry meaning: the area under the tick line, the band of a channel, the zone of an
   oscillator. One switch turns them all off.
 - **Pauses of the market are cut out.** A tick chart has no empty weekends: a pause of an hour

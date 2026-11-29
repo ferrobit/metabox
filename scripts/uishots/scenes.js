@@ -123,6 +123,19 @@ const wholeHistory = () => async (page, id) => {
   return id;
 };
 
+// NOTE: Zooms the chart in to the given share of its window at the right edge, as the wheel does: single
+// ticks get wide enough to show how the price line joins them.
+const closer = (share) => async (page, id) => {
+  await page.evaluate(([id, share]) => {
+    const view = views.get(id);
+    const window = view.study.range();
+    view.chart.dispatchAction({ type: 'dataZoom', endValue: window.endValue,
+      startValue: window.endValue - (window.endValue - window.startValue) * share });
+  }, [id, share]);
+  await page.waitForTimeout(LAYOUT_PAUSE);
+  return id;
+};
+
 // NOTE: Narrows the window of the chart to its earliest part, as a zoom and a drag back do, and waits until
 // the pane of the robot shows the spectrum of that moment: its legend tells the time its window ends at.
 const earlier = (share) => async (page, id) => {
@@ -497,6 +510,22 @@ const scenes = [
     storage: { 'metabox.chart.options': '{"ask":false,"area":false,"gradient":false,"spread":false,"bands":false,' +
       '"zones":false,"grid":false,"crosshair":false,"slider":false,"last":false}' },
     run: steps(chart(LIVE), indicators('bands', 'rsi'), command('view.panel')) },
+  { group: 'Chart', name: 'chart-ticks-steps', title: 'Ticks close up: steps, a price stands until the next tick',
+    run: steps(chart(LIVE), indicators(), closer(0.012), command('view.panel')) },
+  { group: 'Chart', name: 'chart-ticks-steps-mid', title: 'Ticks close up: the middle price as steps',
+    storage: { 'metabox.chart.options': '{"prices":"mid"}' },
+    run: steps(chart(LIVE), indicators(), closer(0.012), command('view.panel')) },
+  { group: 'Chart', name: 'chart-ticks-lines-near', title: 'Ticks close up: lines from tick to tick',
+    storage: { 'metabox.chart.options': '{"shape":"lines"}' },
+    run: steps(chart(LIVE), indicators(), closer(0.012), command('view.panel')) },
+  { group: 'Chart', name: 'chart-ticks-lines', title: 'Ticks drawn as lines from tick to tick, light smoothing',
+    storage: { 'metabox.chart.options': '{"shape":"lines","smoothing":1}' },
+    run: steps(chart(LIVE), command('view.panel')) },
+  { group: 'Chart', name: 'chart-ticks-mid', title: 'Ticks: the middle price only, as steps',
+    storage: { 'metabox.chart.options': '{"prices":"mid"}' }, run: steps(chart(LIVE), command('view.panel')) },
+  { group: 'Chart', name: 'chart-ticks-colors', title: 'Ticks and candles in the colors of the user',
+    storage: { 'metabox.chart.options': '{"bidColor":"#e2b93d","askColor":"#b388ff","upColor":"#4fc1ff",' +
+      '"downColor":"#ff8a65"}' }, run: steps(chart(LIVE), command('view.panel')) },
   { group: 'Chart', name: 'chart-ticks-flat', title: 'Ticks: flat area, no band between bid and ask',
     storage: { 'metabox.chart.options': '{"gradient":false,"spread":false}' },
     run: steps(chart(LIVE), command('view.panel')) },
@@ -793,6 +822,10 @@ const scenes = [
       await page.locator('.theme-card', { hasText: 'Night Owl' }).locator('.icon-button').click();
     }) },
   { group: 'Settings', name: 'settings-charts', title: 'Settings: charts', run: settings('charts') },
+  { group: 'Settings', name: 'settings-charts-prices', title: 'Settings: prices of a tick chart and colors',
+    storage: { 'metabox.chart.options': '{"askColor":"#b388ff"}' },
+    run: steps(settings('charts'), (page) => page.locator('.settings-row', { hasText: 'Falling Candle' })
+      .scrollIntoViewIfNeeded()) },
   { group: 'Settings', name: 'settings-providers', title: 'Settings: provider catalog', run: settings('providers') },
   { group: 'Settings', name: 'settings-providers-live', title: 'Settings: providers with live trading', run: steps(
     settings('providers'), (page) => page.locator('.provider-toolbar .segment', { hasText: 'Live trading' }).click()) },

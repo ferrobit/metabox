@@ -409,6 +409,26 @@ function buildChartSettings(page) {
   };
   const flash = (name) => settingsSlider(chartOptions[name], 0, FLASH_LIMIT, FLASH_STEP,
     (value) => `${value.toFixed(2)} s`, (value) => setChartOption(name, value));
+  const swatches = [];
+  const color = ([name, label, key]) => {
+    const control = element("div", "settings-inline");
+    const input = element("input", "swatch");
+    input.type = "color";
+    input.title = label;
+    const reset = settingsButton("Theme Color", () => change(""));
+    const change = (value) => {
+      setChartOption(name, value);
+      swatches.forEach((sync) => sync());
+      drawSettingsPreview();
+    };
+    swatches.push(() => {
+      input.value = hexColor(SymbolView.prototype.palette.call({ element: document.body })[key]);
+      reset.disabled = !chartOptions[name];
+    });
+    input.addEventListener("input", () => change(input.value));
+    control.append(input, reset);
+    return settingsRow(label, "", control);
+  };
   const preview = element("div", "settings-preview");
   const toolbar = element("div", "settings-preview-bar");
   const caption = element("span", "settings-description", "Preview with random M15 candles. Wheel to zoom, drag to move.");
@@ -423,7 +443,8 @@ function buildChartSettings(page) {
   const host = element("div", "settings-chart");
   preview.append(toolbar, host);
   page.append(preview, settingsCaption("settings-gear", "Behavior"),
-    settingsRow("Smoothing", "Ticks are averaged, candles become Heikin-Ashi, indicator lines are rounded.",
+    settingsRow("Smoothing", "Ticks drawn as lines are averaged, candles become Heikin-Ashi, indicator lines are " +
+      "rounded. Ticks drawn as steps stay as they came.",
       settingsSelect(SMOOTHING_LABELS.map((label, level) => [String(level), label]), String(chartOptions.smoothing),
         (level) => setChartOption("smoothing", Number(level)))),
     settingsRow("Animation", "Lines and marks appear and move smoothly.", check("animation")),
@@ -431,6 +452,16 @@ function buildChartSettings(page) {
     ...CHART_BEHAVIORS.map(([name, label, about]) => settingsRow(label, about, check(name))),
     settingsRow("Tooltip near the Cursor", "The legend in the corner shows the same values without it.",
       check("tooltip")),
+    settingsCaption("graph-line", "Prices of a Tick Chart"),
+    settingsRow("Price", "Bid and Ask: the two prices of every tick. Middle Price only: one line halfway " +
+      "between them.", settingsSelect(PRICE_MODES, chartOptions.prices, (value) => setChartOption("prices", value))),
+    settingsRow("Shape", "Steps: a price stands until the next tick comes, nothing is smoothed. Lines: straight " +
+      "from tick to tick, Smoothing rounds them.",
+    settingsSelect(PRICE_SHAPES, chartOptions.shape, (value) => setChartOption("shape", value))),
+    settingsCaption("symbol-color", "Colors"),
+    element("p", "settings-description", "A color set here stays with every theme. Theme Color gives it back to " +
+      "the theme."),
+    ...PRICE_COLORS.map(color),
     settingsCaption("paintcan", "Decorations"),
     element("p", "settings-description", "Each one costs a little drawing time. Switch off what you do not need: " +
       "the chart gets lighter."),
@@ -441,6 +472,7 @@ function buildChartSettings(page) {
     settingsRow("Quote Highlight: Stays Lit", "How long a row stays lit after its price changed.", flash("flashHold")),
     settingsRow("Quote Highlight: Fades", "How long the light fades after that. 0 s: it goes out at once. " +
       "Both at 0 s: no highlight.", flash("flashFade")));
+  swatches.forEach((sync) => sync());
   settings.preview = { host, chart: null };
   settings.observer = new ResizeObserver(() => settings.preview && settings.preview.chart &&
     settings.preview.chart.resize());
