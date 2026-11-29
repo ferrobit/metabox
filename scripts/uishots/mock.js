@@ -495,7 +495,7 @@ const DESK_ROBOTS = [{ id: 'ma-cross', name: 'MA Cross', version: '1.5.0', style
     { key: 'lots', title: 'Volume, lots', value: 0.1 }, { key: 'stop', title: 'Stop loss, points', value: 350 },
     { key: 'take', title: 'Take profit, points', value: 700 },
     { key: 'trail', title: 'Trailing stop, points', value: 200 }] },
-{ id: 'minimax', name: 'Minimax', version: '2.2.0', style: 'Cycles',
+{ id: 'minimax', name: 'Minimax', version: '2.2.1', style: 'Cycles',
   description: 'Filters the price at the first dip of its spectrum (Fourier or wavelets). Trades when the price ' +
     'leaves the band of the noise around the filtered line; without the band, at the turns of the line.',
   inputs: [{ key: 'window', title: 'Length, seconds (0: by samples)', value: 600, group: 'Window' },
@@ -772,8 +772,7 @@ function plots(query, programs) {
     return { time, value };
   };
   // NOTE: The window of Minimax is its last 512 ticks: an area that ends at each tick, its length in seconds.
-  // With a band it has the levels of the noise over and under the last value of the filtered line.
-  const zone = (line, band) => {
+  const zone = () => {
     const time = [];
     const value = [];
     for (let index = 0; index < TICK_COUNT && ticks[index * 3] <= DESK_TIME; index++) {
@@ -782,14 +781,18 @@ function plots(query, programs) {
         value.push(round((ticks[index * 3] - ticks[Math.max(0, index - 511) * 3]) / 1000, 3));
       }
     }
-    const level = line.value[line.value.length - 1];
-    return band && level ? { time, value, upper: round(level + 0.00016, 7), lower: round(level - 0.00012, 7) } :
-      { time, value };
+    return { time, value };
   };
+  // NOTE: The band of the noise of Minimax: a level over its filtered line and one under it, both breathe.
+  const level = (line, side) => ({ time: line.time, value: line.value.map((value, index) =>
+    round(value + side * (0.00014 + 0.00005 * Math.sin(index / 37 + side)), 7)) });
   const filtered = smooth(1 / 25);
   const minimax = (band) => ({ robot: 'bot-5002', program: 'minimax', name: 'Minimax', symbol: 'EURUSD', plots: [
     Object.assign({ key: 'line', title: 'Filtered price', pane: '', format: 'price' }, filtered),
-    Object.assign({ key: 'zone', title: 'Window', pane: '', format: '', kind: 'area' }, zone(filtered, band))],
+    Object.assign({ key: 'zone', title: 'Window', pane: '', format: '', kind: 'area' }, zone()),
+    ...(band ? [Object.assign({ key: 'upper', title: 'Upper level', pane: '', format: 'price', fill: 'lower' },
+      level(filtered, 1)), Object.assign({ key: 'lower', title: 'Lower level', pane: '', format: 'price' },
+      level(filtered, -1))] : [])],
   spectra: [spectrumAt(DESK_TIME), windowAt(DESK_TIME), curveAt(DESK_TIME)] });
   const all = { 'ma-cross': { robot: 'bot-5001', program: 'ma-cross', name: 'MA Cross', symbol: 'EURUSD', plots: [
     Object.assign({ key: 'fast', title: 'Fast average 12', pane: '', format: 'price' }, smooth(1 / 60)),

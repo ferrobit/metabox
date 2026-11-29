@@ -41,6 +41,8 @@ type minimax struct {
 	magic     types.Ulong
 	journal   robot.Journal
 	traced    robot.Line
+	top       robot.Line
+	bottom    robot.Line
 	picture   robot.Spectrum
 	curve     robot.Curve
 	samples   robot.Curve
@@ -169,7 +171,7 @@ const (
 // NOTE: The spectrum is averaged over about `memory` windows. A dip of `depth` dB counts. The
 // NOTE: wanted period follows a dip that moved by more than `change` percent of it, the period of
 // NOTE: the filter goes to the wanted one by `glide` percent of itself per sample at most.
-var Program = robot.Program{ID: ID, Name: "Minimax", Version: "2.2.0", Style: "Cycles",
+var Program = robot.Program{ID: ID, Name: "Minimax", Version: "2.2.1", Style: "Cycles",
 	Description: "Filters the price at the first dip of its spectrum (Fourier or wavelets). " +
 		"Trades when the price leaves the band of the noise around the filtered line; without " +
 		"the band, at the turns of the line.",
@@ -287,7 +289,7 @@ func New(settings robot.Settings) (mt5.Handler, error) {
 			Format: robot.FormatPrice}),
 		picture: chart.Spectrum(robot.Plot{Key: "spectrum", Title: "Amplitude",
 			Pane: paneNames[method], Unit: unit(every)}),
-		curve: robot.NilCurve{},
+		curve: robot.NilCurve{}, top: robot.NilLine{}, bottom: robot.NilLine{},
 		samples: chart.Curve(robot.Plot{Key: "window", Title: "Price in the window",
 			Pane: paneNames[method], Format: robot.FormatPrice}),
 		zone:      chart.Area(robot.Plot{Key: "zone", Title: "Window"}),
@@ -314,6 +316,12 @@ func New(settings robot.Settings) (mt5.Handler, error) {
 	}
 	if result.restore {
 		result.curve = chart.Curve(robot.Plot{Key: "restored", Title: "Restored price",
+			Format: robot.FormatPrice})
+	}
+	if result.band > 0 {
+		result.top = chart.Line(robot.Plot{Key: "upper", Title: "Upper level",
+			Format: robot.FormatPrice, Fill: "lower"})
+		result.bottom = chart.Line(robot.Plot{Key: "lower", Title: "Lower level",
 			Format: robot.FormatPrice})
 	}
 	if method == MethodWavelets {
@@ -379,7 +387,7 @@ func (self *minimax) OnTick() {
 	if self.gated {
 		upper, lower = self.line+self.above, self.line-self.below
 	}
-	self.zone.Set(self.stamp, self.stamp-self.reach(), upper, lower)
+	self.zone.Set(self.stamp, self.stamp-self.reach())
 	if self.gated {
 		self.trigger(upper, lower)
 	} else if signal != 0 && self.band == 0 {
@@ -580,6 +588,10 @@ func (self *minimax) add(sample float64) int {
 	result := self.advance(sample)
 	if self.drawn() {
 		self.traced.Add(self.stamp, self.line)
+	}
+	if self.gated {
+		self.top.Add(self.stamp, self.line+self.above)
+		self.bottom.Add(self.stamp, self.line-self.below)
 	}
 	return result
 }

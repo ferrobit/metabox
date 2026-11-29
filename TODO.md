@@ -120,14 +120,26 @@ move to the sections below.
 - [x] Status "Waits for the price to leave the noise band"; stands:
       scenes `chart-test-robot-band*`, deskcheck checks the band.
 
+### Now: levels of Minimax as lines, filled band, stops (2026-11-29)
+
+- [x] The upper and the lower level are two lines over time (a point with
+      every sample), they run with the trading (`Plot.Fill`).
+- [x] The space between the levels is filled along the whole chart; the
+      window of the robot is the stretch of the band in another color.
+- [ ] Stop loss by a multiplier of the noise (0.5): none, fixed or
+      trailing (default), and a trailing take profit. Built in the draft,
+      waits for the user's answers (stop from the entry price or from the
+      line; target 2 and pullback 0.25; entry again after a stop).
+
 ### Remarks found on the way
 
 - [ ] Minimax with a band closes a position only by the opposite switch
       or the stop loss. Ask the user whether the turn of the line or the
       return into the band should close it too.
-- [ ] The chart shows the levels of the band the robot has now, not the
-      levels of the past: the emulator keeps the last pair only. A history
-      of the levels needs two more lines of the robot.
+- [x] The chart shows the levels of the band over time: two lines of the
+      robot, `Area.Set` takes no levels any more.
+- [ ] The filled band is one polygon per bar: at a dense zoom the window
+      stretch looks striped. One polygon per stretch would be calmer.
 - [ ] The restored price of Minimax is an inverse Fourier transform in
       both modes: there is no inverse of the running wavelets. With
       wavelets and a band the robot computes both spectra.

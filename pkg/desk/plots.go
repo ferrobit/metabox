@@ -14,13 +14,11 @@ type LevelValues []float32
 // NOTE: PlotRecord is a line of a robot: the points not older than the asked moment. A value that
 // NOTE: is not a number (null in JSON) breaks the line: the robot was stopped there. An area of a
 // NOTE: robot (Kind is "area") is such a line: its value is the length in seconds of the stretch
-// NOTE: of time that ends at the point; Upper and Lower are the levels of its last moment.
+// NOTE: of time that ends at the point.
 type PlotRecord struct {
 	robots.Plot
 	Time  []int64    `json:"time"`
 	Value PlotValues `json:"value"`
-	Upper float64    `json:"upper,omitempty"`
-	Lower float64    `json:"lower,omitempty"`
 }
 
 // NOTE: SpectrumRecord is a spectrum a robot has shown at the moment Time: Levels at frequencies
@@ -73,8 +71,6 @@ type trace struct {
 	ring   []tracePoint
 	next   int
 	filled int
-	upper  float64
-	lower  float64
 }
 
 type frame struct {
@@ -164,10 +160,8 @@ func (self *trace) Add(time int64, value float64) {
 }
 
 // NOTE: Set keeps an area of a robot as a line: at the moment `time` its value is the length of
-// NOTE: the area in seconds, the area ends at that moment. Its levels are kept for the last
-// NOTE: moment only: the chart draws the area the robot has now.
-func (self *trace) Set(time int64, start int64, upper float64, lower float64) {
-	self.upper, self.lower = upper, lower
+// NOTE: the area in seconds, the area ends at that moment.
+func (self *trace) Set(time int64, start int64) {
 	self.Add(time, float64(time-start)/1000)
 }
 
@@ -210,7 +204,7 @@ func (self *trace) read(after int64) PlotRecord {
 	})
 	count := len(self.times) - first + self.filled
 	result := PlotRecord{Plot: self.plot, Time: make([]int64, 0, count),
-		Value: make(PlotValues, 0, count), Upper: self.upper, Lower: self.lower}
+		Value: make(PlotValues, 0, count)}
 	result.Time = append(result.Time, self.times[first:]...)
 	result.Value = append(result.Value, self.values[first:]...)
 	start := self.next + len(self.ring) - self.filled

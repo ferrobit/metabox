@@ -292,9 +292,11 @@ One chart is one price plot with linked panes below it. The code is `ChartStudy`
   of the replay and breaks where the robot was stopped. A spectrum of a robot is a pane drawn like
   the indicator FT (dB over a log frequency scale across the pane, periods at the bottom); the
   period the robot picked has a marked label and a dashed line. It is the last spectrum of the
-  robot. The window the robot works on runs over the prices from its oldest sample to its last
-  tick (`robot.Area`, series `<id>/zones`): two lines at the levels of its band of prices, or a
-  shaded stretch when the robot gives no band; never marks. Under the spectrum a thin line
+  robot. Two lines of a robot that make a band (`Plot.Fill`) are filled between them along the
+  whole chart like the bands of an indicator (switch "Bands"). The window the robot works on,
+  from its oldest sample to its last tick (`robot.Area`), is the stretch of that band in the
+  warning color (series `<id>/<part>/window`), or a shaded stretch of the prices when the robot
+  has no band (series `<id>/zones`); never marks. Under the spectrum a thin line
   shows the prices of the window the spectrum was computed from, laid over the whole width of the
   pane and fitted to its height: the pane is a picture of the data of the robot, not of the
   screen. The legend tells the period under the cursor and the period of the filter, in time; the

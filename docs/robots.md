@@ -91,12 +91,12 @@ with hindsight (`Spectrum.Restore`: the waves of the window up to the first dip,
 together): a dashed line over the last window that has no lag and is drawn anew with every
 fit. It shows what the filter is after; nobody can trade by it, its right end moves.
 
-Minimax draws what it looks at. Over the prices: the filtered price (green while it rises, red
-while it falls), the dashed restored price and its window, from the oldest sample to the tick it
-works on: two lines, the upper and the lower level of the band of the noise (the hint of the
-chip tells their prices). Without a band (`band` 0, no smoothing, no filter yet) the window is a
-shaded stretch. It moves with every tick and grows while the window fills. Only the levels the
-robot has now are kept: the chart shows no levels of the past. In a pane: its last spectrum, in dB, long waves on
+Minimax draws what it looks at. Over the prices: the filtered price, the dashed restored price
+and the band of the noise: two lines, the upper level and the lower one, a point with every
+sample, so they run with the trading. The space between them is filled along the whole chart;
+the window of the robot, from its oldest sample to the tick it works on, is the stretch of the
+band in another color. Without a band (`band` 0, no smoothing, no filter yet) the window is a
+shaded stretch of the prices. It moves with every tick and grows while the window fills. In a pane: its last spectrum, in dB, long waves on
 the left, with a dashed line and a label at the period of its filter. The periods are told in
 time (the window of the robot is the last `window` seconds, not the screen), so they compare
 with the indicator FT.
@@ -231,10 +231,13 @@ them as the replay goes; several robots on one chart draw each its own.
    `Key: "window"`, `Title: "Price in the window"`): the chart lays it over the whole width of
    that pane, fitted to its height, under the spectrum, and the legend tells its real price
    under the cursor. So the pane shows what the robot had, not what the screen holds.
-7. An area is a stretch of time the robot works on: `settings.Chart.Area(robot.Plot{Key: "zone",
-   Title: "Window"})`, then `Set(time, start, upper, lower)` on every tick: the stretch from
-   `start` to `time`, both in milliseconds, and a band of prices over it. The chart draws the
-   last one: two lines at `upper` and `lower`, or a shaded stretch when both are 0.
+7. An area is a stretch of time the robot works on, shaded on the chart: `settings.Chart.Area(
+   robot.Plot{Key: "zone", Title: "Window"})`, then `Set(time, start)` on every tick: the
+   stretch from `start` to `time`, both in milliseconds. The chart shades the last one.
+   A band is two lines, one of them names the other: `robot.Plot{Key: "upper", ..., Fill:
+   "lower"}`. The chart fills the space between them along the whole chart; a robot with a band
+   and an area has its area as the stretch of the band in another color, not as a shaded
+   stretch.
 8. Tell what the robot waits for before its first trade: `settings.Status.Wait("its window to
    fill")`, the text goes on "Waits for"; `Wait("")` when it waits for nothing. Call it only when
    the text changes. The strip of the robot shows it while the robot has not traded.

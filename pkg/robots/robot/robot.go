@@ -14,6 +14,8 @@ type Journal interface {
 // NOTE: decides. An empty Pane puts the line over the prices, lines with the same Pane share one
 // NOTE: pane under the prices and Pane is the title of that pane. Kind is set by the chart: a line
 // NOTE: over time, a spectrum or a curve. Unit names a sample of a spectrum ("ticks", "bars").
+// NOTE: Fill is the key of another line of the same place: the chart fills the space between the
+// NOTE: two lines (a band), the stretch of an area of the robot in another color.
 type Plot struct {
 	Key    string `json:"key"`
 	Title  string `json:"title"`
@@ -21,6 +23,7 @@ type Plot struct {
 	Format string `json:"format"`
 	Kind   string `json:"kind"`
 	Unit   string `json:"unit"`
+	Fill   string `json:"fill,omitempty"`
 }
 
 // NOTE: Line takes the points of one plot: the time in milliseconds and the value. The line holds
@@ -48,12 +51,10 @@ type Curve interface {
 }
 
 // NOTE: Area takes the stretch of time a robot works on: at the moment `time` it looks at the
-// NOTE: prices since `start` (milliseconds). With levels (upper > lower, prices) the chart draws
-// NOTE: two lines over the stretch, at these levels: the band the robot acts beyond. Without
-// NOTE: them it shades the stretch over the whole height. A robot that tells it with every tick
-// NOTE: has it up to the last tick.
+// NOTE: prices since `start` (milliseconds). The chart shades the stretch of the moment on the
+// NOTE: screen over the prices: a robot that tells it with every tick has it up to the last tick.
 type Area interface {
-	Set(time int64, start int64, upper float64, lower float64)
+	Set(time int64, start int64)
 }
 
 // NOTE: Chart is where a robot declares what it draws. It asks once, when it is created.
@@ -165,7 +166,7 @@ func (self NilChart) Area(plot Plot) Area {
 	return NilArea{}
 }
 
-func (self NilArea) Set(time int64, start int64, upper float64, lower float64) {
+func (self NilArea) Set(time int64, start int64) {
 }
 
 func (self NilStatus) Wait(text string) {

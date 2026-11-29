@@ -46,8 +46,6 @@ type testArea struct {
 	plot   robot.Plot
 	times  []int64
 	starts []int64
-	uppers []float64
-	lowers []float64
 }
 
 type testStatus struct {
@@ -126,9 +124,8 @@ func (self *testChart) Area(plot robot.Plot) robot.Area {
 	return self.areas[len(self.areas)-1]
 }
 
-func (self *testArea) Set(time int64, start int64, upper float64, lower float64) {
+func (self *testArea) Set(time int64, start int64) {
 	self.times, self.starts = append(self.times, time), append(self.starts, start)
-	self.uppers, self.lowers = append(self.uppers, upper), append(self.lowers, lower)
 }
 
 func (self *testStatus) Wait(text string) {
@@ -451,21 +448,25 @@ func TestMinimax_Band(t *testing.T) {
 		require.Empty(t, chart.curves)
 		require.Equal(t, types.Int(types.InitSucceeded), handler.OnInit())
 		playSince(t, server, handler, series[:1000], 0)
-		target, zone, line := handler.(*minimax), chart.areas[0], chart.lines[0]
+		target, line := handler.(*minimax), chart.lines[0]
+		upper, lower := chart.lines[1], chart.lines[2]
 		require.Equal(t, WaitWindow, status.texts[0])
 		require.Equal(t, WaitBand, status.texts[1])
 		require.Equal(t, "", status.texts[len(status.texts)-1])
-		require.Len(t, zone.uppers, 1000)
-		for index := range 63 {
-			require.Zero(t, zone.uppers[index])
-			require.Zero(t, zone.lowers[index])
+		require.Equal(t, robot.Plot{Key: "upper", Title: "Upper level",
+			Format: robot.FormatPrice, Fill: "lower"}, upper.plot)
+		require.Equal(t, robot.Plot{Key: "lower", Title: "Lower level",
+			Format: robot.FormatPrice}, lower.plot)
+		require.Len(t, line.values, 1000-63)
+		require.Equal(t, line.times, upper.times)
+		require.Equal(t, line.times, lower.times)
+		for index, value := range line.values {
+			require.Greater(t, upper.values[index], value)
+			require.Less(t, lower.values[index], value)
 		}
-		for index := 63; index < 1000; index++ {
-			require.Greater(t, zone.uppers[index], line.values[index-63])
-			require.Less(t, zone.lowers[index], line.values[index-63])
-		}
-		require.InDelta(t, target.line+target.above, zone.uppers[999], 1e-12)
-		require.InDelta(t, target.line-target.below, zone.lowers[999], 1e-12)
+		require.InDelta(t, target.line+target.above, upper.values[1000-64], 1e-12)
+		require.InDelta(t, target.line-target.below, lower.values[1000-64], 1e-12)
+		require.Len(t, chart.areas[0].times, 1000)
 		require.True(t, journal.has("by the price over the noise band ("))
 		require.True(t, journal.has("by the price under the noise band ("))
 		require.False(t, journal.has("by the turn of"))
@@ -553,9 +554,7 @@ func TestMinimax_Band(t *testing.T) {
 		require.Zero(t, handler.(*minimax).band)
 		require.False(t, handler.(*minimax).gated)
 		require.True(t, journal.has("by the turn of the price"))
-		for _, upper := range chart.areas[0].uppers {
-			require.Zero(t, upper)
-		}
+		require.Len(t, chart.lines, 1)
 	}
 }
 

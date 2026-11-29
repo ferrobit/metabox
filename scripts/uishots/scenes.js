@@ -476,8 +476,8 @@ const scenes = [
       'its last tick',
     mock: TURNS, run: steps(emulated, chart(EURUSD), replayed(40, 4), robotLines(3)) },
   { group: 'Chart', name: 'chart-test-robot-band',
-    title: 'Test data: two lines over the window of the robot are its band of the noise, it trades when the ' +
-      'price leaves the band',
+    title: 'Test data: the band of the noise of the robot is filled between its two levels along the whole ' +
+      'chart, its window is the brighter stretch',
     mock: PAIR, run: steps(emulated, chart(EURUSD), replayed(14, 2), robotLines(3)) },
   { group: 'Chart', name: 'chart-test-robot-band-light', title: 'Test data: band of the noise of a robot, light theme',
     theme: 'themeModernLight', mock: PAIR, run: steps(emulated, chart(EURUSD), replayed(14, 2), robotLines(3)) },

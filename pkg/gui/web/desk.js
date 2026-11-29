@@ -1510,7 +1510,7 @@ const desk = (() => {
         seen.add(key);
         Object.assign(line, { robot: record.robot, program: record.program, name: record.name, symbol: record.symbol,
           key: plot.key, title: plot.title, pane: plot.pane || "", format: plot.format || "",
-          kind: plot.kind || "", upper: plot.upper || 0, lower: plot.lower || 0 });
+          kind: plot.kind || "", fill: plot.fill || "" });
         let kept = line.time.length;
         while (kept > 0 && line.time[kept - 1] >= after) {
           kept--;
@@ -1570,7 +1570,7 @@ const desk = (() => {
   // robot. A curve (kind "curve") is a line the robot draws anew as a whole: it joins the lines over the
   // prices as `curves`, `last` is the last one. An area (kind "area") is the stretch of time the robot
   // works on: it joins the group over the prices as `zones`, each a line of its length in seconds at
-  // every moment it ends at, with the band of prices `upper` and `lower` it has now (0 and 0: none).
+  // every moment it ends at. A line with `fill` (the key of another line) makes a band with that line.
   // The chart shows what the robot has at its last tick, not at a moment of the screen: the earlier
   // pictures stay with the terminal (GET .../spectra?at=).
   function chartPlots(params) {
