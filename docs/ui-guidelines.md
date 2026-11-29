@@ -268,8 +268,10 @@ One chart is one price plot with linked panes below it. The code is `ChartStudy`
   its lines over the prices are one chip of the legend named after the robot, every pane of it is
   another. The chart adds and removes them by itself; a chip has an eye and settings and no
   "Remove". A single line over the prices is colored by its direction. A line ends at the place
-  of the replay and breaks where the robot was stopped. The switch "Lines of Robots" takes all of
-  them away.
+  of the replay and breaks where the robot was stopped. A spectrum of a robot is a pane drawn like
+  the indicator FT (dB over a log frequency scale laid over the bars on the screen, periods at
+  the bottom); the period the robot picked has a marked label and a dashed line. The switch
+  "Lines of Robots" takes all of them away.
 - **The robots of a chart live in a strip under its toolbar** (`RobotStrip`): name, state, the
   main inputs, profit, balance and equity with a sparkline, stop and start. On a chart of test
   data the strip also holds the replay: Start or Pause, speed, "Start From Here" (a toggle, the

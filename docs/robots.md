@@ -37,8 +37,10 @@ so the same code runs on a terminal emulator and on a real terminal.
 5. The filtered line turns up: buy 1 lot; turns down: sell. The opposite turn closes the position,
    the stop loss closes it earlier. A refit that replaces the filter is not a turn by itself.
 
-Minimax draws what it looks at: the filtered price over the prices (green while it rises, red
-while it falls: a change of the color is a signal) and the period of the filter in a pane.
+Minimax draws what it looks at. Over the prices: the filtered price (green while it rises, red
+while it falls: a change of the color is a signal). In a pane: the Fourier spectrum it computed
+at the last refit, in dB, long waves on the left, with a dashed line and a label at the period it
+took for the filter.
 
 Attach Robot… takes the filter, the order and the waves of the FT indicator saved with the charts.
 1 lot of EURUSD needs about 220 USD of margin at 1:500: with a balance of 1000 USD use a leverage
@@ -113,9 +115,16 @@ them as the replay goes; several robots on one chart draw each its own.
    under the prices and `Pane` is its title ("Filter period"). `Format`: `FormatPrice` (digits of
    the symbol), `FormatPoints`, `FormatNumber`.
 4. A single line over the prices is colored by its direction; several lines get colors of their own.
+5. A spectrum is not a line over time: ask for it with `settings.Chart.Spectrum(robot.Plot{Key:
+   "spectrum", Title: "Amplitude", Pane: "Fourier spectrum", Unit: "ticks"})` and show a new one
+   with `Set(time, levels, top, window, picked)`: the amplitudes at frequencies from 1 to `top`
+   waves per window on a log scale, the length of the window in samples and the period the robot
+   picked (0: none). The pane shows the last one, like the chart indicator FT, and marks the
+   picked period.
 
 The emulator keeps the last 4096 points of a line as they came and a thinned history (131072
-points at most), breaks the line where the robot was stopped and gives the points to the window
+points at most), breaks the line where the robot was stopped, keeps the last spectrum and gives
+all of it to the window
 through `GET /api/desk/terminals/{id}/plots?epoch=&after=`. The switch "Lines of Robots" (chart
 menu and Settings → Charts) takes all of them away; the eye of a chip in the legend hides one.
 

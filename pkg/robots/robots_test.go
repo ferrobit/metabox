@@ -57,6 +57,10 @@ func (self *testChart) Line(plot Plot) Line {
 	return self.lines[len(self.lines)-1]
 }
 
+func (self *testChart) Spectrum(plot Plot) Spectrum {
+	return NilSpectrum{}
+}
+
 func (self *testLine) Add(time int64, value float64) {
 	self.times, self.values = append(self.times, time), append(self.values, value)
 }
@@ -170,6 +174,8 @@ func TestMaCross_Plots(t *testing.T) {
 	require.Equal(t, fast.times[len(fast.times)-1], slow.times[len(slow.times)-1])
 	{
 		NilChart{}.Line(Plot{Key: "none"}).Add(1, 2)
+		NilChart{}.Spectrum(Plot{Key: "none"}).Set(1, []float64{1}, 2, 3, 4)
+		require.Equal(t, NilSpectrum{}, (&testChart{}).Spectrum(Plot{}))
 		robot, err := New(MaCrossID, Settings{Symbol: TestSymbol})
 		require.NoError(t, err)
 		require.Equal(t, NilLine{}, robot.(*maCross).fastLine)

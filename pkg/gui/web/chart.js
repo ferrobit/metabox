@@ -717,16 +717,64 @@ function robotIndicator(group) {
   let indicator = ROBOT_INDICATORS.get(group.id);
   if (!indicator) {
     indicator = { key: group.id, robot: true, inputs: [],
-      compute: (source) => ({ parts: indicator.plots.lines.map((plot, index) => line(plot.title,
-        robotValues(source, plot, indicator.plots.clock), { color: index,
-          colored: !indicator.plots.pane && indicator.plots.lines.length === 1 })) }) };
+      compute: (source, inputs, frame) => indicator.plots.spectrum ?
+        robotSpectrum(source, frame, indicator.plots.spectrum) :
+        { parts: indicator.plots.lines.map((plot, index) => line(plot.title,
+          robotValues(source, plot, indicator.plots.clock), { color: index,
+            colored: !indicator.plots.pane && indicator.plots.lines.length === 1 })) } };
     ROBOT_INDICATORS.set(group.id, indicator);
   }
   const titles = group.lines.map((plot) => plot.title).join(", ");
+  const spectrum = !!group.spectrum;
   return Object.assign(indicator, { plots: group, short: group.pane ? `${group.name} · ${group.pane}` : group.name,
     title: group.pane ? `${group.name}: ${group.pane}` : `${group.name}: lines over the prices`,
-    group: group.pane ? "pane" : "price", format: group.format,
-    about: `Drawn by the robot, this is what it looks at when it decides: ${titles}.` });
+    group: group.pane ? "pane" : "price", format: group.format, windowed: spectrum,
+    bounds: spectrum ? [SPECTRUM_FLOOR, 0] : undefined,
+    about: spectrum ? "The amplitude spectrum the robot has computed from its own window of the price, in dB: " +
+      "long waves on the left, short ones on the right, periods at the bottom. The dashed line is the period " +
+      "the robot took for its filter." :
+      `Drawn by the robot, this is what it looks at when it decides: ${titles}.` });
+}
+
+// NOTE: The spectrum of a robot is drawn like the indicator FT: the frequencies from 1 to `top` waves per
+// window of the robot lie on a log scale over the bars on the screen, the levels are in dB below the
+// strongest wave. The period the robot picked gets a marked label with a line across the pane.
+function robotSpectrum(source, frame, shown) {
+  const [first, last] = frame || [0, source.count - 1];
+  const size = last - first + 1;
+  const values = emptySeries(source.count);
+  const levels = shown.levels;
+  const points = levels.length;
+  const parts = [line(shown.title, values, { area: true })];
+  if (points < 2 || size < 2 || !(shown.top > 1) || last < 0) {
+    return { parts, labels: [], note: () => "no spectrum yet" };
+  }
+  const text = (period) => `${formatPeriod(period)} ${shown.unit}`;
+  const frequencyAt = (index) => shown.top ** ((index - first) / (size - 1));
+  let loudest = 0;
+  for (const level of levels) {
+    loudest = Math.max(loudest, level);
+  }
+  for (let index = first; index <= last; index++) {
+    const place = (index - first) / (size - 1) * (points - 1);
+    const below = Math.floor(place);
+    const above = Math.min(points - 1, below + 1);
+    const level = levels[below] + (levels[above] - levels[below]) * (place - below);
+    values[index] = loudest > 0 ? Math.max(SPECTRUM_FLOOR, 20 * Math.log10(level / loudest)) : SPECTRUM_FLOOR;
+  }
+  const labels = [];
+  for (let tick = 0; tick < SPECTRUM_TICKS; tick++) {
+    const index = first + Math.round(tick * (size - 1) / (SPECTRUM_TICKS - 1));
+    labels.push([source.x[index], 0, formatPeriod(shown.window / frequencyAt(index)), 0]);
+  }
+  if (shown.picked > 0) {
+    const place = Math.log(shown.window / shown.picked) / Math.log(shown.top);
+    const index = first + Math.round(Math.min(1, Math.max(0, place)) * (size - 1));
+    labels.push([source.x[index], 0, text(shown.picked), 1]);
+  }
+  const picked = shown.picked > 0 ? `filter at the period of ${text(shown.picked)}` : "no dip: no filter";
+  return { parts, labels, note: (index) => index >= first && index <= last ?
+    `period ${text(shown.window / frequencyAt(index))} · ${picked}` : picked };
 }
 
 // NOTE: The value of a line of a robot at every bar: its last point before the end of the bar. A line

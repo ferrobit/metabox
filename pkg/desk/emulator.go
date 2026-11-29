@@ -81,6 +81,7 @@ type worker struct {
 	drawdown float64
 	curve    []float64
 	traces   []*trace
+	pictures []*picture
 }
 
 const (
@@ -441,14 +442,18 @@ func (self *Emulator) Plots(epoch uint64, after int64) Plots {
 	result := Plots{Epoch: self.epoch, Time: self.now(),
 		Robots: make([]RobotPlots, 0, len(self.workers))}
 	for _, source := range self.workers {
-		if len(source.traces) == 0 {
+		if len(source.traces)+len(source.pictures) == 0 {
 			continue
 		}
 		record := RobotPlots{Robot: source.config.ID, Program: source.config.Program,
 			Name: source.program.Name, Symbol: source.config.Symbol,
-			Plots: make([]PlotRecord, 0, len(source.traces))}
+			Plots:   make([]PlotRecord, 0, len(source.traces)),
+			Spectra: make([]SpectrumRecord, 0, len(source.pictures))}
 		for _, line := range source.traces {
 			record.Plots = append(record.Plots, line.read(after))
+		}
+		for _, shown := range source.pictures {
+			record.Spectra = append(record.Spectra, shown.read())
 		}
 		result.Robots = append(result.Robots, record)
 	}
@@ -1233,6 +1238,7 @@ func (self *worker) Record(level robots.Level, text string) {
 
 // NOTE: A robot asks for its lines every time it is created: a line it had before goes on.
 func (self *worker) Line(plot robots.Plot) robots.Line {
+	plot.Kind = robots.KindLine
 	for _, line := range self.traces {
 		if line.plot.Key == plot.Key {
 			line.plot = plot
@@ -1244,10 +1250,27 @@ func (self *worker) Line(plot robots.Plot) robots.Line {
 	return created
 }
 
+// NOTE: The spectrum of a robot that is created again goes on in the same picture.
+func (self *worker) Spectrum(plot robots.Plot) robots.Spectrum {
+	plot.Kind = robots.KindSpectrum
+	for _, shown := range self.pictures {
+		if shown.plot.Key == plot.Key {
+			shown.plot = plot
+			return shown
+		}
+	}
+	created := &picture{plot: plot}
+	self.pictures = append(self.pictures, created)
+	return created
+}
+
 func (self *worker) plots() []robots.Plot {
-	result := make([]robots.Plot, 0, len(self.traces))
+	result := make([]robots.Plot, 0, len(self.traces)+len(self.pictures))
 	for _, line := range self.traces {
 		result = append(result, line.plot)
+	}
+	for _, shown := range self.pictures {
+		result = append(result, shown.plot)
 	}
 	return result
 }

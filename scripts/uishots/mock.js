@@ -612,7 +612,8 @@ function pair() {
 }
 
 // NOTE: The lines the robots of an emulator draw on the chart of EURUSD, up to the clock of the desk:
-// two averages of MA Cross and, when asked, the filtered price and the period of the filter of Minimax.
+// two averages of MA Cross and, when asked, the filtered price of Minimax and its Fourier spectrum with
+// the period it picked at the first dip.
 function plots(query, programs) {
   const ticks = ticksOf('EURUSD');
   const after = Number(query && query.get('epoch')) === PLOT_EPOCH ? Number(query.get('after')) : 0;
@@ -629,15 +630,20 @@ function plots(query, programs) {
     }
     return { time, value };
   };
-  const steps = [[170, 96.4], [141, 81.2], [118, 104.9], [77, 88.3], [31, 93.6]]
-    .map(([minutes, period]) => [DESK_TIME - minutes * 60000, period]).filter(([time]) => time >= after);
+  const top = 64;
+  const window = 511;
+  const levels = Array.from({ length: 600 }, (unused, point) => {
+    const frequency = top ** (point / 599);
+    return round(0.0021 / frequency * (0.3 + Math.abs(Math.sin(1.9 * Math.log(frequency) + 0.4))), 9);
+  });
+  const dip = levels.findIndex((level, point) => point > 0 && level < levels[point - 1] && level <= levels[point + 1]);
   const all = { 'ma-cross': { robot: 'bot-5001', program: 'ma-cross', name: 'MA Cross', symbol: 'EURUSD', plots: [
     Object.assign({ key: 'fast', title: 'Fast average 12', pane: '', format: 'price' }, smooth(1 / 60)),
     Object.assign({ key: 'slow', title: 'Slow average 48', pane: '', format: 'price' }, smooth(1 / 240))] },
   minimax: { robot: 'bot-5002', program: 'minimax', name: 'Minimax', symbol: 'EURUSD', plots: [
-    Object.assign({ key: 'line', title: 'Filtered price', pane: '', format: 'price' }, smooth(1 / 25)),
-    { key: 'period', title: 'Period, samples', pane: 'Filter period', format: '',
-      time: steps.map(([time]) => time), value: steps.map(([, period]) => period) }] } };
+    Object.assign({ key: 'line', title: 'Filtered price', pane: '', format: 'price' }, smooth(1 / 25))],
+  spectra: [{ key: 'spectrum', title: 'Amplitude', pane: 'Fourier spectrum', format: '', kind: 'spectrum',
+    unit: 'ticks', time: DESK_TIME, top, window, picked: round(window / top ** (dip / 599), 3), levels }] } };
   return { epoch: PLOT_EPOCH, time: DESK_TIME, robots: (programs || ['ma-cross']).map((name) => all[name]) };
 }
 

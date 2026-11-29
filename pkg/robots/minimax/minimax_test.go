@@ -23,8 +23,19 @@ type testLine struct {
 	values []float64
 }
 
+type testSpectrum struct {
+	plot   robot.Plot
+	count  int
+	time   int64
+	levels []float64
+	top    float64
+	window float64
+	picked float64
+}
+
 type testChart struct {
-	lines []*testLine
+	lines   []*testLine
+	spectra []*testSpectrum
 }
 
 const (
@@ -34,9 +45,10 @@ const (
 )
 
 var (
-	_ robot.Journal = &testJournal{}
-	_ robot.Chart   = &testChart{}
-	_ robot.Line    = &testLine{}
+	_ robot.Journal  = &testJournal{}
+	_ robot.Chart    = &testChart{}
+	_ robot.Line     = &testLine{}
+	_ robot.Spectrum = &testSpectrum{}
 )
 
 func (self *testJournal) Record(level robot.Level, text string) {
@@ -55,6 +67,17 @@ func (self *testJournal) has(text string) bool {
 func (self *testChart) Line(plot robot.Plot) robot.Line {
 	self.lines = append(self.lines, &testLine{plot: plot})
 	return self.lines[len(self.lines)-1]
+}
+
+func (self *testChart) Spectrum(plot robot.Plot) robot.Spectrum {
+	self.spectra = append(self.spectra, &testSpectrum{plot: plot})
+	return self.spectra[len(self.spectra)-1]
+}
+
+func (self *testSpectrum) Set(time int64, levels []float64, top, window, picked float64) {
+	self.count++
+	self.time, self.top, self.window, self.picked = time, top, window, picked
+	self.levels = append(self.levels[:0], levels...)
 }
 
 func (self *testLine) Add(time int64, value float64) {
@@ -246,11 +269,12 @@ func TestMinimax_Plots(t *testing.T) {
 		Chart:  chart})
 	require.NoError(t, err)
 	handler.(expert.Binder).Bind(server)
-	require.Len(t, chart.lines, 2)
+	require.Len(t, chart.lines, 1)
+	require.Len(t, chart.spectra, 1)
 	require.Equal(t, robot.Plot{Key: "line", Title: "Filtered price", Format: robot.FormatPrice},
 		chart.lines[0].plot)
-	require.Equal(t, robot.Plot{Key: "period", Title: "Period, samples", Pane: "Filter period"},
-		chart.lines[1].plot)
+	require.Equal(t, robot.Plot{Key: "spectrum", Title: "Amplitude", Pane: "Fourier spectrum",
+		Unit: "ticks"}, chart.spectra[0].plot)
 	require.Equal(t, types.Int(types.InitSucceeded), handler.OnInit())
 	prices := testSeries(1000)
 	for index, bid := range prices {
@@ -260,7 +284,7 @@ func TestMinimax_Plots(t *testing.T) {
 		handler.OnTick()
 		server.Dispatch()
 	}
-	line, period, target := chart.lines[0], chart.lines[1], handler.(*minimax)
+	line, shown, target := chart.lines[0], chart.spectra[0], handler.(*minimax)
 	require.Len(t, line.values, len(prices)-63)
 	require.Equal(t, int64(TestStart+63)*1000, line.times[0])
 	require.Equal(t, int64(TestStart+len(prices)-1)*1000, line.times[len(line.times)-1])
@@ -268,10 +292,31 @@ func TestMinimax_Plots(t *testing.T) {
 	for index, value := range line.values {
 		require.InDelta(t, prices[index+63], value, 0.004)
 	}
-	require.NotEmpty(t, period.values)
-	require.Less(t, len(period.values), len(line.values)/4)
-	require.Equal(t, target.filter.Period(), period.values[len(period.values)-1])
-	require.Equal(t, line.times[0], period.times[0])
+	require.Equal(t, 1+(len(prices)-64)/4, shown.count)
+	require.Equal(t, target.spectrum.Amplitude, shown.levels)
+	require.Len(t, shown.levels, 64)
+	require.Equal(t, 16.0, shown.top)
+	require.Equal(t, 63.0, shown.window)
+	require.Equal(t, target.filter.Period(), shown.picked)
+	require.Greater(t, shown.picked, 2.0)
+	require.LessOrEqual(t, shown.picked, shown.window)
+	require.Equal(t, int64(TestStart+len(prices)-1)*1000, shown.time)
+	{
+		require.Equal(t, "bars", unit(0))
+		require.Equal(t, "ticks", unit(1))
+		require.Equal(t, "samples", unit(5))
+		chart := &testChart{}
+		flat, err := New(robot.Settings{Symbol: TestSymbol, Timeframe: 5, Magic: 7,
+			Inputs: testInputs(map[string]float64{"window": 64, "harmonics": 16, "refit": 4}),
+			Chart:  chart})
+		require.NoError(t, err)
+		for range 70 {
+			flat.(*minimax).add(1.1)
+		}
+		require.Equal(t, 7, chart.spectra[0].count)
+		require.Zero(t, chart.spectra[0].picked)
+		require.Empty(t, chart.lines[0].values)
+	}
 }
 
 func TestMinimax_Refit(t *testing.T) {

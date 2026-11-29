@@ -1404,7 +1404,8 @@ const desk = (() => {
   function plotState(id) {
     let state = remote.plots.get(id);
     if (!state) {
-      state = { epoch: 0, after: 0, clock: 0, stamp: "", watched: 0, busy: false, lines: new Map() };
+      state = { epoch: 0, after: 0, clock: 0, stamp: "", watched: 0, busy: false, lines: new Map(),
+        spectra: new Map() };
       remote.plots.set(id, state);
     }
     return state;
@@ -1454,6 +1455,15 @@ const desk = (() => {
       state.epoch = data.epoch;
     }
     const seen = new Set();
+    state.spectra.clear();
+    for (const record of data.robots || []) {
+      for (const shown of record.spectra || []) {
+        state.spectra.set(`${record.robot}/${shown.key}`, { robot: record.robot, program: record.program,
+          name: record.name, symbol: record.symbol, key: shown.key, title: shown.title, pane: shown.pane || shown.title,
+          unit: shown.unit || "samples", time: shown.time, top: shown.top, window: shown.window, picked: shown.picked,
+          levels: shown.levels || [] });
+      }
+    }
     for (const record of data.robots || []) {
       for (const plot of record.plots || []) {
         const key = `${record.robot}/${plot.key}`;
@@ -1505,7 +1515,8 @@ const desk = (() => {
 
   // NOTE: What the robots of a chart draw on it: the lines they look at when they decide. A group is
   // the lines of one robot that share a place: over the prices (an empty pane) or in a pane of their
-  // own. A line holds its value until its next point and up to the clock of the terminal.
+  // own. A line holds its value until its next point and up to the clock of the terminal. A spectrum
+  // (kind "spectrum") is a group of its own: the last picture the robot has shown, not a line over time.
   function chartPlots(params) {
     const stand = bench(params);
     const holder = stand || (params && params.kind === "live" ? terminal(params.provider) : null);
@@ -1531,11 +1542,18 @@ const desk = (() => {
       }
       groups.get(id).lines.push(line);
     }
+    for (const shown of state.spectra.values()) {
+      if (String(shown.symbol).toLowerCase() === symbol) {
+        const id = `robot:${holder.id}/${shown.robot}/${shown.pane}`;
+        groups.set(id, { id, saved: `${shown.program}/${shown.pane}`, name: shown.name, pane: shown.pane,
+          kind: "spectrum", format: "decibel", clock: state.clock, lines: [shown], spectrum: shown });
+      }
+    }
     // NOTE: Two robots of one program on a chart are told apart by their magic numbers.
     for (const group of groups.values()) {
       const [first] = group.lines;
       const worker = instance(first.robot);
-      if (worker && state.lines.size !== 0 && [...state.lines.values()].some((line) => line.robot !== first.robot &&
+      if (worker && [...state.lines.values(), ...state.spectra.values()].some((line) => line.robot !== first.robot &&
         line.program === first.program && String(line.symbol).toLowerCase() === symbol)) {
         group.name = `${first.name} #${worker.magic}`;
       }

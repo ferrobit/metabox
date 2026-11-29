@@ -229,7 +229,7 @@ reporting the change.
   minimax.lots=0.01`), plays the data at full speed and prints one line per check:
   the replay ended, every tick was played, every robot is still running, no errors in the
   journal, every line has points in the order of time inside the replay, a price line stays
-  near the prices. Then it opens the chart of the test data in headless Chromium and checks that
+  near the prices, a spectrum has levels and a picked period inside it. Then it opens the chart of the test data in headless Chromium and checks that
   every group of lines is on it, that the switch "Lines of Robots" takes them away and brings
   them back, and that the page logs no errors.
 - Read the output: `ok` / `FAIL` per check, exit code 0 / 1 (2: the stand could not run, see

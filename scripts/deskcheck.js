@@ -174,6 +174,7 @@ function makeReport() {
     } };
 }
 
+// NOTE: A spectrum of a robot must have levels and a picked period that lies inside it.
 // NOTE: The lines of a robot must have points in the order of time. A line of the price format lies near
 // the prices of the data. A null is a break of the line (the robot was stopped) and is not a failure.
 function checkPlots(report, plots, robots, range) {
@@ -199,6 +200,16 @@ function checkPlots(report, plots, robots, range) {
       report.check(plot.time.length === 0 || (plot.time[0] >= range.from && plot.time[plot.time.length - 1] <=
         plots.time), `${record.name} line "${plot.title}" lies inside the time of the replay`);
     }
+    for (const shown of record.spectra || []) {
+      const levels = shown.levels.filter((level) => level !== null && level >= 0);
+      report.check(levels.length >= 2 && levels.length === shown.levels.length && shown.top > 1 && shown.window > 0,
+        `${record.name} (${robot.id}) spectrum "${shown.pane}": ${levels.length} levels up to ${shown.top} waves ` +
+        `per window of ${shown.window} ${shown.unit}`);
+      report.check(shown.picked >= shown.window / shown.top && shown.picked <= shown.window,
+        `${record.name} picked the period of ${shown.picked} ${shown.unit} inside the spectrum`);
+      report.check(shown.time >= range.from && shown.time <= plots.time,
+        `${record.name} spectrum is of a moment inside the replay`);
+    }
   }
 }
 
@@ -211,7 +222,7 @@ async function shoot(report, options, origin, plots, folder) {
   }
   const groups = new Set();
   for (const robot of plots.robots) {
-    for (const plot of robot.plots) {
+    for (const plot of [...robot.plots, ...(robot.spectra || [])]) {
       groups.add(`${robot.robot}/${plot.pane}`);
     }
   }

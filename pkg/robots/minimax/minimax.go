@@ -28,7 +28,7 @@ type minimax struct {
 	magic     types.Ulong
 	journal   robot.Journal
 	traced    robot.Line
-	cycle     robot.Line
+	picture   robot.Spectrum
 	stamp     int64
 	family    Family
 	order     int
@@ -126,7 +126,8 @@ func New(settings robot.Settings) (mt5.Handler, error) {
 		magic: settings.Magic, journal: journal, family: family, order: order,
 		traced: chart.Line(robot.Plot{Key: "line", Title: "Filtered price",
 			Format: robot.FormatPrice}),
-		cycle:     chart.Line(robot.Plot{Key: "period", Title: "Period, samples", Pane: "Filter period"}),
+		picture: chart.Spectrum(robot.Plot{Key: "spectrum", Title: "Amplitude",
+			Pane: "Fourier spectrum", Unit: unit(every)}),
 		harmonics: harmonics, refit: refit, every: every, lots: types.Double(inputs["lots"]),
 		stop: types.Double(inputs["stop"]), closes: make([]float64, window),
 		window: make([]float64, window), spectrum: MakeSpectrum(window)}, nil
@@ -184,6 +185,15 @@ func (self *minimax) OnTick() {
 	if !found {
 		self.open(signal > 0)
 	}
+}
+
+func unit(every int) string {
+	if every == 0 {
+		return "bars"
+	} else if every == 1 {
+		return "ticks"
+	}
+	return "samples"
 }
 
 func (self *minimax) sampling() string {
@@ -258,11 +268,24 @@ func (self *minimax) advance(sample float64) int {
 	return 0
 }
 
-// NOTE: fit finds the period of the first dip. A period that moved away from the cut-off of the
+// NOTE: fit looks at the spectrum again and shows it on the chart with the period of the filter
+// NOTE: that is in use, 0 while there is none.
+func (self *minimax) fit() (bool, bool) {
+	replaced, turned := self.choose()
+	picked := 0.0
+	if self.filter.Ready() {
+		picked = self.filter.Period()
+	}
+	self.picture.Set(self.stamp, self.spectrum.Amplitude, float64(self.spectrum.Top),
+		float64(self.spectrum.Length), picked)
+	return replaced, turned
+}
+
+// NOTE: choose finds the period of the first dip. A period that moved away from the cut-off of the
 // NOTE: filter replaces the filter: the new one runs over the whole window, so its line starts
 // NOTE: without a jump. Returns whether the filter was replaced and whether its line turns on the
 // NOTE: last sample. A filter that stays goes on from its own state.
-func (self *minimax) fit() (bool, bool) {
+func (self *minimax) choose() (bool, bool) {
 	count := copy(self.window, self.closes[self.next:])
 	copy(self.window[count:], self.closes[:self.next])
 	period, point, found := 0.0, -1, false
@@ -285,7 +308,6 @@ func (self *minimax) fit() (bool, bool) {
 	self.journal.Record(robot.LevelInfo, fmt.Sprintf("first dip at %.1f waves per window: "+
 		"%v filter of order %v at the period of %.1f samples", self.spectrum.Frequency(point),
 		FamilyName(self.family), self.order, period))
-	self.cycle.Add(self.stamp, period)
 	return true, self.refilter()
 }
 

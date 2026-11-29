@@ -18,12 +18,24 @@ type PlotRecord struct {
 	Value PlotValues `json:"value"`
 }
 
+// NOTE: SpectrumRecord is the last spectrum a robot has shown: Levels at frequencies from 1 to Top
+// NOTE: waves per window on a log scale, Window in samples, Picked is the period the robot took.
+type SpectrumRecord struct {
+	robots.Plot
+	Time   int64      `json:"time"`
+	Top    float64    `json:"top"`
+	Window float64    `json:"window"`
+	Picked float64    `json:"picked"`
+	Levels PlotValues `json:"levels"`
+}
+
 type RobotPlots struct {
-	Robot   string       `json:"robot"`
-	Program string       `json:"program"`
-	Name    string       `json:"name"`
-	Symbol  string       `json:"symbol"`
-	Plots   []PlotRecord `json:"plots"`
+	Robot   string           `json:"robot"`
+	Program string           `json:"program"`
+	Name    string           `json:"name"`
+	Symbol  string           `json:"symbol"`
+	Plots   []PlotRecord     `json:"plots"`
+	Spectra []SpectrumRecord `json:"spectra"`
 }
 
 // NOTE: Plots are the lines of the robots of a terminal. Epoch changes when the lines start again
@@ -53,13 +65,25 @@ type trace struct {
 	filled int
 }
 
+type picture struct {
+	plot   robots.Plot
+	time   int64
+	top    float64
+	window float64
+	picked float64
+	levels []float64
+}
+
 const (
 	TraceRecent   = 4096
 	TraceHistory  = 1 << 17
 	PlotPrecision = 10
 )
 
-var _ robots.Line = &trace{}
+var (
+	_ robots.Line     = &trace{}
+	_ robots.Spectrum = &picture{}
+)
 
 func (self PlotValues) MarshalJSON() ([]byte, error) {
 	result := append(make([]byte, 0, 2+len(self)*(PlotPrecision+3)), '[')
@@ -142,4 +166,14 @@ func (self *trace) read(after int64) PlotRecord {
 		}
 	}
 	return result
+}
+
+func (self *picture) Set(time int64, levels []float64, top, window, picked float64) {
+	self.time, self.top, self.window, self.picked = time, top, window, picked
+	self.levels = append(self.levels[:0], levels...)
+}
+
+func (self *picture) read() SpectrumRecord {
+	return SpectrumRecord{Plot: self.plot, Time: self.time, Top: self.top, Window: self.window,
+		Picked: self.picked, Levels: append(make(PlotValues, 0, len(self.levels)), self.levels...)}
 }

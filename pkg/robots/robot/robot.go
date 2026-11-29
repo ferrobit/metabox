@@ -12,12 +12,15 @@ type Journal interface {
 
 // NOTE: Plot describes a line a robot draws on the chart of its symbol: what it looks at when it
 // NOTE: decides. An empty Pane puts the line over the prices, lines with the same Pane share one
-// NOTE: pane under the prices and Pane is the title of that pane.
+// NOTE: pane under the prices and Pane is the title of that pane. Kind is set by the chart: a line
+// NOTE: over time or a spectrum. Unit names a sample of a spectrum ("ticks", "bars").
 type Plot struct {
 	Key    string `json:"key"`
 	Title  string `json:"title"`
 	Pane   string `json:"pane"`
 	Format string `json:"format"`
+	Kind   string `json:"kind"`
+	Unit   string `json:"unit"`
 }
 
 // NOTE: Line takes the points of one plot: the time in milliseconds and the value. The line holds
@@ -26,9 +29,19 @@ type Line interface {
 	Add(time int64, value float64)
 }
 
-// NOTE: Chart is where a robot declares its lines. It asks for them once, when it is created.
+// NOTE: Spectrum takes a picture that is not a line over time: the amplitude spectrum a robot has
+// NOTE: computed. The levels stand at len(levels) frequencies from 1 to top waves per window on a
+// NOTE: log scale, window is the length of the window in samples, picked is the period in samples
+// NOTE: the robot took from the spectrum (0: none). A new picture replaces the old one; the levels
+// NOTE: are copied.
+type Spectrum interface {
+	Set(time int64, levels []float64, top, window, picked float64)
+}
+
+// NOTE: Chart is where a robot declares what it draws. It asks once, when it is created.
 type Chart interface {
 	Line(plot Plot) Line
+	Spectrum(plot Plot) Spectrum
 }
 
 type Input struct {
@@ -58,6 +71,7 @@ type Settings struct {
 type NilJournal struct{}
 type NilChart struct{}
 type NilLine struct{}
+type NilSpectrum struct{}
 
 const (
 	LevelInfo    Level = "info"
@@ -71,10 +85,16 @@ const (
 	FormatPoints = "points"
 )
 
+const (
+	KindLine     = ""
+	KindSpectrum = "spectrum"
+)
+
 var (
-	_ Journal = NilJournal{}
-	_ Chart   = NilChart{}
-	_ Line    = NilLine{}
+	_ Journal  = NilJournal{}
+	_ Chart    = NilChart{}
+	_ Line     = NilLine{}
+	_ Spectrum = NilSpectrum{}
 )
 
 func (self NilJournal) Record(level Level, text string) {
@@ -85,4 +105,11 @@ func (self NilChart) Line(plot Plot) Line {
 }
 
 func (self NilLine) Add(time int64, value float64) {
+}
+
+func (self NilChart) Spectrum(plot Plot) Spectrum {
+	return NilSpectrum{}
+}
+
+func (self NilSpectrum) Set(time int64, levels []float64, top, window, picked float64) {
 }

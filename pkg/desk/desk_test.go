@@ -409,15 +409,32 @@ func TestEmulator_Plots(t *testing.T) {
 		require.Greater(t, both.Epoch, plots.Epoch)
 		require.Len(t, both.Robots, 2)
 		require.Equal(t, "bot-2", both.Robots[1].Robot)
-		require.Equal(t, "Filter period", both.Robots[1].Plots[1].Pane)
+		require.Len(t, both.Robots[1].Plots, 1)
 		require.Len(t, both.Robots[1].Plots[0].Time, 500-63)
-		require.NotEmpty(t, both.Robots[1].Plots[1].Time)
+		require.Empty(t, both.Robots[0].Spectra)
+		require.Len(t, both.Robots[1].Spectra, 1)
+		shown := both.Robots[1].Spectra[0]
+		require.Equal(t, robots.Plot{Key: "spectrum", Title: "Amplitude", Pane: "Fourier spectrum",
+			Kind: robots.KindSpectrum, Unit: "ticks"}, shown.Plot)
+		require.Equal(t, shown.Plot, emulator.Snapshot().Instances[1].Plots[1])
+		require.Len(t, shown.Levels, 64)
+		require.Equal(t, 16.0, shown.Top)
+		require.Equal(t, 63.0, shown.Window)
+		require.Greater(t, shown.Picked, 2.0)
+		require.LessOrEqual(t, shown.Picked, shown.Window)
+		require.LessOrEqual(t, shown.Time, both.Time)
+		require.Greater(t, shown.Time, both.Time-10000)
+		require.Equal(t, shown, emulator.Plots(both.Epoch, both.Time+1).Robots[1].Spectra[0])
 		require.NoError(t, emulator.RemoveRobot("bot-1"))
 		require.Len(t, emulator.Plots(both.Epoch, 0).Robots, 1)
 		require.NoError(t, emulator.Restart())
 		again := emulator.Plots(both.Epoch, both.Time)
 		require.Greater(t, again.Epoch, both.Epoch)
 		require.Empty(t, again.Robots[0].Plots[0].Time)
+		require.Empty(t, again.Robots[0].Spectra[0].Levels)
+		require.NoError(t, emulator.SetRobotActive("bot-2", false))
+		require.NoError(t, emulator.SetRobotActive("bot-2", true))
+		require.Len(t, emulator.Plots(again.Epoch, 0).Robots[0].Spectra, 1)
 	}
 }
 
@@ -1270,8 +1287,8 @@ func TestPlotValues_MarshalJSON(t *testing.T) {
 	data, err = json.Marshal(PlotRecord{Plot: robots.Plot{Key: "line", Title: "Line"},
 		Time: []int64{}, Value: PlotValues{}})
 	require.NoError(t, err)
-	require.Equal(t, `{"key":"line","title":"Line","pane":"","format":"","time":[],"value":[]}`,
-		string(data))
+	require.Equal(t, `{"key":"line","title":"Line","pane":"","format":"","kind":"","unit":"",`+
+		`"time":[],"value":[]}`, string(data))
 }
 
 func TestTrace_Points(t *testing.T) {

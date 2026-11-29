@@ -15,6 +15,8 @@ type Line = robot.Line
 type Chart = robot.Chart
 type NilChart = robot.NilChart
 type NilLine = robot.NilLine
+type Spectrum = robot.Spectrum
+type NilSpectrum = robot.NilSpectrum
 
 const (
 	LevelInfo    = robot.LevelInfo
@@ -26,4 +28,9 @@ const (
 	FormatNumber = robot.FormatNumber
 	FormatPrice  = robot.FormatPrice
 	FormatPoints = robot.FormatPoints
+)
+
+const (
+	KindLine     = robot.KindLine
+	KindSpectrum = robot.KindSpectrum
 )
