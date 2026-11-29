@@ -17,6 +17,8 @@ import (
 	"unsafe"
 )
 
+const DefaultEngine = EngineNative
+
 func init() {
 	runtime.LockOSThread()
 }

@@ -1,8 +1,9 @@
+//go:build !windows
+
 package gui
 
 import (
 	"context"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -42,14 +43,35 @@ func TestFindElectron_Variable(t *testing.T) {
 }
 
 func TestFindElectron_Missing(t *testing.T) {
-	if names, _ := fs.Glob(electronRuntime, RuntimePattern); len(names) != 0 {
-		t.Skip("Electron is embedded into this build")
-	}
-	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	t.Setenv(ElectronVariable, "")
 	t.Setenv("PATH", t.TempDir())
 	_, err := FindElectron()
-	require.ErrorContains(t, err, "build metabox with 'make'")
+	require.ErrorContains(t, err, "Electron is not installed")
+}
+
+func TestFindElectron_Path(t *testing.T) {
+	t.Setenv(ElectronVariable, "")
+	{
+		path := writeScript(t, "exit 0\n")
+		t.Setenv("PATH", filepath.Dir(path))
+		result, err := FindElectron()
+		require.NoError(t, err)
+		require.Equal(t, path, result)
+	}
+	{
+		first, second := t.TempDir(), t.TempDir()
+		for _, name := range []string{"electron9", "electron37", "electronx", "electron-x"} {
+			require.NoError(t, os.WriteFile(filepath.Join(first, name), []byte("#!/bin/sh\n"),
+				0o755))
+		}
+		require.NoError(t, os.WriteFile(filepath.Join(second, "electron40"), nil, 0o644))
+		require.NoError(t, os.Mkdir(filepath.Join(second, "electron41"), 0o755))
+		t.Setenv("PATH", filepath.Join(first, "missing")+string(os.PathListSeparator)+first+
+			string(os.PathListSeparator)+second)
+		result, err := FindElectron()
+		require.NoError(t, err)
+		require.Equal(t, filepath.Join(first, "electron37"), result)
+	}
 }
 
 func TestParseEngine_Names(t *testing.T) {

@@ -1,3 +1,5 @@
+//go:build !windows
+
 package gui
 
 import (
@@ -12,7 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
+	"strconv"
 	"strings"
 )
 
@@ -21,8 +23,8 @@ type quietWriter struct {
 }
 
 const (
-	EngineElectron   = "electron"
-	EngineNative     = "native"
+	DefaultEngine    = EngineElectron
+	ElectronName     = "electron"
 	ElectronVariable = "METABOX_ELECTRON"
 	ElectronCache    = "metabox"
 	GeometryMarker   = "metabox-geometry"
@@ -36,18 +38,6 @@ var electronFiles embed.FS
 
 //go:embed icon.png
 var electronIcon []byte
-
-func ParseEngine(name string) (string, error) {
-	switch strings.ToLower(name) {
-	case EngineElectron:
-		return EngineElectron, nil
-	case EngineNative, "webkit", "webview2":
-		return EngineNative, nil
-	default:
-		return "", fmt.Errorf("gui.ParseEngine failed: unknown engine '%v' (electron or native)",
-			name)
-	}
-}
 
 func FindElectron() (string, error) {
 	result, err := internalFindElectron()
@@ -75,24 +65,12 @@ func internalFindElectron() (string, error) {
 		}
 		return path, nil
 	}
-	if path, err := unpackRuntime(electronRuntime); err != nil {
-		return "", fmt.Errorf("failed to unpack embedded Electron: %w", err)
-	} else if path != "" {
+	if path, err := exec.LookPath(ElectronName); err == nil {
+		return path, nil
+	} else if path = findVersioned(filepath.SplitList(os.Getenv("PATH"))); path != "" {
 		return path, nil
 	}
-	executable, err := os.Executable()
-	if err != nil {
-		return "", fmt.Errorf("failed to find executable: %w", err)
-	}
-	path := filepath.Join(filepath.Dir(executable), "node_modules", "electron", "dist",
-		electronName())
-	if info, err := os.Stat(path); err == nil && !info.IsDir() {
-		return path, nil
-	} else if path, err = exec.LookPath("electron"); err == nil {
-		return path, nil
-	}
-	return "", errors.New("Electron is not embedded: build metabox with 'make' or set " +
-		ElectronVariable)
+	return "", errors.New("Electron is not installed")
 }
 
 func internalRunElectron(ctx context.Context, electron, title, url string,
@@ -116,25 +94,41 @@ func internalRunElectron(ctx context.Context, electron, title, url string,
 		return geometry, fmt.Errorf("failed to create log for '%v': %w", electron, err)
 	}
 	defer logFile.Close()
-	watch, input := "--metabox-watch=stdin", io.Reader(reader)
-	if runtime.GOOS == "windows" {
-		// NOTE: Electron on Windows does not read a pipe as stdin and quits at once, so it
-		// watches the process id instead.
-		watch, input = fmt.Sprintf("--metabox-watch=pid:%v", os.Getpid()), nil
-	}
 	var output bytes.Buffer
 	command := exec.CommandContext(ctx, electron, filepath.Join(directory, "app"),
-		"--metabox-url="+url, "--metabox-title="+title, watch,
+		"--metabox-url="+url, "--metabox-title="+title, "--metabox-watch=stdin",
 		"--metabox-icon="+filepath.Join(directory, "app", "icon.png"),
 		"--metabox-profile="+filepath.Join(directory, "profile"),
 		fmt.Sprintf("--metabox-geometry=%v,%v,%v,%v,%v", geometry.X, geometry.Y, geometry.Width,
 			geometry.Height, maximized))
-	command.Stdin, command.Stdout = input, &output
+	command.Stdin, command.Stdout = reader, &output
 	command.Stderr = io.MultiWriter(quietWriter{os.Stderr}, quietWriter{logFile})
 	if err = command.Run(); err != nil {
 		return geometry, fmt.Errorf("failed to run '%v': %w", electron, err)
 	}
 	return parseGeometry(output.Bytes(), geometry), nil
+}
+
+func findVersioned(directories []string) string {
+	// NOTE: Some distributions install only versioned binaries such as electron37.
+	result, best := "", -1
+	for _, directory := range directories {
+		entries, err := os.ReadDir(directory)
+		if err != nil {
+			continue
+		}
+		for _, entry := range entries {
+			if digits, found := strings.CutPrefix(entry.Name(), ElectronName); !found {
+				continue
+			} else if version, err := strconv.Atoi(digits); err != nil || version <= best {
+				continue
+			} else if path, err := exec.LookPath(filepath.Join(directory,
+				entry.Name())); err == nil {
+				result, best = path, version
+			}
+		}
+	}
+	return result
 }
 
 func installElectron() (string, error) {
@@ -193,7 +187,7 @@ func parseGeometry(output []byte, geometry Geometry) Geometry {
 }
 
 func (self quietWriter) Write(data []byte) (int, error) {
-	// NOTE: A Windows GUI program may have no stderr; Electron must not fail because of it.
+	// NOTE: metabox may run without stderr; Electron must not fail because of it.
 	_, _ = self.target.Write(data)
 	return len(data), nil
 }

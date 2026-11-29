@@ -1,12 +1,19 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 
 	"orion.io/tools/metabox/pkg/gui"
 	"orion.io/tools/metabox/pkg/server"
 )
+
+func showWindow(ctx context.Context, engine, url string,
+	geometry gui.Geometry) (gui.Geometry, error) {
+	// NOTE: Windows always uses WebView2 of Edge, Electron is not shipped there.
+	return showNative(url, geometry)
+}
 
 func showNative(url string, geometry gui.Geometry) (gui.Geometry, error) {
 	result, err := gui.Run(WindowTitle, url, geometry)

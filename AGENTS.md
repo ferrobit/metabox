@@ -85,7 +85,7 @@
 - Everything the build downloads or produces lives in `../metabox-build` (`BUILD_DIR` in
   `scripts/makefile.mk`), next to the project folder, never inside it: the binaries `metabox`,
   `metabox.exe`, `metabox.dll` (with `metabox.h`), `metabox.log` of `make run` and `make serve`,
-  Electron archives, overlay files, the Windows resources `windows/metabox.syso` (linked by the
+  the Windows resources `windows/metabox.syso` (linked by the
   external linker because Go takes a `.syso` only from the package folder). The make rules
   create the folder. Generated sources (`mql5`, `samples`) stay in the project.
 - `make` prints one line per step: `▶` when it starts, a green `✔` with the time when it is done,
@@ -95,20 +95,16 @@
 
 ## Desktop window
 
-- `metabox --engine electron` (the default) shows the UI in Electron; `--engine native` uses
-  WebKitGTK on Linux and WebView2 on Windows. If Electron is missing or fails to start, metabox
-  falls back to the native window.
-- The Electron shell (`pkg/gui/electron`: `main.js`, `preload.js`, `package.json`) is embedded in
-  the binary and written to `<user cache>/metabox/electron/app` at start.
-- Electron itself is embedded too, so metabox is one file to copy. `make electron` (a dependency
-  of `metabox` and `metabox.exe`) downloads the archive of `ELECTRON_VERSION` into
-  `../metabox-build/electron/<goos>-<goarch>/` and removes other versions there;
-  `runtime_<goos>_<goarch>.go` embeds `pkg/gui/runtime/<goos>-<goarch>`, and the make rules add
-  the archive to that folder with `go build -overlay` (`../metabox-build/metabox.json`). A plain
-  `go build` embeds no archive. At the first start the archive is unpacked into
-  `<user cache>/metabox/electron/electron-v<version>-<platform>` (marker `metabox-unpacked`);
-  older versions there are removed. Order of the search: `METABOX_ELECTRON`, the embedded
-  archive, `node_modules/electron/dist/` next to the binary, `electron` on `PATH`.
+- Linux: `metabox --engine electron` (the default) shows the UI in the Electron installed in the
+  system; `--engine native` uses WebKitGTK (`pkg/gui/gui.c`). Electron is searched in this order:
+  the variable `METABOX_ELECTRON`, `electron` on `PATH`, the highest versioned `electron<N>` on
+  `PATH` (Arch installs `electron37` and so on). If Electron is missing or fails to start,
+  metabox opens the WebKitGTK window and shows one popup that recommends installing Electron.
+- Windows: always WebView2 of Edge (`pkg/gui/gui_windows.c`); Electron is not built in there and
+  `--engine` is ignored.
+- Electron is never embedded or downloaded by the build. The Electron shell (`pkg/gui/electron`:
+  `main.js`, `preload.js`, `package.json`) is embedded in the Linux binary and written to
+  `<user cache>/metabox/electron/app` at start.
 - `window.metaboxGui` (window buttons, maximized state, file dialogs) has one API in `gui.c` and
   `preload.js`; change them together. The WebView2 window has no bridge and keeps the system
   title bar.
@@ -172,7 +168,7 @@
 ## Commits
 
 - `make` (`all`) builds everything, so one run shows whether the whole project builds: `prepare`,
-  `mql5` (generators and `format`), `samples`, `electron`, `metabox`, `metabox.exe`, `mt5expert`,
+  `mql5` (generators and `format`), `samples`, `metabox`, `metabox.exe`, `mt5expert`,
   `commit`. A new generator or build target goes into `all` too. Checks (`test`, `shots`) and
   long runs (`stress`, `profile`) stay separate.
 - The user makes commits through `make`: the phony target `commit`, the last

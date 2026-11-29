@@ -8,7 +8,6 @@
 /scripts/commit.*.txt
 /scripts/commit.run
 /cmd/metabox/*.syso
-/pkg/gui/runtime/*/electron-*
 
 /dist/
 /target/

@@ -14,8 +14,6 @@ CLANG_FORMAT := clang-format
 
 BUILD_NAME := ../metabox-build
 BUILD_DIR := $(abspath $(BUILD_NAME))
-ELECTRON_DIR := $(BUILD_DIR)/electron
-ELECTRON_EMBED := pkg/gui/runtime
 WINDOWS_RESOURCES := $(BUILD_DIR)/windows/metabox.syso
 METABOX := $(BUILD_DIR)/metabox
 METABOX_EXE := $(BUILD_DIR)/metabox.exe
@@ -25,10 +23,6 @@ METABOX_LOG := $(BUILD_DIR)/metabox.log
 PORT := 8800
 URL := http://localhost:$(PORT)/
 
-ELECTRON_VERSION := 45.3.2
-ELECTRON_URL := https://github.com/electron/electron/releases/download/v$(ELECTRON_VERSION)
-ELECTRON_PLATFORMS := linux-amd64:linux-x64 windows-amd64:win32-x64
-CURL := curl -fL --retry 3 --progress-bar
 ENGINE := electron
 
 COMMIT_FILE := scripts/commit.txt
@@ -76,7 +70,7 @@ SAY := \
 		fi; \
 	};
 
-all: prepare mql5 samples electron metabox metabox.exe mt5expert commit
+all: prepare mql5 samples metabox metabox.exe mt5expert commit
 	@$(SAY) ok "Everything is built in $(BUILD_NAME)"
 
 prepare:
@@ -84,58 +78,23 @@ prepare:
 		run "Run $(COMMIT_RUN)" bash -ex $(COMMIT_RUN) && rm -f $(COMMIT_RUN); \
 	fi
 
-# NOTE: The Electron archives live in $(BUILD_DIR), outside the project. `go build -overlay`
-# shows them to go:embed as files of $(ELECTRON_EMBED)/<goos>-<goarch>.
-define write_overlay
-@mkdir -p $(BUILD_DIR); \
-	entries=""; \
-	for pair in $(ELECTRON_PLATFORMS); do \
-		platform=$${pair%%:*}; archive=electron-v$(ELECTRON_VERSION)-$${pair##*:}.zip; \
-		if [ -f $(ELECTRON_DIR)/$$platform/$$archive ]; then \
-			entries="$$entries,\"$(CURDIR)/$(ELECTRON_EMBED)/$$platform/$$archive\":"; \
-			entries="$$entries\"$(ELECTRON_DIR)/$$platform/$$archive\""; \
-		fi; \
-	done; \
-	printf '{"Replace":{%s}}\n' "$${entries#,}" > $(1)
-endef
-
-metabox: prepare mql5 samples electron
-	$(call write_overlay,$(BUILD_DIR)/metabox.json)
+# NOTE: Linux metabox runs the Electron installed in the system; Windows metabox uses WebView2.
+metabox: prepare mql5 samples
+	@mkdir -p $(BUILD_DIR)
 	@$(SAY) run "Build metabox for Linux" \
-		$(GO) build -overlay $(BUILD_DIR)/metabox.json -ldflags "$(LDFLAGS)" -o $(METABOX) \
+		$(GO) build -ldflags "$(LDFLAGS)" -o $(METABOX) \
 		./cmd/metabox && info "$(BUILD_NAME)/metabox, $$(size $(METABOX))"
 
 # NOTE: Go takes a .syso file only from the package folder, so the external linker adds the
 # resources instead.
-metabox.exe: prepare mql5 samples electron
-	$(call write_overlay,$(BUILD_DIR)/metabox.exe.json)
+metabox.exe: prepare mql5 samples
 	@mkdir -p $(dir $(WINDOWS_RESOURCES))
 	@$(SAY) run "Compile Windows resources" \
 		$(WINDRES) -I pkg/ports/windows -O coff -o $(WINDOWS_RESOURCES) pkg/ports/windows/metabox.rc
 	@$(SAY) run "Build metabox.exe for Windows" \
 		env CGO_ENABLED=1 GOOS=windows GOARCH=amd64 CC=$(WINCC) \
-		$(GO) build -overlay $(BUILD_DIR)/metabox.exe.json \
-		-ldflags "$(LDFLAGS) -H windowsgui -linkmode external -extldflags $(WINDOWS_RESOURCES)" \
+		$(GO) build -ldflags "$(LDFLAGS) -H windowsgui -linkmode external -extldflags $(WINDOWS_RESOURCES)" \
 		-o $(METABOX_EXE) ./cmd/metabox && info "$(BUILD_NAME)/metabox.exe, $$(size $(METABOX_EXE))"
-
-electron:
-	@$(SAY) for pair in $(ELECTRON_PLATFORMS); do \
-		directory=$(ELECTRON_DIR)/$${pair%%:*}; archive=electron-v$(ELECTRON_VERSION)-$${pair##*:}.zip; \
-		mkdir -p $$directory; \
-		find $$directory -maxdepth 1 -name 'electron-*.zip*' ! -name $$archive -delete; \
-		if [ -f $$directory/$$archive ]; then \
-			ok "Electron $(ELECTRON_VERSION) ($${pair##*:}) is already downloaded"; \
-			continue; \
-		fi; \
-		step "Download Electron $(ELECTRON_VERSION) ($${pair##*:})"; \
-		if $(CURL) -o $$directory/$$archive.part $(ELECTRON_URL)/$$archive && \
-			mv $$directory/$$archive.part $$directory/$$archive; then \
-			ok "Electron $(ELECTRON_VERSION) ($${pair##*:}), $$(size $$directory/$$archive)"; \
-		else \
-			fail "Electron $(ELECTRON_VERSION) ($${pair##*:}) was not downloaded"; \
-			exit 1; \
-		fi; \
-	done
 
 commit: metabox metabox.exe mt5expert
 	@$(SAY) for library in $(LIBRARIES); do \
@@ -236,7 +195,7 @@ profile:
 clean:
 	@$(SAY) run "Remove the build files" bash -c "find . -type d -empty -delete && \
 		rm -f $(METABOX) $(METABOX_EXE) $(METABOX_DLL) $(BUILD_DIR)/metabox.h $(METABOX_LOG) \
-		$(WINDOWS_RESOURCES) $(BUILD_DIR)/metabox.json $(BUILD_DIR)/metabox.exe.json metabox_debug"
+		$(WINDOWS_RESOURCES) metabox_debug"
 	@$(MAKE) --no-print-directory -C $(SERIES_DIR) clean
 
 tidy:
@@ -245,5 +204,5 @@ tidy:
 vendor:
 	@$(SAY) run "Vendor the modules" $(GO) mod vendor
 
-.PHONY: all prepare metabox metabox.exe electron commit run serve mql5 format mt5expert test shots samples \
+.PHONY: all prepare metabox metabox.exe commit run serve mql5 format mt5expert test shots samples \
 	stress profile clean tidy vendor
