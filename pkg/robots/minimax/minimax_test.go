@@ -1,0 +1,307 @@
+package minimax
+
+import (
+	"math"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	"orion.io/tools/metabox/pkg/expert"
+	"orion.io/tools/metabox/pkg/market/providers/mt5"
+	"orion.io/tools/metabox/pkg/market/providers/mt5/types"
+	"orion.io/tools/metabox/pkg/market/providers/mt5/virtual"
+	"orion.io/tools/metabox/pkg/robots/robot"
+)
+
+type testJournal struct {
+	lines []string
+}
+
+const (
+	TestSymbol = "EURUSD"
+	TestStart  = 1704153600
+	TestTicks  = 6000
+)
+
+var _ robot.Journal = &testJournal{}
+
+func (self *testJournal) Record(level robot.Level, text string) {
+	self.lines = append(self.lines, string(level)+": "+text)
+}
+
+func (self *testJournal) has(text string) bool {
+	for _, line := range self.lines {
+		if strings.Contains(line, text) {
+			return true
+		}
+	}
+	return false
+}
+
+func testSeries(count int) []float64 {
+	result := make([]float64, count)
+	for index := range result {
+		value := float64(index)
+		result[index] = 1.1 + 0.004*math.Sin(value/40) + 0.001*math.Sin(value/7) +
+			0.0003*math.Sin(value*1.3)
+	}
+	return result
+}
+
+func testInputs(changes map[string]float64) map[string]float64 {
+	result := map[string]float64{}
+	for _, input := range Program.Inputs {
+		result[input.Key] = input.Value
+	}
+	for key, value := range changes {
+		result[key] = value
+	}
+	return result
+}
+
+func makeServer(t *testing.T, spec virtual.Symbol) *virtual.Virtual {
+	result, err := virtual.New(virtual.Config{Balance: 1000, Leverage: 500})
+	require.NoError(t, err)
+	require.NoError(t, result.AddSymbol(spec))
+	return result
+}
+
+func makeRobot(t *testing.T, server *virtual.Virtual, journal robot.Journal,
+	changes map[string]float64) mt5.Handler {
+	result, err := New(robot.Settings{Symbol: TestSymbol, Timeframe: 5, Magic: 7,
+		Inputs: testInputs(changes), Journal: journal})
+	require.NoError(t, err)
+	result.(expert.Binder).Bind(server)
+	return result
+}
+
+func play(t *testing.T, server *virtual.Virtual, handler mt5.Handler, prices []float64) {
+	for index, bid := range prices {
+		require.NoError(t, server.Tick(TestSymbol, &types.MqlTick{
+			Time: types.Datetime(TestStart + index), Bid: types.Double(bid),
+			Ask: types.Double(bid + 0.00008)}))
+		handler.OnTick()
+		server.Dispatch()
+	}
+}
+
+func dealComments(t *testing.T, server *virtual.Virtual) []string {
+	var result []string
+	require.True(t, server.HistorySelect(0, TestStart+TestTicks*10))
+	for index := range server.HistoryDealsTotal() {
+		ticket := server.HistoryDealGetTicket(index)
+		if kind := types.EnumDealType(server.HistoryDealGetInteger(ticket, types.DealType)); kind ==
+			types.DealTypeBuy || kind == types.DealTypeSell {
+			require.Equal(t, types.Long(7), server.HistoryDealGetInteger(ticket, types.DealMagic))
+			result = append(result, server.HistoryDealGetString(ticket, types.DealComment))
+		}
+	}
+	return result
+}
+
+func TestFamilyName_Values(t *testing.T) {
+	require.Equal(t, "Bessel", FamilyName(FamilyBessel))
+	require.Equal(t, "Butterworth", FamilyName(FamilyButterworth))
+	require.Equal(t, "Chebyshev", FamilyName(FamilyChebyshev))
+	require.Equal(t, "unknown", FamilyName(-1))
+	require.Equal(t, "unknown", FamilyName(3))
+}
+
+func TestFilter_Design(t *testing.T) {
+	{
+		var filter Filter
+		require.True(t, filter.Design(FamilyBessel, 2, 37.5))
+		require.Equal(t, 1, filter.count)
+		require.InDeltaSlice(t, []float64{0.00953624684637681, 0.01907249369275362,
+			0.00953624684637681, -1.6525848663542604, 0.6907298537397677},
+			filter.sections[0][:], 1e-12)
+	}
+	{
+		var filter Filter
+		require.True(t, filter.Design(FamilyButterworth, 8, 37.5))
+		require.Equal(t, 4, filter.count)
+		require.InDeltaSlice(t, []float64{0.006017700330027531, 0.012035400660055063,
+			0.006017700330027531, -1.6947855996356747, 0.7188564009557848},
+			filter.sections[3][:], 1e-12)
+	}
+	{
+		var filter Filter
+		require.True(t, filter.Design(FamilyChebyshev, 5, 37.5))
+		require.Equal(t, 3, filter.count)
+		require.InDeltaSlice(t, []float64{0.027920782152947347, 0.027920782152947347, 0,
+			-0.9441584356941054, 0}, filter.sections[2][:], 1e-12)
+		require.Equal(t, 37.5, filter.Period())
+	}
+	{
+		var filter Filter
+		require.False(t, filter.Design(FamilyBessel, 0, 20))
+		require.False(t, filter.Design(FamilyBessel, MaxOrder+1, 20))
+		require.False(t, filter.Design(-1, 2, 20))
+		require.False(t, filter.Design(FamilyChebyshev+1, 2, 20))
+		require.False(t, filter.Design(FamilyBessel, 2, 2))
+		require.False(t, filter.Design(FamilyBessel, 2, math.NaN()))
+		require.False(t, filter.Ready())
+	}
+}
+
+func TestFilter_Response(t *testing.T) {
+	for _, family := range []Family{FamilyBessel, FamilyButterworth, FamilyChebyshev} {
+		for _, order := range []int{1, 2, 3, 8} {
+			var filter Filter
+			require.True(t, filter.Design(family, order, 50))
+			filter.Reset(1.25)
+			for range 10 {
+				require.InDelta(t, 1.25, filter.Step(1.25), 1e-12)
+			}
+			filter.Reset(0)
+			peak := 0.0
+			for index := range 5000 {
+				output := filter.Step(math.Sin(2 * math.Pi * float64(index) / 50))
+				if index > 4000 {
+					peak = max(peak, math.Abs(output))
+				}
+			}
+			if family == FamilyChebyshev {
+				require.InDelta(t, math.Sqrt2/2, peak, 0.05)
+			} else {
+				require.InDelta(t, math.Sqrt2/2, peak, 0.02)
+			}
+		}
+	}
+}
+
+func TestNew_Errors(t *testing.T) {
+	for _, changes := range []map[string]float64{{"window": 16}, {"window": MaxWindow + 1},
+		{"harmonics": 1}, {"harmonics": 300}, {"family": 3}, {"family": 0.5}, {"order": 0},
+		{"order": 9}, {"refit": 0}, {"lots": 0}, {"stop": -1}} {
+		_, err := New(robot.Settings{Symbol: TestSymbol, Inputs: testInputs(changes)})
+		require.Error(t, err)
+	}
+	handler, err := New(robot.Settings{Symbol: TestSymbol, Inputs: testInputs(nil)})
+	require.NoError(t, err)
+	require.Equal(t, int64(1), handler.(*minimax).timeframe)
+	require.Equal(t, robot.NilJournal{}, handler.(*minimax).journal)
+}
+
+func TestMinimax_Init(t *testing.T) {
+	{
+		journal := &testJournal{}
+		server := makeServer(t, virtual.DefaultSymbol("GBPUSD"))
+		handler := makeRobot(t, server, journal, nil)
+		require.Equal(t, types.Int(types.InitFailed), handler.OnInit())
+		require.True(t, journal.has("error: symbol EURUSD is not available"))
+		handler.OnTick()
+		require.Zero(t, server.PositionsTotal())
+	}
+	{
+		journal := &testJournal{}
+		spec := virtual.DefaultSymbol(TestSymbol)
+		spec.VolumeMin, spec.VolumeStep, spec.FillingMode = 0.5, 0.5, types.SymbolFillingIoc
+		handler := makeRobot(t, makeServer(t, spec), journal, map[string]float64{"lots": 0.2})
+		require.Equal(t, types.Int(types.InitSucceeded), handler.OnInit())
+		require.True(t, journal.has("info: started on EURUSD: window 512 bars, 64 waves, "+
+			"filter Bessel order 2, volume 0.50"))
+		require.Equal(t, types.OrderFillingIoc, handler.(*minimax).filling)
+		handler.OnDeinit(1)
+		require.True(t, journal.has("info: stopped (reason 1)"))
+	}
+	{
+		spec := virtual.DefaultSymbol(TestSymbol)
+		spec.FillingMode = 0
+		handler := makeRobot(t, makeServer(t, spec), &testJournal{}, nil)
+		require.Equal(t, types.Int(types.InitSucceeded), handler.OnInit())
+		require.Equal(t, types.OrderFillingReturn, handler.(*minimax).filling)
+	}
+}
+
+func TestMinimax_Rejection(t *testing.T) {
+	journal := &testJournal{}
+	server := makeServer(t, virtual.DefaultSymbol(TestSymbol))
+	handler := makeRobot(t, server, journal, map[string]float64{"window": 64, "harmonics": 16,
+		"refit": 4, "lots": 20})
+	require.Equal(t, types.Int(types.InitSucceeded), handler.OnInit())
+	play(t, server, handler, testSeries(TestTicks))
+	require.Zero(t, server.PositionsTotal())
+	require.True(t, journal.has("error: order rejected:"))
+}
+
+func TestMinimax_Silent(t *testing.T) {
+	journal := &testJournal{}
+	server := makeServer(t, virtual.DefaultSymbol(TestSymbol))
+	handler := makeRobot(t, server, journal, map[string]float64{"window": 64, "harmonics": 16})
+	require.Equal(t, types.Int(types.InitSucceeded), handler.OnInit())
+	prices := make([]float64, 2000)
+	for index := range prices {
+		prices[index] = 1.1
+	}
+	play(t, server, handler, prices)
+	require.True(t, journal.has("warning: the spectrum has no dip: no filter, no trades"))
+	require.Zero(t, server.PositionsTotal())
+}
+
+func TestMinimax_Trading(t *testing.T) {
+	journal := &testJournal{}
+	server := makeServer(t, virtual.DefaultSymbol(TestSymbol))
+	handler := makeRobot(t, server, journal, map[string]float64{"window": 64, "harmonics": 16,
+		"refit": 4, "stop": 40})
+	require.Equal(t, types.Int(types.InitSucceeded), handler.OnInit())
+	play(t, server, handler, testSeries(TestTicks))
+	require.True(t, journal.has("info: first dip at "))
+	require.True(t, journal.has("info: buy 1.00 EURUSD at"))
+	require.True(t, journal.has("info: sell 1.00 EURUSD at"))
+	require.True(t, journal.has("by the turn of the filtered price"))
+	require.False(t, journal.has("error:"))
+	require.LessOrEqual(t, server.PositionsTotal(), types.Int(1))
+	comments := dealComments(t, server)
+	require.Greater(t, len(comments), 10)
+	stops := 0
+	for _, comment := range comments {
+		if strings.HasPrefix(comment, "[sl") {
+			stops++
+		}
+	}
+	require.NotZero(t, stops)
+	require.NotEqual(t, types.Double(1000), server.AccountInfoDouble(types.AccountBalance))
+}
+
+func TestSpectrum_Compute(t *testing.T) {
+	{
+		spectrum := MakeSpectrum(512)
+		require.True(t, spectrum.Compute(testSeries(512), 64))
+		require.Len(t, spectrum.Amplitude, 512)
+		require.Equal(t, 64, spectrum.Top)
+		require.Equal(t, 511, spectrum.Length)
+		for index, expected := range map[int]float64{0: 0.0019387099216747591,
+			10: 0.0021798178642247028, 100: 0.0038874342074075264, 300: 0.000989825516815836,
+			511: 9.862461268670207e-10} {
+			require.InDelta(t, expected, spectrum.Amplitude[index], 1e-14)
+		}
+		period, point, found := spectrum.FirstDip()
+		require.True(t, found)
+		require.Greater(t, point, 0)
+		require.InDelta(t, 511/spectrum.Frequency(point), period, 1e-9)
+	}
+	{
+		spectrum := MakeSpectrum(5000)
+		require.True(t, spectrum.Compute(testSeries(5000), 600))
+		require.Len(t, spectrum.Amplitude, SpectrumPoints)
+		require.Len(t, spectrum.residual, SpectrumSamples)
+	}
+	{
+		spectrum := MakeSpectrum(64)
+		require.False(t, spectrum.Compute(testSeries(7), 64))
+		require.False(t, spectrum.Compute(testSeries(64), 1))
+		_, _, found := spectrum.FirstDip()
+		require.False(t, found)
+	}
+	{
+		spectrum := MakeSpectrum(64)
+		values := make([]float64, 64)
+		for index := range values {
+			values[index] = float64(index)
+		}
+		require.True(t, spectrum.Compute(values, 16))
+		_, _, found := spectrum.FirstDip()
+		require.False(t, found)
+	}
+}

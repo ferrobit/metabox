@@ -10,6 +10,7 @@ import (
 	"orion.io/tools/metabox/pkg/market/providers/mt5"
 	"orion.io/tools/metabox/pkg/market/providers/mt5/types"
 	"orion.io/tools/metabox/pkg/market/providers/mt5/virtual"
+	"orion.io/tools/metabox/pkg/robots/minimax"
 )
 
 type testJournal struct {
@@ -66,8 +67,9 @@ func play(t *testing.T, server *virtual.Virtual, robot mt5.Handler, count int) {
 
 func TestCatalog_Programs(t *testing.T) {
 	programs := Catalog()
-	require.Len(t, programs, 1)
+	require.Len(t, programs, 2)
 	require.Equal(t, MaCrossID, programs[0].ID)
+	require.Equal(t, minimax.ID, programs[1].ID)
 	require.Equal(t, "MA Cross", programs[0].Name)
 	require.Len(t, programs[0].Inputs, 6)
 	programs[0].Inputs[0].Value = 99

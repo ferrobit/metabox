@@ -1122,6 +1122,11 @@ class ChartStudy {
     this.placed = new Map();
     this.atop = new Map();
     this.plot = element("div", "chart-plot");
+    // NOTE: The tooltip of ECharts sets `position: relative` on a plot whose computed position is not
+    // absolute. A plot of a hidden tab is out of the document and has no computed style, so an update
+    // there turned the plot relative: zero height, an empty chart until the tab was opened again. The
+    // inline value keeps ECharts away from it.
+    this.plot.style.position = "absolute";
     this.overlay = element("div", "chart-overlay");
     this.trade = element("div", "chart-trade");
     this.trade.hidden = true;

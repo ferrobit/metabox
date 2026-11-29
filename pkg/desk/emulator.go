@@ -36,6 +36,9 @@ type Emulator struct {
 	journal     []JournalRecord
 	note        uint64
 	deals       []DealRecord
+	history     []AccountPoint
+	sampleStep  int64
+	sampleNext  int64
 	state       State
 	failure     string
 	ticks       uint64
@@ -76,6 +79,8 @@ const (
 	JournalLimit   = 500
 	DealLimit      = 500
 	CurvePoints    = 160
+	HistoryLimit   = 600
+	HistoryStep    = 60000
 	BatchTicks     = 512
 	MaxWait        = time.Second
 	MinWait        = time.Millisecond
@@ -330,6 +335,7 @@ func (self *Emulator) Snapshot() Snapshot {
 	result := Snapshot{Settings: cloneSettings(self.settings), State: self.state,
 		Error: self.failure, Time: self.now(), Ticks: self.ticks,
 		Deals: append([]DealRecord{}, self.deals...), Journal: append([]JournalRecord{}, self.journal...),
+		History:   append([]AccountPoint{}, self.history...),
 		Symbols:   make([]SymbolRecord, 0, len(self.feed.streams)),
 		Positions: make([]PositionRecord, 0, int(target.PositionsTotal())),
 		Orders:    make([]OrderRecord, 0, int(target.OrdersTotal())),
@@ -397,6 +403,10 @@ func (self *Emulator) build() error {
 	}
 	self.virtual, self.feed, self.hub = target, feed{streams: streams}, hub{owner: self}
 	self.deals, self.ticks, self.state, self.failure = self.deals[:0], 0, StatePaused, ""
+	if self.history = self.history[:0]; cap(self.history) < 2*HistoryLimit {
+		self.history = make([]AccountPoint, 0, 2*HistoryLimit)
+	}
+	self.sampleStep, self.sampleNext = HistoryStep, 0
 	self.workers, self.anchored, self.clock = self.workers[:0], false, 0
 	if index, err := self.feed.peek(); err != nil {
 		return err
@@ -575,7 +585,25 @@ func (self *Emulator) step() (bool, error) {
 		}
 	}
 	self.virtual.Dispatch()
+	if self.clock >= self.sampleNext {
+		self.sample()
+	}
 	return true, nil
+}
+
+// NOTE: sample keeps the balance and the equity once in sampleStep of model time. A full history
+// NOTE: drops every second point and samples twice as rarely, so the whole replay always fits.
+func (self *Emulator) sample() {
+	if len(self.history) >= 2*HistoryLimit {
+		for index := range HistoryLimit {
+			self.history[index] = self.history[2*index+1]
+		}
+		self.history, self.sampleStep = self.history[:HistoryLimit], 2*self.sampleStep
+	}
+	self.history = append(self.history, AccountPoint{Time: self.clock,
+		Balance: float64(self.virtual.AccountInfoDouble(types.AccountBalance)),
+		Equity:  float64(self.virtual.AccountInfoDouble(types.AccountEquity))})
+	self.sampleNext = self.clock - self.clock%self.sampleStep + self.sampleStep
 }
 
 func (self *Emulator) halt(paused bool) {

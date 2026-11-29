@@ -1,6 +1,6 @@
 # Robots: how to change MA Cross or add your own
 
-A robot is one Go file in `pkg/robots`. It trades only through the MetaTrader 5 API (`mt5.API`),
+A robot is a Go file in `pkg/robots` or a package of its own in `pkg/robots/<name>`. It trades only through the MetaTrader 5 API (`mt5.API`),
 so the same code runs on a terminal emulator and on a real terminal.
 
 ## Where things are
@@ -8,7 +8,9 @@ so the same code runs on a terminal emulator and on a real terminal.
 | What | Where |
 |---|---|
 | The robot MA Cross | `pkg/robots/macross.go` |
-| List of robots (`registry`), `Program`, `Settings`, `Journal` | `pkg/robots/robots.go` |
+| The robot Minimax | `pkg/robots/minimax` |
+| List of robots (`registry`) | `pkg/robots/robots.go` |
+| `Program`, `Settings`, `Journal` (aliases in `pkg/robots/types.go`) | `pkg/robots/robot` |
 | Tests of the robot | `pkg/robots/robots_test.go` |
 | Terminal emulator that runs robots on test data | `pkg/desk` |
 
@@ -20,6 +22,22 @@ so the same code runs on a terminal emulator and on a real terminal.
 3. `open` sends a market order with a stop loss and a take profit.
 4. `close` closes the position on the opposite signal.
 5. `follow` moves the stop loss behind the price (trailing stop).
+
+## Minimax in five lines
+
+1. `update` builds bars of the timeframe from the bid; `add` keeps the last `window` closes.
+2. Every `refit` bars `fit` computes the Fourier spectrum of the window, the same as the chart
+   indicator FT (`Spectrum.Compute`), and finds its first dip from the long waves (`FirstDip`).
+3. The period of the dip becomes the cut-off of the low-pass filter of the chosen family and
+   order (`Filter.Design`: Bessel, Butterworth or Chebyshev 0.5 dB).
+4. The filter runs forward only (`Filter.Step`): a live robot cannot look ahead, so the line lags.
+   The chart runs the same sections forward and backward and has no lag.
+5. The filtered line turns up: buy 1 lot; turns down: sell. The opposite turn closes the position,
+   the stop loss closes it earlier.
+
+Attach Robot… takes the filter, the order and the waves of the FT indicator saved with the charts.
+1 lot of EURUSD needs about 220 USD of margin at 1:500: with a balance of 1000 USD use a leverage
+of 1:200 or more.
 
 ## Change the numbers (no code)
 
@@ -71,6 +89,7 @@ func (self *maCross) calm() bool {
 1. Copy `macross.go` to a new file, rename the type, the id and the `Program`.
 2. Keep `expert.NilHandler` embedded: it gives the robot the API and empty event handlers.
 3. Add one line to `registry` in `robots.go`: `{program: myProgram, factory: makeMyRobot}`.
+   A robot in its own package imports `pkg/robots/robot`, not `pkg/robots` (see Minimax).
 4. Keep the compile-time checks `var _ mt5.Handler = &myRobot{}`.
 
 The window and `/api/desk/robots` pick the new robot up by themselves.
@@ -80,8 +99,9 @@ The window and `/api/desk/robots` pick the new robot up by themselves.
 1. `go test ./pkg/robots/ ./pkg/desk/`
 2. `make run`, then Terminals → Add Terminal… → Terminal emulator: choose the test data and the
    speed, then Robots → Attach Robot….
-3. Watch the page of the robot (profit, trades, log), the tabs Positions, History and Journal,
-   and the deals on the chart of the emulator.
+3. Watch the page of the robot (balance and equity of the run, profit, trades, log), the tabs
+   Positions, History and Journal, and the deals on the chart of the emulator ("Chart to the
+   Side" on the robot page): entries, exits linked to them, stop losses.
 
 ## Good to know
 
@@ -90,5 +110,5 @@ The window and `/api/desk/robots` pick the new robot up by themselves.
 - A stop loss is filled at the first price beyond it. A spike in the test data closes the
   position at the price of the spike, as a real server does on a gap.
 - The replay is exact: the same data and inputs give the same deals after every restart.
-- Of the robots in the library of the window only MA Cross runs on the server; the others are
-  a demo of the window.
+- Of the robots in the library of the window only MA Cross and Minimax run on the server; the
+  others are a demo of the window.

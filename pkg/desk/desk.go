@@ -157,6 +157,13 @@ type RobotRecord struct {
 	Curve    []float64 `json:"curve"`
 }
 
+// NOTE: AccountPoint is a sample of the account taken while the test data plays.
+type AccountPoint struct {
+	Time    int64   `json:"time"`
+	Balance float64 `json:"balance"`
+	Equity  float64 `json:"equity"`
+}
+
 type JournalRecord struct {
 	ID     uint64 `json:"id"`
 	Time   int64  `json:"time"`
@@ -179,6 +186,7 @@ type Snapshot struct {
 	Deals     []DealRecord     `json:"deals"`
 	Instances []RobotRecord    `json:"instances"`
 	Journal   []JournalRecord  `json:"journal"`
+	History   []AccountPoint   `json:"history"`
 }
 
 type TradeRequest struct {

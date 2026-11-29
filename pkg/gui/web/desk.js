@@ -1314,6 +1314,7 @@ const desk = (() => {
     const signature = [snapshot.name, snapshot.state, snapshot.error, snapshot.speed, symbols.join(",")].join("|");
     Object.assign(item, { name: snapshot.name, status: REMOTE_STATUS[snapshot.state] || "disconnected",
       state: snapshot.state, error: snapshot.error || "", clock: snapshot.time, funds, symbols,
+      history: snapshot.history || [],
       note: snapshot.state === "error" ? snapshot.error || "error" : snapshot.state === "running" ?
         `replay ${speedLabel(snapshot.speed)}` : REMOTE_NOTES[snapshot.state] || snapshot.state,
       address: `test data, ${speedLabel(snapshot.speed)}`, server: "Emulator",
@@ -1665,20 +1666,48 @@ const desk = (() => {
               ["Price", price(position.price)]] });
         }
       }
+      // NOTE: An emulator keeps the deals that opened closed positions too: a robot that turns often
+      // shows every entry, the open position is marked by itself. A close by the stop loss or the take
+      // profit carries "[sl price]" or "[tp price]" in its comment.
+      const open = new Set(lines.filter((line) => line.kind === "position").map((line) => line.ticket));
+      const entries = new Map();
+      for (const deal of model.deals) {
+        if (real && deal.terminal === params.provider && deal.entry === "in" && deal.time >= first) {
+          entries.set(deal.position, deal);
+        }
+      }
+      for (const deal of model.deals) {
+        if (real && deal.terminal === params.provider && deal.symbol === params.symbol && deal.entry === "in" &&
+          !open.has(deal.position) && deal.time >= first && deal.time <= last && deal.price >= low &&
+          deal.price <= high) {
+          const holder = deal.robot ? instance(deal.robot) : null;
+          marks.push({ ...common, source: holder ? instanceTitle(holder) : terminal(params.provider).name,
+            robot: deal.robot, key: `${prefix}/entry/${deal.id}`, type: "trade", entry: "in", level: "info",
+            side: deal.side, index: indexOf(deal.time), time: deal.time, price: deal.price,
+            title: `${deal.side === "buy" ? "Buy" : "Sell"} ${deal.volume.toFixed(2)} ${symbol}`,
+            text: `Deal #${deal.ticket || deal.id} opened position #${deal.position} at ${price(deal.price)}.`,
+            facts: [["Ticket", String(deal.ticket || deal.id)], ["Position", String(deal.position)],
+              ["Volume", deal.volume.toFixed(2)], ["Price", price(deal.price)]] });
+        }
+      }
       for (const deal of model.deals) {
         if (deal.terminal === params.provider && deal.symbol === params.symbol && deal.entry === "out" &&
           deal.time >= first && deal.time <= last && deal.price >= low && deal.price <= high) {
           const holder = deal.robot ? instance(deal.robot) : null;
+          const reason = String(deal.comment || "").startsWith("[sl") ? "Stop loss" :
+            String(deal.comment || "").startsWith("[tp") ? "Take profit" : "Position closed";
+          const entry = entries.get(deal.position);
           marks.push({ ...common, source: holder ? instanceTitle(holder) : terminal(params.provider).name,
             robot: deal.robot, key: `${prefix}/deal/${deal.id}`, type: "trade", entry: "out",
-            level: deal.profit >= 0 ? "success" : "warning", side: deal.side, index: indexOf(deal.time),
-            time: deal.time, price: deal.price, profit: deal.profit,
-            title: `Position closed, ${deal.profit >= 0 ? "+" : "−"}${Math.abs(deal.profit).toFixed(2)}`,
+            level: reason === "Stop loss" ? "error" : deal.profit >= 0 ? "success" : "warning", side: deal.side,
+            index: indexOf(deal.time), time: deal.time, price: deal.price, profit: deal.profit,
+            link: entry && entry.time <= deal.time ? { index: indexOf(entry.time), price: entry.price } : undefined,
+            title: `${reason}, ${deal.profit >= 0 ? "+" : "−"}${Math.abs(deal.profit).toFixed(2)}`,
             text: `Deal #${deal.ticket || deal.id}: ${deal.side} ${deal.volume.toFixed(2)} ${symbol} at ` +
               `${price(deal.price)}.`,
             facts: [["Ticket", String(deal.ticket || deal.id)], ["Volume", deal.volume.toFixed(2)],
               ["Price", price(deal.price)],
-              ["Profit", deal.profit.toFixed(2)]] });
+              ["Profit", deal.profit.toFixed(2)], ...(deal.comment ? [["Comment", deal.comment]] : [])] });
         }
       }
     }

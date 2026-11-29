@@ -185,12 +185,32 @@ function openOrderDialog(preset) {
     } });
 }
 
+// NOTE: Inputs of a server robot are numbers. A number that picks one of a few names (the filter of
+// Minimax) is shown as a list of the names.
+const INPUT_CHOICES = { minimax: { family: ["Bessel", "Butterworth", "Chebyshev"] } };
+
+// NOTE: Minimax reads the spectrum like the chart indicator FT: a new robot takes the filter, the order
+// and the waves of the FT indicator saved with the charts, so it trades the filter set there.
+function spectrumInputs() {
+  try {
+    const list = JSON.parse(localStorage.getItem("metabox.chart.study") || "null");
+    const study = Array.isArray(list) ? list.find((record) => record && record.key === "spectrum") : null;
+    const inputs = study && study.inputs ? study.inputs : {};
+    return Object.fromEntries(["family", "order", "harmonics"].filter((key) =>
+      Number.isFinite(Number(inputs[key]))).map((key) => [key, Number(inputs[key])]));
+  } catch (error) {
+    return {};
+  }
+}
+
 function inputsGrid(program, values) {
   const grid = element("div", "form-grid inputs-grid");
   const controls = {};
+  const choices = INPUT_CHOICES[program.id] || {};
   for (const [key, label, fallback] of program.inputs) {
     const value = values && values[key] !== undefined ? values[key] : fallback;
-    controls[key] = inputOf("text", value, { inputMode: typeof fallback === "number" ? "decimal" : "text" });
+    controls[key] = choices[key] ? selectOf(choices[key].map((name, index) => [String(index), name]),
+      String(value)) : inputOf("text", value, { inputMode: typeof fallback === "number" ? "decimal" : "text" });
     grid.append(field(label, controls[key]));
   }
   grid.read = () => Object.fromEntries(program.inputs.map(([key, , fallback]) => {
@@ -210,7 +230,8 @@ function robotPicker(context, selected, values) {
     context.lead.set({ title: item.name, text: item.description });
     context.style.textContent = item.style;
     context.version.textContent = `v${item.version}`;
-    state.grid = inputsGrid(item, item.id === selected ? values : null);
+    state.grid = inputsGrid(item, item.id === selected && values ? values :
+      item.id === "minimax" ? spectrumInputs() : null);
     holder.replaceChildren(state.grid);
     inputs.setNote(`${item.inputs.length} parameters`);
   };

@@ -5,6 +5,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"orion.io/tools/metabox/pkg/market/providers/mt5/virtual"
 	"orion.io/tools/metabox/pkg/market/quote"
 	"orion.io/tools/metabox/pkg/robots"
+	"orion.io/tools/metabox/pkg/robots/minimax"
 )
 
 const (
@@ -125,6 +127,57 @@ func TestEmulator_Errors(t *testing.T) {
 	require.NoError(t, err)
 	_, err = NewEmulator(library, makeSettings(Source{Provider: "empty"}))
 	require.ErrorIs(t, err, ErrInvalid)
+}
+
+func TestEmulator_History(t *testing.T) {
+	library := makeLibrary(t)
+	settings := makeSettings(Source{Provider: "alpha", Symbols: []string{"eurusd"}})
+	settings.Balance, settings.Leverage = 1000, 500
+	{
+		emulator, err := NewEmulator(library, settings)
+		require.NoError(t, err)
+		defer emulator.Close()
+		require.NoError(t, emulator.AttachRobot(Robot{ID: "bot-2", Program: minimax.ID,
+			Symbol: "EURUSD", Timeframe: "s5", Magic: 78, Inputs: map[string]float64{"window": 64,
+				"harmonics": 16, "refit": 4, "stop": 40}}))
+		count, err := emulator.Advance(TestTicks + 1)
+		require.NoError(t, err)
+		require.Equal(t, TestTicks, count)
+		snapshot := emulator.Snapshot()
+		require.Equal(t, TestTicks/60, len(snapshot.History))
+		require.Equal(t, AccountPoint{Time: snapshot.History[0].Time, Balance: 1000, Equity: 1000},
+			snapshot.History[0])
+		require.Equal(t, int64(HistoryStep), snapshot.History[1].Time-snapshot.History[0].Time+
+			snapshot.History[0].Time%HistoryStep)
+		require.Equal(t, StateRunning, snapshot.Instances[0].State)
+		require.Greater(t, snapshot.Instances[0].Trades, 10)
+		require.True(t, journalHas(snapshot, "first dip at "))
+		require.True(t, journalHas(snapshot, "buy 1.00 EURUSD at"))
+		require.True(t, slices.ContainsFunc(snapshot.Deals, func(deal DealRecord) bool {
+			return deal.Robot == "bot-2" && strings.HasPrefix(deal.Comment, "[sl")
+		}))
+		require.NotEqual(t, 1000.0, snapshot.History[len(snapshot.History)-1].Balance)
+	}
+	{
+		emulator, err := NewEmulator(library, settings)
+		require.NoError(t, err)
+		defer emulator.Close()
+		emulator.sampleStep = 1
+		count, err := emulator.Advance(TestTicks)
+		require.NoError(t, err)
+		require.Equal(t, TestTicks, count)
+		snapshot := emulator.Snapshot()
+		require.LessOrEqual(t, len(snapshot.History), 2*HistoryLimit)
+		require.GreaterOrEqual(t, len(snapshot.History), HistoryLimit)
+		require.Greater(t, emulator.sampleStep, int64(64))
+		for index := 1; index < len(snapshot.History); index++ {
+			require.Less(t, snapshot.History[index-1].Time, snapshot.History[index].Time)
+		}
+		require.NoError(t, emulator.Restart())
+		snapshot = emulator.Snapshot()
+		require.Empty(t, snapshot.History)
+		require.Equal(t, int64(HistoryStep), emulator.sampleStep)
+	}
 }
 
 func TestEmulator_Pacing(t *testing.T) {

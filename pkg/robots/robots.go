@@ -5,57 +5,20 @@ import (
 	"slices"
 
 	"orion.io/tools/metabox/pkg/market/providers/mt5"
-	"orion.io/tools/metabox/pkg/market/providers/mt5/types"
+	"orion.io/tools/metabox/pkg/robots/minimax"
 )
 
-type Level string
 type Factory func(settings Settings) (mt5.Handler, error)
-
-type Journal interface {
-	Record(level Level, text string)
-}
-
-type Input struct {
-	Key   string  `json:"key"`
-	Title string  `json:"title"`
-	Value float64 `json:"value"`
-}
-
-type Program struct {
-	ID          string  `json:"id"`
-	Name        string  `json:"name"`
-	Version     string  `json:"version"`
-	Style       string  `json:"style"`
-	Description string  `json:"description"`
-	Inputs      []Input `json:"inputs"`
-}
-
-type Settings struct {
-	Symbol    string
-	Timeframe int64
-	Magic     types.Ulong
-	Inputs    map[string]float64
-	Journal   Journal
-}
-
-type NilJournal struct{}
 
 type entry struct {
 	program Program
 	factory Factory
 }
 
-const (
-	LevelInfo    Level = "info"
-	LevelWarning Level = "warning"
-	LevelError   Level = "error"
-)
-
 const DefaultTimeframe = 60
 
-var _ Journal = NilJournal{}
-
-var registry = []entry{{program: maCrossProgram, factory: makeMaCross}}
+var registry = []entry{{program: maCrossProgram, factory: makeMaCross},
+	{program: minimax.Program, factory: minimax.New}}
 
 func Catalog() []Program {
 	result := make([]Program, 0, len(registry))
@@ -120,7 +83,4 @@ func internalNew(id string, settings Settings) (mt5.Handler, error) {
 		}
 	}
 	return nil, fmt.Errorf("unknown robot '%v'", id)
-}
-
-func (self NilJournal) Record(level Level, text string) {
 }

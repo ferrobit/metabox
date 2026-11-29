@@ -381,6 +381,22 @@ const scenes = [
         await chip.hover();
         await chip.locator('button[title="Remove"]').click();
       }) },
+  { group: 'Chart', name: 'chart-tabs-switch', title: 'Back to a chart tab after another chart: the chart is drawn',
+    size: TALL, run: async (page) => {
+      const first = await chart(EURUSD, 'm15')(page);
+      await indicators('spectrum')(page, first);
+      await chart({ kind: 'test', provider: 'dukascopy', symbol: 'GBPUSD' })(page);
+      await page.waitForTimeout(LAYOUT_PAUSE);
+      for (const symbol of ['EURUSD', 'GBPUSD', 'EURUSD']) {
+        await page.locator('.mb-tab', { hasText: symbol }).first().click();
+        await page.waitForTimeout(LAYOUT_PAUSE);
+      }
+      const height = await page.evaluate((id) => views.get(id).chart.getHeight(), first);
+      if (height === 0) {
+        throw new Error('the chart of the tab has no height');
+      }
+      return first;
+    } },
   { group: 'Chart', name: 'chart-fourier-filter-zoomed', title: 'The filtered price follows a zoom to a quarter',
     size: TALL, run: steps(chart(EURUSD, 'm15'), indicators('spectrum'), command('view.panel'), clickPane(1, 0.12),
       narrow(0.25)) },

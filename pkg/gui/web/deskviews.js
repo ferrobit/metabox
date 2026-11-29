@@ -963,6 +963,68 @@ class EquityChart {
   }
 }
 
+// NOTE: Balance and equity of an emulated account over the model time of the replay: the balance moves
+// at every closed deal, the equity follows the open positions between them.
+class AccountChart {
+  constructor(host) {
+    this.host = host;
+    this.chart = null;
+    this.points = [];
+    this.observer = new ResizeObserver(() => {
+      if (this.chart) {
+        this.chart.resize();
+      } else {
+        this.draw();
+      }
+    });
+    this.observer.observe(host);
+  }
+
+  draw(points) {
+    this.points = points || this.points;
+    if (!this.host.isConnected || this.host.clientHeight === 0 || typeof echarts === "undefined") {
+      return;
+    }
+    const fresh = !this.chart;
+    if (fresh) {
+      this.chart = echarts.init(this.host, null, { renderer: "canvas" });
+    }
+    const colors = chartColors(this.host);
+    const first = this.points.length ? this.points[0].balance : 0;
+    const last = this.points.length ? this.points[this.points.length - 1].equity : 0;
+    const color = last >= first ? colors.up : colors.down;
+    const series = [
+      { name: "Equity", type: "line", data: this.points.map((point) => [point.time, point.equity]), showSymbol: false,
+        lineStyle: { width: 1.5, color }, itemStyle: { color }, areaStyle: { color: new echarts.graphic.LinearGradient(
+          0, 0, 0, 1, [{ offset: 0, color: alphaColor(color, 0.24) }, { offset: 1, color: alphaColor(color, 0) }]) } },
+      { name: "Balance", type: "line", step: "end", data: this.points.map((point) => [point.time, point.balance]),
+        showSymbol: false, lineStyle: { width: 1.5, color: colors.accent }, itemStyle: { color: colors.accent } }];
+    this.chart.setOption({
+      backgroundColor: "transparent", animation: false,
+      textStyle: { fontFamily: colors.font, color: colors.text, fontSize: 11 },
+      legend: { top: 0, right: 8, textStyle: { color: colors.text }, itemWidth: 14, itemHeight: 8 },
+      grid: { left: 8, right: 12, top: 24, bottom: 8, containLabel: true },
+      tooltip: { trigger: "axis", backgroundColor: colors.background, borderColor: colors.border,
+        textStyle: { color: colors.text, fontFamily: colors.mono, fontSize: 12 },
+        formatter: (items) => [stamp(items[0].value[0]), ...items.map((item) =>
+          `${item.seriesName} ${money(item.value[1])}`)].join("<br>") },
+      xAxis: { type: "time", axisLabel: { color: colors.text, hideOverlap: true }, axisTick: { show: false },
+        axisLine: { lineStyle: { color: colors.grid } }, splitLine: { show: false } },
+      yAxis: { type: "value", scale: true, position: "right", splitLine: { lineStyle: { color: colors.grid } },
+        axisLabel: { color: colors.text, fontFamily: colors.mono, formatter: (value) => money(value) } },
+      series,
+    }, { notMerge: fresh, lazyUpdate: true });
+  }
+
+  dispose() {
+    this.observer.disconnect();
+    if (this.chart) {
+      this.chart.dispose();
+      this.chart = null;
+    }
+  }
+}
+
 class HomeView {
   constructor() {
     this.name = "home";
@@ -1090,6 +1152,7 @@ class RobotView {
     this.box = element("div", "page-box");
     this.element.append(this.box);
     this.equity = null;
+    this.account = null;
     this.element.addEventListener("contextmenu", (event) => menus.context(event, () =>
       panelLayoutItems(dock.getPanel(this.id))));
   }
@@ -1108,6 +1171,10 @@ class RobotView {
     if (this.equity) {
       this.equity.dispose();
       this.equity = null;
+    }
+    if (this.account) {
+      this.account.dispose();
+      this.account = null;
     }
     if (!worker) {
       this.box.replaceChildren(emptyState("This robot was removed.", [["Show Robots", () => showSide("robots")]]));
@@ -1147,6 +1214,15 @@ class RobotView {
     const curve = section("Closed profit");
     const host = element("div", "equity-chart");
     curve.body.append(host);
+    // NOTE: An emulator samples its account while the test data plays: the page shows how the balance
+    // and the equity of the test account change during the run.
+    const history = owner && owner.remote ? section("Balance and equity", ["Chart to the Side", () =>
+      openSymbol("chart", { kind: "live", provider: worker.terminal, symbol: worker.symbol },
+        { fresh: true, side: "right" })]) : null;
+    const accountHost = element("div", "equity-chart");
+    if (history) {
+      history.body.append(accountHost);
+    }
     const inputs = section("Inputs", desk.demo ? ["Run in Tester", () => openRunDialog({ robot: worker.robot,
       inputs: worker.inputs })] : null);
     const facts = element("dl", "facts");
@@ -1164,7 +1240,7 @@ class RobotView {
     log.body.append(lines);
     const columns = element("div", "page-columns even");
     columns.append(inputs, log);
-    parts.push(tiles, curve, columns);
+    parts.push(tiles, ...(history ? [history] : []), curve, columns);
     if (positions.length !== 0) {
       const open = section("Open positions", ["Show all", () => showBottom("positions")]);
       const { table, body } = tableOf([["Ticket", "num"], ["Type"], ["Volume", "num"], ["Open price", "num"],
@@ -1185,6 +1261,10 @@ class RobotView {
     lines.scrollTop = lines.scrollHeight;
     this.equity = new EquityChart(host);
     this.equity.draw(worker.equity, "Profit");
+    if (history) {
+      this.account = new AccountChart(accountHost);
+      this.account.draw(owner.history || []);
+    }
     this.update();
   }
 
@@ -1192,6 +1272,10 @@ class RobotView {
     const worker = desk.instance(this.params.instance);
     if (!worker || !this.floating) {
       return;
+    }
+    const owner = desk.terminal(worker.terminal);
+    if (this.account && owner && owner.history !== this.account.points) {
+      this.account.draw(owner.history || []);
     }
     const profit = desk.model.positions.filter((position) => position.robot === worker.id)
       .reduce((sum, position) => sum + desk.positionProfit(position), 0);
@@ -1203,12 +1287,18 @@ class RobotView {
     if (this.equity) {
       this.equity.draw();
     }
+    if (this.account) {
+      this.account.draw();
+    }
   }
 
   dispose() {
     this.stop.forEach((stop) => stop());
     if (this.equity) {
       this.equity.dispose();
+    }
+    if (this.account) {
+      this.account.dispose();
     }
     views.delete(this.id);
   }
