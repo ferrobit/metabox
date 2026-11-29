@@ -304,6 +304,10 @@ const workbench = (() => {
   function createWindowControls() {
     const gui = window.metaboxGui;
     const titlebar = document.querySelector(".titlebar");
+    // NOTE: The WebView2 window on Windows keeps the system title bar with its own icon and name.
+    if (!gui && window.chrome && window.chrome.webview) {
+      document.documentElement.classList.add("system-titlebar");
+    }
     if (!gui || !titlebar) {
       return;
     }

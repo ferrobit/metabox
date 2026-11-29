@@ -435,6 +435,10 @@ button {
   height: var(--icon-size);
 }
 
+.system-titlebar .brand {
+  display: none;
+}
+
 .menubar {
   display: flex;
   min-width: 0;
