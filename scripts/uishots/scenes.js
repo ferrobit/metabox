@@ -29,6 +29,19 @@ const settings = (section) => call('openSettings', section);
 const side = (view) => call('showSide', view);
 const bottom = (id) => call('showBottom', id);
 const place = (view, position) => call('addSidePanel', view, position);
+// NOTE: Drags a button of the activity bar to a point of the window with the mouse, waits for the mark of
+// the place its view would take in the dock and drops it there.
+const dropButton = (view, x, y) => async (page) => {
+  const box = await page.locator(`.activity-button[data-view="${view}"]`).boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 40, box.y + 10, { steps: 4 });
+  await page.mouse.move(x, y, { steps: 8 });
+  await page.mouse.move(x + 1, y + 1);
+  await page.waitForFunction(() => !document.querySelector('.dock-drop').hidden);
+  await page.mouse.up();
+  await page.waitForFunction(() => document.querySelector('.dock-drop').hidden);
+};
 const menu = (label) => (page) => page.locator('.menubar-item', { hasText: label }).click();
 const item = (page, label) => page.locator('.menu-item', { hasText: label }).last().hover();
 const steps = (...list) => async (page) => {
@@ -45,10 +58,16 @@ const steps = (...list) => async (page) => {
 const EMULATOR = { 'GET /api/desk/terminals$': [mock.emulator()] };
 const BENCH = { 'GET /api/desk/terminals$': [mock.bench()] };
 const BROKE = { 'GET /api/desk/terminals$': [mock.broke()] };
+const PAIR = { 'GET /api/desk/terminals$': [mock.pair()],
+  'GET /api/desk/terminals/[^/]+/plots$': (query) => mock.plots(query, ['ma-cross', 'minimax']) };
 // NOTE: A scene without the demo starts like a window whose user has switched the demo off.
 const NO_DEMO = { 'metabox.demo': 'off' };
 const emulated = (page) => page.waitForFunction(() => desk.model.terminals.some((item) => item.remote) &&
   desk.model.instances.some((item) => item.remote));
+
+// NOTE: The lines of the robots come with the next poll of the desk: the chart adds them by itself.
+const robotLines = (count) => (page) => page.waitForFunction((count) =>
+  document.querySelectorAll('.chart-chip[data-id^="robot-"]').length >= count, count);
 
 const open = (name, params, options) => (page) => page.evaluate(([name, params, options]) => {
   const panel = openSymbol(name, params, options);
@@ -333,6 +352,11 @@ const scenes = [
     title: 'Side bar views dragged apart: one under another, one in the bottom panel, one at the right edge',
     run: steps(desk, place('robots', { referencePanel: 'side:market', direction: 'below' }),
       place('tester', { referencePanel: 'positions' }), place('terminals', { direction: 'right' })) },
+  { group: 'Workbench', name: 'main-activity-drop',
+    title: 'Buttons of the activity bar dropped on the dock: Robots at the right of the editor, Tester in the ' +
+      'bottom panel, Terminals at the right edge of the window',
+    run: steps(desk, dropButton('robots', 1250, 300), dropButton('tester', 700, 760),
+      dropButton('terminals', 1394, 400)) },
   { group: 'Workbench', name: 'main-side-restored', title: 'Side bar hidden with Ctrl+B and shown again keeps its views',
     run: steps(side('robots'), place('data', { referencePanel: 'side:market', direction: 'below' }),
       command('view.sidebar'), command('view.sidebar')) },
@@ -351,6 +375,14 @@ const scenes = [
     mock: EMULATOR, run: steps(emulated, chart(EMULATED, 'm5'), command('view.panel')) },
   { group: 'Chart', name: 'chart-test-robot', title: 'Test data: the robot of the chart, start and place of the replay',
     mock: BENCH, run: steps(emulated, chart(EURUSD)) },
+  { group: 'Chart', name: 'chart-test-robot-lines-off', title: 'Test data: the lines of the robots are switched off',
+    storage: { 'metabox.chart.options': JSON.stringify({ robotLines: false }) },
+    mock: BENCH, run: steps(emulated, chart(EURUSD)) },
+  { group: 'Chart', name: 'chart-test-robots-two',
+    title: 'Test data: two different robots on one chart, each draws its own lines',
+    mock: PAIR, run: steps(emulated, chart(EURUSD), robotLines(3)) },
+  { group: 'Chart', name: 'chart-test-robots-two-light', title: 'Test data: lines of two robots, light theme',
+    theme: 'themeModernLight', mock: PAIR, run: steps(emulated, chart(EURUSD), robotLines(3)) },
   { group: 'Chart', name: 'chart-test-robot-money',
     title: 'Test data: the replay stopped for lack of money, the error of the robot at its time, a stop out',
     mock: BROKE, run: steps(emulated, chart(EURUSD)) },

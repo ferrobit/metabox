@@ -581,6 +581,20 @@ button {
   box-shadow: inset 0 -2px 0 var(--mb-accent);
 }
 
+/* NOTE: Where a button of the activity bar dragged over the dock would put its view. */
+.dock-drop {
+  position: fixed;
+  z-index: 1000;
+  box-sizing: border-box;
+  border: 2px solid var(--mb-accent);
+  background: color-mix(in srgb, var(--mb-accent) 18%, transparent);
+  pointer-events: none;
+}
+
+.dock-drop[hidden] {
+  display: none;
+}
+
 .dock {
   position: relative;
   min-height: 0;

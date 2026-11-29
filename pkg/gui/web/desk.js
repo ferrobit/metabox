@@ -42,6 +42,8 @@ const desk = (() => {
   const REMOTE_DATA = "/api/test/providers";
   const REMOTE_POLL = 1000;
   const REMOTE_RETRY = 10000;
+  const PLOT_WATCH = 5000;
+  const PLOT_LIMIT = 1 << 18;
   const REMOTE_PROVIDER = "metatrader5";
   const REMOTE_LINK = "emulator";
   const REMOTE_STATUS = { running: "connected", finished: "connected" };
@@ -187,7 +189,7 @@ const desk = (() => {
   let base = DEMO_NOW;
   let started = 0;
   let next = random(20261126);
-  const remote = { timer: 0, delay: 0, sequence: 0, applied: 0, notes: new Map() };
+  const remote = { timer: 0, delay: 0, sequence: 0, applied: 0, notes: new Map(), plots: new Map() };
 
   function random(seed) {
     let value = seed >>> 0;
@@ -1396,6 +1398,149 @@ const desk = (() => {
       }
     }
     announce(result);
+    followPlots();
+  }
+
+  function plotState(id) {
+    let state = remote.plots.get(id);
+    if (!state) {
+      state = { epoch: 0, after: 0, clock: 0, stamp: "", watched: 0, busy: false, lines: new Map() };
+      remote.plots.set(id, state);
+    }
+    return state;
+  }
+
+  // NOTE: The lines of the robots of a terminal are asked for only while a chart shows them, and only
+  // when the terminal has moved. The desk keeps what it has read and asks for the points that came
+  // after: the answer starts at the asked moment, so the points of that moment are replaced.
+  function followPlots() {
+    const now = Date.now();
+    for (const [id, state] of [...remote.plots]) {
+      const item = terminal(id);
+      if (!item || !item.remote) {
+        remote.plots.delete(id);
+      } else if (now - state.watched < PLOT_WATCH && state.stamp !== plotStamp(item)) {
+        loadPlots(item, state);
+      }
+    }
+  }
+
+  function plotStamp(item) {
+    return `${item.ticks}|${item.state}|${item.robots}`;
+  }
+
+  async function loadPlots(item, state) {
+    if (state.busy) {
+      return;
+    }
+    state.busy = true;
+    const stamp = plotStamp(item);
+    const after = state.after;
+    try {
+      const data = await call("GET", `/terminals/${encodeURIComponent(item.id)}/plots?epoch=${state.epoch}` +
+        `&after=${after}`);
+      applyPlots(state, data, after);
+      state.stamp = stamp;
+      emit("plots", item.id);
+    } catch (error) {
+      state.stamp = "";
+    }
+    state.busy = false;
+  }
+
+  function applyPlots(state, data, after) {
+    if (data.epoch !== state.epoch) {
+      state.lines.clear();
+      state.epoch = data.epoch;
+    }
+    const seen = new Set();
+    for (const record of data.robots || []) {
+      for (const plot of record.plots || []) {
+        const key = `${record.robot}/${plot.key}`;
+        let line = state.lines.get(key);
+        if (!line) {
+          line = { time: [], value: [] };
+          state.lines.set(key, line);
+        }
+        seen.add(key);
+        Object.assign(line, { robot: record.robot, program: record.program, name: record.name, symbol: record.symbol,
+          key: plot.key, title: plot.title, pane: plot.pane || "", format: plot.format || "" });
+        let kept = line.time.length;
+        while (kept > 0 && line.time[kept - 1] >= after) {
+          kept--;
+        }
+        line.time.length = kept;
+        line.value.length = kept;
+        for (let index = 0; index < plot.time.length; index++) {
+          line.time.push(plot.time[index]);
+          line.value.push(plot.value[index] === null ? NaN : plot.value[index]);
+        }
+        if (line.time.length > PLOT_LIMIT) {
+          thinPlot(line);
+        }
+      }
+    }
+    for (const key of [...state.lines.keys()]) {
+      if (!seen.has(key)) {
+        state.lines.delete(key);
+      }
+    }
+    state.after = data.time || 0;
+    state.clock = data.time || 0;
+  }
+
+  // NOTE: A very long line loses every second point of its older half. A break of the line stays.
+  function thinPlot(line) {
+    const half = line.time.length >> 1;
+    let count = 0;
+    for (let index = 0; index < line.time.length; index++) {
+      if (index >= half || index % 2 === 1 || Number.isNaN(line.value[index])) {
+        line.time[count] = line.time[index];
+        line.value[count++] = line.value[index];
+      }
+    }
+    line.time.length = count;
+    line.value.length = count;
+  }
+
+  // NOTE: What the robots of a chart draw on it: the lines they look at when they decide. A group is
+  // the lines of one robot that share a place: over the prices (an empty pane) or in a pane of their
+  // own. A line holds its value until its next point and up to the clock of the terminal.
+  function chartPlots(params) {
+    const stand = bench(params);
+    const holder = stand || (params && params.kind === "live" ? terminal(params.provider) : null);
+    if (!holder || !holder.remote) {
+      return [];
+    }
+    const symbol = String(stand ? stand.symbols[0] || "" : params.symbol).toLowerCase();
+    const state = plotState(holder.id);
+    const idle = Date.now() - state.watched >= PLOT_WATCH;
+    state.watched = Date.now();
+    if (idle && state.stamp !== plotStamp(holder)) {
+      loadPlots(holder, state);
+    }
+    const groups = new Map();
+    for (const line of state.lines.values()) {
+      if (String(line.symbol).toLowerCase() !== symbol) {
+        continue;
+      }
+      const id = `robot:${holder.id}/${line.robot}/${line.pane}`;
+      if (!groups.has(id)) {
+        groups.set(id, { id, saved: `${line.program}/${line.pane}`, name: line.name, pane: line.pane,
+          format: line.format, clock: state.clock, lines: [] });
+      }
+      groups.get(id).lines.push(line);
+    }
+    // NOTE: Two robots of one program on a chart are told apart by their magic numbers.
+    for (const group of groups.values()) {
+      const [first] = group.lines;
+      const worker = instance(first.robot);
+      if (worker && state.lines.size !== 0 && [...state.lines.values()].some((line) => line.robot !== first.robot &&
+        line.program === first.program && String(line.symbol).toLowerCase() === symbol)) {
+        group.name = `${first.name} #${worker.magic}`;
+      }
+    }
+    return [...groups.values()];
   }
 
   // NOTE: An answer that comes after a newer one was applied is dropped. Without a server (a plain
@@ -1886,7 +2031,7 @@ const desk = (() => {
     cancelOrder, setTerminalStatus, saveTerminal, removeTerminal, restartTerminal, setRobotStatus, setAllRobots, attachRobot,
     removeRobot, bench, openBench, setReplayStart, setTerminalSpeed,
     startRun, stopRun, removeRun, runTrades, saveProvider, removeProvider, handles, request, series, tick,
-    pinJournal, flag, setFlag, chartMarks, refresh, setDemo,
+    pinJournal, flag, setFlag, chartMarks, chartPlots, refresh, setDemo,
     get demo() {
       return demo;
     },

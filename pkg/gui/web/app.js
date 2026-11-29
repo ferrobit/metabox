@@ -992,7 +992,8 @@ class SymbolView {
       };
       this.stopMarks = [desk.on("trade", () => this.schedule()), desk.on("robots", () => this.schedule()),
         desk.on("quotes", follow), desk.on("terminals", () => this.strip.update()),
-        desk.on("robots", () => this.strip.update()), desk.on("trade", () => this.strip.update())];
+        desk.on("robots", () => this.strip.update()), desk.on("trade", () => this.strip.update()),
+        desk.on("plots", (id) => this.followPlots(id))];
       this.robotButton.hidden = this.params.kind !== "live" && this.params.kind !== "test";
       this.strip.update();
     }
@@ -1059,6 +1060,14 @@ class SymbolView {
     this.study.draw(false, true);
     if (zoom && this.chart) {
       this.chart.dispatchAction({ type: "dataZoom", startValue: zoom.startValue, endValue: zoom.endValue });
+    }
+  }
+
+  // NOTE: The robots of the terminal of this chart have new points of their lines.
+  followPlots(id) {
+    const stand = desk.bench(this.params);
+    if ((stand && stand.id === id) || (this.params.kind === "live" && this.params.provider === id)) {
+      this.schedule();
     }
   }
 
@@ -1800,6 +1809,8 @@ function splitPanel(panel, side) {
   }
 }
 
+const SIDE_DROPS = { left: "left", right: "right", top: "above", bottom: "below" };
+
 function sideId(view) {
   return SIDE_PREFIX + view;
 }
@@ -1983,6 +1994,36 @@ function showSide(name) {
   }
   const panel = addSidePanel(view, dock.panels.length === 0 ? undefined : { direction: "left" });
   panel.api.group.api.setSize({ width: SIDEBAR_WIDTH });
+  syncGroups();
+  return panel;
+}
+
+// NOTE: A view of the side bar goes where its button of the activity bar was dropped: among the tabs of
+// a group (center), next to the group (an edge) or, without a group, to an edge of the whole dock.
+function placeSide(view, group, zone) {
+  if (!SIDE_VIEWS[view]) {
+    return null;
+  }
+  let panel = dock.getPanel(sideId(view));
+  if (!group) {
+    if (panel) {
+      panel.api.close();
+    }
+    panel = addSidePanel(view, { direction: SIDE_DROPS[zone] });
+    if (zone === "left" || zone === "right") {
+      panel.api.group.api.setSize({ width: SIDEBAR_WIDTH });
+    }
+  } else if (!panel) {
+    panel = addSidePanel(view, zone === "center" ? { referenceGroup: group } :
+      { referenceGroup: group, direction: SIDE_DROPS[zone] });
+  } else if (panel.group !== group || (zone !== "center" && group.panels.length > 1)) {
+    panel.api.moveTo({ group, position: zone });
+  }
+  storageSet(SIDE_VIEW_KEY, view);
+  setGroupVisible(panel.group, true);
+  panel.api.setActive();
+  scheduleSave();
+  refreshHeaders();
   syncGroups();
   return panel;
 }

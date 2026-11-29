@@ -9,6 +9,7 @@ import (
 
 	"orion.io/tools/metabox/pkg/catalog"
 	"orion.io/tools/metabox/pkg/market/quote"
+	"orion.io/tools/metabox/pkg/robots"
 )
 
 type State string
@@ -148,15 +149,16 @@ type DealRecord struct {
 
 type RobotRecord struct {
 	Robot
-	Name     string    `json:"name"`
-	State    State     `json:"state"`
-	Error    string    `json:"error"`
-	Started  int64     `json:"started"`
-	Trades   int       `json:"trades"`
-	Wins     int       `json:"wins"`
-	Profit   float64   `json:"profit"`
-	Drawdown float64   `json:"drawdown"`
-	Curve    []float64 `json:"curve"`
+	Name     string        `json:"name"`
+	State    State         `json:"state"`
+	Error    string        `json:"error"`
+	Started  int64         `json:"started"`
+	Trades   int           `json:"trades"`
+	Wins     int           `json:"wins"`
+	Profit   float64       `json:"profit"`
+	Drawdown float64       `json:"drawdown"`
+	Curve    []float64     `json:"curve"`
+	Plots    []robots.Plot `json:"plots"`
 }
 
 // NOTE: AccountPoint is a sample of the account taken while the test data plays.

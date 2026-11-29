@@ -445,6 +445,23 @@ func TestNewHandler_Desk(t *testing.T) {
 		require.Equal(t, http.StatusOK, status)
 	}
 	{
+		var plots desk.Plots
+		status, body := doRequest(t, "GET", api+"/terminals/emu-1/plots", "")
+		require.Equal(t, http.StatusOK, status)
+		require.NoError(t, json.Unmarshal([]byte(body), &plots))
+		require.NotZero(t, plots.Epoch)
+		require.Len(t, plots.Robots, 1)
+		require.Equal(t, "bot-5001", plots.Robots[0].Robot)
+		require.Equal(t, "fast", plots.Robots[0].Plots[0].Key)
+		require.Contains(t, body, `"title":"Slow average 8","pane":"","format":"price","time":[`)
+		status, body = doRequest(t, "GET", fmt.Sprintf("%v/terminals/emu-1/plots?epoch=%v&after=%v",
+			api, plots.Epoch, int64(math.MaxInt64)), "")
+		require.Equal(t, http.StatusOK, status)
+		require.Contains(t, body, `"time":[],"value":[]`)
+		status, _ = doRequest(t, "GET", api+"/terminals/emu-9/plots", "")
+		require.Equal(t, http.StatusNotFound, status)
+	}
+	{
 		status, _ := doRequest(t, "POST", api+"/terminals/emu-1/trade", `{`)
 		require.Equal(t, http.StatusBadRequest, status)
 		status, _ = doRequest(t, "POST", api+"/terminals/emu-1/trade", `{"action":"other"}`)

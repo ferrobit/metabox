@@ -22,6 +22,9 @@ const workbench = (() => {
   const ORDER_KEY = "metabox.activity.order";
   const buttons = new Map();
   const badges = new Map();
+  const DOCK_EDGE = 14;
+  const DOCK_SHARE = 0.2;
+  const GROUP_EDGE = 0.25;
   let dragged = null;
 
   function openThemeMenu(button) {
@@ -86,6 +89,93 @@ const workbench = (() => {
     bar.classList.toggle("drop-end", !!dragged && target === null);
   }
 
+  // NOTE: Where a dragged button of a side view would land in the dock: the group under the pointer and
+  // the part of it (an edge puts the view next to the group, the middle and the tab strip put it among
+  // the tabs), or an edge of the whole dock. Returns null outside of the dock.
+  function dropPlace(frame, event) {
+    const outer = frame.getBoundingClientRect();
+    const [x, y] = [event.clientX, event.clientY];
+    if (x < outer.left || x > outer.right || y < outer.top || y > outer.bottom) {
+      return null;
+    }
+    const part = (rect, zone) => ({ zone,
+      left: zone === "right" ? rect.left + rect.width / 2 : rect.left,
+      top: zone === "bottom" ? rect.top + rect.height / 2 : rect.top,
+      width: zone === "left" || zone === "right" ? rect.width / 2 : rect.width,
+      height: zone === "top" || zone === "bottom" ? rect.height / 2 : rect.height });
+    const edge = x - outer.left < DOCK_EDGE ? "left" : outer.right - x < DOCK_EDGE ? "right" :
+      y - outer.top < DOCK_EDGE ? "top" : outer.bottom - y < DOCK_EDGE ? "bottom" : "";
+    if (edge) {
+      const strip = part(outer, edge);
+      return { ...strip, group: null, width: edge === "left" || edge === "right" ? outer.width * DOCK_SHARE :
+        strip.width, height: edge === "top" || edge === "bottom" ? outer.height * DOCK_SHARE : strip.height,
+      left: edge === "right" ? outer.right - outer.width * DOCK_SHARE : strip.left,
+      top: edge === "bottom" ? outer.bottom - outer.height * DOCK_SHARE : strip.top };
+    }
+    const node = document.elementFromPoint(x, y);
+    const group = node ? dock.groups.find((item) => item.element.contains(node)) : null;
+    if (!group) {
+      return null;
+    }
+    const rect = group.element.getBoundingClientRect();
+    const header = group.element.querySelector(".dv-tabs-and-actions-container");
+    const across = (x - rect.left) / rect.width;
+    const along = (y - rect.top) / rect.height;
+    const zone = header && y <= header.getBoundingClientRect().bottom ? "center" : across < GROUP_EDGE ? "left" :
+      across > 1 - GROUP_EDGE ? "right" : along < GROUP_EDGE ? "top" : along > 1 - GROUP_EDGE ? "bottom" : "center";
+    return { ...part(rect, zone), group };
+  }
+
+  // NOTE: A button of a side view may be dropped on the dock: its view goes to that place (placeSide).
+  // The dock library knows only its own tabs, so the drop and its mark are made here.
+  function watchDock(frame) {
+    const mark = element("div", "dock-drop");
+    mark.hidden = true;
+    document.body.append(mark);
+    let place = null;
+    const side = () => {
+      const item = dragged ? items.find((entry) => entry.id === dragged.dataset.view) : null;
+      return item && item.side ? item.side : "";
+    };
+    const show = (next) => {
+      place = next;
+      mark.hidden = !next;
+      if (next) {
+        Object.assign(mark.style, { left: `${next.left}px`, top: `${next.top}px`, width: `${next.width}px`,
+          height: `${next.height}px` });
+      }
+    };
+    frame.addEventListener("dragover", (event) => {
+      if (!side()) {
+        return;
+      }
+      show(dropPlace(frame, event));
+      if (place) {
+        event.preventDefault();
+        event.stopPropagation();
+        event.dataTransfer.dropEffect = "move";
+      }
+    }, true);
+    frame.addEventListener("dragleave", (event) => {
+      if (place && !dropPlace(frame, event)) {
+        show(null);
+      }
+    }, true);
+    frame.addEventListener("drop", (event) => {
+      const view = side();
+      const target = place;
+      if (!view || !target) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      show(null);
+      placeSide(view, target.group, target.zone);
+      refresh();
+    }, true);
+    document.addEventListener("dragend", () => show(null));
+  }
+
   function watchDrag(bar) {
     bar.addEventListener("dragstart", (event) => {
       const button = event.target.closest && event.target.closest(".activity-button");
@@ -132,6 +222,7 @@ const workbench = (() => {
       return;
     }
     watchDrag(bar);
+    watchDock(document.getElementById("dock"));
     for (const item of ordered()) {
       if (item.id === "spacer") {
         const spacer = element("div", "activity-spacer");

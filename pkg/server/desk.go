@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"net/http"
+	"strconv"
 
 	"orion.io/tools/metabox/pkg/desk"
 	"orion.io/tools/metabox/pkg/robots"
@@ -30,6 +31,7 @@ func addDeskRoutes(mux *http.ServeMux, terminals *desk.Manager) {
 	mux.HandleFunc("POST /api/desk/terminals/{id}/pause", api.pauseTerminal)
 	mux.HandleFunc("POST /api/desk/terminals/{id}/restart", api.restartTerminal)
 	mux.HandleFunc("POST /api/desk/terminals/{id}/trade", api.trade)
+	mux.HandleFunc("GET /api/desk/terminals/{id}/plots", api.readPlots)
 	mux.HandleFunc("POST /api/desk/terminals/{id}/robots", api.attachRobot)
 	mux.HandleFunc("DELETE /api/desk/terminals/{id}/robots/{robot}", api.removeRobot)
 	mux.HandleFunc("POST /api/desk/terminals/{id}/robots/{robot}/start", api.startRobot)
@@ -127,6 +129,17 @@ func (self *deskHandler) trade(writer http.ResponseWriter, request *http.Request
 		writeError(writer, err)
 	} else {
 		writeJSON(writer, http.StatusOK, result)
+	}
+}
+
+func (self *deskHandler) readPlots(writer http.ResponseWriter, request *http.Request) {
+	query := request.URL.Query()
+	epoch, _ := strconv.ParseUint(query.Get("epoch"), 10, 64)
+	after, _ := strconv.ParseInt(query.Get("after"), 10, 64)
+	if plots, err := self.terminals.Plots(request.PathValue("id"), epoch, after); err != nil {
+		writeError(writer, err)
+	} else {
+		writeJSON(writer, http.StatusOK, plots)
 	}
 }
 

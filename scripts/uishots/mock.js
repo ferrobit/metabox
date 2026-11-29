@@ -497,6 +497,7 @@ const DESK_ROBOTS = [{ id: 'ma-cross', name: 'MA Cross', version: '1.5.0', style
     { key: 'trail', title: 'Trailing stop, points', value: 200 }] }];
 const DESK_SYMBOLS = [['dukascopy', 'EURUSD', 100000], ['dukascopy', 'GBPUSD', 100000], ['dukascopy', 'USDJPY', 100000],
   ['dukascopy', 'XAUUSD', 100], ['binance', 'BTCUSDT', 1]];
+const PLOT_EPOCH = 7;
 const TRADE_DONE = { retcode: 10009, comment: 'Request completed', order: 12, deal: 12, price: 1.0852, volume: 0.1 };
 
 function emulatorSymbol([provider, source, contractSize]) {
@@ -598,6 +599,48 @@ function broke() {
       { id: last + 2, time: DESK_TIME, source: base.name, robot: '', level: 'error', text: `replay paused: ${halt}` }] });
 }
 
+// NOTE: The bench with two different robots on one chart: MA Cross and Minimax.
+function pair() {
+  const base = bench();
+  const robot = { id: 'bot-5002', program: 'minimax', symbol: 'EURUSD', timeframe: 'M1', magic: 5002,
+    inputs: { window: 512, ticks: 1, harmonics: 64, family: 0, order: 2, refit: 16, lots: 0.01, stop: 300 },
+    stopped: false };
+  return Object.assign(base, { robots: [...base.robots, robot],
+    instances: [...base.instances, Object.assign({ name: 'Minimax', state: 'running', error: '',
+      started: DESK_TIME - 170 * 60000, trades: 5, wins: 3, profit: 2.4, drawdown: 0.2,
+      curve: [0, 1.1, -0.4, 0.9, 3.0, 2.4] }, robot)] });
+}
+
+// NOTE: The lines the robots of an emulator draw on the chart of EURUSD, up to the clock of the desk:
+// two averages of MA Cross and, when asked, the filtered price and the period of the filter of Minimax.
+function plots(query, programs) {
+  const ticks = ticksOf('EURUSD');
+  const after = Number(query && query.get('epoch')) === PLOT_EPOCH ? Number(query.get('after')) : 0;
+  const smooth = (share) => {
+    const time = [];
+    const value = [];
+    let level = ticks[1];
+    for (let index = 0; index < TICK_COUNT && ticks[index * 3] <= DESK_TIME; index++) {
+      level += (ticks[index * 3 + 1] - level) * share;
+      if (index >= 2 / share && index % 4 === 0 && ticks[index * 3] >= after) {
+        time.push(Math.floor(ticks[index * 3]));
+        value.push(round(level, 7));
+      }
+    }
+    return { time, value };
+  };
+  const steps = [[170, 96.4], [141, 81.2], [118, 104.9], [77, 88.3], [31, 93.6]]
+    .map(([minutes, period]) => [DESK_TIME - minutes * 60000, period]).filter(([time]) => time >= after);
+  const all = { 'ma-cross': { robot: 'bot-5001', program: 'ma-cross', name: 'MA Cross', symbol: 'EURUSD', plots: [
+    Object.assign({ key: 'fast', title: 'Fast average 12', pane: '', format: 'price' }, smooth(1 / 60)),
+    Object.assign({ key: 'slow', title: 'Slow average 48', pane: '', format: 'price' }, smooth(1 / 240))] },
+  minimax: { robot: 'bot-5002', program: 'minimax', name: 'Minimax', symbol: 'EURUSD', plots: [
+    Object.assign({ key: 'line', title: 'Filtered price', pane: '', format: 'price' }, smooth(1 / 25)),
+    { key: 'period', title: 'Period, samples', pane: 'Filter period', format: '',
+      time: steps.map(([time]) => time), value: steps.map(([, period]) => period) }] } };
+  return { epoch: PLOT_EPOCH, time: DESK_TIME, robots: (programs || ['ma-cross']).map((name) => all[name]) };
+}
+
 const ABOUT = { version: '0.2.0', revision: '3f9c2a71d0be', built: '2026-11-28T23:40:12Z', modified: false,
   go: 'go1.27.4', system: 'linux/amd64', modules: [
     ['github.com/BurntSushi/toml', 'v1.4.0'], ['github.com/andybalholm/brotli', 'v1.2.2'],
@@ -610,6 +653,7 @@ const ABOUT = { version: '0.2.0', revision: '3f9c2a71d0be', built: '2026-11-28T2
     ['golang.org/x/text', 'v0.40.0']].map(([path, version, local]) => ({ path, version, local: !!local })) };
 
 const ROUTES = [
+  ['GET', /^\/api\/desk\/terminals\/[^/]+\/plots$/, (match, query) => plots(query)],
   ['POST', /^\/api\/ping$/, () => ({})],
   ['POST', /^\/api\/browser$/, () => ({})],
   ['GET', /^\/api\/about$/, () => ABOUT],
@@ -704,5 +748,5 @@ function respond(method, url, overrides, delivered) {
   return { status: UNKNOWN_STATUS, json: { error: `no mock for ${key}` } };
 }
 
-module.exports = { respond, UNKNOWN_STATUS, benchmarkStatus, jobStatus, webStatus, emulator, bench, broke, planFor,
+module.exports = { respond, UNKNOWN_STATUS, benchmarkStatus, jobStatus, webStatus, emulator, bench, broke, pair, plots, planFor,
   MESSAGES, PROVIDERS, PLAN, SETTINGS };

@@ -177,6 +177,12 @@ SHOTS :=
 shots:
 	@$(SAY) run "Take the UI screenshots" $(NODE) scripts/uishots.js $(SHOTS)
 
+DESKCHECK :=
+
+deskcheck: metabox
+	@$(SAY) run "Check the robots on the real server" $(NODE) scripts/deskcheck.js --binary $(METABOX) \
+		$(DESKCHECK)
+
 samples: prepare
 	@$(SAY) run "Generate the format samples" $(NODE) scripts/websamples.js
 
@@ -204,5 +210,6 @@ tidy:
 vendor:
 	@$(SAY) run "Vendor the modules" $(GO) mod vendor
 
-.PHONY: all prepare metabox metabox.exe commit run serve mql5 format mt5expert test shots samples \
+.PHONY: all prepare metabox metabox.exe commit run serve mql5 format mt5expert test shots deskcheck \
+	samples \
 	stress profile clean tidy vendor

@@ -300,6 +300,18 @@ func (self *Manager) SetRobotActive(id, robot string, active bool) (Snapshot, er
 	return item.snapshot(), nil
 }
 
+func (self *Manager) Plots(id string, epoch uint64, after int64) (Plots, error) {
+	self.mutex.Lock()
+	item, err := self.find(id)
+	self.mutex.Unlock()
+	if err != nil {
+		return Plots{}, fmt.Errorf("desk.Plots failed: %w", err)
+	} else if item.emulator == nil {
+		return Plots{Robots: []RobotPlots{}}, nil
+	}
+	return item.emulator.Plots(epoch, after), nil
+}
+
 func (self *Manager) Trade(id string, request TradeRequest) (TradeResult, error) {
 	self.mutex.Lock()
 	item, err := self.ready(id)

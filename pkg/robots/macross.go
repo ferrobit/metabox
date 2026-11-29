@@ -35,6 +35,9 @@ type maCross struct {
 	journal   Journal
 	fast      average
 	slow      average
+	fastLine  Line
+	slowLine  Line
+	stamp     int64
 	lots      types.Double
 	stop      types.Double
 	take      types.Double
@@ -88,6 +91,10 @@ func makeMaCross(settings Settings) (mt5.Handler, error) {
 	}
 	return &maCross{symbol: settings.Symbol, timeframe: settings.Timeframe, magic: settings.Magic,
 		journal: settings.Journal, fast: makeAverage(fast), slow: makeAverage(slow),
+		fastLine: settings.Chart.Line(Plot{Key: "fast", Title: fmt.Sprintf("Fast average %v", fast),
+			Format: FormatPrice}),
+		slowLine: settings.Chart.Line(Plot{Key: "slow", Title: fmt.Sprintf("Slow average %v", slow),
+			Format: FormatPrice}),
 		lots: types.Double(inputs["lots"]), stop: types.Double(inputs["stop"]),
 		take: types.Double(inputs["take"]), trail: types.Double(inputs["trail"])}, nil
 }
@@ -152,6 +159,7 @@ func (self *maCross) OnTick() {
 	if !self.ready || !self.SymbolInfoTick(self.symbol, &self.tick) {
 		return
 	}
+	self.stamp = int64(self.tick.TimeMsc)
 	signal := self.update(int64(self.tick.Time), self.tick.Bid)
 	current, found := self.position()
 	if found && signal != 0 && current.buy != (signal > 0) {
@@ -174,7 +182,11 @@ func (self *maCross) update(seconds int64, price types.Double) int {
 	if self.barOpen {
 		self.fast.add(self.barClose)
 		self.slow.add(self.barClose)
+		if self.fast.full() {
+			self.fastLine.Add(self.stamp, float64(self.fast.value()))
+		}
 		if self.slow.full() {
+			self.slowLine.Add(self.stamp, float64(self.slow.value()))
 			trend := -1
 			if self.fast.value() >= self.slow.value() {
 				trend = 1

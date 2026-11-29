@@ -34,6 +34,8 @@ func run(arguments []string) int {
 	watchdog := flags.Bool("watchdog", false, "exit when the web page stops pinging the server")
 	engine := flags.String("engine", gui.DefaultEngine,
 		"desktop window engine on Linux: electron or native (WebKitGTK); Windows uses WebView2")
+	address := flags.String("address", server.DefaultAddress,
+		"address of the web server, for --serve (a second server next to a running metabox)")
 	if err := flags.Parse(arguments); err != nil {
 		return 2
 	}
@@ -85,7 +87,7 @@ func run(arguments []string) int {
 		}()
 	}
 	if *serve {
-		err = server.Serve(ctx, server.DefaultAddress, library, dictionary, terminals)
+		err = server.Serve(ctx, *address, library, dictionary, terminals)
 	} else {
 		err = runWindow(ctx, window, library, dictionary, terminals)
 	}

@@ -61,6 +61,9 @@ func internalNew(id string, settings Settings) (mt5.Handler, error) {
 	if settings.Journal == nil {
 		settings.Journal = NilJournal{}
 	}
+	if settings.Chart == nil {
+		settings.Chart = NilChart{}
+	}
 	for _, item := range registry {
 		if item.program.ID != id {
 			continue

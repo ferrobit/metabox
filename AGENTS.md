@@ -169,8 +169,8 @@
 
 - `make` (`all`) builds everything, so one run shows whether the whole project builds: `prepare`,
   `mql5` (generators and `format`), `samples`, `metabox`, `metabox.exe`, `mt5expert`,
-  `commit`. A new generator or build target goes into `all` too. Checks (`test`, `shots`) and
-  long runs (`stress`, `profile`) stay separate.
+  `commit`. A new generator or build target goes into `all` too. Checks (`test`, `shots`,
+  `deskcheck`) and long runs (`stress`, `profile`) stay separate.
 - The user makes commits through `make`: the phony target `commit`, the last
   step of `all`, runs after `metabox`, `metabox.exe` and `mt5expert` are built. If
   `scripts/commit.txt` exists, it runs `git add -A`, `git commit -F
@@ -207,4 +207,39 @@
 - `pkg/desk` runs robots on terminal emulators: `virtual.Virtual` plus a replay of test data plus a
   loopback bridge per robot. Design and the HTTP API: `docs/architecture.md`.
 - A new endpoint of `/api/desk` gets a mock in `scripts/uishots/mock.js` in the same change.
+- A robot shows what it decides by: it asks `settings.Chart.Line(robot.Plot{...})` for its lines
+  when it is created and adds points in `OnTick` (`docs/robots.md`, "Show what the robot looks
+  at"). A new robot draws at least the line it trades on.
+
+### Check stand of the robots
+
+`scripts/deskcheck.js` is the repeatable check of robots on the real server; run it after every
+change of a robot, of `pkg/desk`, of `/api/desk` or of the robot lines on the chart, before
+reporting the change.
+
+- Build first: `go build -o /tmp/metabox ./cmd/metabox` (needs `pkg/gui/icon.png`), then
+  `node scripts/deskcheck.js --binary /tmp/metabox`. On the computer of the user `make deskcheck`
+  does both. Playwright is found as in `scripts/uishots.js`.
+- It starts the server on its own port (8820, `--address` of `metabox --serve`) with its own
+  config folder under `/tmp/metabox-deskcheck` (`--work`), so a running metabox and the data of
+  the user are not touched. Nothing is written into the source tree.
+- It imports synthetic ranging ticks of EURUSD (`--ticks`, or a MetaTrader 5 tick file with
+  `--file`, `--symbol`), makes an emulator of that one symbol, attaches every robot of the
+  catalog (`--robots minimax,ma-cross`; a name twice gives two instances; `--input
+  minimax.lots=0.01`), plays the data at full speed and prints one line per check:
+  the replay ended, every tick was played, every robot is still running, no errors in the
+  journal, every line has points in the order of time inside the replay, a price line stays
+  near the prices. Then it opens the chart of the test data in headless Chromium and checks that
+  every group of lines is on it, that the switch "Lines of Robots" takes them away and brings
+  them back, and that the page logs no errors.
+- Read the output: `ok` / `FAIL` per check, exit code 0 / 1 (2: the stand could not run, see
+  `server.log` in the work folder). Look at `shots/chart.png`, `shots/chart-zoom.png` and
+  `shots/chart-lines-off.png` in the work folder before reporting: the lines must follow the
+  prices and end at the place of the replay.
+- `--keep` leaves the server running for a look by hand or with Playwright; kill the printed pid
+  afterwards. `--no-shots` skips the browser.
+- A new robot needs no change of the stand. A new kind of thing a robot gives to the window
+  gets its check in `run` or `shoot` of the script in the same change. The static look of the
+  lines (two robots on one chart, the switch off) is in the scenes `chart-test-robots-two`,
+  `chart-test-robot-lines-off` of `scripts/uishots/scenes.js`.
 - `docs/robots.md` tells how to change MA Cross and how to add a robot; keep it short and current.

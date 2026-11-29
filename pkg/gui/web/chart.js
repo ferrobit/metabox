@@ -6,10 +6,11 @@
 
 const CHART_OPTIONS_KEY = "metabox.chart.options";
 const CHART_STUDY_KEY = "metabox.chart.study";
+const CHART_ROBOT_KEY = "metabox.chart.robots";
 const CHART_OPTION_DEFAULTS = { smoothing: 0, animation: true, follow: true, tooltip: true, ask: true, area: true,
   gradient: true, spread: true, bands: true, zones: true, grid: true, crosshair: true, slider: true,
   trades: true, signals: true, notes: true, lines: true, last: true, flashHold: 0.2, flashFade: 0.5, muted: [],
-  pauses: true, pauseMarks: true, calm: true };
+  pauses: true, pauseMarks: true, calm: true, robotLines: true };
 // NOTE: Everything a chart draws beyond the price itself has its own switch: [option, label, description].
 // Settings and the chart menu are built from this list, so a new decoration is one line here.
 const CHART_DECORATIONS = [
@@ -41,7 +42,7 @@ const FLASH_LIMIT = 1;
 const FLASH_STEP = 0.05;
 const FLASH_LEAST = 0.001;
 const CHART_OPTION_LABELS = [["trades", "Trades"], ["signals", "Signals"], ["notes", "Robot Notes"],
-  ["lines", "Position and Order Lines"], ["last", "Last Price Line"]];
+  ["lines", "Position and Order Lines"], ["last", "Last Price Line"], ["robotLines", "Lines of Robots"]];
 const SMOOTHING_LABELS = ["No smoothing", "Light smoothing", "Strong smoothing"];
 const SMOOTHING_TICKS = [0, 6, 24];
 const DEFAULT_STUDY = [{ key: "sma", inputs: { period: 20 } }, { key: "rsi", inputs: { period: 14 } }];
@@ -137,6 +138,15 @@ function applyHighlight() {
   root.style.setProperty("--flash-hold", `${hold}s`);
   root.style.setProperty("--flash-fade", `${Math.max(fade, FLASH_LEAST)}s`);
   root.dataset.quoteHighlight = hold + fade > 0 ? "on" : "off";
+}
+
+function robotChoices() {
+  try {
+    const kept = JSON.parse(localStorage.getItem(CHART_ROBOT_KEY) || "null");
+    return kept && typeof kept === "object" ? kept : {};
+  } catch (error) {
+    return {};
+  }
 }
 
 function chartStore(key, value) {
@@ -695,7 +705,46 @@ const INDICATORS = [
 const INDICATOR_GROUPS = { price: "On the price", pane: "In a pane below" };
 
 function indicatorOf(key) {
-  return INDICATORS.find((item) => item.key === key);
+  return INDICATORS.find((item) => item.key === key) || ROBOT_INDICATORS.get(key);
+}
+
+// NOTE: A robot draws its own lines on the chart of its symbol: what it looks at when it decides (see
+// desk.chartPlots). Every group of them is an indicator without inputs that the chart adds by itself
+// and takes away with the robot. A single line over the prices is colored by its direction.
+const ROBOT_INDICATORS = new Map();
+
+function robotIndicator(group) {
+  let indicator = ROBOT_INDICATORS.get(group.id);
+  if (!indicator) {
+    indicator = { key: group.id, robot: true, inputs: [],
+      compute: (source) => ({ parts: indicator.plots.lines.map((plot, index) => line(plot.title,
+        robotValues(source, plot, indicator.plots.clock), { color: index,
+          colored: !indicator.plots.pane && indicator.plots.lines.length === 1 })) }) };
+    ROBOT_INDICATORS.set(group.id, indicator);
+  }
+  const titles = group.lines.map((plot) => plot.title).join(", ");
+  return Object.assign(indicator, { plots: group, short: group.pane ? `${group.name} · ${group.pane}` : group.name,
+    title: group.pane ? `${group.name}: ${group.pane}` : `${group.name}: lines over the prices`,
+    group: group.pane ? "pane" : "price", format: group.format,
+    about: `Drawn by the robot, this is what it looks at when it decides: ${titles}.` });
+}
+
+// NOTE: The value of a line of a robot at every bar: its last point before the end of the bar. A line
+// holds its value up to the clock of its terminal; a point that is not a number breaks the line.
+function robotValues(source, plot, clock) {
+  const result = new Float64Array(source.count).fill(NaN);
+  const time = plot.time;
+  const value = plot.value;
+  let point = 0;
+  let last = NaN;
+  for (let index = 0; index < source.count && (point < time.length || source.time[index] <= clock); index++) {
+    const end = index + 1 < source.count ? source.time[index + 1] : Infinity;
+    while (point < time.length && time[point] < end) {
+      last = value[point++];
+    }
+    result[index] = last;
+  }
+  return result;
 }
 
 function packSeries(...columns) {
@@ -1184,9 +1233,20 @@ class ChartStudy {
       state: record && record.state !== undefined && indicator.click ? record.state : null };
   }
 
+  // NOTE: The lines of the robots are not kept with the indicators of the chart: the chart adds them by
+  // itself. What the user chose for them (hidden, place, height, color) is kept per robot program.
   persist() {
-    const saved = this.items.map(({ key, inputs, color, placement, height, hidden, direction, state }) =>
-      ({ key, inputs, color, placement, height, hidden, direction, state }));
+    const saved = this.items.filter((item) => !item.guest)
+      .map(({ key, inputs, color, placement, height, hidden, direction, state }) =>
+        ({ key, inputs, color, placement, height, hidden, direction, state }));
+    const guests = this.items.filter((item) => item.guest);
+    if (guests.length !== 0) {
+      const kept = robotChoices();
+      for (const { saved: name, color, placement, height, hidden, direction } of guests) {
+        kept[name] = { color, placement, height, hidden, direction };
+      }
+      chartStore(CHART_ROBOT_KEY, kept);
+    }
     this.view.params.indicators = saved;
     if (this.view.api && this.view.api.updateParameters) {
       this.view.api.updateParameters({ indicators: saved });
@@ -1204,9 +1264,36 @@ class ChartStudy {
   }
 
   remove(id) {
-    this.items = this.items.filter((item) => item.id !== id);
+    this.items = this.items.filter((item) => item.id !== id || item.guest);
     this.persist();
     this.draw(false);
+  }
+
+  // NOTE: The lines of the robots of this chart become its indicators, the lines of a robot that is
+  // gone leave it. Returns whether the list of the indicators changed.
+  adopt(groups) {
+    const wanted = new Map(groups.map((group) => [group.id, group]));
+    const count = this.items.length;
+    this.items = this.items.filter((item) => !item.guest || wanted.has(item.key));
+    let changed = this.items.length !== count;
+    for (const group of groups) {
+      robotIndicator(group);
+      if (!this.items.some((item) => item.key === group.id)) {
+        const choice = robotChoices()[group.saved] || {};
+        const used = new Set(this.items.map((item) => item.color));
+        let color = Number.isInteger(choice.color) ? choice.color : 0;
+        while (!Number.isInteger(choice.color) && used.has(color) && color < STUDY_COLORS.length - 1) {
+          color++;
+        }
+        this.items.push({ id: `robot-${++this.sequence}`, key: group.id, guest: true, saved: group.saved, inputs: {},
+          color, placement: choice.placement === "main" || choice.placement === "pane" ? choice.placement :
+            group.pane ? "pane" : "main",
+          height: choice.height > 0 ? choice.height : PANE_HEIGHT, hidden: !!choice.hidden,
+          direction: choice.direction !== false, state: null });
+        changed = true;
+      }
+    }
+    return changed;
   }
 
   change(id, patch) {
@@ -1219,7 +1306,7 @@ class ChartStudy {
   }
 
   clear() {
-    this.items = [];
+    this.items = this.items.filter((item) => item.guest);
     this.persist();
     this.draw(false);
   }
@@ -1373,6 +1460,7 @@ class ChartStudy {
     this.source = source;
     this.pauses = chartOptions.pauseMarks ? this.pauseMarks(source) : EMPTY_SERIES;
     this.results.clear();
+    this.adopt(count > 0 && chartOptions.robotLines ? desk.chartPlots(view.params) : []);
     const frame = this.frame();
     this.fitted = frame ? frame.join(":") : "";
     for (const item of this.items) {
@@ -2453,8 +2541,10 @@ class ChartStudy {
     const actions = element("span", "chart-chip-actions");
     actions.append(iconButton(item.hidden ? "eye-closed" : "eye", item.hidden ? "Show" : "Hide",
       () => this.change(item.id, { hidden: !item.hidden })),
-    iconButton("settings-gear", "Settings", () => openIndicatorPopover(this, item.id, name)),
-    iconButton("close", "Remove", () => this.remove(item.id)));
+    iconButton("settings-gear", "Settings", () => openIndicatorPopover(this, item.id, name)));
+    if (!item.guest) {
+      actions.append(iconButton("close", "Remove", () => this.remove(item.id)));
+    }
     chip.append(name, values, actions);
     this.chips.push({ item, values });
     return chip;
@@ -2649,8 +2739,8 @@ function openIndicatorPopover(study, id, anchor) {
       }
       body.append(switchControl("Visible", "A hidden indicator keeps its settings.", !item.hidden,
         (value) => study.change(item.id, { hidden: !value })));
-      body.append(popoverActions([{ label: "Remove", className: "danger", action: () => study.remove(item.id) },
-        { label: "Add Another…", action: () => openIndicatorPicker(study, anchor.isConnected ? anchor :
+      body.append(popoverActions([...(item.guest ? [] : [{ label: "Remove", className: "danger",
+        action: () => study.remove(item.id) }]), { label: "Add Another…", action: () => openIndicatorPicker(study, anchor.isConnected ? anchor :
           study.view.indicatorButton), keep: true }]));
     } });
 }

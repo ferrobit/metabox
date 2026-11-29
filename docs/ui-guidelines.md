@@ -24,7 +24,9 @@ status bar    terminals · robots · equity · last message · demo mark · them
 - The activity bar only shows and hides side views. A click on the icon of the view in front puts
   it away: a view alone in its side bar is hidden with it and keeps its place, a view among other
   tabs is closed. The icons are dragged into any order, also under the spacer; the order is kept
-  in `metabox.activity.order`.
+  in `metabox.activity.order`. An icon of a side view dropped on the dock puts its view there
+  (`placeSide`): on the middle or the tab strip of a group among its tabs, on an edge of a group
+  next to it, on an edge of the window as a new column or row. A mark shows the place.
 - A side view is a panel of the dock like Output: its tab is dragged to another group, to an edge
   (a second side bar, a split of the column) or out into a floating window. Views in one side bar
   are tabs: up to three, the one in front has a caption and the others are icons; from four on
@@ -262,6 +264,12 @@ One chart is one price plot with linked panes below it. The code is `ChartStudy`
   note is a round icon over the bar in the tone of its level: info, warning, error, success.
   Positions and orders are price lines with a label; the last price is a dashed line with a tag
   on the scale.
+- **Lines of robots.** A robot attached to the chart draws what it decides by (`desk.chartPlots`):
+  its lines over the prices are one chip of the legend named after the robot, every pane of it is
+  another. The chart adds and removes them by itself; a chip has an eye and settings and no
+  "Remove". A single line over the prices is colored by its direction. A line ends at the place
+  of the replay and breaks where the robot was stopped. The switch "Lines of Robots" takes all of
+  them away.
 - **The robots of a chart live in a strip under its toolbar** (`RobotStrip`): name, state, the
   main inputs, profit, balance and equity with a sparkline, stop and start. On a chart of test
   data the strip also holds the replay: Start or Pause, speed, "Start From Here" (a toggle, the

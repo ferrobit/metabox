@@ -10,9 +10,10 @@ so the same code runs on a terminal emulator and on a real terminal.
 | The robot MA Cross | `pkg/robots/macross.go` |
 | The robot Minimax | `pkg/robots/minimax` |
 | List of robots (`registry`) | `pkg/robots/robots.go` |
-| `Program`, `Settings`, `Journal` (aliases in `pkg/robots/types.go`) | `pkg/robots/robot` |
+| `Program`, `Settings`, `Journal`, `Chart`, `Line`, `Plot` (aliases in `pkg/robots/types.go`) | `pkg/robots/robot` |
 | Tests of the robot | `pkg/robots/robots_test.go` |
 | Terminal emulator that runs robots on test data | `pkg/desk` |
+| Check stand: robots on the real server, their lines on the chart | `scripts/deskcheck.js` |
 
 ## MA Cross in five lines
 
@@ -25,15 +26,19 @@ so the same code runs on a terminal emulator and on a real terminal.
 
 ## Minimax in five lines
 
-1. `update` builds bars of the timeframe from the bid; `add` keeps the last `window` closes.
-2. Every `refit` bars `fit` computes the Fourier spectrum of the window, the same as the chart
+1. `update` takes a sample of the bid: every N-th tick (input `ticks`, default 1) or, with
+   `ticks` 0, the close of a bar of the timeframe; `add` keeps the last `window` samples.
+2. Every `refit` samples `fit` computes the Fourier spectrum of the window, the same as the chart
    indicator FT (`Spectrum.Compute`), and finds its first dip from the long waves (`FirstDip`).
 3. The period of the dip becomes the cut-off of the low-pass filter of the chosen family and
    order (`Filter.Design`: Bessel, Butterworth or Chebyshev 0.5 dB).
 4. The filter runs forward only (`Filter.Step`): a live robot cannot look ahead, so the line lags.
    The chart runs the same sections forward and backward and has no lag.
 5. The filtered line turns up: buy 1 lot; turns down: sell. The opposite turn closes the position,
-   the stop loss closes it earlier.
+   the stop loss closes it earlier. A refit that replaces the filter is not a turn by itself.
+
+Minimax draws what it looks at: the filtered price over the prices (green while it rises, red
+while it falls: a change of the color is a signal) and the period of the filter in a pane.
 
 Attach Robot… takes the filter, the order and the waves of the FT indicator saved with the charts.
 1 lot of EURUSD needs about 220 USD of margin at 1:500: with a balance of 1000 USD use a leverage
@@ -94,12 +99,35 @@ func (self *maCross) calm() bool {
 
 The window and `/api/desk/robots` pick the new robot up by themselves.
 
+## Show what the robot looks at (lines on the chart)
+
+A robot may draw its own lines on the chart of its symbol: averages, a filtered price, a level,
+anything it decides by. The chart adds them by itself while the robot is attached and updates
+them as the replay goes; several robots on one chart draw each its own.
+
+1. When the robot is created, ask for every line once: `settings.Chart.Line(robot.Plot{Key: "fast",
+   Title: "Fast average 12", Format: robot.FormatPrice})`. Keep the returned `robot.Line`.
+2. In `OnTick`, when the value changes, call `line.Add(int64(tick.TimeMsc), value)`. It does not
+   allocate. The line holds its value until the next point, so add a point only on a change.
+3. `Plot.Pane` empty: the line lies over the prices. Lines with the same `Pane` share one pane
+   under the prices and `Pane` is its title ("Filter period"). `Format`: `FormatPrice` (digits of
+   the symbol), `FormatPoints`, `FormatNumber`.
+4. A single line over the prices is colored by its direction; several lines get colors of their own.
+
+The emulator keeps the last 4096 points of a line as they came and a thinned history (131072
+points at most), breaks the line where the robot was stopped and gives the points to the window
+through `GET /api/desk/terminals/{id}/plots?epoch=&after=`. The switch "Lines of Robots" (chart
+menu and Settings → Charts) takes all of them away; the eye of a chip in the legend hides one.
+
 ## Check the change
 
-1. `go test ./pkg/robots/ ./pkg/desk/`
-2. `make run`, then Terminals → Add Terminal… → Terminal emulator: choose the test data and the
+1. `go test ./pkg/robots/... ./pkg/desk/`
+2. `node scripts/deskcheck.js` plays every robot on the real server with synthetic ticks, checks
+   states, journal errors and lines and shoots the chart (see AGENTS.md, "Check stand of the
+   robots").
+3. `make run`, then Terminals → Add Terminal… → Terminal emulator: choose the test data and the
    speed, then Robots → Attach Robot….
-3. Watch the page of the robot (balance and equity of the run, profit, trades, log), the tabs
+4. Watch the page of the robot (balance and equity of the run, profit, trades, log), the tabs
    Positions, History and Journal, and the deals on the chart of the emulator ("Chart to the
    Side" on the robot page): entries, exits linked to them, stop losses.
 

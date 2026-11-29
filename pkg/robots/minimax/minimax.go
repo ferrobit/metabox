@@ -17,19 +17,25 @@ type holding struct {
 }
 
 // NOTE: Minimax trades the turns of the price filtered at the first dip of its Fourier spectrum.
-// NOTE: Every few bars it computes the spectrum of the last closed bars, finds the first dip from
-// NOTE: the long waves, puts the low-pass filter of the chosen family and order at that period and
-// NOTE: buys when the filtered line turns up, sells when it turns down. One position, stop loss.
+// NOTE: A sample of the price is every N-th tick, or the close of a bar when N is 0. Every few
+// NOTE: samples it computes the spectrum of the last samples, finds the first dip from the long
+// NOTE: waves, puts the low-pass filter of the chosen family and order at that period and buys
+// NOTE: when the filtered line turns up, sells when it turns down. One position, stop loss.
 type minimax struct {
 	expert.NilHandler
 	symbol    string
 	timeframe int64
 	magic     types.Ulong
 	journal   robot.Journal
+	traced    robot.Line
+	cycle     robot.Line
+	stamp     int64
 	family    Family
 	order     int
 	harmonics int
 	refit     int
+	every     int
+	count     int
 	lots      types.Double
 	stop      types.Double
 	closes    []float64
@@ -61,20 +67,24 @@ const (
 	ID            = "minimax"
 	MinWindow     = 32
 	MaxWindow     = 1 << 16
+	MaxTicks      = 1 << 20
 	PeriodChange  = 0.1
 	CommentPrefix = "minimax"
 )
 
-var Program = robot.Program{ID: ID, Name: "Minimax", Version: "1.0.0", Style: "Cycles",
-	Description: "Finds the first dip of the Fourier spectrum of the last bars (the same spectrum " +
-		"as the chart indicator FT), puts a low-pass filter at that period and trades the turns " +
-		"of the filtered price: buys when it turns up, sells when it turns down. The filter runs " +
-		"forward only, so the line lags. Filter: 0 Bessel, 1 Butterworth, 2 Chebyshev.",
-	Inputs: []robot.Input{{Key: "window", Title: "Spectrum window, bars", Value: 512},
+var Program = robot.Program{ID: ID, Name: "Minimax", Version: "1.1.0", Style: "Cycles",
+	Description: "Finds the first dip of the Fourier spectrum of the last samples of the price " +
+		"(the same spectrum as the chart indicator FT), puts a low-pass filter at that period " +
+		"and trades the turns of the filtered price: buys when it turns up, sells when it turns " +
+		"down. A sample is every N-th tick, or the close of a bar of the timeframe when N is 0. " +
+		"The filter runs forward only, so the line lags. Filter: 0 Bessel, 1 Butterworth, " +
+		"2 Chebyshev.",
+	Inputs: []robot.Input{{Key: "window", Title: "Spectrum window, samples", Value: 512},
+		{Key: "ticks", Title: "Ticks per sample (0: bars)", Value: 1},
 		{Key: "harmonics", Title: "Waves", Value: 64},
 		{Key: "family", Title: "Filter", Value: 0},
 		{Key: "order", Title: "Filter order", Value: 2},
-		{Key: "refit", Title: "Refit every N bars", Value: 16},
+		{Key: "refit", Title: "Refit every N samples", Value: 16},
 		{Key: "lots", Title: "Volume, lots", Value: 1},
 		{Key: "stop", Title: "Stop loss, points", Value: 300}}}
 
@@ -87,8 +97,11 @@ func New(settings robot.Settings) (mt5.Handler, error) {
 	inputs := settings.Inputs
 	window, harmonics := int(inputs["window"]), int(inputs["harmonics"])
 	family, order, refit := Family(inputs["family"]), int(inputs["order"]), int(inputs["refit"])
+	every := int(inputs["ticks"])
 	if window < MinWindow || window > MaxWindow {
 		return nil, fmt.Errorf("invalid window (%v)", inputs["window"])
+	} else if every < 0 || every > MaxTicks || float64(every) != inputs["ticks"] {
+		return nil, fmt.Errorf("invalid number of ticks per sample (%v)", inputs["ticks"])
 	} else if harmonics < 2 || harmonics > window/2 {
 		return nil, fmt.Errorf("invalid number of waves (%v)", inputs["harmonics"])
 	} else if family < FamilyBessel || family > FamilyChebyshev || float64(family) != inputs["family"] {
@@ -102,13 +115,19 @@ func New(settings robot.Settings) (mt5.Handler, error) {
 	} else if inputs["stop"] < 0 {
 		return nil, fmt.Errorf("invalid stop loss (%v)", inputs["stop"])
 	}
-	journal := settings.Journal
+	journal, chart := settings.Journal, settings.Chart
 	if journal == nil {
 		journal = robot.NilJournal{}
 	}
+	if chart == nil {
+		chart = robot.NilChart{}
+	}
 	return &minimax{symbol: settings.Symbol, timeframe: max(settings.Timeframe, 1),
 		magic: settings.Magic, journal: journal, family: family, order: order,
-		harmonics: harmonics, refit: refit, lots: types.Double(inputs["lots"]),
+		traced: chart.Line(robot.Plot{Key: "line", Title: "Filtered price",
+			Format: robot.FormatPrice}),
+		cycle:     chart.Line(robot.Plot{Key: "period", Title: "Period, samples", Pane: "Filter period"}),
+		harmonics: harmonics, refit: refit, every: every, lots: types.Double(inputs["lots"]),
 		stop: types.Double(inputs["stop"]), closes: make([]float64, window),
 		window: make([]float64, window), spectrum: MakeSpectrum(window)}, nil
 }
@@ -138,9 +157,9 @@ func (self *minimax) OnInit() types.Int {
 		self.filling = types.OrderFillingReturn
 	}
 	self.ready = true
-	self.journal.Record(robot.LevelInfo, fmt.Sprintf("started on %v: window %v bars, %v waves, "+
-		"filter %v order %v, volume %.2f", self.symbol, len(self.closes), self.harmonics,
-		FamilyName(self.family), self.order, float64(self.volume)))
+	self.journal.Record(robot.LevelInfo, fmt.Sprintf("started on %v: window %v samples (%v), "+
+		"%v waves, filter %v order %v, volume %.2f", self.symbol, len(self.closes), self.sampling(),
+		self.harmonics, FamilyName(self.family), self.order, float64(self.volume)))
 	return types.Int(types.InitSucceeded)
 }
 
@@ -153,6 +172,7 @@ func (self *minimax) OnTick() {
 	if !self.ready || !self.SymbolInfoTick(self.symbol, &self.tick) {
 		return
 	}
+	self.stamp = int64(self.tick.TimeMsc)
 	signal := self.update(int64(self.tick.Time), self.tick.Bid)
 	if signal == 0 {
 		return
@@ -166,7 +186,26 @@ func (self *minimax) OnTick() {
 	}
 }
 
+func (self *minimax) sampling() string {
+	if self.every == 0 {
+		return fmt.Sprintf("closes of bars of %v s", self.timeframe)
+	} else if self.every == 1 {
+		return "every tick"
+	}
+	return fmt.Sprintf("every %v ticks", self.every)
+}
+
+// NOTE: update takes a tick and returns the signal of the sample it completes, 0 when it completes
+// NOTE: none. A sample of ticks is acted on at once, a bar only when the first tick of the next
+// NOTE: bar shows that it is closed.
 func (self *minimax) update(seconds int64, price types.Double) int {
+	if self.every > 0 {
+		if self.count++; self.count < self.every {
+			return 0
+		}
+		self.count = 0
+		return self.add(float64(price))
+	}
 	start := seconds - seconds%self.timeframe
 	if self.barOpen && start == self.barStart {
 		self.barClose = price
@@ -180,10 +219,20 @@ func (self *minimax) update(seconds int64, price types.Double) int {
 	return result
 }
 
-// NOTE: add takes the close of a finished bar and returns +1 when the filtered line turns up,
-// NOTE: -1 when it turns down and 0 otherwise.
-func (self *minimax) add(close float64) int {
-	self.closes[self.next] = close
+// NOTE: add takes a sample and returns +1 when the filtered line turns up, -1 when it turns down
+// NOTE: and 0 otherwise. A turn is a change of the direction of one line: when a refit replaces
+// NOTE: the filter, the new line gives a signal only if it turns on this very sample. The jump
+// NOTE: from the old line to the new one is not a turn of the price. The line goes to the chart.
+func (self *minimax) add(sample float64) int {
+	result := self.advance(sample)
+	if self.filter.Ready() {
+		self.traced.Add(self.stamp, self.line)
+	}
+	return result
+}
+
+func (self *minimax) advance(sample float64) int {
+	self.closes[self.next] = sample
 	if self.next++; self.next == len(self.closes) {
 		self.next = 0
 	}
@@ -191,24 +240,29 @@ func (self *minimax) add(close float64) int {
 		return 0
 	}
 	previous := self.slope
-	if self.elapsed++; !self.filter.Ready() || self.elapsed >= self.refit {
-		self.elapsed = 0
-		if !self.fit() {
-			return 0
-		}
-	} else {
-		line := self.filter.Step(close)
+	if self.filter.Ready() {
+		line := self.filter.Step(sample)
 		self.slope, self.line = direction(line-self.line, self.slope), line
 	}
-	if previous != 0 && self.slope != previous {
+	if self.elapsed++; !self.filter.Ready() || self.elapsed >= self.refit {
+		self.elapsed = 0
+		if replaced, turned := self.fit(); replaced && turned {
+			return self.slope
+		} else if replaced {
+			return 0
+		}
+	}
+	if self.filter.Ready() && previous != 0 && self.slope != previous {
 		return self.slope
 	}
 	return 0
 }
 
-// NOTE: fit finds the period of the first dip and runs the filter over the whole window again,
-// NOTE: so a new cut-off starts without a jump. The slope of the line is taken from its last step.
-func (self *minimax) fit() bool {
+// NOTE: fit finds the period of the first dip. A period that moved away from the cut-off of the
+// NOTE: filter replaces the filter: the new one runs over the whole window, so its line starts
+// NOTE: without a jump. Returns whether the filter was replaced and whether its line turns on the
+// NOTE: last sample. A filter that stays goes on from its own state.
+func (self *minimax) fit() (bool, bool) {
 	count := copy(self.window, self.closes[self.next:])
 	copy(self.window[count:], self.closes[:self.next])
 	period, point, found := 0.0, -1, false
@@ -220,28 +274,33 @@ func (self *minimax) fit() bool {
 			self.silent = true
 			self.journal.Record(robot.LevelWarning, "the spectrum has no dip: no filter, no trades")
 		}
-		return self.filter.Ready() && self.refilter()
+		return false, false
 	}
-	if self.silent = false; !self.filter.Ready() ||
-		math.Abs(period-self.filter.Period()) > self.filter.Period()*PeriodChange {
-		if !self.filter.Design(self.family, self.order, period) {
-			return false
-		}
-		self.journal.Record(robot.LevelInfo, fmt.Sprintf("first dip at %.1f waves per window: "+
-			"%v filter of order %v at the period of %.1f bars", self.spectrum.Frequency(point),
-			FamilyName(self.family), self.order, period))
+	if self.silent = false; self.filter.Ready() &&
+		math.Abs(period-self.filter.Period()) <= self.filter.Period()*PeriodChange {
+		return false, false
+	} else if !self.filter.Design(self.family, self.order, period) {
+		return false, false
 	}
-	return self.refilter()
+	self.journal.Record(robot.LevelInfo, fmt.Sprintf("first dip at %.1f waves per window: "+
+		"%v filter of order %v at the period of %.1f samples", self.spectrum.Frequency(point),
+		FamilyName(self.family), self.order, period))
+	self.cycle.Add(self.stamp, period)
+	return true, self.refilter()
 }
 
+// NOTE: refilter runs the filter over the window and returns whether its line turns on the last
+// NOTE: sample.
 func (self *minimax) refilter() bool {
 	self.filter.Reset(self.window[0])
-	previous, line := self.window[0], self.window[0]
+	before, previous, line := self.window[0], self.window[0], self.window[0]
 	for _, value := range self.window {
-		previous, line = line, self.filter.Step(value)
+		before, previous, line = previous, line, self.filter.Step(value)
 	}
-	self.slope, self.line = direction(line-previous, self.slope), line
-	return true
+	slope := direction(line-previous, self.slope)
+	turned := direction(previous-before, slope) != slope
+	self.slope, self.line = slope, line
+	return turned
 }
 
 func direction(change float64, fallback int) int {
@@ -284,7 +343,7 @@ func (self *minimax) open(buy bool) bool {
 		return false
 	}
 	self.journal.Record(robot.LevelInfo, fmt.Sprintf("%v %.2f %v at %v, sl %v, filter period "+
-		"%.1f bars, order #%v", side, float64(self.result.Volume), self.symbol,
+		"%.1f samples, order #%v", side, float64(self.result.Volume), self.symbol,
 		self.format(self.pick(self.result.Price, price)), self.format(self.request.Sl),
 		self.filter.Period(), self.result.Order))
 	return true

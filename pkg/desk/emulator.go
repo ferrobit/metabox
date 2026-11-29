@@ -35,6 +35,7 @@ type Emulator struct {
 	workers     []*worker
 	journal     []JournalRecord
 	note        uint64
+	epoch       uint64
 	deals       []DealRecord
 	history     []AccountPoint
 	sampleStep  int64
@@ -79,6 +80,7 @@ type worker struct {
 	peak     float64
 	drawdown float64
 	curve    []float64
+	traces   []*trace
 }
 
 const (
@@ -103,6 +105,7 @@ var errRestoring = fmt.Errorf("%w: the terminal is restoring its state", ErrInva
 var (
 	_ mt5.Handler    = &hub{}
 	_ robots.Journal = &worker{}
+	_ robots.Chart   = &worker{}
 )
 
 func NewEmulator(library Library, settings Settings) (*Emulator, error) {
@@ -113,7 +116,8 @@ func NewEmulator(library Library, settings Settings) (*Emulator, error) {
 	if err != nil {
 		return nil, fmt.Errorf("desk.NewEmulator failed: %w", err)
 	}
-	result := &Emulator{library: library, settings: normalized}
+	result := &Emulator{library: library, settings: normalized,
+		epoch: uint64(time.Now().UnixMilli())}
 	if err = result.build(); err != nil {
 		return nil, fmt.Errorf("desk.NewEmulator failed: %w", err)
 	}
@@ -420,8 +424,33 @@ func (self *Emulator) Snapshot() Snapshot {
 			Name: source.program.Name, State: source.state, Error: source.failure,
 			Started: source.started, Trades: source.trades, Wins: source.wins,
 			Profit: source.profit, Drawdown: source.drawdown,
-			Curve: append([]float64{}, source.curve...)})
+			Curve: append([]float64{}, source.curve...), Plots: source.plots()})
 		result.Instances[len(result.Instances)-1].Inputs = cloneInputs(source.config.Inputs)
+	}
+	return result
+}
+
+// NOTE: Plots gives the points of the lines of the robots that are not older than the moment
+// NOTE: after (milliseconds). A reader that has another epoch gets every point.
+func (self *Emulator) Plots(epoch uint64, after int64) Plots {
+	self.mutex.Lock()
+	defer self.mutex.Unlock()
+	if epoch != self.epoch {
+		after = math.MinInt64
+	}
+	result := Plots{Epoch: self.epoch, Time: self.now(),
+		Robots: make([]RobotPlots, 0, len(self.workers))}
+	for _, source := range self.workers {
+		if len(source.traces) == 0 {
+			continue
+		}
+		record := RobotPlots{Robot: source.config.ID, Program: source.config.Program,
+			Name: source.program.Name, Symbol: source.config.Symbol,
+			Plots: make([]PlotRecord, 0, len(source.traces))}
+		for _, line := range source.traces {
+			record.Plots = append(record.Plots, line.read(after))
+		}
+		result.Robots = append(result.Robots, record)
 	}
 	return result
 }
@@ -466,6 +495,7 @@ func (self *Emulator) build() error {
 	self.sampleStep, self.sampleNext = HistoryStep, 0
 	self.workers, self.anchored, self.clock = self.workers[:0], false, 0
 	self.short, self.broke, self.journal = false, "", self.journal[:0]
+	self.epoch++
 	self.events, self.applied, self.resume, self.kept = nil, 0, 0, nil
 	configs := self.settings.Robots
 	self.settings.Robots = make([]Robot, 0, len(configs))
@@ -932,6 +962,7 @@ func (self *Emulator) makeWorker(config Robot) (*worker, error) {
 	if _, err := result.handler(); err != nil {
 		return nil, err
 	}
+	self.epoch++
 	return result, nil
 }
 
@@ -957,6 +988,7 @@ func (self *Emulator) startWorker(target *worker) {
 func (self *Emulator) stopWorker(target *worker) {
 	if target.state == StateRunning {
 		target.state = StateStopped
+		target.cut()
 		target.terminal.OnDeinit(types.Int(types.ReasonRemove))
 		target.check()
 		self.virtual.Dispatch()
@@ -1199,6 +1231,33 @@ func (self *worker) Record(level robots.Level, text string) {
 	self.owner.report(self, level, text)
 }
 
+// NOTE: A robot asks for its lines every time it is created: a line it had before goes on.
+func (self *worker) Line(plot robots.Plot) robots.Line {
+	for _, line := range self.traces {
+		if line.plot.Key == plot.Key {
+			line.plot = plot
+			return line
+		}
+	}
+	created := makeTrace(plot)
+	self.traces = append(self.traces, created)
+	return created
+}
+
+func (self *worker) plots() []robots.Plot {
+	result := make([]robots.Plot, 0, len(self.traces))
+	for _, line := range self.traces {
+		result = append(result, line.plot)
+	}
+	return result
+}
+
+func (self *worker) cut() {
+	for _, line := range self.traces {
+		line.cut(self.owner.now())
+	}
+}
+
 func (self *worker) handler() (mt5.Handler, error) {
 	seconds := int64(robots.DefaultTimeframe)
 	if self.config.Timeframe != "" {
@@ -1206,7 +1265,7 @@ func (self *worker) handler() (mt5.Handler, error) {
 	}
 	return robots.New(self.config.Program, robots.Settings{Symbol: self.config.Symbol,
 		Timeframe: seconds, Magic: types.Ulong(self.config.Magic), Inputs: self.config.Inputs,
-		Journal: self})
+		Journal: self, Chart: self})
 }
 
 func (self *worker) prepare() error {
@@ -1247,6 +1306,7 @@ func (self *worker) check() {
 
 func (self *worker) fail(err error) {
 	self.state, self.failure = StateError, err.Error()
+	self.cut()
 	self.owner.report(self, robots.LevelError, "robot stopped: "+err.Error())
 }
 

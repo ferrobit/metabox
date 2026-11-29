@@ -1,6 +1,7 @@
 package desk
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"os"
@@ -333,6 +334,90 @@ func TestEmulator_Pacing(t *testing.T) {
 		require.WithinDuration(t, time.Now(), emulator.anchorReal, time.Second)
 		require.Equal(t, MaxWait, emulator.due(1000+3600*1000, 1))
 		require.Equal(t, int64(1000+3600*1000), emulator.anchorModel)
+	}
+}
+
+func TestEmulator_Plots(t *testing.T) {
+	library := makeLibrary(t)
+	emulator, err := NewEmulator(library, makeSettings(Source{Provider: "alpha",
+		Symbols: []string{"eurusd"}}))
+	require.NoError(t, err)
+	defer emulator.Close()
+	first := emulator.Plots(0, 0)
+	require.NotZero(t, first.Epoch)
+	require.Empty(t, first.Robots)
+	require.NoError(t, emulator.AttachRobot(makeRobot("EURUSD")))
+	require.Equal(t, []robots.Plot{{Key: "fast", Title: "Fast average 3", Format: "price"},
+		{Key: "slow", Title: "Slow average 8", Format: "price"}}, emulator.Snapshot().Instances[0].Plots)
+	_, err = emulator.Advance(1000)
+	require.NoError(t, err)
+	plots := emulator.Plots(0, 0)
+	require.Greater(t, plots.Epoch, first.Epoch)
+	require.Equal(t, emulator.Snapshot().Time, plots.Time)
+	require.Len(t, plots.Robots, 1)
+	record := plots.Robots[0]
+	require.Equal(t, "bot-1", record.Robot)
+	require.Equal(t, robots.MaCrossID, record.Program)
+	require.Equal(t, "MA Cross", record.Name)
+	require.Equal(t, "EURUSD", record.Symbol)
+	require.Len(t, record.Plots, 2)
+	fast, slow := record.Plots[0], record.Plots[1]
+	require.Equal(t, "fast", fast.Key)
+	require.Greater(t, len(fast.Time), 20)
+	require.Len(t, fast.Value, len(fast.Time))
+	require.Len(t, slow.Time, len(fast.Time)-5)
+	require.True(t, slices.IsSorted(fast.Time))
+	require.LessOrEqual(t, fast.Time[len(fast.Time)-1], plots.Time)
+	for _, value := range fast.Value {
+		require.InDelta(t, 1.1, value, 0.01)
+	}
+	{
+		middle := fast.Time[len(fast.Time)/2]
+		tail := emulator.Plots(plots.Epoch, middle).Robots[0].Plots[0]
+		require.Equal(t, middle, tail.Time[0])
+		require.Equal(t, fast.Time[len(fast.Time)/2:], tail.Time)
+		require.Equal(t, fast.Value[len(fast.Value)/2:], tail.Value)
+		require.Empty(t, emulator.Plots(plots.Epoch, plots.Time+1).Robots[0].Plots[0].Time)
+		require.Len(t, emulator.Plots(plots.Epoch+7, plots.Time+1).Robots[0].Plots[0].Time,
+			len(fast.Time))
+	}
+	{
+		require.NoError(t, emulator.SetRobotActive("bot-1", false))
+		require.NoError(t, emulator.SetRobotActive("bot-1", false))
+		stopped := emulator.Plots(plots.Epoch, 0)
+		require.Equal(t, plots.Epoch, stopped.Epoch)
+		line := stopped.Robots[0].Plots[0]
+		require.Len(t, line.Time, len(fast.Time)+1)
+		require.True(t, math.IsNaN(line.Value[len(line.Value)-1]))
+		require.Equal(t, plots.Time, line.Time[len(line.Time)-1])
+		require.NoError(t, emulator.SetRobotActive("bot-1", true))
+		_, err = emulator.Advance(1000)
+		require.NoError(t, err)
+		line = emulator.Plots(plots.Epoch, 0).Robots[0].Plots[0]
+		require.Greater(t, len(line.Time), 2*len(fast.Time))
+		require.False(t, math.IsNaN(line.Value[len(line.Value)-1]))
+		require.True(t, math.IsNaN(line.Value[len(fast.Time)]))
+	}
+	{
+		other := makeRobot("EURUSD")
+		other.ID, other.Magic, other.Program, other.Inputs = "bot-2", 78, minimax.ID,
+			map[string]float64{"window": 64, "harmonics": 16, "refit": 4, "lots": 0.01}
+		require.NoError(t, emulator.AttachRobot(other))
+		_, err = emulator.Advance(500)
+		require.NoError(t, err)
+		both := emulator.Plots(plots.Epoch, 0)
+		require.Greater(t, both.Epoch, plots.Epoch)
+		require.Len(t, both.Robots, 2)
+		require.Equal(t, "bot-2", both.Robots[1].Robot)
+		require.Equal(t, "Filter period", both.Robots[1].Plots[1].Pane)
+		require.Len(t, both.Robots[1].Plots[0].Time, 500-63)
+		require.NotEmpty(t, both.Robots[1].Plots[1].Time)
+		require.NoError(t, emulator.RemoveRobot("bot-1"))
+		require.Len(t, emulator.Plots(both.Epoch, 0).Robots, 1)
+		require.NoError(t, emulator.Restart())
+		again := emulator.Plots(both.Epoch, both.Time)
+		require.Greater(t, again.Epoch, both.Epoch)
+		require.Empty(t, again.Robots[0].Plots[0].Time)
 	}
 }
 
@@ -910,6 +995,8 @@ func TestManager_Errors(t *testing.T) {
 	require.ErrorIs(t, err, ErrInvalid)
 	_, err = manager.Terminal("emu-1")
 	require.ErrorIs(t, err, ErrNotFound)
+	_, err = manager.Plots("emu-1", 0, 0)
+	require.ErrorIs(t, err, ErrNotFound)
 	_, err = manager.Update("emu-1", makeSettings(Source{Provider: "alpha"}))
 	require.ErrorIs(t, err, ErrNotFound)
 	require.ErrorIs(t, manager.Remove("emu-1"), ErrNotFound)
@@ -1174,4 +1261,68 @@ func TestResolveCurrencies_Fallback(t *testing.T) {
 	require.Equal(t, types.SymbolCalcModeCfdleverage, specs[4].CalcMode)
 	require.Equal(t, "USD", specs[4].CurrencyMargin)
 	require.Empty(t, specs[5].CurrencyProfit)
+}
+
+func TestPlotValues_MarshalJSON(t *testing.T) {
+	data, err := json.Marshal(PlotValues{1.0868212345678, math.NaN(), 37.5, math.Inf(1), 0, -2e-7})
+	require.NoError(t, err)
+	require.Equal(t, "[1.086821235,null,37.5,null,0,-2e-07]", string(data))
+	data, err = json.Marshal(PlotRecord{Plot: robots.Plot{Key: "line", Title: "Line"},
+		Time: []int64{}, Value: PlotValues{}})
+	require.NoError(t, err)
+	require.Equal(t, `{"key":"line","title":"Line","pane":"","format":"","time":[],"value":[]}`,
+		string(data))
+}
+
+func TestTrace_Points(t *testing.T) {
+	{
+		line := makeTrace(robots.Plot{Key: "line"})
+		line.cut(5)
+		require.Empty(t, line.read(0).Time)
+		for index := range TraceRecent + 10 {
+			line.Add(int64(index), float64(index))
+		}
+		record := line.read(0)
+		require.Len(t, record.Time, TraceRecent+10)
+		require.Len(t, line.times, 10)
+		for index, time := range record.Time {
+			require.Equal(t, int64(index), time)
+			require.Equal(t, float64(index), record.Value[index])
+		}
+		require.Equal(t, []int64{TraceRecent + 8, TraceRecent + 9}, line.read(TraceRecent+8).Time)
+		require.Equal(t, int64(5), line.read(5).Time[0])
+		line.cut(3)
+		line.cut(TraceRecent + 20)
+		record = line.read(TraceRecent + 9)
+		require.Equal(t, []int64{TraceRecent + 9, TraceRecent + 9}, record.Time)
+		require.True(t, math.IsNaN(record.Value[1]))
+	}
+	{
+		line := makeTrace(robots.Plot{Key: "line"})
+		total := TraceRecent + 3*TraceHistory
+		for index := range total {
+			if index == 100 || index == TraceHistory+201 {
+				line.Add(int64(index), math.NaN())
+			} else {
+				line.Add(int64(index), float64(index))
+			}
+		}
+		require.Equal(t, 4, line.stride)
+		require.LessOrEqual(t, len(line.times), TraceHistory)
+		require.Greater(t, len(line.times), TraceHistory/2)
+		record := line.read(0)
+		require.True(t, slices.IsSorted(record.Time))
+		require.Len(t, record.Time, len(line.times)+TraceRecent)
+		require.Equal(t, int64(total-1), record.Time[len(record.Time)-1])
+		require.Equal(t, int64(4), record.Time[2]-record.Time[1])
+		breaks := 0
+		for index, value := range record.Value {
+			if math.IsNaN(value) {
+				breaks++
+			} else {
+				require.Equal(t, float64(record.Time[index]), value)
+			}
+		}
+		require.Equal(t, 2, breaks)
+	}
 }

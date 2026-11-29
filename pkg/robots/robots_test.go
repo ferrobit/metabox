@@ -17,13 +17,27 @@ type testJournal struct {
 	lines []string
 }
 
+type testLine struct {
+	plot   Plot
+	times  []int64
+	values []float64
+}
+
+type testChart struct {
+	lines []*testLine
+}
+
 const (
 	TestSymbol = "EURUSD"
 	TestStart  = 1704153600
 	TestTicks  = 4000
 )
 
-var _ Journal = &testJournal{}
+var (
+	_ Journal = &testJournal{}
+	_ Chart   = &testChart{}
+	_ Line    = &testLine{}
+)
 
 func (self *testJournal) Record(level Level, text string) {
 	self.lines = append(self.lines, string(level)+": "+text)
@@ -36,6 +50,15 @@ func (self *testJournal) has(text string) bool {
 		}
 	}
 	return false
+}
+
+func (self *testChart) Line(plot Plot) Line {
+	self.lines = append(self.lines, &testLine{plot: plot})
+	return self.lines[len(self.lines)-1]
+}
+
+func (self *testLine) Add(time int64, value float64) {
+	self.times, self.values = append(self.times, time), append(self.values, value)
 }
 
 func makeServer(t *testing.T, spec virtual.Symbol) *virtual.Virtual {
@@ -113,6 +136,43 @@ func TestMaCross_Init(t *testing.T) {
 		robot := makeRobot(t, makeServer(t, spec), &testJournal{}, nil)
 		require.Equal(t, types.Int(types.InitSucceeded), robot.OnInit())
 		require.Equal(t, types.OrderFillingReturn, robot.(*maCross).filling)
+	}
+}
+
+func TestMaCross_Plots(t *testing.T) {
+	chart := &testChart{}
+	server := makeServer(t, virtual.DefaultSymbol(TestSymbol))
+	robot, err := New(MaCrossID, Settings{Symbol: TestSymbol, Timeframe: 5, Magic: 9,
+		Inputs: map[string]float64{"fast": 3, "slow": 8}, Chart: chart})
+	require.NoError(t, err)
+	robot.(expert.Binder).Bind(server)
+	require.Len(t, chart.lines, 2)
+	require.Equal(t, Plot{Key: "fast", Title: "Fast average 3", Format: FormatPrice},
+		chart.lines[0].plot)
+	require.Equal(t, Plot{Key: "slow", Title: "Slow average 8", Format: FormatPrice},
+		chart.lines[1].plot)
+	require.Equal(t, types.Int(types.InitSucceeded), robot.OnInit())
+	for index := range 100 {
+		bid := 1.1 + 0.0001*float64(index/5)
+		require.NoError(t, server.Tick(TestSymbol, &types.MqlTick{
+			Time: types.Datetime(TestStart + index), TimeMsc: types.Long(TestStart+index) * 1000,
+			Bid: types.Double(bid), Ask: types.Double(bid + 0.00008)}))
+		robot.OnTick()
+		server.Dispatch()
+	}
+	fast, slow := chart.lines[0], chart.lines[1]
+	require.Len(t, fast.values, 17)
+	require.Len(t, slow.values, 12)
+	require.Equal(t, int64(TestStart+15)*1000, fast.times[0])
+	require.Equal(t, int64(TestStart+40)*1000, slow.times[0])
+	require.InDelta(t, 1.1001, fast.values[0], 1e-9)
+	require.InDelta(t, 1.10035, slow.values[0], 1e-9)
+	require.Equal(t, fast.times[len(fast.times)-1], slow.times[len(slow.times)-1])
+	{
+		NilChart{}.Line(Plot{Key: "none"}).Add(1, 2)
+		robot, err := New(MaCrossID, Settings{Symbol: TestSymbol})
+		require.NoError(t, err)
+		require.Equal(t, NilLine{}, robot.(*maCross).fastLine)
 	}
 }
 

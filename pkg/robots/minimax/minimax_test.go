@@ -17,13 +17,27 @@ type testJournal struct {
 	lines []string
 }
 
+type testLine struct {
+	plot   robot.Plot
+	times  []int64
+	values []float64
+}
+
+type testChart struct {
+	lines []*testLine
+}
+
 const (
 	TestSymbol = "EURUSD"
 	TestStart  = 1704153600
 	TestTicks  = 6000
 )
 
-var _ robot.Journal = &testJournal{}
+var (
+	_ robot.Journal = &testJournal{}
+	_ robot.Chart   = &testChart{}
+	_ robot.Line    = &testLine{}
+)
 
 func (self *testJournal) Record(level robot.Level, text string) {
 	self.lines = append(self.lines, string(level)+": "+text)
@@ -36,6 +50,15 @@ func (self *testJournal) has(text string) bool {
 		}
 	}
 	return false
+}
+
+func (self *testChart) Line(plot robot.Plot) robot.Line {
+	self.lines = append(self.lines, &testLine{plot: plot})
+	return self.lines[len(self.lines)-1]
+}
+
+func (self *testLine) Add(time int64, value float64) {
+	self.times, self.values = append(self.times, time), append(self.values, value)
 }
 
 func testSeries(count int) []float64 {
@@ -173,7 +196,8 @@ func TestFilter_Response(t *testing.T) {
 func TestNew_Errors(t *testing.T) {
 	for _, changes := range []map[string]float64{{"window": 16}, {"window": MaxWindow + 1},
 		{"harmonics": 1}, {"harmonics": 300}, {"family": 3}, {"family": 0.5}, {"order": 0},
-		{"order": 9}, {"refit": 0}, {"lots": 0}, {"stop": -1}} {
+		{"order": 9}, {"refit": 0}, {"lots": 0}, {"stop": -1}, {"ticks": -1}, {"ticks": 0.5},
+		{"ticks": MaxTicks + 1}} {
 		_, err := New(robot.Settings{Symbol: TestSymbol, Inputs: testInputs(changes)})
 		require.Error(t, err)
 	}
@@ -199,8 +223,8 @@ func TestMinimax_Init(t *testing.T) {
 		spec.VolumeMin, spec.VolumeStep, spec.FillingMode = 0.5, 0.5, types.SymbolFillingIoc
 		handler := makeRobot(t, makeServer(t, spec), journal, map[string]float64{"lots": 0.2})
 		require.Equal(t, types.Int(types.InitSucceeded), handler.OnInit())
-		require.True(t, journal.has("info: started on EURUSD: window 512 bars, 64 waves, "+
-			"filter Bessel order 2, volume 0.50"))
+		require.True(t, journal.has("info: started on EURUSD: window 512 samples (every tick), "+
+			"64 waves, filter Bessel order 2, volume 0.50"))
 		require.Equal(t, types.OrderFillingIoc, handler.(*minimax).filling)
 		handler.OnDeinit(1)
 		require.True(t, journal.has("info: stopped (reason 1)"))
@@ -214,6 +238,94 @@ func TestMinimax_Init(t *testing.T) {
 	}
 }
 
+func TestMinimax_Plots(t *testing.T) {
+	chart := &testChart{}
+	server := makeServer(t, virtual.DefaultSymbol(TestSymbol))
+	handler, err := New(robot.Settings{Symbol: TestSymbol, Timeframe: 5, Magic: 7,
+		Inputs: testInputs(map[string]float64{"window": 64, "harmonics": 16, "refit": 4}),
+		Chart:  chart})
+	require.NoError(t, err)
+	handler.(expert.Binder).Bind(server)
+	require.Len(t, chart.lines, 2)
+	require.Equal(t, robot.Plot{Key: "line", Title: "Filtered price", Format: robot.FormatPrice},
+		chart.lines[0].plot)
+	require.Equal(t, robot.Plot{Key: "period", Title: "Period, samples", Pane: "Filter period"},
+		chart.lines[1].plot)
+	require.Equal(t, types.Int(types.InitSucceeded), handler.OnInit())
+	prices := testSeries(1000)
+	for index, bid := range prices {
+		require.NoError(t, server.Tick(TestSymbol, &types.MqlTick{
+			Time: types.Datetime(TestStart + index), TimeMsc: types.Long(TestStart+index) * 1000,
+			Bid: types.Double(bid), Ask: types.Double(bid + 0.00008)}))
+		handler.OnTick()
+		server.Dispatch()
+	}
+	line, period, target := chart.lines[0], chart.lines[1], handler.(*minimax)
+	require.Len(t, line.values, len(prices)-63)
+	require.Equal(t, int64(TestStart+63)*1000, line.times[0])
+	require.Equal(t, int64(TestStart+len(prices)-1)*1000, line.times[len(line.times)-1])
+	require.Equal(t, target.line, line.values[len(line.values)-1])
+	for index, value := range line.values {
+		require.InDelta(t, prices[index+63], value, 0.004)
+	}
+	require.NotEmpty(t, period.values)
+	require.Less(t, len(period.values), len(line.values)/4)
+	require.Equal(t, target.filter.Period(), period.values[len(period.values)-1])
+	require.Equal(t, line.times[0], period.times[0])
+}
+
+func TestMinimax_Refit(t *testing.T) {
+	changes := map[string]float64{"window": 64, "harmonics": 16, "refit": 4}
+	{
+		server := makeServer(t, virtual.DefaultSymbol(TestSymbol))
+		handler := makeRobot(t, server, &testJournal{}, changes).(*minimax)
+		require.True(t, handler.filter.Design(FamilyBessel, 1, 3))
+		for index := range handler.window {
+			handler.window[index] = float64(index)
+		}
+		require.False(t, handler.refilter())
+		require.Equal(t, 1, handler.slope)
+		handler.window[63] = 50
+		require.True(t, handler.refilter())
+		require.Equal(t, -1, handler.slope)
+		handler.window[62] = 55
+		require.False(t, handler.refilter())
+		require.Equal(t, -1, handler.slope)
+	}
+	{
+		server := makeServer(t, virtual.DefaultSymbol(TestSymbol))
+		handler := makeRobot(t, server, &testJournal{}, changes).(*minimax)
+		replaced, silent, turned, signals := 0, 0, 0, 0
+		for _, value := range testSeries(TestTicks) {
+			period, slope := handler.filter.Period(), handler.slope
+			signal := handler.add(value)
+			if signal != 0 {
+				signals++
+				require.Equal(t, handler.slope, signal)
+			}
+			if handler.filter.Period() == period {
+				require.Equal(t, slope != 0 && handler.slope != slope, signal != 0)
+				continue
+			}
+			var filter Filter
+			require.True(t, filter.Design(FamilyBessel, 2, handler.filter.Period()))
+			filter.Reset(handler.window[0])
+			before, previous, line := handler.window[0], handler.window[0], handler.window[0]
+			for _, sample := range handler.window {
+				before, previous, line = previous, line, filter.Step(sample)
+			}
+			require.Equal(t, handler.line, line)
+			require.Equal(t, (previous-before)*(line-previous) < 0, signal != 0)
+			if replaced++; signal != 0 {
+				turned++
+			} else if slope != 0 && handler.slope != slope {
+				silent++
+			}
+		}
+		require.Equal(t, []int{119, 27, 3, 453}, []int{replaced, silent, turned, signals})
+	}
+}
+
 func TestMinimax_Rejection(t *testing.T) {
 	journal := &testJournal{}
 	server := makeServer(t, virtual.DefaultSymbol(TestSymbol))
@@ -223,6 +335,28 @@ func TestMinimax_Rejection(t *testing.T) {
 	play(t, server, handler, testSeries(TestTicks))
 	require.Zero(t, server.PositionsTotal())
 	require.True(t, journal.has("error: order rejected:"))
+}
+
+func TestMinimax_Sampling(t *testing.T) {
+	for _, item := range [][2]float64{{1, 64}, {3, 50}, {0, 29}} {
+		journal := &testJournal{}
+		server := makeServer(t, virtual.DefaultSymbol(TestSymbol))
+		handler := makeRobot(t, server, journal, map[string]float64{"window": 64, "harmonics": 16,
+			"ticks": item[0]})
+		require.Equal(t, types.Int(types.InitSucceeded), handler.OnInit())
+		play(t, server, handler, testSeries(150))
+		require.Equal(t, int(item[1]), handler.(*minimax).filled)
+	}
+	{
+		journal := &testJournal{}
+		server := makeServer(t, virtual.DefaultSymbol(TestSymbol))
+		handler := makeRobot(t, server, journal, map[string]float64{"ticks": 0})
+		require.Equal(t, types.Int(types.InitSucceeded), handler.OnInit())
+		require.True(t, journal.has("window 512 samples (closes of bars of 5 s)"))
+		handler = makeRobot(t, server, journal, map[string]float64{"ticks": 3})
+		require.Equal(t, types.Int(types.InitSucceeded), handler.OnInit())
+		require.True(t, journal.has("window 512 samples (every 3 ticks)"))
+	}
 }
 
 func TestMinimax_Silent(t *testing.T) {
@@ -240,28 +374,30 @@ func TestMinimax_Silent(t *testing.T) {
 }
 
 func TestMinimax_Trading(t *testing.T) {
-	journal := &testJournal{}
-	server := makeServer(t, virtual.DefaultSymbol(TestSymbol))
-	handler := makeRobot(t, server, journal, map[string]float64{"window": 64, "harmonics": 16,
-		"refit": 4, "stop": 40})
-	require.Equal(t, types.Int(types.InitSucceeded), handler.OnInit())
-	play(t, server, handler, testSeries(TestTicks))
-	require.True(t, journal.has("info: first dip at "))
-	require.True(t, journal.has("info: buy 1.00 EURUSD at"))
-	require.True(t, journal.has("info: sell 1.00 EURUSD at"))
-	require.True(t, journal.has("by the turn of the filtered price"))
-	require.False(t, journal.has("error:"))
-	require.LessOrEqual(t, server.PositionsTotal(), types.Int(1))
-	comments := dealComments(t, server)
-	require.Greater(t, len(comments), 10)
-	stops := 0
-	for _, comment := range comments {
-		if strings.HasPrefix(comment, "[sl") {
-			stops++
+	for _, ticks := range []float64{1, 0} {
+		journal := &testJournal{}
+		server := makeServer(t, virtual.DefaultSymbol(TestSymbol))
+		handler := makeRobot(t, server, journal, map[string]float64{"window": 64, "harmonics": 16,
+			"refit": 4, "stop": 40, "ticks": ticks})
+		require.Equal(t, types.Int(types.InitSucceeded), handler.OnInit())
+		play(t, server, handler, testSeries(TestTicks))
+		require.True(t, journal.has("info: first dip at "))
+		require.True(t, journal.has("info: buy 1.00 EURUSD at"))
+		require.True(t, journal.has("info: sell 1.00 EURUSD at"))
+		require.True(t, journal.has("by the turn of the filtered price"))
+		require.False(t, journal.has("error:"))
+		require.LessOrEqual(t, server.PositionsTotal(), types.Int(1))
+		comments := dealComments(t, server)
+		require.Greater(t, len(comments), 10)
+		stops := 0
+		for _, comment := range comments {
+			if strings.HasPrefix(comment, "[sl") {
+				stops++
+			}
 		}
+		require.NotZero(t, stops)
+		require.NotEqual(t, types.Double(1000), server.AccountInfoDouble(types.AccountBalance))
 	}
-	require.NotZero(t, stops)
-	require.NotEqual(t, types.Double(1000), server.AccountInfoDouble(types.AccountBalance))
 }
 
 func TestSpectrum_Compute(t *testing.T) {

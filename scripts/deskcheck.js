@@ -1,0 +1,388 @@
+'use strict';
+
+// NOTE: Check stand of the trading robots on the real server. It starts the built metabox with its own
+// config folder and port, imports test ticks, makes a terminal emulator of one symbol, attaches the robots,
+// plays the data at full speed and checks what came out: states, deals, journal errors and the lines the
+// robots draw. Then it opens the chart of the symbol in headless Chromium, checks that the lines are on it
+// and that the switch "Lines of Robots" takes them away, and shoots it. Nothing is written into the
+// source tree and the config of the user is not touched.
+//
+//   node scripts/deskcheck.js                          every robot of the catalog on synthetic EURUSD ticks
+//   node scripts/deskcheck.js --robots minimax         only the named robots (a name twice: two instances)
+//   node scripts/deskcheck.js --input minimax.lots=0.01 --input ma-cross.fast=5
+//   node scripts/deskcheck.js --file ticks.csv --symbol GBPUSD     a tick file of MetaTrader 5 instead
+//   node scripts/deskcheck.js --keep                   leave the server running to look at it by hand
+//
+// The exit code is 0 when every check passed, 1 when one failed, 2 when the stand could not run.
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawn, execSync } = require('child_process');
+
+const DEFAULT_PORT = 8820;
+const DEFAULT_TICKS = 60000;
+const PROVIDER = 'deskcheck';
+const BINARIES = [path.join('..', 'metabox-build', 'metabox'), 'metabox'];
+const START_MS = Date.UTC(2024, 0, 2, 0, 0, 0);
+const SERVER_TIMEOUT = 15000;
+const REPLAY_TIMEOUT = 180000;
+const PAGE_TIMEOUT = 20000;
+const POLL = 250;
+const PRICE_MARGIN = 0.01;
+const ZOOM_NOTCHES = 14;
+const USAGE = `usage: node scripts/deskcheck.js [options]
+  --binary PATH     the built server (default: ../metabox-build/metabox, then ./metabox)
+  --work DIR        scratch folder: config, data, log, screenshots (default: ${path.join(os.tmpdir(), 'metabox-deskcheck')})
+  --port N          port of the server of the stand (default: ${DEFAULT_PORT})
+  --symbol NAME     symbol of the test data (default: EURUSD)
+  --ticks N         number of synthetic ticks (default: ${DEFAULT_TICKS})
+  --file PATH       a tick file exported from MetaTrader 5 instead of the synthetic ticks
+  --robots LIST     robot programs, comma separated (default: every robot of the catalog)
+  --input R.K=V     an input of a robot, may be repeated (default: lots=0.01 for every robot)
+  --timeframe NAME  timeframe of the robots (default: M1)
+  --balance N       balance of the emulator (default: 10000)
+  --leverage N      leverage of the emulator (default: 500)
+  --no-shots        skip the browser part
+  --keep            leave the server running and print its address`;
+
+function parseArguments(list) {
+  const options = { binary: '', work: path.join(os.tmpdir(), 'metabox-deskcheck'), port: DEFAULT_PORT,
+    symbol: 'EURUSD', ticks: DEFAULT_TICKS, file: '', robots: [], inputs: [], timeframe: 'M1', balance: 10000,
+    leverage: 500, shots: true, keep: false };
+  for (let index = 0; index < list.length; index++) {
+    const name = list[index];
+    const value = () => {
+      if (++index >= list.length) {
+        throw new Error(`${name} needs a value`);
+      }
+      return list[index];
+    };
+    if (name === '--binary' || name === '--work' || name === '--symbol' || name === '--file' ||
+      name === '--timeframe') {
+      options[name.slice(2)] = value();
+    } else if (name === '--port' || name === '--ticks' || name === '--balance' || name === '--leverage') {
+      options[name.slice(2)] = Number(value());
+    } else if (name === '--robots') {
+      options.robots = value().split(',').map((item) => item.trim()).filter(Boolean);
+    } else if (name === '--input') {
+      const match = /^([^.=]+)\.([^.=]+)=(.+)$/.exec(value());
+      if (!match || !Number.isFinite(Number(match[3]))) {
+        throw new Error('--input wants robot.key=number');
+      }
+      options.inputs.push([match[1], match[2], Number(match[3])]);
+    } else if (name === '--no-shots') {
+      options.shots = false;
+    } else if (name === '--keep') {
+      options.keep = true;
+    } else {
+      throw new Error(`unknown option ${name}`);
+    }
+  }
+  return options;
+}
+
+function random(seed) {
+  let value = seed >>> 0;
+  return () => {
+    value = (value + 0x6d2b79f5) >>> 0;
+    let mixed = Math.imul(value ^ (value >>> 15), 1 | value);
+    mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed;
+    return ((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// NOTE: A ranging price: three waves of different length and a little noise. A series with one long
+// trend gives a trend robot no trades, a pure noise gives a cycle robot nothing to find.
+function syntheticTicks(count) {
+  const next = random(20240102);
+  const pad = (value, width) => String(value).padStart(width, '0');
+  const lines = ['<DATE>\t<TIME>\t<BID>\t<ASK>\t<LAST>\t<VOLUME>\t<FLAGS>'];
+  let time = START_MS;
+  let drift = 0;
+  for (let index = 0; index < count; index++) {
+    time += 200 + Math.floor(next() * 2600);
+    drift += (next() - 0.5) * 0.00004;
+    const bid = 1.1 + 0.004 * Math.sin(index / 2600) + 0.0015 * Math.sin(index / 410) +
+      0.0004 * Math.sin(index / 57) + drift;
+    const moment = new Date(time);
+    lines.push(`${moment.getUTCFullYear()}.${pad(moment.getUTCMonth() + 1, 2)}.${pad(moment.getUTCDate(), 2)}\t` +
+      `${pad(moment.getUTCHours(), 2)}:${pad(moment.getUTCMinutes(), 2)}:${pad(moment.getUTCSeconds(), 2)}.` +
+      `${pad(moment.getUTCMilliseconds(), 3)}\t${bid.toFixed(5)}\t${(bid + 0.00008).toFixed(5)}\t\t\t6`);
+  }
+  return lines.join('\n') + '\n';
+}
+
+function makeClient(origin) {
+  return async (method, route, body, raw) => {
+    const options = { method, headers: {} };
+    if (raw !== undefined) {
+      options.body = raw;
+    } else if (body !== undefined) {
+      options.body = JSON.stringify(body);
+      options.headers['Content-Type'] = 'application/json';
+    }
+    const response = await fetch(origin + route, options);
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(`${method} ${route}: ${data.error || response.status}`);
+    }
+    return data;
+  };
+}
+
+async function waitFor(what, limit, probe) {
+  const end = Date.now() + limit;
+  for (;;) {
+    const result = await probe().catch(() => null);
+    if (result) {
+      return result;
+    } else if (Date.now() > end) {
+      throw new Error(`timeout: ${what}`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, POLL));
+  }
+}
+
+// NOTE: Playwright may be installed next to the project or globally (npm install -g).
+function loadChromium() {
+  const places = ['playwright'];
+  try {
+    places.push(path.join(execSync('npm root -g', { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(),
+      'playwright'));
+  } catch (error) {
+    places.length = 1;
+  }
+  for (const place of places) {
+    try {
+      return require(place).chromium;
+    } catch (error) {
+      continue;
+    }
+  }
+  return null;
+}
+
+function makeReport() {
+  const failures = [];
+  return { failures,
+    check(passed, text) {
+      console.log(`  ${passed ? 'ok  ' : 'FAIL'} ${text}`);
+      if (!passed) {
+        failures.push(text);
+      }
+    } };
+}
+
+// NOTE: The lines of a robot must have points in the order of time. A line of the price format lies near
+// the prices of the data. A null is a break of the line (the robot was stopped) and is not a failure.
+function checkPlots(report, plots, robots, range) {
+  for (const robot of robots) {
+    const record = plots.robots.find((item) => item.robot === robot.id);
+    if (!record) {
+      console.log(`  note ${robot.program} (${robot.id}) draws no lines`);
+      continue;
+    }
+    for (const plot of record.plots) {
+      const values = plot.value.filter((value) => value !== null);
+      const sorted = plot.time.every((time, index) => index === 0 || time >= plot.time[index - 1]);
+      const low = values.reduce((result, value) => Math.min(result, value), Infinity);
+      const high = values.reduce((result, value) => Math.max(result, value), -Infinity);
+      const place = plot.pane ? `pane "${plot.pane}"` : 'over the prices';
+      report.check(plot.time.length > 0 && plot.time.length === plot.value.length && sorted,
+        `${record.name} (${robot.id}) line "${plot.title}" ${place}: ${plot.time.length} points, ` +
+        `values ${low} .. ${high}`);
+      if (plot.format === 'price' && values.length !== 0) {
+        report.check(low >= range.low * (1 - PRICE_MARGIN) && high <= range.high * (1 + PRICE_MARGIN),
+          `${record.name} line "${plot.title}" stays near the prices ${range.low} .. ${range.high}`);
+      }
+      report.check(plot.time.length === 0 || (plot.time[0] >= range.from && plot.time[plot.time.length - 1] <=
+        plots.time), `${record.name} line "${plot.title}" lies inside the time of the replay`);
+    }
+  }
+}
+
+async function shoot(report, options, origin, plots, folder) {
+  const chromium = loadChromium();
+  if (!chromium) {
+    console.log('  note Playwright is not installed, the browser part is skipped ' +
+      '(npm install -g playwright && npx playwright install chromium)');
+    return;
+  }
+  const groups = new Set();
+  for (const robot of plots.robots) {
+    for (const plot of robot.plots) {
+      groups.add(`${robot.robot}/${plot.pane}`);
+    }
+  }
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 1500, height: 900 }, deviceScaleFactor: 1 });
+    const errors = [];
+    page.on('pageerror', (error) => errors.push(String(error)));
+    page.on('console', (message) => {
+      if (message.type() === 'error') {
+        errors.push(message.text());
+      }
+    });
+    await page.goto(`${origin}/`);
+    await page.waitForFunction(() => typeof desk !== 'undefined' && desk.model.terminals.some((item) => item.remote),
+      null, { timeout: PAGE_TIMEOUT });
+    await page.evaluate(([provider, symbol]) => {
+      setChartOption('robotLines', true);
+      openSymbol('chart', { kind: 'test', provider, symbol });
+    }, [PROVIDER, options.symbol]);
+    const chips = () => page.locator('.chart-chip[data-id^="robot-"]').count();
+    const shown = await page.waitForFunction((count) =>
+      document.querySelectorAll('.chart-chip[data-id^="robot-"]').length >= count, groups.size,
+    { timeout: PAGE_TIMEOUT }).then(() => true, () => false);
+    report.check(shown && await chips() === groups.size,
+      `the chart shows ${await chips()} of ${groups.size} groups of lines of the robots`);
+    await page.waitForTimeout(1500);
+    await page.screenshot({ path: path.join(folder, 'chart.png') });
+    const box = await page.locator('.chart-plot').first().boundingBox();
+    await page.mouse.move(box.x + box.width * 0.6, box.y + box.height * 0.3);
+    for (let index = 0; index < ZOOM_NOTCHES; index++) {
+      await page.mouse.wheel(0, -120);
+      await page.waitForTimeout(60);
+    }
+    await page.waitForTimeout(1500);
+    await page.screenshot({ path: path.join(folder, 'chart-zoom.png') });
+    await page.evaluate(() => setChartOption('robotLines', false));
+    await page.waitForTimeout(800);
+    report.check(await chips() === 0, 'the switch "Lines of Robots" takes the lines away');
+    await page.screenshot({ path: path.join(folder, 'chart-lines-off.png') });
+    await page.evaluate(() => setChartOption('robotLines', true));
+    await page.waitForTimeout(800);
+    report.check(await chips() === groups.size, 'the switch brings the lines back');
+    report.check(errors.length === 0, `no errors in the page${errors.length ? `: ${errors.slice(0, 3).join(' | ')}` : ''}`);
+    console.log(`  screenshots: ${folder}`);
+  } finally {
+    await browser.close();
+  }
+}
+
+async function run(options, call, report) {
+  const text = options.file ? fs.readFileSync(options.file, 'utf8') : syntheticTicks(options.ticks);
+  await call('POST', '/api/test/providers', { name: PROVIDER });
+  const imported = await call('POST', `/api/test/providers/${PROVIDER}/symbols?name=${options.symbol}` +
+    `&file=${encodeURIComponent(options.file ? path.basename(options.file) : `${options.symbol}.csv`)}`, undefined,
+  text);
+  console.log(`test data: ${imported.count} ticks of ${imported.name} (${imported.format})`);
+  const catalog = await call('GET', '/api/desk/robots');
+  const programs = options.robots.length ? options.robots : catalog.map((program) => program.id);
+  for (const name of programs) {
+    if (!catalog.some((program) => program.id === name)) {
+      throw new Error(`unknown robot ${name}, the catalog has: ${catalog.map((program) => program.id).join(', ')}`);
+    }
+  }
+  let terminal = await call('POST', '/api/desk/terminals', { kind: 'emulator', name: `Check · ${options.symbol}`,
+    balance: options.balance, currency: 'USD', leverage: options.leverage, hedging: false, speed: -1, paused: true,
+    sources: [{ provider: PROVIDER, symbols: [imported.name] }] });
+  const symbol = terminal.symbols[0].name;
+  for (const name of programs) {
+    const inputs = { lots: 0.01 };
+    for (const [robot, key, value] of options.inputs) {
+      if (robot === name) {
+        inputs[key] = value;
+      }
+    }
+    terminal = await call('POST', `/api/desk/terminals/${terminal.id}/robots`, { program: name, symbol,
+      timeframe: options.timeframe, inputs });
+  }
+  const started = Date.now();
+  await call('POST', `/api/desk/terminals/${terminal.id}/start`);
+  terminal = await waitFor('the replay did not end', REPLAY_TIMEOUT, async () => {
+    const snapshot = await call('GET', `/api/desk/terminals/${terminal.id}`);
+    return snapshot.state === 'running' || snapshot.state === 'restoring' ? null : snapshot;
+  });
+  const plots = await call('GET', `/api/desk/terminals/${terminal.id}/plots`);
+  const bid = terminal.symbols[0];
+  console.log(`replay: ${terminal.ticks} ticks in ${((Date.now() - started) / 1000).toFixed(1)} s, state ` +
+    `${terminal.state}${terminal.halt ? ` (${terminal.halt})` : ''}, balance ${terminal.account.balance}`);
+  report.check(terminal.state === 'finished' || !!terminal.halt, `the replay ended: ${terminal.state} ` +
+    `${terminal.error || terminal.halt || ''}`);
+  report.check(terminal.ticks === imported.count || !!terminal.halt, `every tick was played (${terminal.ticks} of ` +
+    `${imported.count})`);
+  for (const robot of terminal.instances) {
+    report.check(robot.state === 'running', `${robot.name} (${robot.id}): ${robot.state} ${robot.error || ''}, ` +
+      `${robot.trades} trades, ${robot.wins} wins, profit ${robot.profit.toFixed(2)}, lines: ` +
+      `${(robot.plots || []).map((plot) => plot.title).join(', ') || 'none'}`);
+  }
+  const errors = terminal.journal.filter((line) => line.level === 'error');
+  report.check(errors.length === 0 || !!terminal.halt, `journal: ${errors.length} errors of the last ` +
+    `${terminal.journal.length} lines${errors.length ? `, first: ${errors[0].source}: ${errors[0].text}` : ''}`);
+  const range = { from: options.file ? 0 : START_MS, low: Infinity, high: -Infinity };
+  for (const line of text.split('\n').slice(1)) {
+    const price = Number(line.split('\t')[2]);
+    if (price > 0) {
+      range.low = Math.min(range.low, price);
+      range.high = Math.max(range.high, price);
+    }
+  }
+  checkPlots(report, plots, terminal.instances, range);
+  console.log(`last bid ${bid.bid}, lines of ${plots.robots.length} robots, epoch ${plots.epoch}`);
+  return plots;
+}
+
+async function main() {
+  let options;
+  try {
+    options = parseArguments(process.argv.slice(2));
+  } catch (error) {
+    console.error(`${error.message}\n${USAGE}`);
+    return 2;
+  }
+  const binary = path.resolve(options.binary || BINARIES.find((place) => fs.existsSync(place)) || BINARIES[0]);
+  if (!fs.existsSync(binary)) {
+    console.error(`no server binary at ${binary}: build it (make metabox) or pass --binary`);
+    return 2;
+  }
+  const config = path.join(options.work, 'config');
+  const shots = path.join(options.work, 'shots');
+  fs.rmSync(config, { recursive: true, force: true });
+  fs.mkdirSync(config, { recursive: true });
+  fs.mkdirSync(shots, { recursive: true });
+  const origin = `http://127.0.0.1:${options.port}`;
+  const log = fs.openSync(path.join(options.work, 'server.log'), 'w');
+  const server = spawn(binary, ['--serve', '--address', `127.0.0.1:${options.port}`], { cwd: options.work,
+    env: Object.assign({}, process.env, { XDG_CONFIG_HOME: config }), stdio: ['ignore', log, log],
+    detached: options.keep });
+  let stopped = false;
+  server.on('exit', () => {
+    stopped = true;
+  });
+  const call = makeClient(origin);
+  const report = makeReport();
+  let code = 0;
+  try {
+    await waitFor('the server did not start, see server.log', SERVER_TIMEOUT, () => {
+      if (stopped) {
+        throw new Error('server exited');
+      }
+      return call('GET', '/api/about');
+    });
+    console.log(`server: ${binary} at ${origin}, scratch ${options.work}`);
+    const plots = await run(options, call, report);
+    if (options.shots) {
+      await shoot(report, options, origin, plots, shots);
+    }
+    code = report.failures.length === 0 ? 0 : 1;
+    console.log(code === 0 ? 'deskcheck: all checks passed' : `deskcheck: ${report.failures.length} checks FAILED`);
+  } catch (error) {
+    console.error(`deskcheck could not run: ${error.message} (log: ${path.join(options.work, 'server.log')})`);
+    code = 2;
+  }
+  if (options.keep && !stopped) {
+    server.unref();
+    console.log(`the server stays at ${origin}/ (pid ${server.pid}), stop it with: kill ${server.pid}`);
+  } else if (!stopped) {
+    server.kill('SIGTERM');
+  }
+  return code;
+}
+
+main().then((code) => process.exit(code), (error) => {
+  console.error(error);
+  process.exit(2);
+});
