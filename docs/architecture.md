@@ -219,7 +219,10 @@ the curve of the closed profit. The web interface asks for the snapshots once a 
 
 | Package | Role |
 |---|---|
-| `pkg/market/import/download` | `Source`: the symbols of a site, the archives of a symbol, the fetch of one archive. `HistData` is the source of HistData.com, `Dukascopy` the source of the Dukascopy feed, `Exness` the source of the Exness tick archive. `CheckZip` checks a downloaded archive. |
+| `pkg/market/import/providers` | `NewFactory` lists the importers of all providers, `NewSources` the sites of the web import. |
+| `pkg/market/import/providers/<id>` | One folder per provider (`histdata`, `dukascopy`, `exness`, `metatrader5`, `generic`, …): `ticks.go` imports ticks, `bars.go` imports bars, `download.go` is the `download.Source` of the provider's site. |
+| `pkg/market/import/decode` | Shared code of the importers: `Decoder` (fields, symbol, time zone), `HeaderDecoder` (columns by header), parsing of prices, times and file names. |
+| `pkg/market/import/download` | `Source`: the symbols of a site, the archives of a symbol, the fetch of one archive. `CheckZip` checks a downloaded archive, `Buffer` checks the first bytes and reports progress, `ErrNoArchive` marks a period without archive. |
 | `pkg/catalog` (`download.go`) | `StartDownload` runs one job: list, download, check, import, mark, delete or keep. `DownloadSymbols` adds what the databases hold. |
 | `pkg/server` (`download.go`) | `GET /api/import/web`, `GET /api/import/web/{source}/symbols`, `POST /api/import/web/{source}`; the job is read and cancelled like an import job. |
 

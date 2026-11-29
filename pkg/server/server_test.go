@@ -26,6 +26,7 @@ import (
 	"orion.io/tools/metabox/pkg/desk"
 	imports "orion.io/tools/metabox/pkg/market/import"
 	"orion.io/tools/metabox/pkg/market/import/download"
+	"orion.io/tools/metabox/pkg/market/import/providers/histdata"
 	"orion.io/tools/metabox/pkg/market/import/symbols"
 	"orion.io/tools/metabox/pkg/market/quote"
 )
@@ -35,7 +36,7 @@ const ticks = "<DATE>\t<TIME>\t<BID>\t<ASK>\n" +
 	"2024.01.02\t00:00:00.200\t1.10373\t1.10380\n"
 
 type stubSource struct {
-	*download.HistData
+	*histdata.Source
 }
 
 var _ download.Source = stubSource{}
@@ -873,7 +874,7 @@ func TestNewHandler_Web(t *testing.T) {
 	library := catalog.NewCatalog(t.TempDir())
 	defer library.Free()
 	server := httptest.NewServer(makeHandler(library, makeDictionary(t), makeTerminals(t, library),
-		[]download.Source{stubSource{download.NewHistData(nil, "", 0)}}))
+		[]download.Source{stubSource{histdata.NewSource(nil, "", 0)}}))
 	defer server.Close()
 	api := server.URL + "/api/import/web"
 	{

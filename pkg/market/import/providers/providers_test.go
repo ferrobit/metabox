@@ -11,6 +11,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 	imports "orion.io/tools/metabox/pkg/market/import"
+	"orion.io/tools/metabox/pkg/market/import/providers/dukascopy"
+	"orion.io/tools/metabox/pkg/market/import/providers/histdata"
 	"orion.io/tools/metabox/pkg/market/quote"
 )
 
@@ -150,7 +152,7 @@ func TestFactory_DetectCandles(t *testing.T) {
 			require.Greater(t, imports.RateKey(&rates[offset]), imports.RateKey(&rates[offset-1]), name)
 		}
 	}
-	require.Equal(t, quote.DataTicks, imports.DataOf(dukascopyImporter{}))
+	require.Equal(t, quote.DataTicks, imports.DataOf(dukascopy.Importer{}))
 }
 
 func TestFactory_Find(t *testing.T) {
@@ -284,7 +286,7 @@ func TestOpen_Candles(t *testing.T) {
 		require.ErrorContains(t, err, "failed to decode line 1")
 	}
 	{
-		stream, err := imports.Open(histDataImporter{}, imports.Source{}, strings.NewReader("x\n"))
+		stream, err := imports.Open(histdata.Importer{}, imports.Source{}, strings.NewReader("x\n"))
 		require.NoError(t, err)
 		require.Equal(t, quote.DataTicks, stream.Data())
 		_, err = stream.ReadRates(make([]quote.MqlRate, 1))

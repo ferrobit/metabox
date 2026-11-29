@@ -2,6 +2,7 @@ package download
 
 import (
 	"archive/zip"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -12,6 +13,14 @@ import (
 )
 
 type ProgressFunc func(received, size int64)
+
+type Buffer struct {
+	Target   io.Writer
+	Progress ProgressFunc
+	head     []byte
+	Received int64
+	Size     int64
+}
 
 type Info struct {
 	ID         string       `json:"id"`
@@ -54,6 +63,16 @@ type Source interface {
 	Fetch(ctx context.Context, archive Archive, target io.Writer, progress ProgressFunc) error
 }
 
+const (
+	Agent    = "Mozilla/5.0 (compatible; metabox)"
+	ZipMagic = "PK\x03\x04"
+)
+
+// NOTE: A source answers ErrNoArchive for a period the site lists but has no archive of.
+var ErrNoArchive = errors.New("site has no archive of the period")
+
+var _ io.Writer = &Buffer{}
+
 func NilProgress(received, size int64) {
 }
 
@@ -86,4 +105,27 @@ func checkZipFile(file *zip.File) error {
 		return fmt.Errorf("failed to read entry: %w", err)
 	}
 	return nil
+}
+
+func UTCPeriod(year, month int) (time.Time, time.Time) {
+	if month == 0 {
+		return time.Date(year, 1, 1, 0, 0, 0, 0, time.UTC),
+			time.Date(year+1, 1, 1, 0, 0, 0, 0, time.UTC)
+	}
+	from := time.Date(year, time.Month(month), 1, 0, 0, 0, 0, time.UTC)
+	return from, from.AddDate(0, 1, 0)
+}
+
+// NOTE: An error page comes with status 200 too, so the first bytes must be those of a zip file.
+func (self *Buffer) Write(data []byte) (int, error) {
+	if len(self.head) < len(ZipMagic) {
+		self.head = append(self.head, data[:min(len(data), len(ZipMagic)-len(self.head))]...)
+		if !bytes.HasPrefix([]byte(ZipMagic), self.head) {
+			return 0, errors.New("site sent no zip archive")
+		}
+	}
+	count, err := self.Target.Write(data)
+	self.Received += int64(count)
+	self.Progress(self.Received, self.Size)
+	return count, err
 }

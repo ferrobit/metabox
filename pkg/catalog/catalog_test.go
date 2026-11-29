@@ -24,6 +24,7 @@ import (
 	imports "orion.io/tools/metabox/pkg/market/import"
 	"orion.io/tools/metabox/pkg/market/import/download"
 	"orion.io/tools/metabox/pkg/market/import/providers"
+	"orion.io/tools/metabox/pkg/market/import/providers/histdata"
 	"orion.io/tools/metabox/pkg/market/import/symbols"
 	"orion.io/tools/metabox/pkg/market/quote"
 )
@@ -114,7 +115,7 @@ func TestDownloadSymbols_Local(t *testing.T) {
 	{
 		_, err := catalog.DownloadSymbols(ctx, "other", source, quote.DataTicks)
 		require.ErrorIs(t, err, ErrInvalidName)
-		_, err = catalog.DownloadSymbols(ctx, KindTest, download.NewHistData(nil, "", 0),
+		_, err = catalog.DownloadSymbols(ctx, KindTest, histdata.NewSource(nil, "", 0),
 			quote.Data("other"))
 		require.ErrorContains(t, err, "catalog.DownloadSymbols failed")
 	}
@@ -371,7 +372,7 @@ func TestImportSymbol_Candles(t *testing.T) {
 
 // NOTE: A period is 'yyyymm', month 00 is an archive of the whole year.
 type stubSource struct {
-	*download.HistData
+	*histdata.Source
 	mutex   sync.Mutex
 	periods map[string][]int
 	fetched []string
@@ -451,7 +452,7 @@ func (self *stubSource) reset(symbol string, periods ...int) {
 }
 
 func makeStubSource() *stubSource {
-	return &stubSource{HistData: download.NewHistData(nil, "", 0), periods: map[string][]int{}}
+	return &stubSource{Source: histdata.NewSource(nil, "", 0), periods: map[string][]int{}}
 }
 
 func runDownload(t *testing.T, catalog *Catalog, source *stubSource,
