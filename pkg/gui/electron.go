@@ -91,7 +91,7 @@ func internalFindElectron() (string, error) {
 	} else if path, err = exec.LookPath("electron"); err == nil {
 		return path, nil
 	}
-	return "", errors.New("Electron is not embedded: run 'make electron' before the build or set " +
+	return "", errors.New("Electron is not embedded: build metabox with 'make' or set " +
 		ElectronVariable)
 }
 

@@ -1,5 +1,7 @@
 # Electron runtime (linux-amd64)
 
-`make electron` puts the Electron archive of this platform here. The archive is embedded into
-the metabox binary and unpacked into the user cache directory at the first start. The archive
-is ignored by git.
+`make electron` downloads the Electron archive of this platform into
+`../metabox-build/electron/linux-amd64`, next to the project folder. `make metabox` and
+`make metabox.exe` show it to `go:embed` as a file of this folder through `go build -overlay`,
+so the archive is embedded into the binary without lying here. A plain `go build` embeds no
+archive.

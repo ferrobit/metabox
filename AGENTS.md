@@ -80,6 +80,15 @@
   `scripts/uishots/mock.js`. `node scripts/uishots.js --serve` opens the UI with mocked data.
   `node scripts/uiaudit.js` prints the heights, paddings, radii and font sizes of the controls.
 
+## Build folder
+
+- Everything the build downloads or produces lives in `../metabox-build` (`BUILD_DIR` in
+  `scripts/makefile.mk`), next to the project folder, never inside it: the binaries `metabox`,
+  `metabox.exe`, `metabox.dll` (with `metabox.h`), `metabox.log` of `make run` and `make serve`,
+  Electron archives, overlay files, the Windows resources `windows/metabox.syso` (linked by the
+  external linker because Go takes a `.syso` only from the package folder). The make rules
+  create the folder. Generated sources (`mql5`, `samples`) stay in the project.
+
 ## Desktop window
 
 - `metabox --engine electron` (the default) shows the UI in Electron; `--engine native` uses
@@ -89,8 +98,10 @@
   the binary and written to `<user cache>/metabox/electron/app` at start.
 - Electron itself is embedded too, so metabox is one file to copy. `make electron` (a dependency
   of `metabox` and `metabox.exe`) downloads the archive of `ELECTRON_VERSION` into
-  `pkg/gui/runtime/<goos>-<goarch>/` (ignored by git) and removes other versions there;
-  `runtime_<goos>_<goarch>.go` embeds that folder. At the first start the archive is unpacked into
+  `../metabox-build/electron/<goos>-<goarch>/` and removes other versions there;
+  `runtime_<goos>_<goarch>.go` embeds `pkg/gui/runtime/<goos>-<goarch>`, and the make rules add
+  the archive to that folder with `go build -overlay` (`../metabox-build/metabox.json`). A plain
+  `go build` embeds no archive. At the first start the archive is unpacked into
   `<user cache>/metabox/electron/electron-v<version>-<platform>` (marker `metabox-unpacked`);
   older versions there are removed. Order of the search: `METABOX_ELECTRON`, the embedded
   archive, `node_modules/electron/dist/` next to the binary, `electron` on `PATH`.
@@ -156,8 +167,12 @@
 
 ## Commits
 
+- `make` (`all`) builds everything, so one run shows whether the whole project builds: `prepare`,
+  `mql5` (generators and `format`), `samples`, `electron`, `metabox`, `metabox.exe`, `mt5expert`,
+  `commit`. A new generator or build target goes into `all` too. Checks (`test`, `shots`) and
+  long runs (`stress`, `profile`) stay separate.
 - The user makes commits through `make`: the phony target `commit`, the last
-  step of `all`, runs after `metabox` and `metabox.exe` are built. If
+  step of `all`, runs after `metabox`, `metabox.exe` and `mt5expert` are built. If
   `scripts/commit.txt` exists, it runs `git add -A`, `git commit -F
   scripts/commit.txt` and deletes the file. It never pushes.
 - After every change, show the commit message in your reply and write the
@@ -174,7 +189,7 @@
 - Commands that you cannot run yourself (removing or moving files and
   folders, for example) go to `scripts/commit.run`, a bash script next to
   `scripts/commit.txt`. The target `prepare`, the first dependency of
-  `all`, `metabox`, `metabox.exe` and `test`, runs it with `bash -ex` from
+  `all` and of every build, generator and `test` target, runs it with `bash -ex` from
   the project root and deletes it; the build starts only after that. A
   failed command stops `make` and keeps the file.
 - Write one command per line, with paths relative to the project root, and

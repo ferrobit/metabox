@@ -1,6 +1,8 @@
 /metabox
 /metabox.exe
 /metabox_debug
+/metabox.dll
+/metabox.h
 /metabox.log
 /scripts/commit.txt
 /scripts/commit.*.txt

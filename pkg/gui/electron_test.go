@@ -49,7 +49,7 @@ func TestFindElectron_Missing(t *testing.T) {
 	t.Setenv(ElectronVariable, "")
 	t.Setenv("PATH", t.TempDir())
 	_, err := FindElectron()
-	require.ErrorContains(t, err, "make electron")
+	require.ErrorContains(t, err, "build metabox with 'make'")
 }
 
 func TestParseEngine_Names(t *testing.T) {
