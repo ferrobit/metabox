@@ -85,9 +85,9 @@ func run(root string) error {
 		return fmt.Errorf("failed to write '%v': %w", path, err)
 	}
 	for _, name := range model.missing {
-		fmt.Fprintf(os.Stderr, "mql5constants: no MQL5 name for '%v'\n", name)
+		fmt.Fprintf(os.Stderr, "no MQL5 name for '%v'\n", name)
 	}
-	fmt.Printf("mql5constants: %v constants, %v skipped\n", model.count, len(model.missing))
+	fmt.Printf("%v constants, %v skipped\n", model.count, len(model.missing))
 	return nil
 }
 

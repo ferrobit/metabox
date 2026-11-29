@@ -2103,7 +2103,7 @@ const (
 	PositionPriceCurrent EnumPositionPropertyDouble = 5
 	PositionSwap         EnumPositionPropertyDouble = 9
 	PositionProfit       EnumPositionPropertyDouble = 10
-	PositionCommission   EnumPositionPropertyDouble = 8
+	// NOTE: PositionCommission (8) is deprecated in MQL5, the commission is a deal property.
 )
 
 const (

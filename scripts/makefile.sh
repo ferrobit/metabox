@@ -1,10 +1,11 @@
 # Shell functions of scripts/makefile.mk. Every recipe line sources this file first.
 #
 # On a terminal a step is one line: `begin` writes `▶ <label> …` in blue and `finish` puts
-# `✔ <label> · <time>` in white in its place: `⚠` in yellow when the command wrote remarks to
+# `✔ <label> · <time>` in the default color in its place: `⚠` in yellow when the command wrote remarks to
 # its standard error, `✘` in red when it failed. Elsewhere, and with `make V=1`, they are two lines.
-# `run [--file <path>] <label> <command...>` keeps the output of the command and shows it under
-# the step: the standard output dimmed, the remarks yellow, everything red after a failure.
+# `run [--file <path>] <label> <command...>` keeps the output of the command: one or two lines of
+# the standard output (or the built file) go gray after the time, `✔ <label> · <time> · <result>`;
+# longer output goes gray under the step, the remarks yellow, everything red after a failure.
 # `stream` lets the output of a long command through at once.
 #
 # The makefile passes: MAKE_VERBOSE (1 prints the commands), MAKE_COLOR (1 for colors),
@@ -12,11 +13,11 @@
 
 if [ "${MAKE_COLOR:-}" = 1 ]; then
 	color_step=$'\033[34m'
-	color_ok=$'\033[37m'
+	color_ok=$'\033[0m'
 	color_error=$'\033[1;31m'
 	color_warning=$'\033[33m'
-	color_info=$'\033[0;37m'
-	color_dim=$'\033[2m'
+	color_info=$'\033[0m'
+	color_dim=$'\033[90m'
 	color_off=$'\033[0m'
 else
 	color_step="" color_ok="" color_error="" color_warning="" color_info="" color_dim=""
@@ -31,7 +32,7 @@ begin() {
 	fi
 }
 
-# finish <color> <mark> <text> [<seconds> [<note>]]
+# finish <color> <mark> <text> [<seconds> [<result>]]
 finish() {
 	if [ "${MAKE_LIVE:-}" = 1 ]; then
 		printf '\r\033[K'
@@ -41,7 +42,7 @@ finish() {
 		printf ' · %ss' "$4"
 	fi
 	if [ -n "${5:-}" ]; then
-		printf ' %s' "$5"
+		printf ' · %s%s' "$color_dim" "$5"
 	fi
 	printf '%s\n' "$color_off"
 }
@@ -78,7 +79,7 @@ verbose() {
 }
 
 run() {
-	local file="" label output remarks status start=$SECONDS note=""
+	local file="" label output remarks status start=$SECONDS note="" lines line
 	if [ "$1" = --file ]; then
 		file=$2
 		shift 2
@@ -91,7 +92,14 @@ run() {
 	remarks=$(mktemp)
 	if "$@" > "$output" 2> "$remarks"; then
 		if [ -n "$file" ]; then
-			note="(${MAKE_BUILD_NAME:-.}/$(basename "$file"), $(size "$file"))"
+			note="${MAKE_BUILD_NAME:-.}/$(basename "$file"), $(size "$file")"
+		fi
+		mapfile -t lines < <(grep -v '^[[:space:]]*$' "$output")
+		if [ "${#lines[@]}" -le 2 ]; then
+			for line in "${lines[@]}"; do
+				note=${note:+$note; }$line
+			done
+			: > "$output"
 		fi
 		if [ -s "$remarks" ]; then
 			finish "$color_warning" ⚠ "$label" "$((SECONDS - start))" "$note"

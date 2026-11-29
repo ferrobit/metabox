@@ -189,7 +189,7 @@ func run(root string) error {
 			}
 		}
 	}
-	fmt.Printf("mql5gen: %v functions, %v structs, %v manual functions, hash %#016x\n",
+	fmt.Printf("%v functions, %v structs, %v manual, hash %016x\n",
 		len(model.functions), len(model.structs), len(manual), hash)
 	return nil
 }

@@ -75,7 +75,7 @@ var (
 		types.PositionIdentifier, types.PositionReason}
 	positionDoubles = []types.EnumPositionPropertyDouble{types.PositionVolume,
 		types.PositionPriceOpen, types.PositionSl, types.PositionTp, types.PositionPriceCurrent,
-		types.PositionSwap, types.PositionProfit, types.PositionCommission}
+		types.PositionSwap, types.PositionProfit}
 	positionStrings = []types.EnumPositionPropertyString{types.PositionSymbol,
 		types.PositionComment, types.PositionExternalId}
 	dealIntegers = []types.EnumDealPropertyInteger{types.DealTicket, types.DealOrder,

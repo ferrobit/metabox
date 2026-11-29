@@ -40,7 +40,11 @@ move to the sections below.
       when done, yellow `⚠` with the remarks (standard error), red `✘` on failure.
 - [x] `make ex5`: compile the MQL5 programs with MetaEditor under wine when both are
       installed; EX5 and logs in ../metabox-build/mql5.
-- [ ] Check `make ex5` with the real MetaEditor (only a fake wine was tried).
+- [x] Check `make ex5` with the real MetaEditor: it works.
+- [x] `PositionCommission` is commented out (deprecated in MQL5, warning 89).
+- [x] Done steps in the default color of the terminal, not white.
+- [x] Results on the step line in gray: `✔ <step> · <N>s · <result>`; generators print a
+      short summary without their name, built files without parentheses.
 
 ### Now: Minimax late start, its window on the chart, calm panes (2026-11-29)
 

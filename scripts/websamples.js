@@ -39,7 +39,7 @@ function main() {
     }
   }
   fs.writeFileSync(TARGET, `${HEAD}${rows.join('\n')}\n};\n`);
-  console.log(`${path.relative(ROOT, TARGET)}: ${rows.length} samples`);
+  console.log(`${rows.length} samples`);
 }
 
 main();

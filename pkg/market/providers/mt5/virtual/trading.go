@@ -326,8 +326,6 @@ func (self *Virtual) PositionGetDoubleValue(property types.EnumPositionPropertyD
 		*value = position.swap
 	case types.PositionProfit:
 		*value = position.profit
-	case types.PositionCommission:
-		*value = 0
 	default:
 		self.setError(types.ErrTradeWrongProperty)
 		return false

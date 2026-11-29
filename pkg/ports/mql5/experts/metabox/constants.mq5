@@ -3515,8 +3515,6 @@ void MetaboxConstantsTrading(string &result) {
               IntegerToString((long)POSITION_SWAP) + "\n";
     result += "\tPositionProfit       EnumPositionPropertyDouble = " +
               IntegerToString((long)POSITION_PROFIT) + "\n";
-    result += "\tPositionCommission   EnumPositionPropertyDouble = " +
-              IntegerToString((long)POSITION_COMMISSION) + "\n";
     result += ")\n";
     result += "\nconst (\n";
     result += "\tPositionSymbol     EnumPositionPropertyString = " +
@@ -3852,7 +3850,7 @@ int OnInit() {
         PrintFormat("failed to write '%s': error %d", InpFileName, GetLastError());
         return INIT_FAILED;
     }
-    PrintFormat("1816 constants are written to '%s\\Files\\%s'",
+    PrintFormat("1815 constants are written to '%s\\Files\\%s'",
                 TerminalInfoString(TERMINAL_COMMONDATA_PATH), InpFileName);
     ExpertRemove();
     return INIT_SUCCEEDED;

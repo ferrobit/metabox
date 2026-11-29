@@ -106,12 +106,13 @@
   compiles a copy in `../metabox-build/mql5` with `/include` set to that copy, reads the UTF-16 log
   and ignores the exit code of MetaEditor (the number of compiled files). Errors fail the step,
   warnings make it yellow.
-- `make` prints one line per step. On a terminal it is the same line: a blue `▶ <step> …` while
-  the step runs, then a white `✔ <step> · <N>s` in its place. A step that wrote to the standard
-  error is a yellow `⚠` with those remarks under it; a failed one is a red `✘` with its output. A new
-  target calls the functions of `scripts/makefile.sh` (`run`, `stream`, `start`, `stop`) after
-  `$(SAY)`; keep shell code there, not in `scripts/makefile.mk`. `make V=1` also prints the
-  commands; colors are off when the output is not a terminal, with `make COLOR=0` or with
+- `make` prints one line per step. On a terminal it is the same line: a blue `▶ <step> …` while the
+  step runs, then `✔ <step> · <N>s · <result>` in the default color in its place: the result (the
+  built file and its size, or the one-line summary a generator prints) is gray. A step that wrote to
+  the standard error is a yellow `⚠` with those remarks under it; a failed one is a red `✘` with its
+  output. A new target calls the functions of `scripts/makefile.sh` (`run`, `stream`, `start`,
+  `stop`) after `$(SAY)`; keep shell code there, not in `scripts/makefile.mk`. `make V=1` also
+  prints the commands; colors are off when the output is not a terminal, with `make COLOR=0` or with
   `NO_COLOR` set.
 
 ## Desktop window
