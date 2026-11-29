@@ -188,6 +188,10 @@ const earlier = (share) => async (page, id) => {
   return id;
 };
 
+// NOTE: Picks a value of a list of the open dialog by the label of its field.
+const choose = (label, value) => (page) => page.locator('dialog[open] .field', { hasText: label }).first()
+  .locator('select').selectOption(value);
+
 // NOTE: Puts the pointer on the chip of an indicator or of a robot: its buttons show up.
 const chipOf = (text) => async (page) => {
   const chip = page.locator('.chart-chip', { has: page.locator('.chart-chip-name', { hasText: text }) }).last();
@@ -465,6 +469,13 @@ const scenes = [
   { group: 'Chart', name: 'chart-test-robot-window',
     title: 'Test data: the shaded stretch of the prices is the window of the robot, it ends at its last tick',
     mock: PAIR, run: steps(emulated, chart(EURUSD), replayed(40, 4), robotLines(3)) },
+  { group: 'Chart', name: 'chart-test-robot-chip', title: 'Test data: the chip of a robot under the pointer has ' +
+      'the buttons of the robot: hide, lines, inputs, remove',
+    mock: PAIR, run: steps(emulated, chart(EURUSD), robotLines(3), chipOf('Minimax')) },
+  { group: 'Chart', name: 'chart-test-robot-chip-inputs', title: 'Test data: the inputs button of the chip of a ' +
+      'robot opens its inputs',
+    size: TALL, mock: PAIR, run: steps(emulated, chart(EURUSD), robotLines(3), chipOf('Minimax'),
+      (page) => page.locator('button[title="Inputs of the robot…"]:visible').last().click()) },
   { group: 'Chart', name: 'chart-test-robot-remove', title: 'Test data: the remove button of the chip of a robot ' +
       'asks before the robot is taken off its terminal',
     mock: PAIR, run: steps(emulated, chart(EURUSD), robotLines(3), chipOf('Minimax'),
@@ -702,6 +713,12 @@ const scenes = [
   { group: 'Dialogs', name: 'dialog-robot-inputs', size: TALL,
     title: 'Inputs of a robot that works already: every number is tuned in the window, the replay starts again',
     mock: PAIR, run: steps(emulated, call('openInputsDialog', 'bot-5002')) },
+  { group: 'Dialogs', name: 'dialog-robot-inputs-wavelets', size: TALL,
+    title: 'Inputs of Minimax with wavelets: the section of the spectrum shows the length of a wavelet',
+    mock: PAIR, run: steps(emulated, call('openInputsDialog', 'bot-5002'), choose('Transform', '1')) },
+  { group: 'Dialogs', name: 'dialog-robot-inputs-plain', size: TALL,
+    title: 'Inputs of Minimax without smoothing: the numbers of the filter are gone',
+    mock: PAIR, run: steps(emulated, call('openInputsDialog', 'bot-5002'), choose('Filter', '3')) },
   { group: 'Dialogs', name: 'dialog-robot-inputs-light', title: 'Inputs of a working robot, light theme', size: TALL,
     theme: 'themeModernLight', mock: PAIR, run: steps(emulated, call('openInputsDialog', 'bot-5002')) },
   { group: 'Dialogs', name: 'dialog-run', title: 'New test run', run: (page) =>

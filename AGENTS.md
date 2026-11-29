@@ -253,6 +253,9 @@
 - A new endpoint of `/api/desk` gets a mock in `scripts/uishots/mock.js` in the same change.
 - No number of a robot is a constant in its code: it is an input of its `Program`, so the window
   can change it (dialog "Robot Inputs" of a working robot, `Emulator.SetRobotInputs`).
+- An input names the section of the dialog it stands in (`robot.Input.Group`): inputs of one
+  group are shown together, a choice of a mode stands first in its section. An input that only
+  one mode reads is hidden with the other modes (`INPUT_WHEN` of `pkg/gui/web/deskdialogs.js`).
 - A robot shows what it decides by: it asks `settings.Chart.Line(robot.Plot{...})` for its lines
   when it is created and adds points in `OnTick` (`docs/robots.md`, "Show what the robot looks
   at"). A new robot draws at least the line it trades on.

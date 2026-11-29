@@ -94,7 +94,7 @@ with the indicator FT.
 Why Minimax does not trade at once. It tells what it waits for (`robot.Status`, the amber pill
 "Waits for ..." in its strip): "its window to fill" (no history, so `window` seconds of ticks
 must come first: give it `history` or a smaller `least`), "a dip in the spectrum" (no dip of
-`depth` dB yet: the pane says "no dip: no filter, no trades"; a spectrum of wavelets is smooth,
+`depth` dB yet: the pane says "no filter"; a spectrum of wavelets is smooth,
 so a `depth` of 20 dB may never come, take 0 to 3) or "a turn of the filtered price". The stand
 prints it for any inputs: `node scripts/deskcheck.js --robots minimax --input minimax.depth=20`
 prints a line `start Minimax ...: no line, no deals, 0 trades, still waits for a dip in the
@@ -103,9 +103,19 @@ spectrum` (with `depth` 3: `line 513 s after its first tick, ... 2302 trades`).
 Wavelets need one input of their own, `cycles`: how many periods a wave remembers. A Fourier
 window gives every frequency the same stretch of time (the window); a wavelet gives every
 frequency its own, `cycles` periods long, so short waves react fast and long ones slowly. More
-cycles: sharper in frequency, slower in time. The dialog shows an input only when it is in use
-(`INPUT_WHEN` of `deskdialogs.js`): `cycles` with wavelets, `clock` with ticks, `least` with a
-window in time.
+cycles: sharper in frequency, slower in time.
+
+The inputs stand in four sections of the dialog (`Input.Group`): Window (what the robot looks
+at), Spectrum (the transform: Fourier of the window or running wavelets, one at a time),
+Smoothing (the filter the price is smoothed with) and Trading. The dialog shows an input only
+when it is in use (`INPUT_WHEN` of `deskdialogs.js`): `cycles` with wavelets, `clock` with ticks,
+`least` with a window in time, the numbers of the filter with a filter.
+
+Smoothing can be switched off: `family` 3 ("No smoothing", `FamilyNone`). The robot then trades
+the turns of the price itself: the line it draws is the price of every sample, it needs no dip
+and no whole window and begins with the second sample; the spectrum is still drawn in its pane,
+without a period. On raw ticks that is a trade at nearly every tick: take more `ticks` per
+sample.
 
 Do not put the filter back into sections `[b0, b1, b2, a1, a2]`: their state is a mix of the
 coefficients and of the price level, a change of the period then throws the line by points. The
@@ -118,10 +128,13 @@ of 1:200 or more.
 ## Change the numbers (no code)
 
 Every number of a robot is an input. Set them in the window: Robots → Attach Robot… →
-[Inputs]. The defaults are in `maCrossProgram.Inputs` and `minimax.Program.Inputs`.
+[Inputs]. The defaults are in `maCrossProgram.Inputs` and `minimax.Program.Inputs`. An input
+names the section of the dialog it stands in (`Group`); inputs without a group share the section
+"Inputs".
 
-A robot that works already: the gear on its strip under the chart toolbar (or "Inputs" on the
-page of the robot) opens "Robot Inputs". "Apply" starts the robot again with the new numbers in
+A robot that works already: the inputs button on its strip under the chart toolbar, the same
+button on its chip in the legend of the chart (or "Inputs" on the page of the robot) opens
+"Robot Inputs". "Apply" starts the robot again with the new numbers in
 its place (`Emulator.SetRobotInputs`, `PUT /api/desk/terminals/{id}/robots/{robot}`); on test
 data the replay may start again from its beginning at once, so the whole test shows them. The
 change is an event of the replay (`EventInputs`) and comes back after a restart of metabox.

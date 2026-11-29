@@ -86,6 +86,18 @@ move to the sections below.
 - [x] Remove button (trash) on the chip of an indicator and of a robot
       and in the strip of a robot; removing asks first, an indicator too.
 
+### Now: order in the inputs of Minimax (2026-11-29)
+
+- [x] Robot Inputs and Attach Robot show the inputs of Minimax in sections
+      (Window, Spectrum, Smoothing, Trading; `robot.Input.Group`), each
+      with the number of the inputs in use.
+- [x] Fourier or wavelets is one choice at the head of Spectrum; the
+      inputs of the chosen transform follow it.
+- [x] Smoothing is a section of its own; filter "No smoothing" (`family`
+      3, `FamilyNone`): the robot trades the turns of the price itself and
+      begins at once.
+- [x] The chip of a robot on a chart has a button "Inputs of the robot".
+
 ### Remarks found on the way
 
 - [x] Minimax started at the very beginning of the test data has no history
@@ -148,6 +160,14 @@ move to the sections below.
       hint tells the panes apart.
 - [ ] Hints of the chips are plain `title` texts: they show after a delay
       and not on a touch screen.
+- [ ] Minimax without smoothing on every tick makes a deal at nearly every
+      turn of the bid (19743 trades in 60000 ticks of the stand, the spread
+      is paid each time). A dead band in points for the turn of the price?
+- [ ] The choices and the conditions of the inputs are still tables of the
+      UI (`INPUT_CHOICES`, `INPUT_WHEN`, `MINIMAX_PLAIN`); only the group
+      comes from the program.
+- [ ] The chart indicator FT has three filters; "No smoothing" exists only
+      in Minimax (a new robot takes the filter of FT, never 3).
 
 ## Series database (`pkg/database/series`)
 

@@ -308,6 +308,13 @@ One chart is one price plot with linked panes below it. The code is `ChartStudy`
 - **Descriptions are short.** The description of an indicator or of a robot in a header or a
   dialog is three sentences at most: what it shows, how to read it, what a click does. The long
   story lives in `docs/`. A dialog of inputs hides an input that the chosen mode does not use.
+- **Inputs of a robot stand in sections.** "Robot Inputs" and "Attach Robot" show the inputs in
+  the groups the program names (`Input.Group`, `inputsGrid`): a caption with an icon
+  (`INPUT_GROUP_ICONS`) and the number of the inputs in use; a section without inputs in use is
+  not shown. A choice between modes (the transform, the filter) is a list at the head of its
+  section, and the inputs of the mode follow it.
+- **The chip of a robot** has four buttons: hide, settings of the lines, inputs of the robot
+  (the same dialog as the button of the strip), remove.
 - **The robots of a chart live in a strip under its toolbar** (`RobotStrip`). Controls come
   first, on the left: stop or start, Inputs, the menu; then the name, the state, profit and
   trades. Settings are not written in a strip: the inputs of a robot are in the hint of its
