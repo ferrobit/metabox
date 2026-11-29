@@ -565,14 +565,23 @@ func TestEmulator_Plots(t *testing.T) {
 			map[string]float64{"window": 0, "samples": 64, "harmonics": 16, "refit": 4,
 				"lots": 0.01}
 		require.NoError(t, emulator.AttachRobot(other))
+		require.Equal(t, minimax.WaitTurn, emulator.Snapshot().Instances[1].Wait)
+		require.Empty(t, emulator.Snapshot().Instances[0].Wait)
 		_, err = emulator.Advance(500)
 		require.NoError(t, err)
+		require.Empty(t, emulator.Snapshot().Instances[1].Wait)
 		both := emulator.Plots(plots.Epoch, 0)
 		require.Greater(t, both.Epoch, plots.Epoch)
 		require.Len(t, both.Robots, 2)
 		require.Equal(t, "bot-2", both.Robots[1].Robot)
-		require.Len(t, both.Robots[1].Plots, 1)
+		require.Len(t, both.Robots[1].Plots, 2)
 		require.Len(t, both.Robots[1].Plots[0].Time, 500+1)
+		zone := both.Robots[1].Plots[1]
+		require.Equal(t, robots.Plot{Key: "zone", Title: "Window", Kind: robots.KindArea}, zone.Plot)
+		require.Len(t, zone.Time, 500)
+		require.Equal(t, both.Robots[1].Plots[0].Time[500], zone.Time[499])
+		require.Equal(t, 63.0, zone.Value[0])
+		require.Equal(t, 63.0, zone.Value[499])
 		require.True(t, journalHas(emulator.Snapshot(), "64 ticks of the history taken: 64 of 64"))
 		require.Empty(t, both.Robots[0].Spectra)
 		require.Len(t, both.Robots[1].Spectra, 3)
@@ -587,7 +596,7 @@ func TestEmulator_Plots(t *testing.T) {
 		require.Greater(t, window.Base, 1.0)
 		require.Equal(t, robots.Plot{Key: "restored", Title: "Restored price",
 			Format: robots.FormatPrice, Kind: robots.KindCurve}, curve.Plot)
-		require.Equal(t, curve.Plot, emulator.Snapshot().Instances[1].Plots[3])
+		require.Equal(t, curve.Plot, emulator.Snapshot().Instances[1].Plots[4])
 		require.Equal(t, shown.Time, curve.Time)
 		require.Len(t, curve.Levels, minimax.CurvePoints)
 		require.Greater(t, curve.Base, 1.0)
@@ -596,7 +605,7 @@ func TestEmulator_Plots(t *testing.T) {
 		require.Zero(t, shown.Base)
 		require.Equal(t, robots.Plot{Key: "spectrum", Title: "Amplitude", Pane: "Fourier spectrum",
 			Kind: robots.KindSpectrum, Unit: "ticks"}, shown.Plot)
-		require.Equal(t, shown.Plot, emulator.Snapshot().Instances[1].Plots[1])
+		require.Equal(t, shown.Plot, emulator.Snapshot().Instances[1].Plots[2])
 		require.Len(t, shown.Levels, 64)
 		require.Equal(t, 16.0, shown.Top)
 		require.Equal(t, 63.0, shown.Window)
@@ -911,6 +920,7 @@ func TestEmulator_Robot(t *testing.T) {
 		instance := snapshot.Instances[0]
 		require.Equal(t, StateRunning, instance.State, instance.Error)
 		require.Greater(t, instance.Trades, 5)
+		require.Equal(t, snapshot.Deals[0].Time, instance.First)
 		require.Greater(t, instance.Wins, 0)
 		require.Less(t, instance.Wins, instance.Trades)
 		require.Len(t, instance.Curve, instance.Trades)
@@ -952,6 +962,7 @@ func TestEmulator_Robot(t *testing.T) {
 		snapshot = emulator.Snapshot()
 		require.Equal(t, StateRunning, snapshot.Instances[0].State)
 		require.Zero(t, snapshot.Instances[0].Trades)
+		require.Zero(t, snapshot.Instances[0].First)
 		require.Empty(t, snapshot.Deals)
 		require.Equal(t, float64(DefaultBalance), snapshot.Account.Balance)
 		require.NoError(t, emulator.RemoveRobot("bot-1"))

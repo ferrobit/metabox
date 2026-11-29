@@ -11,6 +11,8 @@ MT5CC := x86_64-w64-mingw32-gcc
 WINCC := x86_64-w64-mingw32-gcc
 WINDRES := x86_64-w64-mingw32-windres
 CLANG_FORMAT := clang-format
+WINE := wine
+METAEDITOR := $(HOME)/.wine/drive_c/Program Files/MetaTrader 5/MetaEditor64.exe
 
 BUILD_NAME := ../metabox-build
 BUILD_DIR := $(abspath $(BUILD_NAME))
@@ -19,6 +21,8 @@ METABOX := $(BUILD_DIR)/metabox
 METABOX_EXE := $(BUILD_DIR)/metabox.exe
 METABOX_DLL := $(BUILD_DIR)/metabox.dll
 METABOX_LOG := $(BUILD_DIR)/metabox.log
+MQL5_DIR := pkg/ports/mql5
+MQL5_BUILD := $(BUILD_DIR)/mql5
 
 PORT := 8800
 URL := http://localhost:$(PORT)/
@@ -39,7 +43,7 @@ LIVE := $(if $(filter 1,$(V)),,$(TERMINAL))
 SAY := MAKE_VERBOSE=$(V) MAKE_COLOR=$(COLOR) MAKE_LIVE=$(LIVE) MAKE_BUILD_NAME=$(BUILD_NAME) && \
 	source scripts/makefile.sh &&
 
-all: prepare mql5 samples metabox metabox.exe mt5expert commit
+all: prepare mql5 samples metabox metabox.exe mt5expert ex5 commit
 	@$(SAY) ok "Everything is built in $(BUILD_NAME)"
 
 prepare:
@@ -65,7 +69,7 @@ metabox.exe: prepare mql5 samples
 		-ldflags "$(LDFLAGS) -H windowsgui -linkmode external -extldflags $(WINDOWS_RESOURCES)" \
 		-o $(METABOX_EXE) ./cmd/metabox
 
-commit: metabox metabox.exe mt5expert
+commit: metabox metabox.exe mt5expert ex5
 	@$(SAY) for library in $(LIBRARIES); do \
 		file=scripts/commit.$$library.txt; \
 		if [ ! -f $$file ]; then \
@@ -102,6 +106,21 @@ mql5: prepare
 format:
 	@$(SAY) run "Format the MQL5 sources" find . -path ./vendor -prune -o -type f \
 		\( -name '*.mqh' -o -name '*.mql' -o -name '*.mq5' \) -exec $(CLANG_FORMAT) -i --style=file {} +
+
+# NOTE: MetaEditor is optional. It compiles a copy of the MQL5 sources in the build folder, so the
+# EX5 files and the logs stay out of the project.
+ex5: prepare mql5
+	@$(SAY) if ! command -v $(WINE) > /dev/null; then \
+		info "No $(WINE), the MQL5 programs are not compiled"; \
+	elif [ ! -f "$(METAEDITOR)" ]; then \
+		info "No MetaEditor, the MQL5 programs are not compiled"; \
+	else \
+		rm -rf $(MQL5_BUILD) && mkdir -p $(MQL5_BUILD) && cp -r $(MQL5_DIR)/. $(MQL5_BUILD) && \
+		for source in $$(find $(MQL5_BUILD) -name '*.mq5' | sort); do \
+			run "Compile $${source#$(MQL5_BUILD)/}" \
+				mql5compile $(WINE) "$(METAEDITOR)" $(MQL5_BUILD) $$source $(MQL5_DIR) || exit 1; \
+		done; \
+	fi
 
 mt5expert: prepare mql5
 	@mkdir -p $(BUILD_DIR)
@@ -144,7 +163,7 @@ profile:
 clean:
 	@$(SAY) run "Remove the build files" bash -c "find . -type d -empty -delete && \
 		rm -f $(METABOX) $(METABOX_EXE) $(METABOX_DLL) $(BUILD_DIR)/metabox.h $(METABOX_LOG) \
-		$(WINDOWS_RESOURCES) metabox_debug"
+		$(WINDOWS_RESOURCES) metabox_debug && rm -rf $(MQL5_BUILD)"
 	@$(MAKE) --no-print-directory -C $(SERIES_DIR) clean
 
 tidy:
@@ -153,6 +172,6 @@ tidy:
 vendor:
 	@$(SAY) run "Vendor the modules" $(GO) mod vendor
 
-.PHONY: all prepare metabox metabox.exe commit run serve mql5 format mt5expert test shots deskcheck \
-	samples \
+.PHONY: all prepare metabox metabox.exe commit run serve mql5 format ex5 mt5expert \
+	test shots deskcheck samples \
 	stress profile clean tidy vendor

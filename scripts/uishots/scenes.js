@@ -63,6 +63,7 @@ const STOPPED = { 'GET /api/desk/terminals$': [mock.stopped()] };
 const PAIR = { 'GET /api/desk/terminals$': [mock.pair()],
   'GET /api/desk/terminals/[^/]+/plots$': (query) => mock.plots(query, ['ma-cross', 'minimax']),
   'GET /api/desk/terminals/[^/]+/spectra$': (query) => mock.spectra(query) };
+const WAITING = Object.assign({}, PAIR, { 'GET /api/desk/terminals$': [mock.waiting()] });
 // NOTE: A scene without the demo starts like a window whose user has switched the demo off.
 const NO_DEMO = { 'metabox.demo': 'off' };
 const emulated = (page) => page.waitForFunction(() => desk.model.terminals.some((item) => item.remote) &&
@@ -165,23 +166,25 @@ const replayed = (before, after) => async (page, id) => {
   return id;
 };
 
-// NOTE: Narrows the window of the chart to its earliest part, as a zoom and a drag back do, and waits until
-// the pane of the robot shows the spectrum of that moment: its legend tells the time its window ends at.
+// NOTE: Narrows the window of the chart to its earliest part, as a zoom and a drag back do. The pane of a
+// robot is not a picture of the screen: its legend must tell the same window of the robot as before.
 const earlier = (share) => async (page, id) => {
   await page.waitForFunction(() => [...document.querySelectorAll('.muted')].some((item) =>
     item.textContent.includes(' · window ')));
-  const before = await page.evaluate(([id, share]) => {
+  const read = () => page.evaluate(() => ([...document.querySelectorAll('.muted')].map((item) => item.textContent)
+    .find((text) => text.includes(' · window ')) || '').split(' · window ')[1] || '');
+  const before = await read();
+  await page.evaluate(([id, share]) => {
     const view = views.get(id);
     const window = view.study.range();
     view.chart.dispatchAction({ type: 'dataZoom', startValue: window.startValue,
       endValue: window.startValue + (window.endValue - window.startValue) * share });
-    return [...document.querySelectorAll('.muted')].map((item) => item.textContent)
-      .find((text) => text.includes(' · window ')) || '';
   }, [id, share]);
-  await page.waitForFunction((before) => [...document.querySelectorAll('.muted')].some((item) =>
-    item.textContent.includes(' · window ') && item.textContent.split(' · window ')[1] !==
-    before.split(' · window ')[1]), before);
-  await page.waitForTimeout(LAYOUT_PAUSE);
+  await page.waitForTimeout(DETAIL_PAUSE);
+  const after = await read();
+  if (before === '' || after !== before) {
+    throw new Error(`the pane of the robot changed with the window of the chart: "${before}" became "${after}"`);
+  }
   return id;
 };
 
@@ -447,12 +450,18 @@ const scenes = [
   { group: 'Chart', name: 'chart-test-robots-two-light', title: 'Test data: lines of two robots, light theme',
     theme: 'themeModernLight', mock: PAIR, run: steps(emulated, chart(EURUSD), robotLines(3)) },
   { group: 'Chart', name: 'chart-test-robot-spectrum-past',
-    title: 'Test data: a chart scrolled back shows the spectrum the robot had at that moment, periods in time',
+    title: 'Test data: a chart scrolled back still shows the last window and spectrum of the robot',
     mock: PAIR, run: steps(emulated, chart(EURUSD), earlier(0.3)) },
   { group: 'Chart', name: 'chart-test-robot-curve',
     title: 'Test data: the dashed line is the price a robot restored with hindsight from its window, the solid ' +
       'one is its filter that trades',
     mock: PAIR, run: steps(emulated, chart(EURUSD), replayed(14, 2), robotLines(3)) },
+  { group: 'Chart', name: 'chart-test-robot-window',
+    title: 'Test data: the shaded stretch of the prices is the window of the robot, it ends at its last tick',
+    mock: PAIR, run: steps(emulated, chart(EURUSD), replayed(40, 4), robotLines(3)) },
+  { group: 'Chart', name: 'chart-test-robot-waits',
+    title: 'Test data: a robot that has not traded yet tells in the strip what it waits for',
+    mock: WAITING, run: steps(emulated, chart(EURUSD), robotLines(3)) },
   { group: 'Chart', name: 'chart-test-robot-curve-light', title: 'Test data: restored price of a robot, light theme',
     theme: 'themeModernLight', mock: PAIR, run: steps(emulated, chart(EURUSD), replayed(14, 2), robotLines(3)) },
   { group: 'Chart', name: 'chart-test-robot-money',

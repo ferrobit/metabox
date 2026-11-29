@@ -42,11 +42,22 @@ type testCurve struct {
 	values []float64
 }
 
+type testArea struct {
+	plot   robot.Plot
+	times  []int64
+	starts []int64
+}
+
+type testStatus struct {
+	texts []string
+}
+
 type testChart struct {
 	lines   []*testLine
 	spectra []*testSpectrum
 	curves  []*testCurve
 	windows []*testCurve
+	areas   []*testArea
 }
 
 const (
@@ -61,6 +72,8 @@ var (
 	_ robot.Line     = &testLine{}
 	_ robot.Spectrum = &testSpectrum{}
 	_ robot.Curve    = &testCurve{}
+	_ robot.Area     = &testArea{}
+	_ robot.Status   = &testStatus{}
 )
 
 // NOTE: The section as [b0, b1, b2, a1, a2] of the chart filter.
@@ -104,6 +117,19 @@ func (self *testChart) Curve(plot robot.Plot) robot.Curve {
 		self.curves = append(self.curves, created)
 	}
 	return created
+}
+
+func (self *testChart) Area(plot robot.Plot) robot.Area {
+	self.areas = append(self.areas, &testArea{plot: plot})
+	return self.areas[len(self.areas)-1]
+}
+
+func (self *testArea) Set(time int64, start int64) {
+	self.times, self.starts = append(self.times, time), append(self.starts, start)
+}
+
+func (self *testStatus) Wait(text string) {
+	self.texts = append(self.texts, text)
 }
 
 func (self *testCurve) Draw(time int64, span int64, values []float64) {
@@ -571,10 +597,10 @@ func TestMinimax_Plots(t *testing.T) {
 		for range 70 {
 			flat.(*minimax).add(1.1)
 		}
-		require.Equal(t, 7, chart.spectra[0].count)
+		require.Equal(t, 2, chart.spectra[0].count)
 		require.Zero(t, chart.spectra[0].picked)
 		require.Empty(t, chart.lines[0].values)
-		require.Equal(t, 7, chart.windows[0].count)
+		require.Equal(t, 2, chart.windows[0].count)
 		require.Len(t, chart.windows[0].values, 64)
 		require.Equal(t, 1.1, chart.windows[0].values[63])
 	}
@@ -1005,6 +1031,67 @@ func TestMinimax_Span(t *testing.T) {
 		}
 		require.True(t, short.(*minimax).short)
 		require.Equal(t, 63.0, short.(*minimax).scalogram.span)
+	}
+}
+
+func TestMinimax_Status(t *testing.T) {
+	series := testSeries(TestTicks)
+	inputs := map[string]float64{"window": 63, "samples": 64, "harmonics": 16, "refit": 4}
+	{
+		chart, status := &testChart{}, &testStatus{}
+		server := makeServer(t, virtual.DefaultSymbol(TestSymbol))
+		handler, err := New(robot.Settings{Symbol: TestSymbol, Timeframe: 5, Magic: 7,
+			Inputs: testInputs(inputs), Chart: chart, Status: status})
+		require.NoError(t, err)
+		handler.(expert.Binder).Bind(server)
+		require.Equal(t, robot.Plot{Key: "zone", Title: "Window"}, chart.areas[0].plot)
+		require.Empty(t, status.texts)
+		require.Equal(t, types.Int(types.InitSucceeded), handler.OnInit())
+		require.Equal(t, []string{WaitWindow}, status.texts)
+		playSince(t, server, handler, series[:63], 0)
+		zone := chart.areas[0]
+		require.Equal(t, []string{WaitWindow}, status.texts)
+		require.Len(t, zone.times, 63)
+		require.Equal(t, int64(TestStart)*1000, zone.starts[0])
+		require.Equal(t, zone.times[0], zone.starts[62])
+		require.Equal(t, int64(TestStart+62)*1000, zone.times[62])
+		playSince(t, server, handler, series[63:64], 63)
+		require.Equal(t, []string{WaitWindow, WaitTurn}, status.texts)
+		require.Zero(t, server.PositionsTotal())
+		playSince(t, server, handler, series[64:1000], 64)
+		require.Equal(t, []string{WaitWindow, WaitTurn, ""}, status.texts)
+		require.NotEmpty(t, dealComments(t, server))
+		require.Len(t, zone.times, 1000)
+		for index := 63; index < 1000; index++ {
+			require.Equal(t, int64(TestStart+index)*1000, zone.times[index])
+			require.Equal(t, zone.times[index]-63000, zone.starts[index])
+		}
+	}
+	{
+		status := &testStatus{}
+		server := makeServer(t, virtual.DefaultSymbol(TestSymbol))
+		handler, err := New(robot.Settings{Symbol: TestSymbol, Timeframe: 5, Magic: 7,
+			Inputs: testInputs(inputs), Status: status})
+		require.NoError(t, err)
+		handler.(expert.Binder).Bind(server)
+		require.Equal(t, types.Int(types.InitSucceeded), handler.OnInit())
+		for index := range 200 {
+			playAt(t, server, handler, int64(TestStart+index)*1000, 1.1)
+		}
+		require.Equal(t, []string{WaitWindow, WaitDip}, status.texts)
+	}
+	{
+		status, tape := &testStatus{}, virtual.NewTape()
+		server := makeServer(t, virtual.DefaultSymbol(TestSymbol))
+		server.SetHistory(tape)
+		playFrom(t, server, tape, nil, series[:300], 0)
+		inputs["history"] = 100000
+		handler, err := New(robot.Settings{Symbol: TestSymbol, Timeframe: 5, Magic: 7,
+			Inputs: testInputs(inputs), Status: status})
+		require.NoError(t, err)
+		handler.(expert.Binder).Bind(server)
+		require.Equal(t, types.Int(types.InitSucceeded), handler.OnInit())
+		require.Equal(t, []string{WaitTurn}, status.texts)
 	}
 }
 

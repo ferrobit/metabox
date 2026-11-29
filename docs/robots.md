@@ -84,11 +84,28 @@ together): a dashed line over the last window that has no lag and is drawn anew 
 fit. It shows what the filter is after; nobody can trade by it, its right end moves.
 
 Minimax draws what it looks at. Over the prices: the filtered price (green while it rises, red
-while it falls: a change of the color is a signal) and the dashed restored price. In a pane: the
-spectrum it had at the moment at the right edge of the screen, in dB, long waves on the left,
-with a dashed line and a label at the period its filter had then. The periods are told in time
-(the window of the robot is the last `window` seconds, not the screen), so they compare with the
-indicator FT.
+while it falls: a change of the color is a signal), the dashed restored price and its window: a
+shaded stretch of the chart from the oldest sample to the tick it works on, which moves with
+every tick and grows while the window fills. In a pane: its last spectrum, in dB, long waves on
+the left, with a dashed line and a label at the period of its filter. The periods are told in
+time (the window of the robot is the last `window` seconds, not the screen), so they compare
+with the indicator FT.
+
+Why Minimax does not trade at once. It tells what it waits for (`robot.Status`, the amber pill
+"Waits for ..." in its strip): "its window to fill" (no history, so `window` seconds of ticks
+must come first: give it `history` or a smaller `least`), "a dip in the spectrum" (no dip of
+`depth` dB yet: the pane says "no dip: no filter, no trades"; a spectrum of wavelets is smooth,
+so a `depth` of 20 dB may never come, take 0 to 3) or "a turn of the filtered price". The stand
+prints it for any inputs: `node scripts/deskcheck.js --robots minimax --input minimax.depth=20`
+prints a line `start Minimax ...: no line, no deals, 0 trades, still waits for a dip in the
+spectrum` (with `depth` 3: `line 513 s after its first tick, ... 2302 trades`).
+
+Wavelets need one input of their own, `cycles`: how many periods a wave remembers. A Fourier
+window gives every frequency the same stretch of time (the window); a wavelet gives every
+frequency its own, `cycles` periods long, so short waves react fast and long ones slowly. More
+cycles: sharper in frequency, slower in time. The dialog shows an input only when it is in use
+(`INPUT_WHEN` of `deskdialogs.js`): `cycles` with wavelets, `clock` with ticks, `least` with a
+window in time.
 
 Do not put the filter back into sections `[b0, b1, b2, a1, a2]`: their state is a mix of the
 coefficients and of the price level, a change of the period then throws the line by points. The
@@ -183,20 +200,27 @@ them as the replay goes; several robots on one chart draw each its own.
 6. A curve is a whole line for one moment, drawn anew each time (a forecast, a price restored
    with hindsight): `settings.Chart.Curve(robot.Plot{Key: "restored", Title: "Restored price",
    Format: robot.FormatPrice})`, then `Draw(time, span, values)`: the values lie evenly in time
-   over `span` milliseconds that end at `time`. The chart draws it dashed over the prices and
-   shows the curve the robot had at the right edge of the screen, as it does with a spectrum.
+   over `span` milliseconds that end at `time`. The chart draws the last one dashed over the
+   prices.
    A curve with the `Pane` of a spectrum is the window that spectrum was computed from (Minimax:
    `Key: "window"`, `Title: "Price in the window"`): the chart lays it over the whole width of
    that pane, fitted to its height, under the spectrum, and the legend tells its real price
    under the cursor. So the pane shows what the robot had, not what the screen holds.
+7. An area is a stretch of time the robot works on, shaded on the chart: `settings.Chart.Area(
+   robot.Plot{Key: "zone", Title: "Window"})`, then `Set(time, start)` on every tick: the
+   stretch from `start` to `time`, both in milliseconds. The chart shades the last one.
+8. Tell what the robot waits for before its first trade: `settings.Status.Wait("its window to
+   fill")`, the text goes on "Waits for"; `Wait("")` when it waits for nothing. Call it only when
+   the text changes. The strip of the robot shows it while the robot has not traded.
 
 The emulator keeps the last 4096 points of a line as they came and a thinned history (131072
 points at most), breaks the line where the robot was stopped and gives the lines with the last
-spectrum to the window through `GET /api/desk/terminals/{id}/plots?epoch=&after=`. It keeps the
-spectra too (the last 64 and a thinned history of 1024): a chart scrolled back asks
-`GET /api/desk/terminals/{id}/spectra?at=<ms>` and shows the spectrum the robot had at the right
-edge of the screen (`desk.chartPlots` group `at(moment)`). The switch "Lines of Robots" (chart
-menu and Settings → Charts) takes all of them away; the eye of a chip in the legend hides one.
+spectrum to the window through `GET /api/desk/terminals/{id}/plots?epoch=&after=`. The pictures
+of a robot (spectrum, curve, area) show its last state and do not follow the screen: a zoom or
+a scroll of the prices leaves them as they are. The emulator keeps the spectra of the past too
+(the last 64 and a thinned history of 1024, `GET /api/desk/terminals/{id}/spectra?at=<ms>`); the
+chart does not ask for them now. The switch "Lines of Robots" (chart menu and Settings → Charts)
+takes all of them away; the eye of a chip in the legend hides one.
 
 ## Check the change
 

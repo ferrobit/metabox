@@ -496,8 +496,9 @@ const DESK_ROBOTS = [{ id: 'ma-cross', name: 'MA Cross', version: '1.5.0', style
     { key: 'take', title: 'Take profit, points', value: 700 },
     { key: 'trail', title: 'Trailing stop, points', value: 200 }] },
 { id: 'minimax', name: 'Minimax', version: '2.0.0', style: 'Cycles',
-  description: 'Finds the first dip of the spectrum of the price over the last seconds, moves a low-pass filter ' +
-    'to that period and trades the turns of the filtered price.',
+  description: 'Trades the turns of the price filtered at the first dip of its spectrum. The spectrum (Fourier ' +
+    'of the window or running wavelets) is taken over the last seconds of the ticks, a low-pass filter glides ' +
+    'to the period of the dip. Buys when the filtered line turns up, sells when it turns down.',
   inputs: [{ key: 'window', title: 'Spectrum window, seconds (0: by samples)', value: 600 },
     { key: 'samples', title: 'Samples in the window, at most', value: 4096 },
     { key: 'least', title: 'Window filled before trading, %', value: 100 },
@@ -570,7 +571,7 @@ function emulator() {
       deal(7, 77, 'sell', 'in', 1.08519, 0), deal(8, 24, 'buy', 'out', round(euro.bid - 0.00096, 5), -6.1),
       deal(9, 24, 'buy', 'in', round(euro.bid - 0.00094, 5), 0)],
     instances: [Object.assign({ name: 'MA Cross', state: 'running', error: '', started: DESK_TIME - 176 * minute,
-      trades: 3, wins: 2, profit: 11.6, drawdown: 0.1, curve: [0, 3.5, 17.7, 11.6] }, robot)],
+      first: DESK_TIME - 150 * minute, trades: 3, wins: 2, profit: 11.6, drawdown: 0.1, curve: [0, 3.5, 17.7, 11.6] }, robot)],
     journal: [
       note(1, 180, 'Emulator', 'terminal emulator is ready: 5 symbols of 2 providers, balance 10000.00 USD'),
       note(2, 176, title, 'robot attached to EURUSD M5, magic 5001', 'info', robot.id),
@@ -638,9 +639,17 @@ function pair() {
       { lots: 0.01 }),
     stopped: false };
   return Object.assign(base, { robots: [...base.robots, robot],
-    instances: [...base.instances, Object.assign({ name: 'Minimax', state: 'running', error: '',
-      started: DESK_TIME - 170 * 60000, trades: 5, wins: 3, profit: 2.4, drawdown: 0.2,
+    instances: [...base.instances, Object.assign({ name: 'Minimax', state: 'running', error: '', wait: '',
+      started: DESK_TIME - 170 * 60000, first: DESK_TIME - 140 * 60000, trades: 5, wins: 3, profit: 2.4, drawdown: 0.2,
       curve: [0, 1.1, -0.4, 0.9, 3.0, 2.4] }, robot)] });
+}
+
+// NOTE: The same bench with a Minimax that has not traded yet: it tells what it waits for.
+function waiting() {
+  const base = pair();
+  Object.assign(base.instances[base.instances.length - 1], { wait: 'a dip in the spectrum', first: 0, trades: 0,
+    wins: 0, profit: 0, drawdown: 0, curve: [] });
+  return base;
 }
 
 // NOTE: The Fourier spectrum Minimax had at a moment, with the period it picked at the first dip: the
@@ -752,11 +761,24 @@ function plots(query, programs) {
     }
     return { time, value };
   };
+  // NOTE: The window of Minimax is its last 512 ticks: an area that ends at each tick, its length in seconds.
+  const zone = () => {
+    const time = [];
+    const value = [];
+    for (let index = 0; index < TICK_COUNT && ticks[index * 3] <= DESK_TIME; index++) {
+      if (ticks[index * 3] >= after) {
+        time.push(Math.floor(ticks[index * 3]));
+        value.push(round((ticks[index * 3] - ticks[Math.max(0, index - 511) * 3]) / 1000, 3));
+      }
+    }
+    return { time, value };
+  };
   const all = { 'ma-cross': { robot: 'bot-5001', program: 'ma-cross', name: 'MA Cross', symbol: 'EURUSD', plots: [
     Object.assign({ key: 'fast', title: 'Fast average 12', pane: '', format: 'price' }, smooth(1 / 60)),
     Object.assign({ key: 'slow', title: 'Slow average 48', pane: '', format: 'price' }, smooth(1 / 240))] },
   minimax: { robot: 'bot-5002', program: 'minimax', name: 'Minimax', symbol: 'EURUSD', plots: [
-    Object.assign({ key: 'line', title: 'Filtered price', pane: '', format: 'price' }, smooth(1 / 25))],
+    Object.assign({ key: 'line', title: 'Filtered price', pane: '', format: 'price' }, smooth(1 / 25)),
+    Object.assign({ key: 'zone', title: 'Window', pane: '', format: '', kind: 'area' }, zone())],
   spectra: [spectrumAt(DESK_TIME), windowAt(DESK_TIME), curveAt(DESK_TIME)] } };
   return { epoch: PLOT_EPOCH, time: DESK_TIME, robots: (programs || ['ma-cross']).map((name) => all[name]) };
 }
@@ -871,5 +893,5 @@ function respond(method, url, overrides, delivered) {
   return { status: UNKNOWN_STATUS, json: { error: `no mock for ${key}` } };
 }
 
-module.exports = { respond, UNKNOWN_STATUS, benchmarkStatus, jobStatus, webStatus, emulator, bench, broke, stopped, pair, plots, spectra, planFor,
+module.exports = { respond, UNKNOWN_STATUS, benchmarkStatus, jobStatus, webStatus, emulator, bench, broke, stopped, pair, waiting, plots, spectra, planFor,
   MESSAGES, PROVIDERS, PLAN, SETTINGS };

@@ -100,6 +100,12 @@
   the Windows resources `windows/metabox.syso` (linked by the
   external linker because Go takes a `.syso` only from the package folder). The make rules
   create the folder. Generated sources (`mql5`, `samples`) stay in the project.
+- `make ex5` (part of `make all`) compiles every `.mq5` of `pkg/ports/mql5` with MetaEditor under
+  wine when both are installed (`METAEDITOR`, default
+  `~/.wine/drive_c/Program Files/MetaTrader 5/MetaEditor64.exe`); otherwise it only says so. It
+  compiles a copy in `../metabox-build/mql5` with `/include` set to that copy, reads the UTF-16 log
+  and ignores the exit code of MetaEditor (the number of compiled files). Errors fail the step,
+  warnings make it yellow.
 - `make` prints one line per step. On a terminal it is the same line: a blue `▶ <step> …` while
   the step runs, then a white `✔ <step> · <N>s` in its place. A step that wrote to the standard
   error is a yellow `⚠` with those remarks under it; a failed one is a red `✘` with its output. A new
@@ -214,6 +220,23 @@
 - `scripts/commit.txt` and `scripts/commit.run` are ignored by git; never
   commit them.
 
+## Stands
+
+- A check, a reproduction or a measurement that is needed more than once is saved as a stand in
+  `scripts/` in the same change: a scene, a stage, a check or an option of a stand that exists,
+  or a new script next to them. Never build it anew every time and never leave it in `/tmp`.
+- Before writing a throwaway script, look whether a stand already answers the question; if it
+  nearly does, give it an option (`--input`, `--robots`, `--file`) instead of a copy.
+- The stands: `scripts/uishots.js` (every screen of the UI with a mocked API, scenes in
+  `scripts/uishots/scenes.js`, `make shots`), `scripts/deskcheck.js` (robots, replay, chart on
+  the real server, `make deskcheck`, see "Check stand of the robots"), `scripts/uiaudit.js` (the
+  design rules of the UI), the Go tests and benchmarks (`make test`, `stress`, `profile`).
+- A question of the user that came twice ("why does the robot not trade at once", "the pane
+  jumps when I zoom") gets a line or a check of a stand, so the next answer is one run.
+- A stand writes its output outside the source tree (`/tmp`, `../metabox-build`), prints `ok` /
+  `FAIL` per check and ends with a non-zero code on a failure.
+- Tell the user in the reply which stand was added or extended and how to run it.
+
 ## Robots and terminal emulators
 
 - A robot is a `mt5.Handler` of `pkg/robots` written against `mt5.API`; it never imports
@@ -249,9 +272,16 @@ reporting the change.
   near the prices and has no jumps, a spectrum has levels, a picked period inside it and the
   time its window covers, the spectra of the start, the middle and the end of the replay are
   of those moments. Then it opens the chart of the test data in headless Chromium and checks
-  that every group of lines is on it, that a chart moved back shows the spectrum of that
-  moment, that the switch "Lines of Robots" takes the lines away and brings them back, and that
-  the page logs no errors.
+  that every group of lines is on it, that a zoom of the prices leaves the pictures of the
+  panes point for point where they were, that the shaded window of the robot ends at its last
+  tick, that the switch "Lines of Robots" takes the lines away and brings them back, and that
+  the page logs no errors. The pane of a robot shows its last state, not the moment at the
+  right edge of the screen.
+- It also prints one line `start <robot>: ...` per robot: how long after its first tick the
+  robot drew its line, when its first deal came, how many trades it made and what it still
+  waits for. This is the answer to "why does the robot not trade at once": run the stand with
+  the inputs of the user (`--input minimax.depth=20 --input minimax.history=0`), do not write a
+  script for it.
 - Read the output: `ok` / `FAIL` per check, exit code 0 / 1 (2: the stand could not run, see
   `server.log` in the work folder). Look at `shots/chart.png`, `shots/chart-zoom.png` and
   `shots/chart-lines-off.png` in the work folder before reporting: the lines must follow the

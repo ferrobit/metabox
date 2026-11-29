@@ -44,6 +44,10 @@ type minimax struct {
 	picture   robot.Spectrum
 	curve     robot.Curve
 	samples   robot.Curve
+	zone      robot.Area
+	status    robot.Status
+	waits     string
+	turned    bool
 	stamp     int64
 	origin    int64
 	family    Family
@@ -79,6 +83,7 @@ type minimax struct {
 	length    int
 	short     bool
 	begun     bool
+	looked    bool
 	spectrum  Spectrum
 	running   Spectrum
 	scalogram Scalogram
@@ -122,6 +127,13 @@ const (
 	CommentPrefix = "minimax"
 )
 
+// NOTE: What the robot waits for before its first trade, told to the terminal (see waiting).
+const (
+	WaitWindow = "its window to fill"
+	WaitDip    = "a dip in the spectrum"
+	WaitTurn   = "a turn of the filtered price"
+)
+
 const (
 	MethodFourier = iota
 	MethodWavelets
@@ -132,20 +144,10 @@ const (
 // NOTE: wanted period follows a dip that moved by more than `change` percent of it, the period of
 // NOTE: the filter goes to the wanted one by `glide` percent of itself per sample at most.
 var Program = robot.Program{ID: ID, Name: "Minimax", Version: "2.0.0", Style: "Cycles",
-	Description: "Finds the first dip of the spectrum of the price over the last seconds: its " +
-		"window, a span of time that holds as many samples as have come in it (the Fourier " +
-		"spectrum of the window as the chart indicator FT shows it, or running wavelets " +
-		"that are kept up with every tick), averaged over the recent windows, moves a low-pass " +
-		"filter to that period and trades the turns of the filtered price: buys when it turns " +
-		"up, sells when it turns down. The period may be given by hand instead. A sample is " +
-		"every N-th tick, or the close of a bar of the timeframe when N is 0. Ticks do not come " +
-		"evenly: with the clock on, samples of ticks stand at their real time and periods are " +
-		"seconds. The filter runs forward only, so the line lags by about a fifth of the " +
-		"period; the restored price on the chart is the window without the waves shorter than " +
-		"the period, drawn with hindsight. At the start the window is filled with the last " +
-		"ticks of the history, so the robot does not wait for it to fill; without a history " +
-		"it starts when the given share of the window has come. Filter: 0 Bessel, " +
-		"1 Butterworth, 2 Chebyshev.",
+	Description: "Trades the turns of the price filtered at the first dip of its spectrum. " +
+		"The spectrum (Fourier of the window or running wavelets) is taken over the last " +
+		"seconds of the ticks, a low-pass filter glides to the period of the dip. Buys when " +
+		"the filtered line turns up, sells when it turns down.",
 	Inputs: []robot.Input{
 		{Key: "window", Title: "Spectrum window, seconds (0: by samples)", Value: 600},
 		{Key: "samples", Title: "Samples in the window, at most", Value: 4096},
@@ -237,6 +239,10 @@ func New(settings robot.Settings) (mt5.Handler, error) {
 	if chart == nil {
 		chart = robot.NilChart{}
 	}
+	status := settings.Status
+	if status == nil {
+		status = robot.NilStatus{}
+	}
 	result := &minimax{symbol: settings.Symbol, timeframe: timeframe,
 		magic: settings.Magic, journal: journal, family: family, order: order,
 		traced: chart.Line(robot.Plot{Key: "line", Title: "Filtered price",
@@ -246,6 +252,8 @@ func New(settings robot.Settings) (mt5.Handler, error) {
 		curve: robot.NilCurve{},
 		samples: chart.Curve(robot.Plot{Key: "window", Title: "Price in the window",
 			Pane: paneNames[method], Format: robot.FormatPrice}),
+		zone:      chart.Area(robot.Plot{Key: "zone", Title: "Window"}),
+		status:    status,
 		shown:     make([]float64, min(window, WindowPoints)),
 		harmonics: harmonics, refit: refit, every: every, manual: manual, method: method,
 		clock: inputs["clock"] == 1 && every > 0, restore: inputs["restore"] == 1,
@@ -305,6 +313,8 @@ func (self *minimax) OnInit() types.Int {
 		self.journal.Record(robot.LevelWarning, fmt.Sprintf("the terminal gave no ticks of the "+
 			"history (error %v): the window fills with the ticks to come", self.GetLastError()))
 	}
+	self.waits = self.waiting()
+	self.status.Wait(self.waits)
 	return types.Int(types.InitSucceeded)
 }
 
@@ -321,6 +331,10 @@ func (self *minimax) OnTick() {
 	}
 	self.stamp = int64(self.tick.TimeMsc)
 	signal := self.update(int64(self.tick.Time), self.tick.Bid)
+	self.zone.Set(self.stamp, self.stamp-self.reach())
+	if self.turned = self.turned || signal != 0; self.waits != "" {
+		self.tell()
+	}
 	if signal == 0 {
 		return
 	}
@@ -330,6 +344,27 @@ func (self *minimax) OnTick() {
 	}
 	if !found {
 		self.open(signal > 0)
+	}
+}
+
+// NOTE: waiting names what the robot waits for before its first trade: its window, then a dip of
+// NOTE: the spectrum to put the filter at, then the first turn of the filtered price.
+func (self *minimax) waiting() string {
+	if !self.begun {
+		return WaitWindow
+	} else if !self.filter.Ready() {
+		return WaitDip
+	} else if !self.turned {
+		return WaitTurn
+	}
+	return ""
+}
+
+// NOTE: tell lets the terminal know what the robot waits for, only when that has changed.
+func (self *minimax) tell() {
+	if waits := self.waiting(); waits != self.waits {
+		self.waits = waits
+		self.status.Wait(waits)
 	}
 }
 
@@ -466,8 +501,8 @@ func (self *minimax) advance(sample float64) int {
 	if self.scalogram.Ready() {
 		self.scalogram.Add(sample, elapsed)
 	}
-	if self.elapsed++; (!self.filter.Ready() || self.elapsed >= self.refit) && self.whole() {
-		self.elapsed = 0
+	if self.elapsed++; (!self.looked || self.elapsed >= self.refit) && self.whole() {
+		self.elapsed, self.looked = 0, true
 		self.fit()
 	}
 	if self.filter.Ready() && previous != 0 && self.slope != previous {

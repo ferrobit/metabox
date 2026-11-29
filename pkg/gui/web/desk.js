@@ -1284,11 +1284,11 @@ const desk = (() => {
         timeframe: record.timeframe || "M1", status: REMOTE_ROBOT_STATUS[record.state] || "stopped",
         magic: record.magic, started: record.started, trades: record.trades, wins: record.wins,
         profit: round(record.profit, 2), drawdown: record.drawdown, error: record.error || "",
-        inputs: record.inputs || {}, equity: curve.length < 2 ? [0, ...curve, ...(curve.length ? [] : [0])] : curve,
+        wait: record.wait || "", inputs: record.inputs || {}, equity: curve.length < 2 ? [0, ...curve, ...(curve.length ? [] : [0])] : curve,
         log: existing && existing.remote ? existing.log : [], remote: true };
     });
     const signature = fresh.map((worker) => [worker.id, worker.status, worker.trades, worker.profit, worker.error,
-      worker.equity.length].join("/")).join("|");
+      worker.wait, worker.equity.length].join("/")).join("|");
     mergeRecords(model.instances, item.id, fresh);
     if (item.robots !== signature) {
       item.robots = signature;
@@ -1434,7 +1434,7 @@ const desk = (() => {
     if (!state) {
       state = { epoch: 0, after: 0, clock: 0, stamp: "", watched: 0, busy: false, again: false, pending: null,
         lines: new Map(),
-        spectra: new Map(), past: { moment: NaN, wanted: NaN, epoch: -1, busy: false, spectra: new Map() } };
+        spectra: new Map() };
       remote.plots.set(id, state);
     }
     return state;
@@ -1509,7 +1509,8 @@ const desk = (() => {
         }
         seen.add(key);
         Object.assign(line, { robot: record.robot, program: record.program, name: record.name, symbol: record.symbol,
-          key: plot.key, title: plot.title, pane: plot.pane || "", format: plot.format || "" });
+          key: plot.key, title: plot.title, pane: plot.pane || "", format: plot.format || "",
+          kind: plot.kind || "" });
         let kept = line.time.length;
         while (kept > 0 && line.time[kept - 1] >= after) {
           kept--;
@@ -1548,46 +1549,6 @@ const desk = (() => {
     }
   }
 
-  // NOTE: The spectrum a robot had at a moment of the chart. The last one is at hand; an earlier one is
-  // asked from the terminal, one moment at a time, and the chart is told when it has come. Until then,
-  // and with a server that keeps no earlier spectra, the chart gets what the desk has.
-  function spectrumAt(item, state, shown, moment) {
-    if (!(moment < shown.time)) {
-      return shown;
-    }
-    const past = state.past;
-    if (past.moment !== moment || past.epoch !== state.epoch) {
-      past.wanted = moment;
-      loadSpectra(item, state);
-    }
-    return (past.epoch === state.epoch && past.spectra.get(`${shown.robot}/${shown.key}`)) || shown;
-  }
-
-  async function loadSpectra(item, state) {
-    const past = state.past;
-    if (past.busy) {
-      return;
-    }
-    past.busy = true;
-    const moment = past.wanted;
-    const epoch = state.epoch;
-    let data = {};
-    try {
-      data = await call("GET", `/terminals/${encodeURIComponent(item.id)}/spectra?at=${Math.floor(moment)}`);
-    } catch (error) {
-      data = {};
-    }
-    readSpectra(past.spectra, data && data.epoch === epoch ? data : {});
-    past.moment = moment;
-    past.epoch = epoch;
-    past.busy = false;
-    if (past.wanted !== moment) {
-      loadSpectra(item, state);
-    } else {
-      emit("plots", item.id);
-    }
-  }
-
   // NOTE: A very long line loses every second point of its older half. A break of the line stays.
   function thinPlot(line) {
     const half = line.time.length >> 1;
@@ -1605,10 +1566,12 @@ const desk = (() => {
   // NOTE: What the robots of a chart draw on it: the lines they look at when they decide. A group is
   // the lines of one robot that share a place: over the prices (an empty pane) or in a pane of their
   // own. A line holds its value until its next point and up to the clock of the terminal. A spectrum
-  // (kind "spectrum") is a group of its own, not a line over time: `at(moment)` gives the picture the
-  // robot had at that moment of the chart, `spectrum` is the last one. A curve (kind "curve") is a line
-  // the robot draws anew as a whole: it joins the lines over the prices as `curves`, each with its own
-  // `at(moment)`.
+  // (kind "spectrum") is a group of its own, not a line over time: `spectrum` is the last picture of the
+  // robot. A curve (kind "curve") is a line the robot draws anew as a whole: it joins the lines over the
+  // prices as `curves`, `last` is the last one. An area (kind "area") is the stretch of time the robot
+  // works on: it joins the group over the prices as `zones`, each a line of its length in seconds at
+  // every moment it ends at. The chart shows what the robot has at its last tick, not at a moment of the
+  // screen: the earlier pictures stay with the terminal (GET .../spectra?at=).
   function chartPlots(params) {
     const stand = bench(params);
     const holder = stand || (params && params.kind === "live" ? terminal(params.provider) : null);
@@ -1630,9 +1593,13 @@ const desk = (() => {
       const id = `robot:${holder.id}/${line.robot}/${line.pane}`;
       if (!groups.has(id)) {
         groups.set(id, { id, saved: `${line.program}/${line.pane}`, name: line.name, pane: line.pane,
-          format: line.format, clock: state.clock, lines: [] });
+          format: line.format, clock: state.clock, lines: [], zones: [] });
       }
-      groups.get(id).lines.push(line);
+      const group = groups.get(id);
+      group[line.kind === "area" ? "zones" : "lines"].push(line);
+      if (line.kind !== "area" && group.lines.length === 1) {
+        group.format = line.format;
+      }
     }
     // NOTE: A curve with a pane goes into that pane: the window of a robot lies under its spectrum.
     for (const shown of state.spectra.values()) {
@@ -1645,16 +1612,15 @@ const desk = (() => {
           format: shown.format, clock: state.clock, lines: [] });
       }
       const group = groups.get(id);
-      const at = (moment) => spectrumAt(holder, state, shown, moment);
       if (shown.kind === "curve") {
-        group.curves = [...(group.curves || []), { title: shown.title, last: shown, at }];
+        group.curves = [...(group.curves || []), { title: shown.title, last: shown }];
       } else {
-        Object.assign(group, { kind: "spectrum", format: "decibel", lines: [shown], spectrum: shown, at });
+        Object.assign(group, { kind: "spectrum", format: "decibel", lines: [shown], spectrum: shown });
       }
     }
     // NOTE: Two robots of one program on a chart are told apart by their magic numbers.
     for (const group of groups.values()) {
-      const first = group.lines[0] || group.curves[0].last;
+      const first = group.lines[0] || (group.curves ? group.curves[0].last : group.zones[0]);
       const worker = instance(first.robot);
       if (worker && [...state.lines.values(), ...state.spectra.values()].some((line) => line.robot !== first.robot &&
         line.program === first.program && String(line.symbol).toLowerCase() === symbol)) {

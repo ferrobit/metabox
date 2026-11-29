@@ -191,6 +191,11 @@ const INPUT_CHOICES = { minimax: { family: ["Bessel", "Butterworth", "Chebyshev"
   clock: ["Number of the tick", "Clock"], method: ["Fourier of the window", "Running wavelets"],
   restore: ["Off", "On"] } };
 
+// NOTE: An input that only one mode of a robot reads is shown with that mode only: the length of a wavelet
+// with the wavelets, the clock with samples of ticks, the share of the window with a window in time.
+const INPUT_WHEN = { minimax: { cycles: (inputs) => inputs.method === 1, clock: (inputs) => inputs.ticks !== 0,
+  least: (inputs) => inputs.window !== 0 } };
+
 // NOTE: Minimax reads the spectrum like the chart indicator FT: a new robot takes the filter, the order
 // and the waves of the FT indicator saved with the charts, so it trades the filter set there.
 function spectrumInputs() {
@@ -209,16 +214,31 @@ function inputsGrid(program, values) {
   const grid = element("div", "form-grid inputs-grid");
   const controls = {};
   const choices = INPUT_CHOICES[program.id] || {};
+  const when = INPUT_WHEN[program.id] || {};
+  const rows = {};
   for (const [key, label, fallback] of program.inputs) {
     const value = values && values[key] !== undefined ? values[key] : fallback;
     controls[key] = choices[key] ? selectOf(choices[key].map((name, index) => [String(index), name]),
       String(value)) : inputOf("text", value, { inputMode: typeof fallback === "number" ? "decimal" : "text" });
-    grid.append(field(choices[key] ? label.replace(/\s*\(.*\)$/, "") : label, controls[key]));
+    rows[key] = field(choices[key] ? label.replace(/\s*\(.*\)$/, "") : label, controls[key]);
+    grid.append(rows[key]);
   }
   grid.read = () => Object.fromEntries(program.inputs.map(([key, , fallback]) => {
     const text = controls[key].value.trim();
     return [key, typeof fallback === "number" && text !== "" && !Number.isNaN(Number(text)) ? Number(text) : text];
   }));
+  const fit = () => {
+    const inputs = grid.read();
+    let shown = 0;
+    for (const key of Object.keys(rows)) {
+      rows[key].hidden = !!when[key] && !when[key](inputs);
+      shown += rows[key].hidden ? 0 : 1;
+    }
+    grid.shown = shown;
+  };
+  grid.addEventListener("input", fit);
+  grid.addEventListener("change", fit);
+  fit();
   return grid;
 }
 

@@ -1193,10 +1193,9 @@ class RobotStrip {
       name.title = "Open the page of the robot";
       name.append(icon("robot"), element("span", "", desk.instanceTitle(worker)));
       name.addEventListener("click", () => openRobot(worker.id));
-      const [kind, label] = ROBOT_STATUS[worker.status] || ROBOT_STATUS.stopped;
-      const state = pill(label, kind);
-      state.title = worker.error || "";
-      const record = { id: worker.id, profit: element("span", "strip-number"), trades: element("span", "strip-note") };
+      const state = pill("", "");
+      const record = { id: worker.id, state, profit: element("span", "strip-number"),
+        trades: element("span", "strip-note") };
       const toggle = iconButton(running ? "debug-stop" : "debug-start", running ? "Stop the robot" :
         "Start the robot", () => desk.setRobotStatus(worker.id, running ? "stopped" : "running"));
       toggle.classList.add(running ? "stop" : "start");
@@ -1252,6 +1251,14 @@ class RobotStrip {
     }
     workers.forEach((worker, index) => {
       const record = parts.robots[index];
+      // NOTE: A robot that runs and has not traded yet tells what it waits for (see robot.Status).
+      const waits = worker.status === "running" && worker.wait ? worker.wait : "";
+      const [kind, label] = waits ? ["warn", `Waits for ${waits}`] : ROBOT_STATUS[worker.status] ||
+        ROBOT_STATUS.stopped;
+      record.state.className = kind ? `pill ${kind}` : "pill";
+      record.state.textContent = label;
+      record.state.title = worker.error || (waits ? `The robot runs and has not traded yet: it waits for ${waits}.` :
+        "");
       record.profit.textContent = money(worker.profit, true);
       record.profit.className = `strip-number ${signClass(worker.profit)}`;
       record.trades.textContent = `${worker.trades} ${worker.trades === 1 ? "trade" : "trades"}`;

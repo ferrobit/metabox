@@ -47,11 +47,26 @@ type Curve interface {
 	Draw(time int64, span int64, values []float64)
 }
 
+// NOTE: Area takes the stretch of time a robot works on: at the moment `time` it looks at the
+// NOTE: prices since `start` (milliseconds). The chart shades the stretch of the moment on the
+// NOTE: screen over the prices: a robot that tells it with every tick has it up to the last tick.
+type Area interface {
+	Set(time int64, start int64)
+}
+
 // NOTE: Chart is where a robot declares what it draws. It asks once, when it is created.
 type Chart interface {
 	Line(plot Plot) Line
 	Spectrum(plot Plot) Spectrum
 	Curve(plot Plot) Curve
+	Area(plot Plot) Area
+}
+
+// NOTE: Status takes what a robot waits for before it trades, in a few words that go on after
+// NOTE: "Waits for": "" when it waits for nothing. A robot tells it when it changes, not with
+// NOTE: every tick.
+type Status interface {
+	Wait(text string)
 }
 
 type Input struct {
@@ -76,6 +91,7 @@ type Settings struct {
 	Inputs    map[string]float64
 	Journal   Journal
 	Chart     Chart
+	Status    Status
 }
 
 type NilJournal struct{}
@@ -83,6 +99,8 @@ type NilChart struct{}
 type NilLine struct{}
 type NilSpectrum struct{}
 type NilCurve struct{}
+type NilArea struct{}
+type NilStatus struct{}
 
 const (
 	LevelInfo    Level = "info"
@@ -100,6 +118,7 @@ const (
 	KindLine     = ""
 	KindSpectrum = "spectrum"
 	KindCurve    = "curve"
+	KindArea     = "area"
 )
 
 var (
@@ -108,6 +127,8 @@ var (
 	_ Line     = NilLine{}
 	_ Spectrum = NilSpectrum{}
 	_ Curve    = NilCurve{}
+	_ Area     = NilArea{}
+	_ Status   = NilStatus{}
 )
 
 func (self NilJournal) Record(level Level, text string) {
@@ -133,4 +154,14 @@ func (self NilChart) Curve(plot Plot) Curve {
 }
 
 func (self NilCurve) Draw(time int64, span int64, values []float64) {
+}
+
+func (self NilChart) Area(plot Plot) Area {
+	return NilArea{}
+}
+
+func (self NilArea) Set(time int64, start int64) {
+}
+
+func (self NilStatus) Wait(text string) {
 }

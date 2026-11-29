@@ -111,6 +111,8 @@ const SPECTRUM_SAMPLES = 4096;
 const SPECTRUM_POINTS = 600;
 const SPECTRUM_TICKS = 6;
 const ROBOT_LABEL_GAP = 0.06;
+const ZONE_TONE = 0.1;
+const ZONE_EDGE = 0.45;
 const SPECTRUM_SAME = 0.04;
 const SPECTRUM_FLOOR = -60;
 const WINDOW_EDGE = 0.08;
@@ -662,70 +664,56 @@ const INDICATORS = [
     } },
   { key: "spectrum", short: "FT", title: "Fourier Spectrum of the Window", group: "pane", format: "decibel",
     windowed: true, bounds: [SPECTRUM_FLOOR, 0],
-    about: "Frequency analysis of the price: the amplitude spectrum of the window in dB, long waves on the " +
-      "left, short ones on the right, periods in time at the bottom. The window is the visible area, a " +
-      "timeframe or a custom length (2m, 1h30m, 3d) that ends at the right edge of the screen; pauses of the " +
-      "market do not count. Ticks are taken at their real time: a price counts for as long as it stood. " +
-      "A click on a frequency puts a " +
-      "low-pass filter on the price: the line over the chart keeps only the waves slower than the clicked one. " +
-      "The filter (Bessel, Butterworth or Chebyshev with 0.5 dB ripple) runs forward and backward, so it has " +
-      "no lag. One more click on the same frequency takes the line away.",
+    about: "The amplitude spectrum of the price in the window, in dB: long waves on the left, short ones on " +
+      "the right. A click on a frequency puts a low-pass filter of that period on the price, one more click " +
+      "takes it away.",
     inputs: [["window", "Window", 0, 0, SPECTRUM_CUSTOM, 1, SPECTRUM_WINDOWS], ["custom", "Custom window", "1h",
       { parse: parseDuration, when: (inputs) => inputs.window === SPECTRUM_CUSTOM, replaces: "window",
         hint: "2m, 1h30m, 3d" }], ["harmonics", "Waves", 64, 4, 512, 1], ["family", "Filter", 0, 0,
       FILTER_FAMILIES.length - 1, 1, FILTER_FAMILIES], ["order", "Order", 2, 1, 8, 1]],
     compute: (source, inputs, frame, state) => {
-      const [first, last] = frame || [0, source.count - 1];
-      const size = last - first + 1;
       const window = spectrumWindow(source, frame, inputs);
       const spectrum = spectrumOf(source.close, window.first, window.last, inputs.harmonics, Math.max(2,
-        Math.min(size, SPECTRUM_POINTS)), source.candles ? null : source.x);
+        Math.min(window.last - window.first + 1, SPECTRUM_POINTS)), source.candles ? null : source.x);
       const periodText = (period) => window.step > 0 ? formatDuration(period * window.step) :
         formatPeriod(period);
-      const values = emptySeries(source.count);
       const points = spectrum.amplitude.length;
-      const frequencyAt = (index) => spectrum.top ** ((index - first) / (size - 1));
+      const values = emptySeries(points);
+      const frequencyAt = (place) => spectrum.top ** place;
       let loudest = 0;
       for (const amplitude of spectrum.amplitude) {
         loudest = Math.max(loudest, amplitude);
       }
-      for (let index = first; points > 0 && index <= last; index++) {
-        const place = (index - first) / (size - 1) * (points - 1);
-        const below = Math.floor(place);
-        const above = Math.min(points - 1, below + 1);
-        const amplitude = spectrum.amplitude[below] + (spectrum.amplitude[above] - spectrum.amplitude[below]) *
-          (place - below);
-        values[index] = Math.max(SPECTRUM_FLOOR, 20 * Math.log10(amplitude / loudest));
+      for (let point = 0; point < points; point++) {
+        values[point] = Math.max(SPECTRUM_FLOOR, 20 * Math.log10(spectrum.amplitude[point] / loudest));
       }
       const unit = source.candles ? "bars" : "ticks";
       const labels = [];
       for (let tick = 0; points > 0 && tick < SPECTRUM_TICKS; tick++) {
-        const index = first + Math.round(tick * (size - 1) / (SPECTRUM_TICKS - 1));
-        labels.push([source.x[index], 0, periodText(spectrum.length / frequencyAt(index)), 0]);
+        const place = tick / (SPECTRUM_TICKS - 1);
+        labels.push([place, 0, periodText(spectrum.length / frequencyAt(place)), 0]);
       }
       if (points > 0 && state && state.period > 0) {
-        const frequency = spectrum.length / state.period;
-        const index = first + Math.round(Math.log(frequency) / Math.log(spectrum.top) * (size - 1));
-        if (index >= first && index <= last) {
-          labels.push([source.x[index], 0, periodText(state.period), 1]);
+        const place = Math.log(spectrum.length / state.period) / Math.log(spectrum.top);
+        if (place >= 0 && place <= 1) {
+          labels.push([place, 0, periodText(state.period), 1]);
         }
       }
       const cut = window.cut ? `, window cut to ${formatDuration(window.step * spectrum.length)}` : "";
-      const note = (index) => {
-        const period = spectrum.length / frequencyAt(index);
+      const note = (place) => {
+        const period = spectrum.length / frequencyAt(place);
         return `period ${periodText(period)}${window.step > 0 ? ` (${formatPeriod(period)} ${unit})` : ""}${cut}`;
       };
-      return { parts: [line("Amplitude", values, { area: true })], labels, spectrum, frequencyAt, shown: [first, last],
-        note: (index) => index >= first && index <= last && points > 0 ? note(index) :
-          window.duration > 0 && spectrum.amplitude.length === 0 ? `window too short: ${window.last -
-            window.first + 1} of ${FOURIER_LEAST} ${unit}` : "" };
+      return { still: true, parts: [line("Amplitude", values, { area: true })], labels, spectrum, frequencyAt,
+        note: (place) => place >= 0 && place <= 1 && points > 0 ? note(place) :
+          window.duration > 0 && points === 0 ? `window too short: ${window.last - window.first + 1} of ${
+            FOURIER_LEAST} ${unit}` : "" };
     },
     click: (point, state, inputs, result) => {
-      if (point.index < result.shown[0] || point.index > result.shown[1] ||
-        result.spectrum.amplitude.length === 0) {
+      if (!(point.place >= 0 && point.place <= 1) || result.spectrum.amplitude.length === 0) {
         return state;
       }
-      const period = result.spectrum.length / result.frequencyAt(point.index);
+      const period = result.spectrum.length / result.frequencyAt(point.place);
       return state && Math.abs(state.period - period) <= period * SPECTRUM_SAME ? null : { period };
     },
     atop: (source, inputs, frame, state) => ({ parts: [line("Filter", lowPass(source.close, inputs.family,
@@ -750,14 +738,14 @@ function robotIndicator(group) {
   let indicator = ROBOT_INDICATORS.get(group.id);
   if (!indicator) {
     indicator = { key: group.id, robot: true, inputs: [],
-      compute: (source, inputs, frame) => indicator.plots.spectrum ?
-        robotSpectrum(source, frame, indicator.plots) :
+      compute: (source) => indicator.plots.spectrum ? robotSpectrum(indicator.plots) :
         { parts: [...indicator.plots.lines.map((plot, index) => line(plot.title,
           robotValues(source, plot, indicator.plots.clock), { color: index,
             colored: !indicator.plots.pane && indicator.plots.lines.length === 1 })),
         ...(indicator.plots.curves || []).map((curve, index) => line(curve.title,
-          robotCurve(source, frame, curve), { color: indicator.plots.lines.length + index,
-            style: { type: "dashed", width: 1.25 } }))] } };
+          robotCurve(source, curve.last), { color: indicator.plots.lines.length + index,
+            style: { type: "dashed", width: 1.25 } }))],
+        zones: (indicator.plots.zones || []).map(robotZone) } };
     ROBOT_INDICATORS.set(group.id, indicator);
   }
   const curves = group.curves || [];
@@ -765,29 +753,17 @@ function robotIndicator(group) {
   const spectrum = !!group.spectrum;
   return Object.assign(indicator, { plots: group, short: group.pane ? `${group.name} · ${group.pane}` : group.name,
     title: group.pane ? `${group.name}: ${group.pane}` : `${group.name}: lines over the prices`,
-    group: group.pane ? "pane" : "price", format: group.format, windowed: spectrum || curves.length > 0,
+    group: group.pane ? "pane" : "price", format: group.format,
     bounds: spectrum ? [SPECTRUM_FLOOR, 0] : undefined,
-    about: spectrum ? "What the robot itself had at the moment at the right edge of the screen. The thin line is " +
-      "its window: the prices it had gathered, the oldest on the left, the newest on the right, fitted to the " +
-      "pane. The filled curve over it is the amplitude spectrum the robot computed from exactly these prices, " +
-      "in dB: long waves on the left, short ones on the right, periods in time at the bottom. The dashed line " +
-      "is the period its filter had then. Nothing here is computed from the screen." :
-      `Drawn by the robot, this is what it looks at when it decides: ${titles}.${curves.length > 0 ?
-        " A dashed line is drawn anew as a whole for the moment at the right edge of the screen: it knows the " +
-        "prices on both sides of each of its points, so it has no lag and its end moves with every tick." : ""}` });
-}
-
-// NOTE: The moment at the right edge of the frame: the end of its last bar.
-function frameMoment(source, frame) {
-  const last = frame ? frame[1] : source.count - 1;
-  return last < 0 || last >= source.count ? Infinity : last + 1 < source.count ?
-    source.time[last + 1] - 1 : source.time[last] + (source.candles && source.interval ? source.interval - 1 : 0);
+    about: spectrum ? "The window of the robot (thin line) and the spectrum it computed from it, in dB. The " +
+      "dashed line is the period of its filter." :
+      `Drawn by the robot: ${titles}${(group.zones || []).length > 0 ?
+        "; the shaded stretch of the prices is its window" : ""}.` });
 }
 
 // NOTE: A curve of a robot is a whole line for one moment: its values lie evenly in time over the `span`
-// that ends at `time`. The chart draws the curve the robot had at the right edge of the screen.
-function robotCurve(source, frame, curve) {
-  const shown = curve.at(frameMoment(source, frame));
+// that ends at `time`. The chart draws the last curve of the robot: what it has at its last tick.
+function robotCurve(source, shown) {
   const result = emptySeries(source.count);
   const levels = shown.levels;
   const last = levels.length - 1;
@@ -805,51 +781,45 @@ function robotCurve(source, frame, curve) {
 }
 
 // NOTE: The spectrum of a robot is drawn like the indicator FT: the frequencies from 1 to `top` waves per
-// window of the robot lie on a log scale over the bars on the screen, the levels are in dB below the
+// window of the robot lie on a log scale over the width of the pane, the levels are in dB below the
 // strongest wave. The period the robot picked gets a marked label with a line across the pane. The
-// picture is the one the robot had at the right edge of the screen, so a chart scrolled back shows what
-// the robot saw then. The periods are told in time: the window of the robot covers `span` milliseconds.
-function robotSpectrum(source, frame, plots) {
-  const [first, last] = frame || [0, source.count - 1];
-  const moment = frameMoment(source, frame);
-  const shown = plots.at ? plots.at(moment) : plots.spectrum;
-  const size = last - first + 1;
-  const values = emptySeries(source.count);
+// picture is the last one of the robot: what it has at its last tick, wherever the chart is scrolled to.
+// The periods are told in time: the window of the robot covers `span` milliseconds. The picture is still
+// (see stillPlaces): a zoom or a move of the prices does not touch it.
+function robotSpectrum(plots) {
+  const shown = plots.spectrum;
   const levels = shown.levels;
   const points = levels.length;
+  const values = emptySeries(points);
   const parts = [line(shown.title, values, { area: true }), ...(plots.curves || []).map((curve, index) =>
-    robotWindow(source, first, last, curve.title, curve.at(moment), index + 1))];
-  if (points < 2 || size < 2 || !(shown.top > 1) || last < 0) {
-    return { parts, labels: [], note: () => "no spectrum yet" };
+    robotWindow(curve.title, curve.last, index + 1))];
+  if (points < 2 || !(shown.top > 1)) {
+    return { still: true, parts, labels: [], note: () => "no spectrum yet" };
   }
   const step = shown.span > 0 && shown.window > 0 ? shown.span / shown.window : 0;
   const count = (period) => `${formatPeriod(period)} ${shown.unit}`;
   const text = (period) => step > 0 ? formatDuration(period * step) : count(period);
-  const frequencyAt = (index) => shown.top ** ((index - first) / (size - 1));
+  const frequencyAt = (place) => shown.top ** place;
   let loudest = 0;
   for (const level of levels) {
     loudest = Math.max(loudest, level);
   }
-  for (let index = first; index <= last; index++) {
-    const place = (index - first) / (size - 1) * (points - 1);
-    const below = Math.floor(place);
-    const above = Math.min(points - 1, below + 1);
-    const level = levels[below] + (levels[above] - levels[below]) * (place - below);
-    values[index] = loudest > 0 ? Math.max(SPECTRUM_FLOOR, 20 * Math.log10(level / loudest)) : SPECTRUM_FLOOR;
+  for (let point = 0; point < points; point++) {
+    values[point] = loudest > 0 ? Math.max(SPECTRUM_FLOOR, 20 * Math.log10(levels[point] / loudest)) :
+      SPECTRUM_FLOOR;
   }
   const labels = [];
-  let marked = -1;
+  let marked = NaN;
   if (shown.picked > 0) {
-    const place = Math.log(shown.window / shown.picked) / Math.log(shown.top);
-    marked = first + Math.round(Math.min(1, Math.max(0, place)) * (size - 1));
-    labels.push([source.x[marked], 0, text(shown.picked), 1]);
+    marked = Math.min(1, Math.max(0, Math.log(shown.window / shown.picked) / Math.log(shown.top)));
+    labels.push([marked, 0, text(shown.picked), 1]);
   }
   // NOTE: A label of the scale that would stand under the marked one gives way to it.
   for (let tick = 0; tick < SPECTRUM_TICKS; tick++) {
-    const index = first + Math.round(tick * (size - 1) / (SPECTRUM_TICKS - 1));
-    if (marked < 0 || Math.abs(index - marked) > size * ROBOT_LABEL_GAP) {
-      labels.push([source.x[index], 0, step > 0 ? text(shown.window / frequencyAt(index)) :
-        formatPeriod(shown.window / frequencyAt(index)), 0]);
+    const place = tick / (SPECTRUM_TICKS - 1);
+    if (!(Math.abs(place - marked) <= ROBOT_LABEL_GAP)) {
+      labels.push([place, 0, step > 0 ? text(shown.window / frequencyAt(place)) :
+        formatPeriod(shown.window / frequencyAt(place)), 0]);
     }
   }
   // NOTE: The legend tells what the robot had: the period under the cursor, the period of its filter and
@@ -857,20 +827,18 @@ function robotSpectrum(source, frame, plots) {
   const clock = (time) => new Date(time).toISOString().slice(11, 19);
   const window = step > 0 ? ` · window ${clock(shown.time - shown.span)}–${clock(shown.time)}, ${
     formatDuration(shown.span)}, ${count(shown.window)}` : "";
-  const picked = `${shown.picked > 0 ? `filter ${text(shown.picked)}` : "no dip: no filter"}${window}`;
-  return { parts, labels, note: (index) => index >= first && index <= last ?
-    `period ${text(shown.window / frequencyAt(index))} · ${picked}` : picked };
+  const picked = `${shown.picked > 0 ? `filter ${text(shown.picked)}` : "no dip: no filter, no trades"}${window}`;
+  return { still: true, parts, labels, note: (place) => place >= 0 && place <= 1 ?
+    `period ${text(shown.window / frequencyAt(place))} · ${picked}` : picked };
 }
 
 // NOTE: The window of a robot in the pane of its spectrum: the prices the spectrum was computed from, laid
 // over the whole width of the pane and fitted to its height, the oldest on the left. It is a picture of the
 // data of the robot, not of the screen; the legend tells the real price under the cursor.
-function robotWindow(source, first, last, title, shown, color) {
-  const values = emptySeries(source.count);
-  const prices = emptySeries(source.count);
+function robotWindow(title, shown, color) {
   const levels = shown.levels;
-  const size = last - first + 1;
-  const top = levels.length - 1;
+  const values = emptySeries(levels.length);
+  const prices = emptySeries(levels.length);
   let low = Infinity;
   let high = -Infinity;
   for (const level of levels) {
@@ -878,15 +846,32 @@ function robotWindow(source, first, last, title, shown, color) {
     high = Math.max(high, level);
   }
   const height = high > low ? high - low : 1;
-  for (let index = first; top > 0 && size > 1 && last >= 0 && index <= last; index++) {
-    const place = (index - first) / (size - 1) * top;
-    const below = Math.min(top - 1, Math.floor(place));
-    const level = levels[below] + (levels[below + 1] - levels[below]) * (place - below);
-    prices[index] = shown.base + level;
-    values[index] = SPECTRUM_FLOOR * (WINDOW_EDGE + (1 - 2 * WINDOW_EDGE) * (1 - (level - low) / height));
+  for (let point = 0; point < levels.length; point++) {
+    prices[point] = shown.base + levels[point];
+    values[point] = SPECTRUM_FLOOR * (WINDOW_EDGE + (1 - 2 * WINDOW_EDGE) * (1 - (levels[point] - low) / height));
   }
   return line(title, values, { shown: prices, format: "price", color, under: true,
     style: { width: 1.25, opacity: 0.9 } });
+}
+
+// NOTE: The stretch of time a robot works on now (an area of the robot, see desk.chartPlots): [start, end]
+// in milliseconds, null when the robot has told none. A robot tells it with every tick, so the stretch
+// ends at its last tick.
+function robotZone(zone) {
+  const index = zone.time.length - 1;
+  const length = index >= 0 ? zone.value[index] : NaN;
+  return length >= 0 ? [zone.time[index] - length * 1000, zone.time[index]] : null;
+}
+
+// NOTE: The places of the points of a still picture across its pane: 0 at the left edge, 1 at the right.
+// A still picture (a spectrum) is not a line over time. It has an axis of its own in its pane, so a
+// zoom or a move of the prices leaves it where it is.
+function stillPlaces(count) {
+  const result = new Float64Array(count);
+  for (let index = 1; index < count; index++) {
+    result[index] = index / (count - 1);
+  }
+  return result;
 }
 
 // NOTE: The value of a line of a robot at every bar: its last point before the end of the bar. A line
@@ -1336,6 +1321,7 @@ class ChartStudy {
     this.refitted = 0;
     this.fitted = "";
     this.placed = new Map();
+    this.stills = new Map();
     this.atop = new Map();
     this.plot = element("div", "chart-plot");
     // NOTE: The tooltip of ECharts sets `position: relative` on a plot whose computed position is not
@@ -2078,6 +2064,25 @@ class ChartStudy {
   }
 
   // NOTE: A part may be drawn in other numbers than it tells (the window of a robot fitted to a pane of dB).
+  // NOTE: Where a bar stands across the window: 0 at its left edge, 1 at the right one. A still picture is
+  // read there: the pointer over the prices or over its pane tells the point of the picture above it.
+  placeAt(index) {
+    const zoom = this.range();
+    const source = this.source;
+    if (!zoom || !(zoom.endValue > zoom.startValue) || !(index >= 0 && index < source.count)) {
+      return NaN;
+    }
+    return Math.min(1, Math.max(0, (source.x[index] - zoom.startValue) / (zoom.endValue - zoom.startValue)));
+  }
+
+  partIndex(result, part, index) {
+    if (!result.still) {
+      return index;
+    }
+    const place = this.placeAt(index);
+    return place >= 0 ? Math.round(place * (part.values.length - 1)) : -1;
+  }
+
   partText(item, part, index) {
     const format = part.format || indicatorOf(item.key).format;
     return part.kind === "band" ? `${this.formatValue(item, part.values[index], format)} – ` +
@@ -2153,10 +2158,13 @@ class ChartStudy {
       const place = this.placed.get(item.id);
       if (!item.hidden && indicator.click && place && place[0] > 0 &&
         this.chart.containPixel({ gridIndex: place[0] }, pixel)) {
-        const [x, value] = this.chart.convertFromPixel({ xAxisIndex: place[0], yAxisIndex: place[1] }, pixel);
-        const index = this.indexAt(x);
+        const still = this.stills.get(item.id);
+        const [x, value] = this.chart.convertFromPixel({ xAxisIndex: still === undefined ? place[0] : still,
+          yAxisIndex: place[1] }, pixel);
+        const index = still === undefined ? this.indexAt(x) : -1;
         const state = indicator.click({ index, value, time: index >= 0 ? this.source.time[index] : NaN,
-          frame: this.frame() }, item.state, item.inputs, this.results.get(item.id));
+          place: still === undefined ? NaN : x, frame: this.frame() }, item.state, item.inputs,
+        this.results.get(item.id));
         this.change(item.id, { state: state === undefined ? null : state });
         return;
       }
@@ -2168,8 +2176,11 @@ class ChartStudy {
     const indicator = indicatorOf(item.key);
     const source = this.source;
     const smooth = chartOptions.smoothing > 0 ? 0.35 : 0;
-    const base = { xAxisIndex: grid, yAxisIndex: axis, silent: true, animation: this.animated(), z: 3,
-      emphasis: { disabled: true } };
+    // NOTE: A still picture has an axis of its own (see option): its points lie evenly across the pane.
+    const still = result.still ? this.stills.get(item.id) : undefined;
+    const across = (values) => still === undefined ? source.x : stillPlaces(values.length);
+    const base = { xAxisIndex: still === undefined ? grid : still, yAxisIndex: axis, silent: true,
+      animation: this.animated(), z: 3, emphasis: { disabled: true } };
     const lineOf = (id, data, color, style) => ({ ...base, id, type: "line", showSymbol: false,
       dimensions: ["x", "value"], encode: { x: "x", y: "value" }, data, smooth,
       lineStyle: { width: 1.5, color, ...style }, itemStyle: { color } });
@@ -2196,7 +2207,7 @@ class ChartStudy {
         const split = splitDirection(source.x, part.values);
         list.push(lineOf(`${id}/up`, split.up, colors.up), lineOf(`${id}/down`, split.down, colors.down));
       } else {
-        list.push({ ...lineOf(id, packSeries(source.x, part.values), color, part.style),
+        list.push({ ...lineOf(id, packSeries(across(part.values), part.values), color, part.style),
           ...(part.area ? { areaStyle: { color: alphaColor(color, 0.18), origin: "start" } } : {}),
           ...(part.under ? { z: 2 } : {}) });
       }
@@ -2205,6 +2216,16 @@ class ChartStudy {
       list.push({ ...base, id: `${item.id}/labels`, type: "custom", dimensions: ["x", "zero",
         { name: "text", type: "ordinal" }, "marked"], encode: { x: "x", y: "zero" }, data: result.labels, renderItem: labelsRenderer(colors, STUDY_COLORS[item.color %
         STUDY_COLORS.length]), clip: false, animation: false, z: 4 });
+    }
+    // NOTE: The window of a robot is a shaded stretch of the prices, from its far edge to its last tick.
+    if (result.zones && result.zones.length > 0) {
+      const color = this.partColor(item, {}, 0, colors);
+      list.push({ ...base, id: `${item.id}/zones`, type: "line", data: [], animation: false,
+        markArea: { silent: true, animation: false, itemStyle: { color: alphaColor(color, ZONE_TONE),
+          borderColor: alphaColor(color, ZONE_EDGE), borderWidth: 1 },
+        data: result.zones.filter(Boolean).map(([start, end]) => [this.placeOf(start), this.placeOf(end)])
+          .filter(([start, end]) => Number.isFinite(start) && end > start)
+          .map(([start, end]) => [{ xAxis: start }, { xAxis: end }]) } });
     }
     const levels = indicator.levels || [];
     if (levels.length || indicator.zone) {
@@ -2354,6 +2375,14 @@ class ChartStudy {
       splitLine: { show: !candles && chartOptions.grid, lineStyle: { color: colors.grid } },
       axisPointer: { label: { show: index === last } },
     }));
+    // NOTE: A still picture (a spectrum) has an axis of its own in its pane, from 0 to 1 and out of the
+    // zoom: the prices move and stretch, the picture stays. The time axis of the pane goes on under it.
+    this.stills.clear();
+    for (const item of this.items.filter((entry) => !entry.hidden && this.results.get(entry.id).still)) {
+      this.stills.set(item.id, xAxis.length);
+      xAxis.push({ id: `x/${item.id}`, gridIndex: Math.max(0, info.grids.findIndex((grid) => grid.item === item)),
+        type: "value", min: 0, max: 1, show: false, axisPointer: { show: false } });
+    }
     // NOTE: The scale stretches to the lines of positions and orders that are near the visible prices,
     // far lines stay out of sight instead of flattening the candles.
     const prices = this.lines.flatMap((entry) => [[entry.price, 1.1], [entry.stop, 0.75], [entry.take, 0.75]])
@@ -2455,7 +2484,7 @@ class ChartStudy {
       grid: info.grids.map((grid, index) => ({ id: `g${index}`, left: info.left, right: info.right, top: grid.top,
         height: grid.height, containLabel: false, outerBoundsMode: "none", show: index > 0, borderWidth: 0,
         backgroundColor: alphaColor(colors.text, 0.03) })),
-      axisPointer: { link: [{ xAxisIndex: "all" }], triggerOn: this.trigger() },
+      axisPointer: { link: [{ xAxisIndex: all }], triggerOn: this.trigger() },
       tooltip: {
         trigger: "axis", triggerOn: this.trigger(), showContent: chartOptions.tooltip, confine: true,
         transitionDuration: 0,
@@ -2820,9 +2849,11 @@ class ChartStudy {
         `Spread ${Math.round((record.ask - record.bid) * 10 ** digits)}`);
     }
     for (const item of this.items.filter((study) => !study.hidden)) {
-      const parts = this.results.get(item.id).parts.map((part, order) => {
-        const color = this.valueColor(item, part, index, colors);
-        const text = this.partText(item, part, index);
+      const result = this.results.get(item.id);
+      const parts = result.parts.map((part, order) => {
+        const place = this.partIndex(result, part, index);
+        const color = this.valueColor(item, part, place, colors);
+        const text = this.partText(item, part, place);
         return `<span style="color:${color}">${text}</span>`;
       });
       rows.push(`${this.label(item)} ${parts.join(" ")}`);
@@ -2940,13 +2971,13 @@ class ChartStudy {
         continue;
       }
       values.replaceChildren(...result.parts.map((part, order) => {
-        const text = this.partText(item, part, index);
-        const value = element("span", "", text);
-        value.style.color = this.valueColor(item, part, index, colors);
+        const place = this.partIndex(result, part, index);
+        const value = element("span", "", this.partText(item, part, place));
+        value.style.color = this.valueColor(item, part, place, colors);
         return value;
       }));
       if (result.note) {
-        values.append(element("span", "muted", result.note(index)));
+        values.append(element("span", "muted", result.note(result.still ? this.placeAt(index) : index)));
       }
     }
   }

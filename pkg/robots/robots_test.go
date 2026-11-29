@@ -65,6 +65,10 @@ func (self *testChart) Curve(plot Plot) Curve {
 	return NilCurve{}
 }
 
+func (self *testChart) Area(plot Plot) Area {
+	return NilArea{}
+}
+
 func (self *testLine) Add(time int64, value float64) {
 	self.times, self.values = append(self.times, time), append(self.values, value)
 }

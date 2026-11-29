@@ -153,7 +153,9 @@ type RobotRecord struct {
 	Name     string        `json:"name"`
 	State    State         `json:"state"`
 	Error    string        `json:"error"`
+	Wait     string        `json:"wait"`
 	Started  int64         `json:"started"`
+	First    int64         `json:"first"`
 	Trades   int           `json:"trades"`
 	Wins     int           `json:"wins"`
 	Profit   float64       `json:"profit"`

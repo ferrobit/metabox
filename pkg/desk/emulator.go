@@ -78,6 +78,7 @@ type worker struct {
 	failure  string
 	started  int64
 	trades   int
+	first    int64
 	wins     int
 	profit   float64
 	peak     float64
@@ -85,6 +86,7 @@ type worker struct {
 	curve    []float64
 	traces   []*trace
 	pictures []*picture
+	wait     string
 }
 
 const (
@@ -110,6 +112,7 @@ var (
 	_ mt5.Handler    = &hub{}
 	_ robots.Journal = &worker{}
 	_ robots.Chart   = &worker{}
+	_ robots.Status  = &worker{}
 )
 
 func NewEmulator(library Library, settings Settings) (*Emulator, error) {
@@ -455,10 +458,13 @@ func (self *Emulator) Snapshot() Snapshot {
 	for _, source := range self.workers {
 		result.Instances = append(result.Instances, RobotRecord{Robot: source.config,
 			Name: source.program.Name, State: source.state, Error: source.failure,
-			Started: source.started, Trades: source.trades, Wins: source.wins,
+			Started: source.started, First: source.first, Trades: source.trades, Wins: source.wins,
 			Profit: source.profit, Drawdown: source.drawdown,
 			Curve: append([]float64{}, source.curve...), Plots: source.plots()})
 		result.Instances[len(result.Instances)-1].Inputs = cloneInputs(source.config.Inputs)
+		if source.state == StateRunning {
+			result.Instances[len(result.Instances)-1].Wait = source.wait
+		}
 	}
 	return result
 }
@@ -1125,6 +1131,9 @@ func (self *Emulator) recordDeal(ticket types.Ulong) {
 	source := self.owner(deal.Magic)
 	if source != nil {
 		deal.Robot = source.config.ID
+		if source.first == 0 {
+			source.first = deal.Time
+		}
 	}
 	if len(self.deals) >= 2*DealLimit {
 		self.deals = self.deals[:copy(self.deals, self.deals[DealLimit:])]
@@ -1377,6 +1386,24 @@ func (self *worker) Curve(plot robots.Plot) robots.Curve {
 	return created
 }
 
+// NOTE: An area is kept as a line: its length at every moment the robot has told it.
+func (self *worker) Area(plot robots.Plot) robots.Area {
+	plot.Kind = robots.KindArea
+	for _, line := range self.traces {
+		if line.plot.Key == plot.Key {
+			line.plot = plot
+			return line
+		}
+	}
+	created := makeTrace(plot)
+	self.traces = append(self.traces, created)
+	return created
+}
+
+func (self *worker) Wait(text string) {
+	self.wait = text
+}
+
 func (self *worker) plots() []robots.Plot {
 	result := make([]robots.Plot, 0, len(self.traces)+len(self.pictures))
 	for _, line := range self.traces {
@@ -1395,13 +1422,14 @@ func (self *worker) cut() {
 }
 
 func (self *worker) handler() (mt5.Handler, error) {
+	self.wait = ""
 	seconds := int64(robots.DefaultTimeframe)
 	if self.config.Timeframe != "" {
 		seconds, _ = bars.Parse(strings.ToLower(self.config.Timeframe))
 	}
 	return robots.New(self.config.Program, robots.Settings{Symbol: self.config.Symbol,
 		Timeframe: seconds, Magic: types.Ulong(self.config.Magic), Inputs: self.config.Inputs,
-		Journal: self, Chart: self})
+		Journal: self, Chart: self, Status: self})
 }
 
 func (self *worker) prepare() error {

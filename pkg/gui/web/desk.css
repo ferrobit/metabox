@@ -690,6 +690,10 @@
   text-transform: uppercase;
 }
 
+.inputs-grid .field[hidden] {
+  display: none;
+}
+
 .inputs-grid {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }

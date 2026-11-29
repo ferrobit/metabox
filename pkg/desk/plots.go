@@ -12,7 +12,9 @@ type PlotValues []float64
 type LevelValues []float32
 
 // NOTE: PlotRecord is a line of a robot: the points not older than the asked moment. A value that
-// NOTE: is not a number (null in JSON) breaks the line: the robot was stopped there.
+// NOTE: is not a number (null in JSON) breaks the line: the robot was stopped there. An area of a
+// NOTE: robot (Kind is "area") is such a line: its value is the length in seconds of the stretch
+// NOTE: of time that ends at the point.
 type PlotRecord struct {
 	robots.Plot
 	Time  []int64    `json:"time"`
@@ -106,6 +108,7 @@ const (
 
 var (
 	_ robots.Line     = &trace{}
+	_ robots.Area     = &trace{}
 	_ robots.Spectrum = &picture{}
 	_ robots.Curve    = &picture{}
 )
@@ -154,6 +157,12 @@ func (self *trace) Add(time int64, value float64) {
 	if self.next++; self.next == len(self.ring) {
 		self.next = 0
 	}
+}
+
+// NOTE: Set keeps an area of a robot as a line: at the moment `time` its value is the length of
+// NOTE: the area in seconds, the area ends at that moment.
+func (self *trace) Set(time int64, start int64) {
+	self.Add(time, float64(time-start)/1000)
 }
 
 func (self *trace) keep(point tracePoint) {

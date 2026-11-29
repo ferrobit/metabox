@@ -4,8 +4,8 @@
 # `✔ <label> · <time>` in white in its place: `⚠` in yellow when the command wrote remarks to
 # its standard error, `✘` in red when it failed. Elsewhere, and with `make V=1`, they are two lines.
 # `run [--file <path>] <label> <command...>` keeps the output of the command and shows it under
-# the step: the standard output dimmed, the remarks yellow, everything red after a failure. `stream` lets the output of a long
-# command through at once.
+# the step: the standard output dimmed, the remarks yellow, everything red after a failure.
+# `stream` lets the output of a long command through at once.
 #
 # The makefile passes: MAKE_VERBOSE (1 prints the commands), MAKE_COLOR (1 for colors),
 # MAKE_LIVE (1 to rewrite the step line), MAKE_BUILD_NAME (the build folder as shown).
@@ -166,4 +166,51 @@ stop() {
 		done
 		finish "$color_ok" ✔ "Stop the running metabox"
 	fi
+}
+
+# mql5compile <wine> <metaeditor> <root> <source> <origin>: compiles one MQL5 program of the copy
+# <root> with MetaEditor. The errors go to the standard output, the warnings to the standard error;
+# paths of <root> are shown as <origin>.
+# NOTE: MetaEditor writes its log in UTF-16 next to the source, its exit code is the number of
+# compiled files, and it puts the EX5 next to the source only on success. /include replaces the
+# standard MQL5 folder, so `#include <metabox/...>` is found in <root>/include.
+mql5compile() {
+	local wine=$1 metaeditor=$2 root=$3 source=$4 origin=$5 log ex5 output status winroot line
+	local errors=0 result=""
+	log=${source%.*}.log
+	ex5=${source%.*}.ex5
+	rm -f "$log" "$ex5"
+	winroot=$(winepath -w "$root" 2> /dev/null)
+	output=$(WINEDEBUG=-all timeout 300 "$wine" "$metaeditor" \
+		/compile:"$(winepath -w "$source" 2> /dev/null)" /include:"$winroot" /log 2>&1)
+	status=$?
+	if [ "$status" = 124 ]; then
+		echo "MetaEditor did not finish in 300 seconds"
+		return 1
+	elif [ ! -s "$log" ]; then
+		echo "MetaEditor wrote no log (exit $status)"
+		[ -n "$output" ] && echo "$output"
+		return 1
+	fi
+	while IFS= read -r line; do
+		line=${line//"$winroot\\"/"$origin/"}
+		line=${line//\\//}
+		case $line in
+		*": error "*)
+			errors=$((errors + 1))
+			echo "$line"
+			;;
+		*": warning "*)
+			echo "$line" >&2
+			;;
+		"Result: "*)
+			result=$line
+			;;
+		esac
+	done < <(iconv -f UTF-16 -t UTF-8 "$log" | tr -d '\r')
+	if [ "$errors" = 0 ] && [ -f "$ex5" ]; then
+		return 0
+	fi
+	echo "${result:-MetaEditor wrote no result}"
+	return 1
 }

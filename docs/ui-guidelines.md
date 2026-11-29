@@ -276,13 +276,24 @@ One chart is one price plot with linked panes below it. The code is `ChartStudy`
   another. The chart adds and removes them by itself; a chip has an eye and settings and no
   "Remove". A single line over the prices is colored by its direction. A line ends at the place
   of the replay and breaks where the robot was stopped. A spectrum of a robot is a pane drawn like
-  the indicator FT (dB over a log frequency scale laid over the bars on the screen, periods at
-  the bottom); the period the robot picked has a marked label and a dashed line. It is the
-  spectrum the robot had at the right edge of the screen, not the last one. Under it a thin line
+  the indicator FT (dB over a log frequency scale across the pane, periods at the bottom); the
+  period the robot picked has a marked label and a dashed line. It is the last spectrum of the
+  robot. The window the robot works on is shaded on the prices from its oldest sample to its
+  last tick (`robot.Area`, series `<id>/zones`): an area, not marks. Under the spectrum a thin line
   shows the prices of the window the spectrum was computed from, laid over the whole width of the
   pane and fitted to its height: the pane is a picture of the data of the robot, not of the
   screen. The legend tells the period under the cursor, the period of the filter and the window
   (from, to, length, samples), all in time. The switch "Lines of Robots" takes all of them away.
+- **Still pictures.** A picture that is not a line over time (the spectrum of FT, the pane of a
+  robot) has its own hidden x axis from 0 to 1 in its pane (`still: true` in the result of
+  `compute`, `Study.stills`, `stillPlaces`): a zoom or a scroll of the prices does not lay it out
+  again, so it does not jerk. The cursor is mapped to a place of the pane by `placeAt`.
+- **What a robot waits for.** A running robot that has not traded shows an amber pill "Waits
+  for ..." in its strip instead of "Running" (`wait` of the robot record). A robot that is silent
+  for a reason must say the reason on the screen.
+- **Descriptions are short.** The description of an indicator or of a robot in a header or a
+  dialog is three sentences at most: what it shows, how to read it, what a click does. The long
+  story lives in `docs/`. A dialog of inputs hides an input that the chosen mode does not use.
 - **The robots of a chart live in a strip under its toolbar** (`RobotStrip`). Controls come
   first, on the left: stop or start, Inputs, the menu; then the name, the state, profit and
   trades. Settings are not written in a strip: the inputs of a robot are in the hint of its

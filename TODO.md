@@ -38,6 +38,35 @@ move to the sections below.
 - [x] Shell functions of the make rules in scripts/makefile.sh.
 - [x] Colors of a step: blue `▶ <step> …` while running, white `✔ <step> · <N>s`
       when done, yellow `⚠` with the remarks (standard error), red `✘` on failure.
+- [x] `make ex5`: compile the MQL5 programs with MetaEditor under wine when both are
+      installed; EX5 and logs in ../metabox-build/mql5.
+- [ ] Check `make ex5` with the real MetaEditor (only a fake wine was tried).
+
+### Now: Minimax late start, its window on the chart, calm panes (2026-11-29)
+
+- [x] "Trading does not start at once": found on the real server. With
+      `history` 0 the window (512 s) must fill first, then the robot waits
+      for a dip of `depth` dB: 20 dB never comes in a smooth spectrum of
+      wavelets (0 trades in 60000 ticks; `depth` 3: line after 513 s,
+      first deal after 715 s).
+- [x] A robot tells what it waits for (`robot.Status`): amber pill "Waits
+      for ..." in its strip; `first` of a robot record is the time of its
+      first deal.
+- [x] The window Minimax works on is a shaded area of the chart from its
+      oldest sample to the tick it works on (`robot.Area`), moving with
+      every tick.
+- [x] A zoom or a scroll of the prices does not touch the panes of the
+      spectra (FT indicator, pane of a robot): they have their own axis;
+      the pictures of a robot show its last state.
+- [x] Short descriptions of the FT indicator and of Minimax.
+- [x] Robot Inputs shows an input only when its mode uses it (`cycles`
+      with wavelets, `clock` with ticks, `least` with a window in time).
+- [x] Rule in AGENTS.md "Stands": a check needed more than once is saved
+      as a stand. `deskcheck` prints `start <robot>: ...` for any inputs
+      and no longer fails on a robot that waits.
+- [x] Minimax without a filter looked at its spectrum on every tick (a
+      waiting robot with wavelets: the replay of 60000 ticks took 40 s
+      instead of 3 s): now every `refit` samples.
 
 ### Remarks found on the way
 
@@ -78,6 +107,23 @@ move to the sections below.
       MQL5 side of `CopyTicks` is not compiled in MetaEditor yet.
 - [ ] `catalog.ReadQuotes` allocates a few strings per call, so a history
       read of an emulator is not free of allocations.
+- [ ] Which inputs show in "Robot Inputs" and their choices are written
+      in the UI (`INPUT_WHEN`, `INPUT_CHOICES` of `deskdialogs.js`): the
+      `Program` of a robot should tell them.
+- [ ] The emulator still keeps the spectra of the past and answers
+      `/spectra?at=`; the chart no longer asks. Remove it, or give the
+      past state a button of its own ("show the robot at this moment").
+- [ ] The FT indicator with a fixed window (not "screen") still follows
+      the right edge of the screen, so a scroll changes it (a zoom about
+      the right edge does not).
+- [ ] Default `depth` 0 fits wavelets; a `depth` over about 6 dB with
+      wavelets waits very long. Warn in the dialog or in the journal.
+- [ ] Stand scene `chart-test-robot-waits`: the mocked pane still shows a
+      picked period although the robot waits for a dip.
+- [ ] `scripts/deskcheck.js`, `scripts/uishots/mock.js` have a few lines
+      longer than 120 characters from before.
+- [ ] The still panes and the shaded window are checked in Chromium of the
+      stands only, not in WebKitGTK and Electron.
 
 ## Series database (`pkg/database/series`)
 

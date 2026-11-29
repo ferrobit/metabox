@@ -183,6 +183,7 @@ function makeReport() {
 // prices must not jump: a step of more than STEP_SHARE of the range of the prices is a jump.
 // NOTE: The lines of a robot must have points in the order of time. A line of the price format lies near
 // the prices of the data. A null is a break of the line (the robot was stopped) and is not a failure.
+// NOTE: A robot that still waits (robot.Status) has drawn nothing yet: its empty line is a note, not a failure.
 function checkPlots(report, plots, robots, range) {
   for (const robot of robots) {
     const record = plots.robots.find((item) => item.robot === robot.id);
@@ -196,6 +197,11 @@ function checkPlots(report, plots, robots, range) {
       const low = values.reduce((result, value) => Math.min(result, value), Infinity);
       const high = values.reduce((result, value) => Math.max(result, value), -Infinity);
       const place = plot.pane ? `pane "${plot.pane}"` : 'over the prices';
+      if (plot.time.length === 0 && robot.wait) {
+        console.log(`  note ${record.name} (${robot.id}) line "${plot.title}" is empty: the robot waits for ` +
+          `${robot.wait}`);
+        continue;
+      }
       report.check(plot.time.length > 0 && plot.time.length === plot.value.length && sorted,
         `${record.name} (${robot.id}) line "${plot.title}" ${place}: ${plot.time.length} points, ` +
         `values ${low} .. ${high}`);
@@ -223,6 +229,11 @@ function checkPlots(report, plots, robots, range) {
       for (let index = 1; index < values.length; index++) {
         step = Math.max(step, Math.abs(values[index] - values[index - 1]));
       }
+      if (values.length === 0 && robot.wait) {
+        console.log(`  note ${record.name} (${robot.id}) curve "${shown.title}" is empty: the robot waits for ` +
+          `${robot.wait}`);
+        continue;
+      }
       report.check(values.length >= 2 && values.length === shown.levels.length && shown.span > 0,
         `${record.name} (${robot.id}) curve "${shown.title}": ${values.length} points over ${shown.span / 1000} s`);
       report.check(low >= range.low * (1 - PRICE_MARGIN) && high <= range.high * (1 + PRICE_MARGIN) &&
@@ -240,8 +251,10 @@ function checkPlots(report, plots, robots, range) {
       report.check(levels.length >= 2 && levels.length === shown.levels.length && shown.top > 1 && shown.window > 0,
         `${record.name} (${robot.id}) spectrum "${shown.pane}": ${levels.length} levels up to ${shown.top} waves ` +
         `per window of ${shown.window} ${shown.unit}`);
-      report.check(shown.picked >= shown.window / shown.top && shown.picked <= shown.window,
-        `${record.name} picked the period of ${shown.picked} ${shown.unit} inside the spectrum`);
+      report.check(robot.wait ? shown.picked === 0 || shown.picked <= shown.window :
+        shown.picked >= shown.window / shown.top && shown.picked <= shown.window,
+      `${record.name} picked the period of ${shown.picked} ${shown.unit} inside the spectrum` +
+        `${robot.wait ? ` (0: it waits for ${robot.wait})` : ''}`);
       report.check(shown.time >= range.from && shown.time <= plots.time && shown.span > 0,
         `${record.name} spectrum is of a moment inside the replay, its window covers ${shown.span / 1000} s`);
     }
@@ -251,7 +264,8 @@ function checkPlots(report, plots, robots, range) {
 // NOTE: A chart scrolled back asks for the spectra of that moment: the emulator keeps the earlier ones.
 // The spectrum of a moment is the last one not later than it; a moment after the replay gives the last.
 async function checkSpectra(report, call, terminal, plots) {
-  const last = plots.robots.flatMap((record) => (record.spectra || []).map((shown) => ({ record, shown })));
+  const last = plots.robots.flatMap((record) => (record.spectra || []).filter((shown) => shown.levels.length > 0)
+    .map((shown) => ({ record, shown })));
   if (last.length === 0) {
     return;
   }
@@ -306,6 +320,21 @@ async function checkInputs(report, call, terminal) {
   const kept = (await call('GET', `/api/desk/terminals/${terminal.id}`)).instances.find((item) => item.id === robot.id);
   report.check(refused !== '' && !!kept && kept.inputs.lots === 0.02 && kept.state === after.state,
     `wrong inputs are refused and the robot goes on: ${refused.slice(0, 80)}`);
+}
+
+// NOTE: When a robot got going. "Why does it not trade at once" is asked again and again, so the stand
+// answers it for any inputs (--input) and any ticks (--file): how long after its first tick the robot drew
+// its line, when its first deal came (the record of the robot keeps its time: the list of deals is cut) and
+// what it still waits for (robot.Status).
+function startOf(robot, terminal, plots) {
+  const record = plots.robots.find((item) => item.robot === robot.id) || { plots: [] };
+  const zone = record.plots.find((plot) => plot.kind === 'area' && plot.time.length > 0);
+  const line = record.plots.find((plot) => plot.kind !== 'area' && plot.time.length > 0);
+  const origin = zone ? zone.time[0] : line ? line.time[0] : 0;
+  const since = (time) => `${((time - origin) / 1000).toFixed(0)} s after its first tick`;
+  const first = robot.first ? `first deal ${since(robot.first)}` : 'no deals';
+  return `${line ? `line ${since(line.time[0])}` : 'no line'}, ${first}, ${robot.trades} trades` +
+    `${robot.wait ? `, still waits for ${robot.wait}` : ''}`;
 }
 
 // NOTE: A robot attached in the middle of the data asks the terminal for the ticks before its start (CopyTicks):
@@ -405,7 +434,22 @@ async function shoot(report, options, origin, plots, folder) {
     await page.waitForTimeout(1500);
     await page.screenshot({ path: path.join(folder, 'chart.png') });
     const spectra = plots.robots.reduce((count, robot) => count + (robot.spectra || []).length, 0);
+    // NOTE: The pictures of a robot are not pictures of the screen: a zoom of the prices leaves the pane of
+    // its spectrum as it is, point for point, and the shaded window of the robot ends at its last tick.
+    const still = () => page.evaluate(() => {
+      const view = [...views.values()].find((item) => item.study && item.study.stills && item.study.stills.size > 0);
+      const model = view ? view.chart.getModel() : null;
+      const lines = model ? model.getSeries().filter((series) => [...view.study.stills.values()]
+        .includes(series.get('xAxisIndex')) && series.subType === 'line') : [];
+      const zone = model ? model.getSeries().find((series) => String(series.id).endsWith('/zones') &&
+        series.get('markArea').data.length > 0) : null;
+      const area = zone ? zone.get('markArea').data[0] : null;
+      return { points: JSON.stringify(lines.map((series) => Array.from(series.getData().getLayout('points') || [],
+        (value) => Math.round(value * 10)))), count: lines.length,
+      end: area ? Math.round(view.study.timeAt(area[1].xAxis)) : 0, clock: desk.bench(view.params).clock };
+    });
     const before = await notes();
+    const calm = await still();
     const box = await page.locator('.chart-plot').first().boundingBox();
     await page.mouse.move(box.x + box.width * 0.6, box.y + box.height * 0.3);
     for (let index = 0; index < ZOOM_NOTCHES; index++) {
@@ -416,8 +460,13 @@ async function shoot(report, options, origin, plots, folder) {
     await page.screenshot({ path: path.join(folder, 'chart-zoom.png') });
     if (spectra > 0) {
       const after = await notes();
-      report.check(before !== '' && after !== '' && after !== before, 'a chart moved back shows the spectrum the ' +
-        `robot had at that moment: window ${before} became ${after}`);
+      const moved = await still();
+      report.check(before !== '' && after === before, 'a zoom of the prices leaves the window of the robot in ' +
+        `its pane as it is: ${before}`);
+      report.check(calm.count > 0 && moved.points === calm.points, `the ${calm.count} lines of the pane stay ` +
+        'point for point where they were');
+      report.check(calm.end > 0 && Math.abs(calm.end - calm.clock) < 1000, 'the shaded window of the robot ends ' +
+        `at its last tick: ${calm.end} against the clock ${calm.clock}`);
     }
     await page.evaluate(() => setChartOption('robotLines', false));
     await page.waitForTimeout(800);
@@ -629,6 +678,9 @@ async function run(options, call, report) {
     report.check(robot.state === 'running', `${robot.name} (${robot.id}): ${robot.state} ${robot.error || ''}, ` +
       `${robot.trades} trades, ${robot.wins} wins, profit ${robot.profit.toFixed(2)}, lines: ` +
       `${(robot.plots || []).map((plot) => plot.title).join(', ') || 'none'}`);
+  }
+  for (const robot of terminal.instances) {
+    console.log(`  start ${robot.name} (${robot.id}): ${startOf(robot, terminal, plots)}`);
   }
   const errors = terminal.journal.filter((line) => line.level === 'error');
   report.check(errors.length === 0 || !!terminal.halt, `journal: ${errors.length} errors of the last ` +
