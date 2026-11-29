@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"orion.io/tools/metabox/pkg/catalog"
+	"orion.io/tools/metabox/pkg/log"
 	"orion.io/tools/metabox/pkg/market/import/providers"
 	"orion.io/tools/metabox/pkg/market/import/symbols"
 	"orion.io/tools/metabox/pkg/market/providers/mt5/types"
@@ -91,6 +92,26 @@ func makeRobot(symbol string) Robot {
 	return Robot{ID: "bot-1", Program: robots.MaCrossID, Symbol: symbol, Timeframe: "s5", Magic: 77,
 		Inputs: map[string]float64{"fast": 3, "slow": 8, "lots": 0.1, "stop": 150, "take": 300,
 			"trail": 60}}
+}
+
+func waitRestored(t *testing.T, emulator *Emulator) Snapshot {
+	require.Eventually(t, func() bool {
+		return emulator.Snapshot().State != StateRestoring
+	}, 20*time.Second, time.Millisecond)
+	return emulator.Snapshot()
+}
+
+func requireSameState(t *testing.T, expected, actual Snapshot) {
+	require.Equal(t, expected.Ticks, actual.Ticks)
+	require.Equal(t, expected.Time, actual.Time)
+	require.Equal(t, expected.Account, actual.Account)
+	require.Equal(t, expected.Symbols, actual.Symbols)
+	require.Equal(t, expected.Positions, actual.Positions)
+	require.Equal(t, expected.Orders, actual.Orders)
+	require.Equal(t, expected.Deals, actual.Deals)
+	require.Equal(t, expected.History, actual.History)
+	require.Equal(t, expected.Instances, actual.Instances)
+	require.Equal(t, expected.Robots, actual.Robots)
 }
 
 func journalHas(snapshot Snapshot, text string) bool {
@@ -334,6 +355,138 @@ func TestEmulator_Replay(t *testing.T) {
 	}
 }
 
+func TestEmulator_Resume(t *testing.T) {
+	library := makeLibrary(t)
+	settings := makeSettings(Source{Provider: "alpha", Symbols: []string{"eurusd"}})
+	settings.Robots = []Robot{makeRobot("EURUSD")}
+	emulator, err := NewEmulator(library, settings)
+	require.NoError(t, err)
+	defer emulator.Close()
+	advance := func(target *Emulator, ticks int) {
+		count, err := target.Advance(ticks)
+		require.NoError(t, err)
+		require.Equal(t, ticks, count)
+	}
+	{
+		advance(emulator, 700)
+		second := makeRobot("EURUSD")
+		second.ID, second.Magic, second.Inputs = "bot-2", 78, map[string]float64{"fast": 5}
+		require.NoError(t, emulator.AttachRobot(second))
+		advance(emulator, 500)
+		_, err = emulator.Trade(TradeRequest{Action: ActionOpen, Symbol: "EURUSD", Side: SideSell,
+			Volume: 0.3, Comment: "by hand"})
+		require.NoError(t, err)
+		_, err = emulator.Trade(TradeRequest{Action: ActionOpen, Symbol: "missing", Side: SideBuy,
+			Volume: 0.1})
+		require.Error(t, err)
+		advance(emulator, 400)
+		require.NoError(t, emulator.SetRobotActive("bot-1", false))
+		advance(emulator, 600)
+		require.NoError(t, emulator.SetRobotActive("bot-1", true))
+		third := makeRobot("EURUSD")
+		third.ID, third.Magic = "bot-3", 79
+		require.NoError(t, emulator.AttachRobot(third))
+		require.NoError(t, emulator.RemoveRobot("bot-3"))
+		advance(emulator, 800)
+	}
+	expected, replay := emulator.Snapshot(), emulator.Replay()
+	{
+		require.Equal(t, uint64(3000), replay.Ticks)
+		require.Equal(t, settings.ID, replay.ID)
+		actions := make([]string, 0, len(replay.Events))
+		for _, event := range replay.Events {
+			actions = append(actions, fmt.Sprint(event.Ticks, " ", event.Action))
+		}
+		require.Equal(t, []string{"0 attach", "700 attach", "1200 trade", "1600 stop", "2200 start",
+			"2200 attach", "2200 remove"}, actions)
+		require.Greater(t, len(expected.Deals), 4)
+		require.Len(t, expected.Instances, 2)
+		replay.Events[1].Robot.Inputs["fast"] = 99
+		require.Equal(t, 5.0, emulator.Replay().Events[1].Robot.Inputs["fast"])
+		replay = emulator.Replay()
+	}
+	{
+		other, err := NewEmulator(library, expected.Settings)
+		require.NoError(t, err)
+		defer other.Close()
+		require.NoError(t, other.Resume(replay))
+		require.Equal(t, expected.Robots, other.Settings().Robots)
+		require.Equal(t, replay, other.Replay())
+		ticks, events := other.Progress()
+		require.Equal(t, uint64(3000), ticks)
+		require.Equal(t, len(replay.Events), events)
+		actual := waitRestored(t, other)
+		require.Equal(t, StatePaused, actual.State)
+		require.Zero(t, actual.Resume)
+		requireSameState(t, expected, actual)
+		require.Equal(t, replay, other.Replay())
+		advance(emulator, 500)
+		advance(other, 500)
+		requireSameState(t, emulator.Snapshot(), other.Snapshot())
+		require.NoError(t, other.Resume(replay))
+		requireSameState(t, expected, waitRestored(t, other))
+	}
+	{
+		settings := expected.Settings
+		settings.Paused, settings.Robots = false, nil
+		other, err := NewEmulator(library, settings)
+		require.NoError(t, err)
+		defer other.Close()
+		other.Start()
+		require.NoError(t, other.Resume(replay))
+		other.Pause()
+		actual := waitRestored(t, other)
+		require.Equal(t, StatePaused, actual.State)
+		require.Equal(t, uint64(3000), actual.Ticks)
+		require.Equal(t, expected.Deals, actual.Deals)
+		require.Equal(t, expected.Robots, actual.Robots)
+		other.Start()
+		require.Eventually(t, func() bool {
+			return other.Snapshot().State == StateFinished
+		}, 20*time.Second, time.Millisecond)
+		require.Equal(t, uint64(TestTicks), other.Snapshot().Ticks)
+	}
+	{
+		other, err := NewEmulator(library, expected.Settings)
+		require.NoError(t, err)
+		defer other.Close()
+		long := Replay{ID: replay.ID, Ticks: 10 * TestTicks, Events: []Event{{Ticks: 9 * TestTicks,
+			Action: EventRemove, ID: "bot-2"}, {Ticks: 9 * TestTicks, Action: EventRemove,
+			ID: "missing"}, {Ticks: 9 * TestTicks, Action: "unknown"}}}
+		require.NoError(t, other.Resume(long))
+		actual := waitRestored(t, other)
+		require.Equal(t, uint64(TestTicks), actual.Ticks)
+		require.Empty(t, actual.Instances)
+		require.True(t, journalHas(actual, "saved action 'remove' was not repeated"))
+		require.ErrorIs(t, other.Resume(Replay{Ticks: 5, Events: []Event{{Ticks: 6}}}), ErrInvalid)
+		require.ErrorIs(t, other.Resume(Replay{Ticks: 5, Events: []Event{{Ticks: 4}, {Ticks: 3}}}),
+			ErrInvalid)
+		require.Equal(t, uint64(TestTicks), other.Snapshot().Ticks)
+	}
+	{
+		other, err := NewEmulator(library, expected.Settings)
+		require.NoError(t, err)
+		defer other.Close()
+		other.mutex.Lock()
+		other.state = StateRestoring
+		other.mutex.Unlock()
+		_, err = other.Advance(1)
+		require.ErrorIs(t, err, ErrInvalid)
+		require.ErrorContains(t, err, "restoring")
+		require.ErrorIs(t, other.AttachRobot(makeRobot("EURUSD")), ErrInvalid)
+		require.ErrorIs(t, other.RemoveRobot("bot-1"), ErrInvalid)
+		require.ErrorIs(t, other.SetRobotActive("bot-1", false), ErrInvalid)
+		_, err = other.Trade(TradeRequest{Action: ActionOpen, Symbol: "EURUSD", Side: SideBuy,
+			Volume: 0.1})
+		require.ErrorIs(t, err, ErrInvalid)
+		other.Pause()
+		require.True(t, other.Settings().Paused)
+		other.mutex.Lock()
+		other.state = StatePaused
+		other.mutex.Unlock()
+	}
+}
+
 func TestEmulator_Robot(t *testing.T) {
 	library := makeLibrary(t)
 	emulator, err := NewEmulator(library, makeSettings(Source{Provider: "alpha",
@@ -452,6 +605,39 @@ func TestEmulator_Robot(t *testing.T) {
 		require.NoError(t, err)
 		require.Empty(t, other.Snapshot().Deals)
 		other.Close()
+	}
+}
+
+func TestEmulator_Start(t *testing.T) {
+	library := makeLibrary(t)
+	start := time.Date(2024, 1, 2, 0, 0, 0, 0, time.UTC).UnixMilli()
+	{
+		settings := makeSettings(Source{Provider: "alpha", Symbols: []string{"eurusd"}})
+		settings.Start, settings.From = start+1000500, "2024-01-03"
+		emulator, err := NewEmulator(library, settings)
+		require.NoError(t, err)
+		defer emulator.Close()
+		require.Equal(t, start+1001000, emulator.Snapshot().Time)
+		count, err := emulator.Advance(1)
+		require.NoError(t, err)
+		require.Equal(t, 1, count)
+		require.Equal(t, start+1001000, emulator.Snapshot().Symbols[0].Time)
+		count, err = emulator.Advance(TestTicks)
+		require.NoError(t, err)
+		require.Equal(t, TestTicks-1002, count)
+	}
+	{
+		settings := makeSettings(Source{Provider: "alpha", Symbols: []string{"gbpusd.m1"}})
+		settings.Start = start + 90000
+		emulator, err := NewEmulator(library, settings)
+		require.NoError(t, err)
+		defer emulator.Close()
+		count, err := emulator.Advance(TestTicks)
+		require.NoError(t, err)
+		require.Equal(t, CandlePhases*(TestCandles-2), count)
+		settings.Start = -1
+		_, err = NewEmulator(library, settings)
+		require.ErrorIs(t, err, ErrInvalid)
 	}
 }
 
@@ -744,11 +930,28 @@ func TestManager_Terminals(t *testing.T) {
 		_, err = manager.Trade("emu-1", TradeRequest{Action: ActionOpen, Symbol: "EURUSD",
 			Side: SideBuy, Volume: 0.1})
 		require.NoError(t, err)
+		manager.mutex.Lock()
+		require.True(t, manager.changed())
+		require.NoError(t, manager.saveReplay())
+		require.False(t, manager.changed())
+		manager.mutex.Unlock()
 	}
-	manager.Close()
+	saved, err := manager.Terminal("emu-1")
+	require.NoError(t, err)
+	require.NoError(t, manager.Close())
+	require.NoError(t, manager.Close())
+	require.FileExists(t, filepath.Join(directory, ReplayName))
 	{
 		manager, err = NewManager(library, directory)
 		require.NoError(t, err)
+		for _, item := range manager.entries {
+			waitRestored(t, item.emulator)
+		}
+		restored, err := manager.Terminal("emu-1")
+		require.NoError(t, err)
+		require.Len(t, restored.Positions, 1)
+		require.Greater(t, len(restored.Deals), 5)
+		requireSameState(t, saved, restored)
 		terminals := manager.Terminals()
 		require.Len(t, terminals, 2)
 		require.Equal(t, "Emulator", terminals[0].Name)
@@ -816,7 +1019,30 @@ func TestManager_Terminals(t *testing.T) {
 	{
 		require.NoError(t, manager.Remove("emu-1"))
 		require.Len(t, manager.Terminals(), 1)
-		manager.Close()
+		require.NoError(t, manager.Close())
+		{
+			path := filepath.Join(directory, ReplayName)
+			data, err := os.ReadFile(path)
+			require.NoError(t, err)
+			require.Contains(t, string(data), "id = \"emu-2\"")
+			require.NotContains(t, string(data), "emu-1")
+			require.NoError(t, os.WriteFile(path, []byte("terminal = 5"), 0o644))
+			manager, err = NewManager(library, directory)
+			require.NoError(t, err)
+			var output strings.Builder
+			manager.SetLog(log.NewLogger(&output, log.LevelInfo))
+			require.Contains(t, output.String(), "failed to read saved state of terminals")
+			manager.SetLog(nil)
+			require.Zero(t, manager.Terminals()[0].Resume)
+			require.NoError(t, manager.Close())
+			require.NoError(t, os.WriteFile(path, []byte("[[terminal]]\nid = \"emu-2\"\n"+
+				"ticks = 1\n[[terminal.event]]\nticks = 2\naction = \"stop\"\n"), 0o644))
+			manager, err = NewManager(library, directory)
+			require.NoError(t, err)
+			manager.SetLog(log.NewLogger(&output, log.LevelInfo))
+			require.Contains(t, output.String(), "terminal 'emu-2' starts from the beginning")
+			require.NoError(t, manager.Close())
+		}
 		library.Free()
 		require.NoError(t, os.RemoveAll(filepath.Join(library.Root(), catalog.KindTest, "beta")))
 		manager, err = NewManager(library, directory)
@@ -839,7 +1065,7 @@ func TestManager_Terminals(t *testing.T) {
 		snapshot, err = manager.Add(makeSettings(Source{Provider: "alpha"}))
 		require.NoError(t, err)
 		require.Equal(t, "emu-3", snapshot.ID)
-		manager.Close()
+		require.NoError(t, manager.Close())
 	}
 }
 

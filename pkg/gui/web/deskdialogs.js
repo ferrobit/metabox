@@ -248,8 +248,14 @@ function robotAside(context) {
   return box;
 }
 
+// NOTE: A preset may name a terminal that is not connected (a paused emulator of a test data chart) and
+// ask to stay where the dialog was opened (`stay`) instead of going to the page of the new robot.
 function openAttachDialog(preset) {
   const terminals = connectedTerminals();
+  const pinned = preset && preset.terminal ? desk.terminal(preset.terminal) : null;
+  if (pinned && !terminals.includes(pinned)) {
+    terminals.unshift(pinned);
+  }
   if (terminals.length === 0) {
     log("Connect a terminal first: a robot is attached to a symbol of a connected terminal.", "error");
     showSide("terminals");
@@ -267,7 +273,8 @@ function openAttachDialog(preset) {
       const picker = robotPicker(context, start.robot, start.inputs);
       const owner = selectOf(terminalOptions(terminals), start.terminal);
       const symbol = selectOf([]);
-      const timeframe = selectOf(TIMEFRAME_LABELS, "M15");
+      const timeframe = selectOf(TIMEFRAME_LABELS, TIMEFRAME_LABELS.includes(start.timeframe) ? start.timeframe :
+        "M15");
       const run = element("input");
       run.type = "checkbox";
       run.checked = true;
@@ -292,6 +299,9 @@ function openAttachDialog(preset) {
         timeframe: timeframe.value, inputs: picker.read(), start: run.checked });
     }, onSubmit: (context) => {
       const done = (worker) => {
+        if (start.stay) {
+          return;
+        }
         showSide("robots");
         if (worker) {
           openRobot(worker.id);

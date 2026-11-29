@@ -74,7 +74,8 @@ func run(arguments []string) int {
 		fmt.Fprintf(os.Stderr, "metabox: %v\n", err)
 		return 1
 	}
-	defer terminals.Close()
+	terminals.SetLog(log.NewLogger(os.Stderr, log.LevelInfo))
+	defer closeTerminals(terminals)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	if *watchdog {
@@ -167,7 +168,13 @@ func stopWindow(ctx context.Context, closed chan struct{}, failures chan error,
 	if err := <-failures; err != nil {
 		fmt.Fprintf(os.Stderr, "metabox: %v\n", err)
 	}
-	terminals.Close()
+	closeTerminals(terminals)
 	library.Free()
 	os.Exit(0)
+}
+
+func closeTerminals(terminals *desk.Manager) {
+	if err := terminals.Close(); err != nil {
+		fmt.Fprintf(os.Stderr, "metabox: %v\n", err)
+	}
 }

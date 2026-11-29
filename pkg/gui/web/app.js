@@ -925,7 +925,13 @@ class SymbolView {
       const marks = iconButton("eye", "Marks: trades, signals, robot notes", () => menus.dropdown(marks, chartMarkItems));
       const options = iconButton("settings-gear", "Chart options",
         () => menus.dropdown(options, () => chartOptionItems(this.study)));
-      toolbar.append(this.indicatorButton, this.smoothing, marks, options, element("span", "toolbar-spacer"));
+      this.robotButton = element("button", "text-button");
+      this.robotButton.type = "button";
+      this.robotButton.title = "Attach a trading robot to this chart";
+      this.robotButton.append(icon("robot"), "Robot");
+      this.robotButton.addEventListener("click", () => this.strip.attach());
+      toolbar.append(this.indicatorButton, this.robotButton, this.smoothing, marks, options,
+        element("span", "toolbar-spacer"));
     }
     toolbar.append(element("span", "view-caption", "From UTC"), this.from, go, this.next, this.badge);
     if (name !== "chart") {
@@ -934,7 +940,8 @@ class SymbolView {
     this.element.append(toolbar);
     if (name === "chart") {
       this.host = element("div", "chart-canvas");
-      this.element.append(this.host);
+      this.strip = new RobotStrip(this);
+      this.element.append(this.strip.element, this.host);
       this.study = new ChartStudy(this);
       this.observer = new ResizeObserver(() => {
         cancelAnimationFrame(this.resizeFrame);
@@ -974,7 +981,19 @@ class SymbolView {
     }
     if (this.study) {
       this.study.restore(this.params.indicators);
-      this.stopMarks = [desk.on("trade", () => this.schedule()), desk.on("robots", () => this.schedule())];
+      // NOTE: A chart of test data follows its bench: the replay moves a cursor and brings deals.
+      const follow = (changed) => {
+        const stand = desk.bench(this.params);
+        if (stand && changed.some((item) => item.terminal === stand.id)) {
+          this.schedule();
+        }
+        this.strip.update();
+      };
+      this.stopMarks = [desk.on("trade", () => this.schedule()), desk.on("robots", () => this.schedule()),
+        desk.on("quotes", follow), desk.on("terminals", () => this.strip.update()),
+        desk.on("robots", () => this.strip.update()), desk.on("trade", () => this.strip.update())];
+      this.robotButton.hidden = this.params.kind !== "live" && this.params.kind !== "test";
+      this.strip.update();
     }
     this.open();
   }
@@ -1449,6 +1468,9 @@ class SymbolView {
     } else {
       items.push(...demoOnly({ label: "New Test Run…", action: () => openRunDialog({ provider: this.params.provider,
         symbol: this.params.symbol }) }));
+      if (this.strip && this.params.kind === "test") {
+        items.unshift({ label: "Attach Robot…", action: () => this.strip.attach() }, "-");
+      }
     }
     if (this.info && this.info.data === "ticks") {
       items.push({ label: this.candles ? "Show Ticks" : "Show Candles",
@@ -1479,6 +1501,9 @@ class SymbolView {
     }
     for (const stop of this.stopMarks || []) {
       stop();
+    }
+    if (this.strip) {
+      this.strip.dispose();
     }
     if (this.study) {
       this.study.dispose();

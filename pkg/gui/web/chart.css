@@ -206,6 +206,108 @@
   font-size: 14px;
 }
 
+/* Robot strip: the robots of a chart, their account and the replay of test data. */
+
+.robot-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4) var(--space-16);
+  padding: var(--space-4) var(--space-8);
+  box-sizing: border-box;
+  border-bottom: 1px solid var(--border);
+  font-size: var(--font-size-small);
+  flex: none;
+}
+
+.robot-strip[hidden] {
+  display: none;
+}
+
+.strip-group {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+  min-width: 0;
+}
+
+.strip-note {
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.strip-caption {
+  color: var(--muted);
+  font-size: var(--font-size-caption);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.strip-number {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.strip-number.up {
+  color: var(--up);
+}
+
+.strip-number.down {
+  color: var(--down);
+}
+
+.strip-speed {
+  max-width: 200px;
+}
+
+.robot-strip .text-button .codicon {
+  font-size: 14px;
+}
+
+.strip-pick.active {
+  border-color: var(--mb-accent);
+  background: var(--selected);
+  color: var(--link);
+}
+
+.robot-chip-name {
+  padding: 0;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.robot-strip .icon-button.start {
+  color: var(--up);
+}
+
+.robot-strip .icon-button.stop {
+  color: var(--down);
+}
+
+.sparkline {
+  flex: none;
+}
+
+.sparkline polyline {
+  fill: none;
+  stroke: var(--up);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
+
+.sparkline.down polyline {
+  stroke: var(--down);
+}
+
+.chart-plot.picking,
+.chart-plot.picking canvas {
+  cursor: crosshair !important;
+}
+
 /* Popover: a small window next to the thing it explains. */
 
 .popover {

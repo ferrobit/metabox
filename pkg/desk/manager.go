@@ -8,12 +8,15 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"time"
 
 	"github.com/BurntSushi/toml"
+	"orion.io/tools/metabox/pkg/log"
 )
 
 // NOTE: Manager owns the emulated terminals of the trading desk and keeps their settings
-// NOTE: in terminals.toml. Accounts are not saved: a restarted terminal replays its data again.
+// NOTE: in terminals.toml and their state in replay.toml: how far every terminal has played and
+// NOTE: what was done to it on the way. A restarted terminal replays its data up to that tick.
 type Manager struct {
 	mutex   sync.Mutex
 	library Library
@@ -21,12 +24,19 @@ type Manager struct {
 	entries []*entry
 	counter uint64
 	magic   uint64
+	done    chan struct{}
+	keeping sync.WaitGroup
+	log     log.Logger
+	notices []string
 }
 
 type entry struct {
 	settings Settings
 	emulator *Emulator
 	failure  string
+	replay   Replay
+	ticks    uint64
+	events   int
 }
 
 type storedDesk struct {
@@ -35,8 +45,14 @@ type storedDesk struct {
 	Terminals []Settings `toml:"terminal"`
 }
 
+type storedReplay struct {
+	Terminals []Replay `toml:"terminal"`
+}
+
 const (
 	StoreName      = "terminals.toml"
+	ReplayName     = "replay.toml"
+	KeepPeriod     = 5 * time.Second
 	TerminalPrefix = "emu-"
 	RobotPrefix    = "bot-"
 	FirstMagic     = 5000
@@ -46,7 +62,7 @@ func NewManager(library Library, directory string) (*Manager, error) {
 	if library == nil {
 		return nil, errors.New("desk.NewManager failed: unexpected <nil> library")
 	}
-	result := &Manager{library: library, magic: FirstMagic}
+	result := &Manager{library: library, magic: FirstMagic, log: log.NilLogger{}}
 	if directory == "" {
 		return result, nil
 	}
@@ -54,10 +70,35 @@ func NewManager(library Library, directory string) (*Manager, error) {
 	if err := result.load(); err != nil {
 		return nil, fmt.Errorf("desk.NewManager failed: %w", err)
 	}
+	result.done = make(chan struct{})
+	result.keeping.Add(1)
+	go result.keep(result.done)
 	return result, nil
 }
 
-func (self *Manager) Close() {
+// NOTE: SetLog also writes what went wrong while the saved terminals were loaded.
+func (self *Manager) SetLog(logger log.Logger) {
+	self.mutex.Lock()
+	defer self.mutex.Unlock()
+	if logger == nil {
+		logger = log.NilLogger{}
+	}
+	for _, notice := range self.notices {
+		logger.Warn("%v", notice)
+	}
+	self.log, self.notices = logger, nil
+}
+
+// NOTE: Close stops the terminals and saves how far they have played. It may be called twice.
+func (self *Manager) Close() error {
+	self.mutex.Lock()
+	done := self.done
+	self.done = nil
+	self.mutex.Unlock()
+	if done != nil {
+		close(done)
+	}
+	self.keeping.Wait()
 	self.mutex.Lock()
 	defer self.mutex.Unlock()
 	for _, item := range self.entries {
@@ -65,6 +106,12 @@ func (self *Manager) Close() {
 			item.emulator.Close()
 		}
 	}
+	if done == nil {
+		return nil
+	} else if err := self.saveReplay(); err != nil {
+		return fmt.Errorf("desk.Close failed: %w", err)
+	}
+	return nil
 }
 
 func (self *Manager) Terminals() []Snapshot {
@@ -266,8 +313,8 @@ func (self *Manager) Trade(id string, request TradeRequest) (TradeResult, error)
 func sameAccount(left, right Settings) bool {
 	return left.Balance == right.Balance && left.Currency == right.Currency &&
 		left.Leverage == right.Leverage && left.Hedging == right.Hedging &&
-		left.From == right.From && slices.EqualFunc(left.Sources, right.Sources,
-		func(first, second Source) bool {
+		left.From == right.From && left.Start == right.Start &&
+		slices.EqualFunc(left.Sources, right.Sources, func(first, second Source) bool {
 			return first.Provider == second.Provider && slices.Equal(first.Symbols, second.Symbols)
 		})
 }
@@ -298,17 +345,95 @@ func (self *Manager) load() error {
 	} else if err != nil {
 		return fmt.Errorf("failed to read terminals '%v': %w", self.path, err)
 	}
+	var replays storedReplay
+	if _, err := toml.DecodeFile(self.replayPath(), &replays); err != nil {
+		if replays.Terminals = nil; !errors.Is(err, os.ErrNotExist) {
+			self.notices = append(self.notices, fmt.Sprintf("failed to read saved state of "+
+				"terminals '%v', they start from the beginning: %v", self.replayPath(), err))
+		}
+	}
 	self.counter, self.magic = stored.Counter, max(stored.Magic, FirstMagic)
 	for _, settings := range stored.Terminals {
 		item := &entry{settings: settings}
+		if index := slices.IndexFunc(replays.Terminals, func(replay Replay) bool {
+			return replay.ID == settings.ID
+		}); index >= 0 {
+			item.replay = replays.Terminals[index]
+		}
 		if emulator, err := NewEmulator(self.library, settings); err != nil {
 			item.failure = err.Error()
-		} else if item.emulator = emulator; !settings.Paused {
-			emulator.Start()
+		} else if item.emulator = emulator; item.replay.ID == "" {
+			self.start(item)
+		} else if err = emulator.Resume(item.replay); err != nil {
+			self.notices = append(self.notices, fmt.Sprintf("terminal '%v' starts from the "+
+				"beginning: %v", settings.ID, err))
+			self.start(item)
+		} else {
+			item.ticks, item.events = emulator.Progress()
 		}
 		self.entries = append(self.entries, item)
 	}
 	return nil
+}
+
+func (self *Manager) start(item *entry) {
+	if !item.settings.Paused {
+		item.emulator.Start()
+	}
+}
+
+func (self *Manager) replayPath() string {
+	return filepath.Join(filepath.Dir(self.path), ReplayName)
+}
+
+// NOTE: keep saves the state of the terminals while they play, so a crash loses a few seconds.
+func (self *Manager) keep(done chan struct{}) {
+	defer self.keeping.Done()
+	ticker := time.NewTicker(KeepPeriod)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-done:
+			return
+		case <-ticker.C:
+			self.mutex.Lock()
+			if self.changed() {
+				if err := self.saveReplay(); err != nil {
+					self.log.Warn("failed to save state of terminals: %v", err)
+				}
+			}
+			self.mutex.Unlock()
+		}
+	}
+}
+
+func (self *Manager) changed() bool {
+	for _, item := range self.entries {
+		if item.emulator == nil {
+			continue
+		} else if ticks, events := item.emulator.Progress(); ticks != item.ticks ||
+			events != item.events {
+			return true
+		}
+	}
+	return false
+}
+
+func (self *Manager) saveReplay() error {
+	if self.path == "" {
+		return nil
+	}
+	stored := storedReplay{Terminals: make([]Replay, 0, len(self.entries))}
+	for _, item := range self.entries {
+		if item.emulator != nil {
+			item.replay = item.emulator.Replay()
+			item.ticks, item.events = item.replay.Ticks, len(item.replay.Events)
+		}
+		if item.replay.ID == item.settings.ID {
+			stored.Terminals = append(stored.Terminals, item.replay)
+		}
+	}
+	return writeStore(self.replayPath(), stored)
 }
 
 func (self *Manager) save() error {
@@ -320,23 +445,29 @@ func (self *Manager) save() error {
 	}
 	if self.path == "" {
 		return nil
+	} else if err := writeStore(self.path, stored); err != nil {
+		return err
 	}
-	directory := filepath.Dir(self.path)
+	return self.saveReplay()
+}
+
+func writeStore(path string, stored any) error {
+	directory, name := filepath.Split(path)
 	if err := os.MkdirAll(directory, 0o755); err != nil {
 		return fmt.Errorf("failed to create directory '%v': %w", directory, err)
 	}
-	file, err := os.CreateTemp(directory, StoreName+".*")
+	file, err := os.CreateTemp(directory, name+".*")
 	if err != nil {
 		return fmt.Errorf("failed to create temporary file in '%v': %w", directory, err)
 	}
 	defer os.Remove(file.Name())
 	if err = toml.NewEncoder(file).Encode(stored); err != nil {
 		file.Close()
-		return fmt.Errorf("failed to encode terminals: %w", err)
+		return fmt.Errorf("failed to encode '%v': %w", name, err)
 	} else if err = file.Close(); err != nil {
 		return fmt.Errorf("failed to write file '%v': %w", file.Name(), err)
-	} else if err = os.Rename(file.Name(), self.path); err != nil {
-		return fmt.Errorf("failed to replace file '%v': %w", self.path, err)
+	} else if err = os.Rename(file.Name(), path); err != nil {
+		return fmt.Errorf("failed to replace file '%v': %w", path, err)
 	}
 	return nil
 }

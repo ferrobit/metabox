@@ -79,7 +79,9 @@ func makeDictionary(t *testing.T) *symbols.Database {
 func makeTerminals(t *testing.T, library *catalog.Catalog) *desk.Manager {
 	terminals, err := desk.NewManager(library, "")
 	require.NoError(t, err)
-	t.Cleanup(terminals.Close)
+	t.Cleanup(func() {
+		require.NoError(t, terminals.Close())
+	})
 	return terminals
 }
 

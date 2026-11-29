@@ -79,6 +79,7 @@ const TICK_STEPS = [[1, 0], [2, 0], [5, 0], [10, 0], [20, 0], [50, 0], [100, 0],
   [900000, 0], [1800000, 0], [3600000, 0], [7200000, 0], [10800000, 0], [14400000, 0], [21600000, 0],
   [43200000, 0], [TICK_DAY, 0], [2 * TICK_DAY, 0], [7 * TICK_DAY, 0], [30 * TICK_DAY, 1], [91 * TICK_DAY, 3],
   [182 * TICK_DAY, 6], [365 * TICK_DAY, 12], [730 * TICK_DAY, 24], [1826 * TICK_DAY, 60], [3652 * TICK_DAY, 120]];
+const CURSOR_LABEL = 16;
 const PAN_START = 4;
 const PANE_HEIGHT = 104;
 const PANE_MIN = 48;
@@ -926,7 +927,7 @@ function showJournalEntry(mark) {
 
 function openMarkPopover(view, mark, x, y) {
   const worker = mark.robot ? desk.instance(mark.robot) : null;
-  const target = { terminal: view.params.provider, symbol: view.params.symbol };
+  const target = mark.target || { terminal: view.params.provider, symbol: view.params.symbol };
   const kind = mark.type === "signal" ? "Signal" : mark.type === "trade" ? "Trade" : "Note";
   popover.open({ x, y, className: "mark-popover", icon: mark.type === "signal" ? (mark.side === "buy" ? "arrow-up" :
     "arrow-down") : mark.type === "trade" ? "arrow-swap" : MARK_ICONS[mark.level] || "info",
@@ -1089,6 +1090,8 @@ class ChartStudy {
     this.source = null;
     this.display = EMPTY_SERIES;
     this.marks = [];
+    this.cursors = [];
+    this.picker = null;
     this.lines = [];
     this.info = null;
     this.chart = null;
@@ -1380,6 +1383,26 @@ class ChartStudy {
     this.marks = pack.marks.filter((mark) => chartOptions[MARK_TYPES[mark.type]] &&
       !chartOptions.muted.includes(mark.source));
     this.lines = chartOptions.lines ? pack.lines : [];
+    this.cursors = pack.cursors || [];
+  }
+
+  // NOTE: While a picker is set, a click on the price plot gives it the time under the pointer
+  // instead of its usual work. Null takes the picker away.
+  pick(picker) {
+    this.picker = picker;
+    this.plot.classList.toggle("picking", !!picker);
+  }
+
+  // NOTE: The place of a moment on the time axis, NaN where the chart has no data for it.
+  placeOf(time) {
+    const source = this.source;
+    if (!source || source.count === 0) {
+      return NaN;
+    } else if (!source.candles) {
+      return this.gaps.pack(time);
+    }
+    const index = TimeGaps.below(source.time, time + 1) - 1;
+    return index < 0 ? NaN : source.x[index];
   }
 
   // NOTE: The first and the last bar of the window, [0, count - 1] before the chart exists. A tick chart with
@@ -1697,6 +1720,14 @@ class ChartStudy {
       Math.hypot(pixel[0] - this.origin[0], pixel[1] - this.origin[1]) >= PAN_START) {
       return;
     }
+    if (this.picker && this.chart.containPixel({ gridIndex: 0 }, pixel)) {
+      const [x] = this.chart.convertFromPixel({ xAxisIndex: 0, yAxisIndex: 0 }, pixel);
+      const index = this.indexAt(x);
+      if (index >= 0) {
+        this.picker(this.source.candles ? this.source.time[index] : Math.floor(this.timeAt(x)));
+      }
+      return;
+    }
     for (const item of this.items) {
       const indicator = indicatorOf(item.key);
       const place = this.placed.get(item.id);
@@ -1842,6 +1873,18 @@ class ChartStudy {
             fontFamily: "codicon", fontSize: 12, color: "#ffffff" } });
       }
     }
+    // NOTE: The labels of the cursors sit above the bottom edge of the plot, clear of the legend, one
+    // line higher each, so two cursors side by side stay readable.
+    this.cursors.forEach((cursor, row) => {
+      const x = this.placeOf(cursor.time);
+      if (Number.isFinite(x)) {
+        const color = tone[cursor.level] || colors.accent;
+        links.push({ xAxis: x, lineStyle: { color, type: cursor.dashed ? "dashed" : "solid", width: 1 },
+          label: { show: true, position: "start", distance: -(CURSOR_LABEL * (row + 1)), formatter: cursor.label,
+            color: "#ffffff", backgroundColor: color, padding: [2, 4], borderRadius: 2, fontFamily: colors.font,
+            fontSize: 11, fontWeight: 600 } });
+      }
+    });
     return { id: "marks", type: "scatter", xAxisIndex: 0, yAxisIndex: 0, data, z: 10, cursor: "pointer",
       animation: this.animated(), emphasis: { scale: 1.25 },
       markLine: { silent: true, symbol: "none", animation: false, label: { show: false }, data: links } };

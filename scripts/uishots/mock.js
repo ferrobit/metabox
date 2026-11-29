@@ -564,6 +564,20 @@ function emulator() {
       note(10, 6, 'Emulator', 'open GBPUSD rejected: Invalid volume (retcode 10014)', 'error')] };
 }
 
+// NOTE: The bench of a test data chart: an emulator that replays EURUSD of dukascopy alone, paused
+// some way into the data, with a start chosen on the chart.
+function bench() {
+  const base = emulator();
+  const minute = 60000;
+  const symbols = base.symbols.filter((item) => item.name === 'EURUSD');
+  const history = Array.from({ length: 36 }, (unused, index) => ({ time: DESK_TIME - (175 - index * 5) * minute,
+    balance: 1000 + Math.floor(index / 9) * 4, equity: round(1000 + index * 0.6 + 9 * Math.sin(index / 3), 2) }));
+  return Object.assign(base, { name: 'Test · EURUSD', balance: 1000, leverage: 500, paused: true, state: 'paused',
+    start: DESK_TIME - 170 * minute, resume: 0, sources: [{ provider: 'dukascopy', symbols: ['EURUSD'] }], symbols,
+    ticks: symbols[0].ticks, positions: base.positions.filter((item) => item.symbol === 'EURUSD'), orders: [],
+    history, account: Object.assign(base.account, { balance: 1011.6, equity: 1021, profit: 9.4, leverage: 500 }) });
+}
+
 const ABOUT = { version: '0.2.0', revision: '3f9c2a71d0be', built: '2026-11-28T23:40:12Z', modified: false,
   go: 'go1.27.4', system: 'linux/amd64', modules: [
     ['github.com/BurntSushi/toml', 'v1.4.0'], ['github.com/andybalholm/brotli', 'v1.2.2'],
@@ -670,5 +684,5 @@ function respond(method, url, overrides, delivered) {
   return { status: UNKNOWN_STATUS, json: { error: `no mock for ${key}` } };
 }
 
-module.exports = { respond, UNKNOWN_STATUS, benchmarkStatus, jobStatus, webStatus, emulator, planFor, MESSAGES,
+module.exports = { respond, UNKNOWN_STATUS, benchmarkStatus, jobStatus, webStatus, emulator, bench, planFor, MESSAGES,
   PROVIDERS, PLAN, SETTINGS };

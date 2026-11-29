@@ -39,6 +39,10 @@ type Emulator struct {
 	history     []AccountPoint
 	sampleStep  int64
 	sampleNext  int64
+	events      []Event
+	applied     int
+	resume      uint64
+	kept        []Robot
 	state       State
 	failure     string
 	ticks       uint64
@@ -91,6 +95,8 @@ const (
 	WorkerBlock    = 16 << 10
 	WorkerBlocks   = 4
 )
+
+var errRestoring = fmt.Errorf("%w: the terminal is restoring its state", ErrInvalid)
 
 var (
 	_ mt5.Handler    = &hub{}
@@ -165,7 +171,52 @@ func (self *Emulator) ID() string {
 func (self *Emulator) Settings() Settings {
 	self.mutex.Lock()
 	defer self.mutex.Unlock()
-	return cloneSettings(self.settings)
+	return self.current()
+}
+
+// NOTE: Replay is what brings the terminal back after a restart of metabox: see Resume.
+func (self *Emulator) Replay() Replay {
+	self.mutex.Lock()
+	defer self.mutex.Unlock()
+	return Replay{ID: self.settings.ID, Ticks: max(self.ticks, self.resume),
+		Events: cloneEvents(self.events)}
+}
+
+// NOTE: Progress changes whenever the saved state of the terminal does.
+func (self *Emulator) Progress() (uint64, int) {
+	self.mutex.Lock()
+	defer self.mutex.Unlock()
+	return max(self.ticks, self.resume), len(self.events)
+}
+
+// NOTE: Resume brings a saved terminal back: it plays the test data again in the background, as
+// NOTE: fast as possible, and repeats every saved event at its tick. The replay is exact, so the
+// NOTE: account, the deals and the robots come out as they were. Until the saved tick is reached
+// NOTE: the terminal is restoring and takes no trades and no changes of its robots.
+func (self *Emulator) Resume(replay Replay) error {
+	for index, event := range replay.Events {
+		if event.Ticks > replay.Ticks || index > 0 && event.Ticks < replay.Events[index-1].Ticks {
+			return fmt.Errorf("desk.Resume failed: %w: event %v is out of order", ErrInvalid, index)
+		}
+	}
+	self.halt(false)
+	self.mutex.Lock()
+	defer self.mutex.Unlock()
+	kept := self.current().Robots
+	for _, target := range self.workers {
+		self.stopWorker(target)
+	}
+	self.settings.Robots = nil
+	if err := self.build(); err != nil {
+		self.settings.Robots = kept
+		return fmt.Errorf("desk.Resume failed: %w", err)
+	}
+	self.events, self.applied, self.resume = cloneEvents(replay.Events), 0, replay.Ticks
+	self.kept, self.state, self.stop = kept, StateRestoring, make(chan struct{})
+	self.repeat(0)
+	self.running.Add(1)
+	go self.run(self.stop)
+	return nil
 }
 
 // NOTE: Start plays the test data in the background, Pause stops the clock and keeps the account.
@@ -181,7 +232,15 @@ func (self *Emulator) Start() {
 }
 
 func (self *Emulator) Pause() {
-	self.halt(true)
+	self.mutex.Lock()
+	restoring := self.state == StateRestoring
+	if restoring {
+		self.settings.Paused = true
+	}
+	self.mutex.Unlock()
+	if !restoring {
+		self.halt(true)
+	}
 }
 
 func (self *Emulator) Close() {
@@ -201,6 +260,7 @@ func (self *Emulator) Restart() error {
 	for _, target := range self.workers {
 		self.stopWorker(target)
 	}
+	self.settings.Robots = self.current().Robots
 	err := self.build()
 	self.mutex.Unlock()
 	if err != nil {
@@ -238,6 +298,9 @@ func (self *Emulator) Rename(name string) error {
 func (self *Emulator) Advance(count int) (int, error) {
 	self.mutex.Lock()
 	defer self.mutex.Unlock()
+	if self.state == StateRestoring {
+		return 0, fmt.Errorf("desk.Advance failed: %w", errRestoring)
+	}
 	for index := range count {
 		if played, err := self.step(); err != nil {
 			self.fail(err)
@@ -253,9 +316,9 @@ func (self *Emulator) AttachRobot(config Robot) error {
 	self.mutex.Lock()
 	defer self.mutex.Unlock()
 	config.Inputs = cloneInputs(config.Inputs)
-	if config.ID == "" || slices.ContainsFunc(self.workers, func(other *worker) bool {
-		return other.config.ID == config.ID
-	}) {
+	if self.state == StateRestoring {
+		return fmt.Errorf("desk.AttachRobot failed: %w", errRestoring)
+	} else if config.ID == "" || self.findWorker(config.ID) >= 0 {
 		return fmt.Errorf("desk.AttachRobot failed: %w: invalid robot id '%v'", ErrInvalid, config.ID)
 	} else if len(self.workers) >= MaxRobots {
 		return fmt.Errorf("desk.AttachRobot failed: %w: too many robots", ErrInvalid)
@@ -264,67 +327,51 @@ func (self *Emulator) AttachRobot(config Robot) error {
 	if err != nil {
 		return fmt.Errorf("desk.AttachRobot failed: %w: %w", ErrInvalid, err)
 	}
-	self.workers = append(self.workers, target)
-	self.settings.Robots = append(self.settings.Robots, target.config)
-	self.report(target, robots.LevelInfo, fmt.Sprintf("robot attached to %v %v, magic %v",
-		config.Symbol, config.Timeframe, config.Magic))
-	if !config.Stopped {
-		self.startWorker(target)
-	}
+	self.adopt(target)
+	self.log(Event{Action: EventAttach, Robot: &target.config})
 	return nil
 }
 
 func (self *Emulator) RemoveRobot(id string) error {
 	self.mutex.Lock()
 	defer self.mutex.Unlock()
-	index := self.findWorker(id)
-	if index < 0 {
-		return fmt.Errorf("desk.RemoveRobot failed: robot '%v' %w", id, ErrNotFound)
+	if self.state == StateRestoring {
+		return fmt.Errorf("desk.RemoveRobot failed: %w", errRestoring)
+	} else if err := self.removeRobot(id); err != nil {
+		return fmt.Errorf("desk.RemoveRobot failed: %w", err)
 	}
-	target := self.workers[index]
-	self.stopWorker(target)
-	self.workers = slices.Delete(self.workers, index, index+1)
-	self.settings.Robots = slices.Delete(self.settings.Robots, index, index+1)
-	self.report(target, robots.LevelInfo, "robot removed")
+	self.log(Event{Action: EventRemove, ID: id})
 	return nil
 }
 
 func (self *Emulator) SetRobotActive(id string, active bool) error {
 	self.mutex.Lock()
 	defer self.mutex.Unlock()
-	index := self.findWorker(id)
-	if index < 0 {
-		return fmt.Errorf("desk.SetRobotActive failed: robot '%v' %w", id, ErrNotFound)
+	if self.state == StateRestoring {
+		return fmt.Errorf("desk.SetRobotActive failed: %w", errRestoring)
+	} else if err := self.setRobotActive(id, active); err != nil {
+		return fmt.Errorf("desk.SetRobotActive failed: %w", err)
 	}
-	target := self.workers[index]
-	target.config.Stopped, self.settings.Robots[index].Stopped = !active, !active
-	if active && target.state != StateRunning {
-		self.startWorker(target)
-	} else if !active {
-		self.stopWorker(target)
+	action := EventStop
+	if active {
+		action = EventStart
 	}
+	self.log(Event{Action: action, ID: id})
 	return nil
 }
 
 func (self *Emulator) Trade(request TradeRequest) (TradeResult, error) {
 	self.mutex.Lock()
 	defer self.mutex.Unlock()
-	if err := self.fillRequest(&request); err != nil {
-		return TradeResult{}, fmt.Errorf("desk.Trade failed: %w: %w", ErrInvalid, err)
+	if self.state == StateRestoring {
+		return TradeResult{}, fmt.Errorf("desk.Trade failed: %w", errRestoring)
 	}
-	self.result = types.MqlTradeResult{}
-	sent := self.virtual.OrderSend(&self.request, &self.result)
-	self.virtual.Dispatch()
-	result := TradeResult{Retcode: uint32(self.result.Retcode), Comment: self.result.Comment,
-		Order: uint64(self.result.Order), Deal: uint64(self.result.Deal),
-		Price: float64(self.result.Price), Volume: float64(self.result.Volume)}
-	if !sent {
-		self.record(self.settings.Name, robots.LevelError, fmt.Sprintf("%v %v rejected: %v "+
-			"(retcode %v)", request.Action, request.Symbol, result.Comment, result.Retcode))
-		return result, fmt.Errorf("desk.Trade failed: %w: %v (retcode %v)", ErrRejected,
-			result.Comment, result.Retcode)
+	saved := request
+	result, err := self.trade(&request)
+	if err != nil {
+		return result, fmt.Errorf("desk.Trade failed: %w", err)
 	}
-	self.record(self.settings.Name, robots.LevelInfo, self.describe(&request, &result))
+	self.log(Event{Action: EventTrade, Trade: &saved})
 	return result, nil
 }
 
@@ -332,8 +379,8 @@ func (self *Emulator) Snapshot() Snapshot {
 	self.mutex.Lock()
 	defer self.mutex.Unlock()
 	target := self.virtual
-	result := Snapshot{Settings: cloneSettings(self.settings), State: self.state,
-		Error: self.failure, Time: self.now(), Ticks: self.ticks,
+	result := Snapshot{Settings: self.current(), State: self.state,
+		Error: self.failure, Time: self.now(), Ticks: self.ticks, Resume: self.resume,
 		Deals: append([]DealRecord{}, self.deals...), Journal: append([]JournalRecord{}, self.journal...),
 		History:   append([]AccountPoint{}, self.history...),
 		Symbols:   make([]SymbolRecord, 0, len(self.feed.streams)),
@@ -374,6 +421,9 @@ func (self *Emulator) Snapshot() Snapshot {
 
 func (self *Emulator) build() error {
 	from, _ := parseFrom(self.settings.From)
+	if from *= MillisecondsInUnit; self.settings.Start > 0 {
+		from = self.settings.Start
+	}
 	mode := types.AccountMarginModeRetailNetting
 	if self.settings.Hedging {
 		mode = types.AccountMarginModeRetailHedging
@@ -408,6 +458,9 @@ func (self *Emulator) build() error {
 	}
 	self.sampleStep, self.sampleNext = HistoryStep, 0
 	self.workers, self.anchored, self.clock = self.workers[:0], false, 0
+	self.events, self.applied, self.resume, self.kept = nil, 0, 0, nil
+	configs := self.settings.Robots
+	self.settings.Robots = make([]Robot, 0, len(configs))
 	if index, err := self.feed.peek(); err != nil {
 		return err
 	} else if index >= 0 {
@@ -426,19 +479,155 @@ func (self *Emulator) build() error {
 				"in '%v/%v'", streams[index].name, streams[index].provider, streams[index].source))
 		}
 	}
-	for index, config := range self.settings.Robots {
-		created, err := self.makeWorker(config)
-		if err != nil {
-			created = &worker{owner: self, config: config, title: config.Program + " · " +
-				config.Symbol, stream: -1, state: StateError, failure: err.Error()}
-			self.report(created, robots.LevelError, err.Error())
-		}
-		self.settings.Robots[index].Inputs = created.config.Inputs
-		if self.workers = append(self.workers, created); err == nil && !config.Stopped {
-			self.startWorker(created)
-		}
+	for _, config := range configs {
+		self.log(Event{Action: EventAttach, Robot: self.place(config)})
 	}
 	return nil
+}
+
+// NOTE: place puts a saved robot on the terminal. A robot that cannot be created (its program or
+// NOTE: its symbol is gone) stays in the list with its error instead of vanishing.
+func (self *Emulator) place(config Robot) *Robot {
+	config.Inputs = cloneInputs(config.Inputs)
+	created, err := self.makeWorker(config)
+	if err != nil {
+		created = &worker{owner: self, config: config, title: config.Program + " · " +
+			config.Symbol, stream: -1, state: StateError, failure: err.Error()}
+		self.workers = append(self.workers, created)
+		self.settings.Robots = append(self.settings.Robots, created.config)
+		self.report(created, robots.LevelError, err.Error())
+	} else {
+		self.adopt(created)
+	}
+	return &created.config
+}
+
+func (self *Emulator) adopt(target *worker) {
+	self.workers = append(self.workers, target)
+	self.settings.Robots = append(self.settings.Robots, target.config)
+	self.report(target, robots.LevelInfo, fmt.Sprintf("robot attached to %v %v, magic %v",
+		target.config.Symbol, target.config.Timeframe, target.config.Magic))
+	if !target.config.Stopped {
+		self.startWorker(target)
+	}
+}
+
+func (self *Emulator) removeRobot(id string) error {
+	index := self.findWorker(id)
+	if index < 0 {
+		return fmt.Errorf("robot '%v' %w", id, ErrNotFound)
+	}
+	target := self.workers[index]
+	self.stopWorker(target)
+	self.workers = slices.Delete(self.workers, index, index+1)
+	self.settings.Robots = slices.Delete(self.settings.Robots, index, index+1)
+	self.report(target, robots.LevelInfo, "robot removed")
+	return nil
+}
+
+func (self *Emulator) setRobotActive(id string, active bool) error {
+	index := self.findWorker(id)
+	if index < 0 {
+		return fmt.Errorf("robot '%v' %w", id, ErrNotFound)
+	}
+	target := self.workers[index]
+	target.config.Stopped, self.settings.Robots[index].Stopped = !active, !active
+	if active && target.state != StateRunning {
+		self.startWorker(target)
+	} else if !active {
+		self.stopWorker(target)
+	}
+	return nil
+}
+
+func (self *Emulator) trade(request *TradeRequest) (TradeResult, error) {
+	if err := self.fillRequest(request); err != nil {
+		return TradeResult{}, fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	self.result = types.MqlTradeResult{}
+	sent := self.virtual.OrderSend(&self.request, &self.result)
+	self.virtual.Dispatch()
+	result := TradeResult{Retcode: uint32(self.result.Retcode), Comment: self.result.Comment,
+		Order: uint64(self.result.Order), Deal: uint64(self.result.Deal),
+		Price: float64(self.result.Price), Volume: float64(self.result.Volume)}
+	if !sent {
+		self.record(self.settings.Name, robots.LevelError, fmt.Sprintf("%v %v rejected: %v "+
+			"(retcode %v)", request.Action, request.Symbol, result.Comment, result.Retcode))
+		return result, fmt.Errorf("%w: %v (retcode %v)", ErrRejected, result.Comment,
+			result.Retcode)
+	}
+	self.record(self.settings.Name, robots.LevelInfo, self.describe(request, &result))
+	return result, nil
+}
+
+// NOTE: log keeps an event with the tick it happened after, a copy of everything it points to.
+func (self *Emulator) log(event Event) {
+	event.Ticks = self.ticks
+	self.events = append(self.events, cloneEvents([]Event{event})...)
+	self.applied = len(self.events)
+}
+
+func (self *Emulator) apply(event *Event) {
+	var err error
+	switch {
+	case event.Action == EventAttach && event.Robot != nil:
+		self.place(*event.Robot)
+	case event.Action == EventRemove:
+		err = self.removeRobot(event.ID)
+	case event.Action == EventStart:
+		err = self.setRobotActive(event.ID, true)
+	case event.Action == EventStop:
+		err = self.setRobotActive(event.ID, false)
+	case event.Action == EventTrade && event.Trade != nil:
+		request := *event.Trade
+		_, err = self.trade(&request)
+	}
+	if err != nil {
+		self.record(self.settings.Name, robots.LevelWarning, fmt.Sprintf("saved action '%v' "+
+			"was not repeated: %v", event.Action, err))
+	}
+}
+
+// NOTE: repeat applies the saved events that happened before the tick after limit.
+func (self *Emulator) repeat(limit uint64) {
+	for self.applied < len(self.events) && self.events[self.applied].Ticks <= limit {
+		self.applied++
+		self.apply(&self.events[self.applied-1])
+	}
+}
+
+// NOTE: current is the settings with the robots the terminal will have when it is restored.
+func (self *Emulator) current() Settings {
+	result := cloneSettings(self.settings)
+	if self.state == StateRestoring {
+		result.Robots = cloneSettings(Settings{Robots: self.kept}).Robots
+	}
+	return result
+}
+
+// NOTE: catchUp plays a batch of the saved replay: the events of a tick come before the next tick.
+func (self *Emulator) catchUp() (time.Duration, bool) {
+	for range BatchTicks {
+		self.repeat(self.ticks)
+		played := self.ticks < self.resume
+		if played {
+			var err error
+			if played, err = self.step(); err != nil {
+				self.resume, self.kept = 0, nil
+				self.fail(err)
+				return 0, false
+			}
+		}
+		if !played {
+			self.repeat(math.MaxUint64)
+			self.resume, self.kept, self.anchored = 0, nil, false
+			if self.state = StateRunning; self.settings.Paused {
+				self.state, self.stop = StatePaused, nil
+			}
+			return 0, !self.settings.Paused
+		}
+	}
+	return 0, true
 }
 
 func (self *Emulator) open(from int64) ([]stream, error) {
@@ -525,7 +714,9 @@ func (self *Emulator) run(stop chan struct{}) {
 }
 
 func (self *Emulator) pace() (time.Duration, bool) {
-	if self.state != StateRunning {
+	if self.state == StateRestoring {
+		return self.catchUp()
+	} else if self.state != StateRunning {
 		return 0, false
 	}
 	for range BatchTicks {

@@ -1025,6 +1025,243 @@ class AccountChart {
   }
 }
 
+const STRIP_INPUTS = 4;
+const STRIP_SPARK = [72, 18];
+const REPLAY_STATES = { running: ["ok", "Playing"], paused: ["idle", "Paused"], finished: ["accent", "Finished"],
+  restoring: ["warn", "Restoring"], error: ["bad", "Error"] };
+
+function sparkline(values, width, height) {
+  const box = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  box.setAttribute("class", "sparkline");
+  box.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  box.setAttribute("width", width);
+  box.setAttribute("height", height);
+  const line = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
+  box.append(line);
+  box.draw = (list) => {
+    const low = Math.min(...list);
+    const span = Math.max(...list) - low || 1;
+    line.setAttribute("points", list.map((value, index) => `${(index / Math.max(1, list.length - 1) * width)
+      .toFixed(1)},${(height - 1 - (value - low) / span * (height - 2)).toFixed(1)}`).join(" "));
+    box.classList.toggle("down", list.length > 1 && list[list.length - 1] < list[0]);
+  };
+  box.draw(values);
+  return box;
+}
+
+// NOTE: The robots of a chart, in a strip under its toolbar. A chart of a terminal shows the robots that
+// trade its symbol there. A chart of test data shows its bench: the terminal emulator that replays this
+// symbol alone, with the controls of the replay and the choice of the moment it starts from.
+class RobotStrip {
+  constructor(view) {
+    this.view = view;
+    this.element = element("div", "robot-strip");
+    this.element.hidden = true;
+    this.shape = "";
+    this.parts = null;
+    this.picking = false;
+  }
+
+  get terminal() {
+    const params = this.view.params;
+    return !params ? null : params.kind === "live" ? desk.terminal(params.provider) || null : desk.bench(params);
+  }
+
+  get symbol() {
+    const item = this.terminal;
+    return this.view.params.kind === "live" ? this.view.params.symbol : item && item.symbols.length ?
+      item.symbols[0] : "";
+  }
+
+  get workers() {
+    const item = this.terminal;
+    const symbol = this.symbol;
+    return item ? desk.model.instances.filter((worker) => worker.terminal === item.id && worker.symbol === symbol) :
+      [];
+  }
+
+  // NOTE: The dialog stays on the chart: the new robot shows up in the strip.
+  attach() {
+    const view = this.view;
+    const frame = view.candles ? String(view.timeframe).toUpperCase() : "M1";
+    const open = (item, symbol) => openAttachDialog({ terminal: item.id, symbol, timeframe: frame, stay: true });
+    if (view.params.kind === "live") {
+      open(desk.terminal(view.params.provider), view.params.symbol);
+      return;
+    }
+    desk.openBench(view.params).then((item) => {
+      this.update();
+      open(item, item.symbols[0]);
+    }).catch((error) => log(`${view.params.symbol}: ${error.message}`, "error"));
+  }
+
+  setPicking(value) {
+    this.picking = value;
+    this.view.study.pick(value ? (time) => {
+      const item = this.terminal;
+      this.setPicking(false);
+      if (item) {
+        desk.setReplayStart(item.id, time);
+      }
+    } : null);
+    this.update();
+  }
+
+  inputsText(worker) {
+    const program = desk.robot(worker.robot);
+    const choices = (typeof INPUT_CHOICES !== "undefined" && INPUT_CHOICES[worker.robot]) || {};
+    return (program ? program.inputs : []).slice(0, STRIP_INPUTS).map(([key, label, fallback]) => {
+      const value = worker.inputs[key] === undefined ? fallback : worker.inputs[key];
+      return `${label} ${choices[key] && choices[key][value] !== undefined ? choices[key][value] : value}`;
+    }).join(" · ");
+  }
+
+  replayMenu(item) {
+    return [
+      { label: "Start From the Beginning of the Data", disabled: !item.settings.start,
+        action: () => desk.setReplayStart(item.id, 0) },
+      { label: "Restart Replay", action: () => desk.restartTerminal(item.id) },
+      "-",
+      { label: "Attach Robot…", action: () => this.attach() },
+      { label: "Edit Terminal…", action: () => openTerminalDialog(item.id) },
+      "-",
+      { label: "Remove Terminal…", action: () => confirmRemoveTerminal(item.id) },
+    ];
+  }
+
+  build(item, workers) {
+    const parts = { robots: [] };
+    const nodes = [];
+    if (item.remote && this.view.params.kind === "test") {
+      const replay = element("div", "strip-group strip-replay");
+      const finished = item.state === "finished";
+      const playing = item.status === "connected" && !finished;
+      const play = actionButton(finished ? "Restart" : playing ? "Pause" : "Start",
+        finished ? "debug-restart" : playing ? "debug-pause" : "debug-start", () => {
+          if (finished) {
+            desk.restartTerminal(item.id);
+          } else {
+            desk.setTerminalStatus(item.id, playing ? "disconnected" : "connected");
+          }
+        }, "text-button strip-play");
+      play.classList.remove("button");
+      play.title = finished ? "The test data is over: play it again from the chosen start" : playing ?
+        "Pause the replay: the account and the robots keep their state" :
+        "Feed the ticks of the test data to the robots from the chosen moment";
+      play.disabled = item.state === "restoring" || item.state === "error";
+      const speed = selectOf(desk.SPEEDS.map(([value, label]) => [String(value), label]),
+        String(item.settings.speed));
+      speed.classList.add("strip-speed");
+      speed.title = "Speed of the replay";
+      speed.addEventListener("change", () => desk.setTerminalSpeed(item.id, Number(speed.value)));
+      const pick = actionButton("Start From Here", "milestone", () => this.setPicking(!this.picking),
+        `text-button strip-pick${this.picking ? " active" : ""}`);
+      pick.classList.remove("button");
+      pick.title = "Then click on the chart: the replay will start from that moment. The account starts anew.";
+      pick.setAttribute("aria-pressed", String(this.picking));
+      pick.disabled = item.state === "restoring";
+      const more = iconButton("ellipsis", "Replay and terminal", () => menus.dropdown(more,
+        () => this.replayMenu(item)));
+      parts.state = pill("", "");
+      parts.place = element("span", "strip-note");
+      replay.append(play, speed, pick, more, parts.state, parts.place);
+      nodes.push(replay);
+    }
+    for (const worker of workers) {
+      const running = worker.status === "running";
+      const chip = element("div", "strip-group robot-chip");
+      const name = element("button", "link-button robot-chip-name");
+      name.type = "button";
+      name.title = "Open the page of the robot";
+      name.append(icon("robot"), element("span", "", desk.instanceTitle(worker)));
+      name.addEventListener("click", () => openRobot(worker.id));
+      const [kind, label] = ROBOT_STATUS[worker.status] || ROBOT_STATUS.stopped;
+      const state = pill(label, kind);
+      state.title = worker.error || "";
+      const inputs = element("span", "strip-note", this.inputsText(worker));
+      inputs.title = "Main inputs of the robot";
+      const record = { id: worker.id, profit: element("span", "strip-number"), trades: element("span", "strip-note") };
+      const toggle = iconButton(running ? "debug-stop" : "debug-start", running ? "Stop the robot" :
+        "Start the robot", () => desk.setRobotStatus(worker.id, running ? "stopped" : "running"));
+      toggle.classList.add(running ? "stop" : "start");
+      const more = iconButton("ellipsis", "Robot", () => menus.dropdown(more, () => robotMenu(worker)));
+      chip.append(name, state, inputs, element("span", "strip-caption", "Profit"), record.profit, record.trades,
+        toggle, more);
+      parts.robots.push(record);
+      nodes.push(chip);
+    }
+    if (workers.length === 0) {
+      const empty = element("div", "strip-group");
+      const add = actionButton("Attach Robot…", "robot", () => this.attach(), "text-button");
+      add.classList.remove("button");
+      empty.append(element("span", "strip-note", "No robot trades this symbol yet."), add);
+      nodes.push(empty);
+    }
+    const funds = element("div", "strip-group strip-account");
+    parts.balance = element("span", "strip-number");
+    parts.equity = element("span", "strip-number");
+    parts.spark = sparkline([0, 0], STRIP_SPARK[0], STRIP_SPARK[1]);
+    parts.spark.setAttribute("aria-hidden", "true");
+    funds.title = `Account of ${item.name}`;
+    funds.append(element("span", "strip-caption", "Balance"), parts.balance, element("span", "strip-caption",
+      "Equity"), parts.equity, parts.spark);
+    nodes.push(element("span", "toolbar-spacer"), funds);
+    this.element.replaceChildren(...nodes);
+    this.parts = parts;
+  }
+
+  update() {
+    const item = this.terminal;
+    const workers = this.workers;
+    const test = !!item && this.view.params.kind === "test";
+    this.element.hidden = !item || (!test && workers.length === 0);
+    if (this.element.hidden) {
+      this.shape = "";
+      return;
+    }
+    const shape = [item.id, item.state, item.status, item.settings ? item.settings.speed : 0, this.picking,
+      ...workers.map((worker) => [worker.id, worker.status, worker.error].join("/"))].join("|");
+    if (shape !== this.shape) {
+      this.shape = shape;
+      this.build(item, workers);
+    }
+    const parts = this.parts;
+    const funds = desk.account(item.id);
+    parts.balance.textContent = money(funds.balance);
+    parts.equity.textContent = `${money(funds.equity)} ${funds.currency || ""}`.trim();
+    parts.equity.className = `strip-number ${signClass(funds.equity - funds.balance)}`;
+    const history = (item.history || []).map((point) => point.equity);
+    const curve = history.length > 1 ? history : workers.length ? workers[0].equity : [];
+    parts.spark.style.visibility = curve.length > 1 ? "" : "hidden";
+    if (curve.length > 1) {
+      parts.spark.draw(curve);
+    }
+    workers.forEach((worker, index) => {
+      const record = parts.robots[index];
+      record.profit.textContent = money(worker.profit, true);
+      record.profit.className = `strip-number ${signClass(worker.profit)}`;
+      record.trades.textContent = `${worker.trades} ${worker.trades === 1 ? "trade" : "trades"}`;
+    });
+    if (parts.state) {
+      const [kind, label] = REPLAY_STATES[item.state] || ["", item.state];
+      parts.state.className = kind ? `pill ${kind}` : "pill";
+      parts.state.textContent = item.state === "restoring" && item.resume > 0 ?
+        `${label} ${Math.floor(item.ticks / item.resume * 100)}%` : label;
+      parts.state.title = item.error || "";
+      const start = item.settings.start > 0 ? stamp(item.settings.start) : "the beginning of the data";
+      parts.place.textContent = this.picking ? "Click on the chart to set the start of the replay" :
+        item.ticks > 0 ? `at ${stamp(item.clock)} · ${item.ticks.toLocaleString("en-US")} ticks` : `starts from ${start}`;
+      parts.place.title = `The replay starts from ${start}`;
+    }
+  }
+
+  dispose() {
+    if (this.picking && this.view.study) {
+      this.view.study.pick(null);
+    }
+  }
+}
+
 class HomeView {
   constructor() {
     this.name = "home";

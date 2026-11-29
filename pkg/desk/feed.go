@@ -12,6 +12,7 @@ import (
 
 // NOTE: A stream replays one symbol of the test data as ticks in time order. Candles are
 // NOTE: played as four ticks: open, the two extremes and close, the ask is the bid plus the spread.
+// NOTE: The replay starts at the first record not older than `from` (milliseconds).
 type stream struct {
 	library   Library
 	provider  string
@@ -60,10 +61,11 @@ func makeStream(library Library, provider, source string, info catalog.SymbolInf
 		if seconds, err := bars.Parse(info.Timeframe); err == nil {
 			result.period = seconds
 		}
-		result.rates, result.next = make([]quote.MqlRate, RateChunk), uint64(from)
+		result.rates = make([]quote.MqlRate, RateChunk)
+		result.next = uint64((from + MillisecondsInUnit - 1) / MillisecondsInUnit)
 	} else {
 		result.ticks = make([]quote.Tick, TickChunk)
-		result.next = uint64(from) * MicrosecondsInUnit * MillisecondsInUnit
+		result.next = uint64(from) * MicrosecondsInUnit
 	}
 	if err := result.fill(); err != nil {
 		return stream{}, err

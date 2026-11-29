@@ -577,10 +577,18 @@ Design and the HTTP API: `docs/architecture.md`.
       providers and symbols; quotes, positions, orders, deals, robots,
       journal and charts of an emulator come from the server.
 
+- [x] State over a restart: `replay.toml` keeps the played ticks and the
+      events of every terminal (`desk.Replay`, `Emulator.Resume`), a
+      restarted terminal replays up to its tick and goes on.
+- [x] Start of the replay at a chosen moment (`Settings.Start`).
+- [x] Web: robot strip on a chart (state, inputs, profit, equity, stop and
+      start); on a chart of test data a bench terminal with "Start From
+      Here", Start/Pause, speed, deals and replay cursors.
+
 ### Next steps
 
-- [ ] Store the account of an emulator, so that a restart continues the
-      replay instead of starting it again.
+- [ ] "Start From Here" for charts of ordinary terminals (ticks come from
+      outside).
 - [ ] Test runs of the Tester view on top of `desk.Emulator` at the maximum
       speed, with a report (the runs of the web interface are a demo).
 - [ ] Symbol specifications (contract size, margin, currencies) from the

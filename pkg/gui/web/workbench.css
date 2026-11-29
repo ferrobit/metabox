@@ -1150,6 +1150,7 @@ progress::-moz-progress-bar {
 .select.compact,
 .view-toolbar input,
 .view-toolbar select,
+.robot-strip select,
 .series-interval,
 .disk-groups input[type="text"] {
   box-sizing: border-box;

@@ -42,6 +42,7 @@ const steps = (...list) => async (page) => {
 // NOTE: A scene with a terminal emulator answers GET /api/desk/terminals with one emulator and
 // waits until the desk has mirrored it into its model.
 const EMULATOR = { 'GET /api/desk/terminals$': [mock.emulator()] };
+const BENCH = { 'GET /api/desk/terminals$': [mock.bench()] };
 // NOTE: A scene without the demo starts like a window whose user has switched the demo off.
 const NO_DEMO = { 'metabox.demo': 'off' };
 const emulated = (page) => page.waitForFunction(() => desk.model.terminals.some((item) => item.remote) &&
@@ -332,6 +333,10 @@ const scenes = [
     mock: EMULATOR, run: steps(emulated, chart(EMULATED)) },
   { group: 'Chart', name: 'chart-emulator-candles', title: 'Terminal emulator: candles with real deals of a robot',
     mock: EMULATOR, run: steps(emulated, chart(EMULATED, 'm5'), command('view.panel')) },
+  { group: 'Chart', name: 'chart-test-robot', title: 'Test data: the robot of the chart, start and place of the replay',
+    mock: BENCH, run: steps(emulated, chart(EURUSD)) },
+  { group: 'Chart', name: 'chart-test-robot-pick', title: 'Test data: choosing the moment the replay starts from',
+    mock: BENCH, run: steps(emulated, chart(EURUSD), (page) => page.locator('.strip-pick').click()) },
   { group: 'Chart', name: 'chart-live-candles', title: 'Live candles: position lines, signals, notes',
     run: steps(chart(LIVE, 'm5'), command('view.panel')) },
   { group: 'Chart', name: 'chart-test-ticks', title: 'Test data: ticks', run: chart(EURUSD) },

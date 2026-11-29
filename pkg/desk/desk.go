@@ -45,7 +45,8 @@ type Robot struct {
 }
 
 // NOTE: Speed is the number of model seconds played in one real second, SpeedMax plays
-// NOTE: the data as fast as possible. From is the first day of the replay (YYYY-MM-DD).
+// NOTE: the data as fast as possible. From is the first day of the replay (YYYY-MM-DD), Start
+// NOTE: is its first moment in milliseconds and wins over From when it is set.
 type Settings struct {
 	ID       string   `json:"id" toml:"id"`
 	Kind     string   `json:"kind" toml:"kind"`
@@ -57,6 +58,7 @@ type Settings struct {
 	Hedging  bool     `json:"hedging" toml:"hedging"`
 	Speed    float64  `json:"speed" toml:"speed"`
 	From     string   `json:"from" toml:"from"`
+	Start    int64    `json:"start" toml:"start"`
 	Paused   bool     `json:"paused" toml:"paused"`
 	Robots   []Robot  `json:"robots" toml:"robot"`
 }
@@ -187,19 +189,39 @@ type Snapshot struct {
 	Instances []RobotRecord    `json:"instances"`
 	Journal   []JournalRecord  `json:"journal"`
 	History   []AccountPoint   `json:"history"`
+	Resume    uint64           `json:"resume"`
 }
 
 type TradeRequest struct {
-	Action  string  `json:"action"`
-	Symbol  string  `json:"symbol"`
-	Side    string  `json:"side"`
-	Type    string  `json:"type"`
-	Volume  float64 `json:"volume"`
-	Price   float64 `json:"price"`
-	Stop    float64 `json:"stop"`
-	Take    float64 `json:"take"`
-	Ticket  uint64  `json:"ticket"`
-	Comment string  `json:"comment"`
+	Action  string  `json:"action" toml:"action"`
+	Symbol  string  `json:"symbol" toml:"symbol"`
+	Side    string  `json:"side" toml:"side"`
+	Type    string  `json:"type" toml:"type"`
+	Volume  float64 `json:"volume" toml:"volume"`
+	Price   float64 `json:"price" toml:"price"`
+	Stop    float64 `json:"stop" toml:"stop"`
+	Take    float64 `json:"take" toml:"take"`
+	Ticket  uint64  `json:"ticket" toml:"ticket"`
+	Comment string  `json:"comment" toml:"comment"`
+}
+
+// NOTE: Event is an action taken on a terminal after Ticks ticks of its replay: a robot attached,
+// NOTE: removed, started or stopped, or a manual trade request.
+type Event struct {
+	Ticks  uint64        `toml:"ticks"`
+	Action string        `toml:"action"`
+	ID     string        `toml:"id,omitempty"`
+	Robot  *Robot        `toml:"robot"`
+	Trade  *TradeRequest `toml:"trade"`
+}
+
+// NOTE: Replay is the saved state of a terminal. The replay of test data is exact, so the number
+// NOTE: of played ticks and the events in their order bring back the account, the deals and the
+// NOTE: robots after a restart of metabox.
+type Replay struct {
+	ID     string  `toml:"id"`
+	Ticks  uint64  `toml:"ticks"`
+	Events []Event `toml:"event"`
 }
 
 type TradeResult struct {
@@ -212,11 +234,20 @@ type TradeResult struct {
 }
 
 const (
-	StateRunning  State = "running"
-	StatePaused   State = "paused"
-	StateFinished State = "finished"
-	StateStopped  State = "stopped"
-	StateError    State = "error"
+	StateRunning   State = "running"
+	StatePaused    State = "paused"
+	StateFinished  State = "finished"
+	StateStopped   State = "stopped"
+	StateError     State = "error"
+	StateRestoring State = "restoring"
+)
+
+const (
+	EventAttach = "attach"
+	EventRemove = "remove"
+	EventStart  = "start"
+	EventStop   = "stop"
+	EventTrade  = "trade"
 )
 
 const (
@@ -296,6 +327,8 @@ func normalizeSettings(settings Settings) (Settings, error) {
 		return Settings{}, fmt.Errorf("%w: invalid speed (%v)", ErrInvalid, result.Speed)
 	} else if _, err := parseFrom(result.From); err != nil {
 		return Settings{}, err
+	} else if result.Start < 0 {
+		return Settings{}, fmt.Errorf("%w: invalid start time (%v)", ErrInvalid, result.Start)
 	} else if len(result.Sources) == 0 {
 		return Settings{}, fmt.Errorf("%w: terminal has no test data sources", ErrInvalid)
 	} else if len(result.Robots) > MaxRobots {
@@ -357,6 +390,23 @@ func cloneSettings(settings Settings) Settings {
 	for index, robot := range settings.Robots {
 		result.Robots[index] = robot
 		result.Robots[index].Inputs = cloneInputs(robot.Inputs)
+	}
+	return result
+}
+
+func cloneEvents(events []Event) []Event {
+	result := make([]Event, len(events))
+	for index, event := range events {
+		result[index] = event
+		if event.Robot != nil {
+			robot := *event.Robot
+			robot.Inputs = cloneInputs(robot.Inputs)
+			result[index].Robot = &robot
+		}
+		if event.Trade != nil {
+			trade := *event.Trade
+			result[index].Trade = &trade
+		}
 	}
 	return result
 }

@@ -110,5 +110,19 @@ The window and `/api/desk/robots` pick the new robot up by themselves.
 - A stop loss is filled at the first price beyond it. A spike in the test data closes the
   position at the price of the spike, as a real server does on a gap.
 - The replay is exact: the same data and inputs give the same deals after every restart.
+- A terminal keeps its state over a restart of metabox. `replay.toml` next to `terminals.toml`
+  holds how many ticks every terminal has played and what was done to it on the way (robots
+  attached, removed, started, stopped, manual trades). After a start the terminal plays its data
+  again up to that tick at full speed (state `restoring`) and goes on from there: the account,
+  the deals and the robots come out as they were. The file is written every few seconds and
+  when metabox closes.
+- A robot on the chart. The button "Robot" in the toolbar of a chart attaches a robot to it; a
+  strip under the toolbar then shows the robot, its main inputs, profit, balance and equity,
+  with buttons to stop and start it.
+- A robot on a chart of test data runs on the bench of that chart: a terminal emulator that
+  replays this symbol alone (1000 USD, leverage 1:500, made by the first "Robot" click). "Start
+  From Here" and a click on the chart set the moment the replay starts from (`Settings.Start`,
+  milliseconds; the account starts anew), "Start" feeds the ticks to the robot from there. The
+  chart shows the start, the place of the replay and the deals.
 - Of the robots in the library of the window only MA Cross and Minimax run on the server; the
   others are a demo of the window.

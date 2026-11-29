@@ -45,6 +45,8 @@ const desk = (() => {
   const REMOTE_PROVIDER = "metatrader5";
   const REMOTE_LINK = "emulator";
   const REMOTE_STATUS = { running: "connected", finished: "connected" };
+  const BENCH_ACCOUNT = { balance: 1000, currency: "USD", leverage: 500, hedging: false, speed: 60 };
+  const BENCH_NAME = 48;
   const REMOTE_ROBOT_STATUS = { running: "running", error: "error" };
   const REMOTE_NOTES = { paused: "paused", finished: "test data is over", stopped: "stopped" };
   const REMOTE_WINDOW = 20 * 60000;
@@ -1311,17 +1313,25 @@ const desk = (() => {
     const symbols = records.map((record) => record.name);
     const sources = snapshot.sources || [];
     const funds = snapshot.account || { balance: 0, equity: 0, profit: 0, margin: 0, free: 0 };
-    const signature = [snapshot.name, snapshot.state, snapshot.error, snapshot.speed, symbols.join(",")].join("|");
-    Object.assign(item, { name: snapshot.name, status: REMOTE_STATUS[snapshot.state] || "disconnected",
+    // NOTE: A terminal that is restoring its saved state plays its test data again up to the tick it
+    // had reached: it is shown as it will be after that, with the share of the way it has gone.
+    const restoring = snapshot.state === "restoring";
+    const restored = restoring && snapshot.resume > 0 ? Math.floor(snapshot.ticks / snapshot.resume * 100) : 0;
+    const signature = [snapshot.name, snapshot.state, snapshot.error, snapshot.speed, symbols.join(","),
+      snapshot.start || 0, restored].join("|");
+    Object.assign(item, { name: snapshot.name, status: restoring ? (snapshot.paused ? "disconnected" : "connected") :
+      REMOTE_STATUS[snapshot.state] || "disconnected",
       state: snapshot.state, error: snapshot.error || "", clock: snapshot.time, funds, symbols,
-      history: snapshot.history || [],
-      note: snapshot.state === "error" ? snapshot.error || "error" : snapshot.state === "running" ?
-        `replay ${speedLabel(snapshot.speed)}` : REMOTE_NOTES[snapshot.state] || snapshot.state,
+      history: snapshot.history || [], ticks: snapshot.ticks || 0, resume: snapshot.resume || 0,
+      note: snapshot.state === "error" ? snapshot.error || "error" : restoring ? `restoring ${restored}%` :
+        snapshot.state === "running" ? `replay ${speedLabel(snapshot.speed)}` :
+          REMOTE_NOTES[snapshot.state] || snapshot.state,
       address: `test data, ${speedLabel(snapshot.speed)}`, server: "Emulator",
       account: sources.map((source) => providerName(source.provider)).join(", "), currency: snapshot.currency,
       balance: funds.balance, leverage: `1:${snapshot.leverage}`,
       settings: { sources, balance: snapshot.balance, currency: snapshot.currency, leverage: snapshot.leverage,
-        hedging: snapshot.hedging, speed: snapshot.speed, from: snapshot.from || "", paused: !!snapshot.paused } });
+        hedging: snapshot.hedging, speed: snapshot.speed, from: snapshot.from || "", start: snapshot.start || 0,
+        paused: !!snapshot.paused } });
     if (item.signature !== signature) {
       item.signature = signature;
       result.terminals = true;
@@ -1414,9 +1424,67 @@ const desk = (() => {
   function saveRemote(item, data) {
     const body = { kind: REMOTE_LINK, name: data.name, sources: data.sources, balance: data.balance,
       currency: data.currency, leverage: data.leverage, hedging: data.hedging, speed: data.speed, from: data.from,
+      start: item && (data.from || "") === item.settings.from ? item.settings.start : 0,
       paused: item ? item.settings.paused : false };
     return call(item ? "PUT" : "POST", item ? `/terminals/${encodeURIComponent(item.id)}` : "/terminals", body)
       .then(applyOne);
+  }
+
+  // NOTE: The bench of a test data symbol is the terminal emulator that replays this symbol alone. A
+  // chart of the symbol shows the robots, the deals and the place of the replay of its bench.
+  function bench(params) {
+    if (!params || params.kind !== "test") {
+      return null;
+    }
+    const provider = String(params.provider).toLowerCase();
+    const symbol = String(params.symbol).toLowerCase();
+    return model.terminals.find((item) => {
+      const sources = item.remote && item.settings ? item.settings.sources : [];
+      return sources.length === 1 && String(sources[0].provider).toLowerCase() === provider &&
+        (sources[0].symbols || []).length === 1 && String(sources[0].symbols[0]).toLowerCase() === symbol;
+    }) || null;
+  }
+
+  function openBench(params) {
+    const item = bench(params);
+    if (item) {
+      return Promise.resolve(item);
+    }
+    return call("POST", "/terminals", { kind: REMOTE_LINK, ...BENCH_ACCOUNT, paused: true,
+      name: `Test · ${String(params.symbol).toUpperCase()}`.slice(0, BENCH_NAME),
+      sources: [{ provider: params.provider, symbols: [params.symbol] }] }).then(applyOne);
+  }
+
+  function updateRemote(item, changes) {
+    return report(item, call("PUT", `/terminals/${encodeURIComponent(item.id)}`, { kind: REMOTE_LINK,
+      name: item.name, ...item.settings, ...changes }).then(applyOne));
+  }
+
+  // NOTE: A new start drops the account and waits, paused, at the chosen moment of the test data: the
+  // replay goes from there when the terminal is started. Zero is the beginning of the data.
+  function setReplayStart(id, time) {
+    const item = terminal(id);
+    if (item && item.remote) {
+      updateRemote(item, { start: Math.max(0, Math.floor(time)), paused: true });
+    }
+  }
+
+  function setTerminalSpeed(id, speed) {
+    const item = terminal(id);
+    if (item && item.remote) {
+      updateRemote(item, { speed });
+    }
+  }
+
+  function replayCursors(item) {
+    const cursors = [];
+    if (item.settings.start > 0) {
+      cursors.push({ time: item.settings.start, label: "Start", level: "info", dashed: true });
+    }
+    if (item.ticks > 0 && item.clock > 0) {
+      cursors.push({ time: item.clock, label: item.state === "finished" ? "End" : "Replay", level: "warning" });
+    }
+    return cursors;
   }
 
   function restartTerminal(id) {
@@ -1516,6 +1584,15 @@ const desk = (() => {
   // come from the demo model. Signals and notes are derived from the loaded prices, so that the same
   // chart always shows the same marks. source = { count, candles, time, open, high, low, close }.
   function chartMarks(params, source, digits) {
+    const stand = bench(params);
+    if (stand && stand.symbols.length !== 0) {
+      const target = { terminal: stand.id, symbol: stand.symbols[0] };
+      const pack = chartMarks({ kind: "live", provider: target.terminal, symbol: target.symbol }, source, digits);
+      for (const mark of pack.marks) {
+        mark.target = target;
+      }
+      return { ...pack, cursors: replayCursors(stand) };
+    }
     const marks = [];
     const lines = [];
     const count = source.count;
@@ -1787,7 +1864,7 @@ const desk = (() => {
     TIMEFRAMES, PROVIDER_KINDS, SPEEDS, model, on, now, spec, quote, terminal, robot, instance,
     instanceTitle, provider, providerName, account, summary, positionProfit, placeOrder, closePosition, closeAll,
     cancelOrder, setTerminalStatus, saveTerminal, removeTerminal, restartTerminal, setRobotStatus, setAllRobots, attachRobot,
-    removeRobot,
+    removeRobot, bench, openBench, setReplayStart, setTerminalSpeed,
     startRun, stopRun, removeRun, runTrades, saveProvider, removeProvider, handles, request, series, tick,
     pinJournal, flag, setFlag, chartMarks, refresh, setDemo,
     get demo() {
