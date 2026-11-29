@@ -203,7 +203,9 @@
   apt-get into `~/.local/bin`, with sudo), sets `credential.helper` when none is set and pushes
   again with the prompts; for GitHub the owner of the remote is the user name, so only the token is
   asked and the link to make it is printed. `make push` goes through every library of `lib/`, then
-  the project (`push` in `scripts/makefile.sh`; a detached HEAD is not pushed).
+  the project, and pushes to each push URL of a remote (`git remote get-url --push --all`) that
+  `scripts/repo.list` allows: one URL a line, a new URL is added and pushed, `#<url>` is not pushed
+  (`push` in `scripts/makefile.sh`; a detached HEAD is not pushed).
 - After every change, show the commit message in your reply and write the
   same text to `scripts/commit.txt`. Keep a single file: if it already
   exists, overwrite it.

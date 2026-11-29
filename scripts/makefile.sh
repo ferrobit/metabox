@@ -178,10 +178,11 @@ stop() {
 }
 
 # push <folder>: pushes the current branch of the git repository in <folder> to origin first,
-# then to every other remote. Git does not ask for a password on the first try; when it needs one
-# and make runs on a terminal, `signin` sets up libsecret and the push is tried again with prompts.
+# then to every other remote, to each push URL that `repolisted` allows. Git does not ask for a
+# password on the first try; when it needs one and make runs on a terminal, `signin` sets up
+# libsecret and the push is tried again with prompts.
 push() {
-	local folder=$1 branch remote remotes failed=0 name="" log user
+	local folder=$1 branch remote remotes failed=0 name="" urls url targets target
 	if [ "$folder" != . ]; then
 		name="$folder "
 	fi
@@ -190,23 +191,68 @@ push() {
 		return 0
 	fi
 	remotes=$(git -C "$folder" remote)
-	log=$(mktemp)
 	for remote in $(grep -x origin <<< "$remotes"; grep -vx origin <<< "$remotes"); do
-		user=$(githubuser "$folder" "$remote")
-		if run "Push $name$branch to $remote" pushonce "$folder" "$remote" "$branch" "$log"; then
+		mapfile -t urls < <(git -C "$folder" remote get-url --push --all "$remote")
+		targets=()
+		for url in "${urls[@]}"; do
+			if repolisted "$url"; then
+				targets+=("$url")
+			fi
+		done
+		if [ "${#targets[@]}" = 0 ]; then
 			continue
-		elif grep -q 'terminal prompts disabled' "$log" && [ -t 0 ] && signin "$folder" "$remote" &&
-			stream "Push $name$branch to $remote after the sign-in" env GIT_TERMINAL_PROMPT=1 \
-				git -C "$folder" ${user:+-c credential.username=$user} push -q "$remote" "$branch"; then
-			continue
+		elif [ "${#targets[@]}" = "${#urls[@]}" ]; then
+			pushto "$folder" "Push $name$branch to $remote" "$branch" "$remote" "${urls[0]}" ||
+				failed=1
+		else
+			for target in "${targets[@]}"; do
+				pushto "$folder" "Push $name$branch to $target" "$branch" "$target" "$target" ||
+					failed=1
+			done
 		fi
-		failed=1
 	done
-	rm -f "$log"
 	return $failed
 }
 
-# pushonce <folder> <remote> <branch> <log>: one push without prompts; its errors also go to <log>.
+# repolisted <url>: tells whether to push to <url> by the list MAKE_REPO_LIST, one URL a line. A URL
+# that is not there yet is added and pushed; `#<url>` is not pushed.
+repolisted() {
+	local url=$1 list=${MAKE_REPO_LIST:-scripts/repo.list} line
+	if [ -f "$list" ]; then
+		while IFS= read -r line || [ -n "$line" ]; do
+			line=${line%"${line##*[![:space:]]}"}
+			if [ "$line" = "$url" ]; then
+				return 0
+			elif [ "${line:0:1}" = "#" ] && [ "$(sed 's/^#[[:space:]]*//' <<< "$line")" = "$url" ]; then
+				info "Skip $url, it is commented out in $(basename "$list")"
+				return 1
+			fi
+		done < "$list"
+	fi
+	echo "$url" >> "$list"
+	info "Add $url to $(basename "$list")"
+	return 0
+}
+
+# pushto <folder> <label> <branch> <target> <url>: pushes <branch> to <target>, a remote or <url>.
+pushto() {
+	local folder=$1 label=$2 branch=$3 target=$4 url=$5 log user status=0
+	log=$(mktemp)
+	user=$(githubuser "$url")
+	if run "$label" pushonce "$folder" "$target" "$branch" "$log"; then
+		status=0
+	elif grep -q 'terminal prompts disabled' "$log" && [ -t 0 ] && signin "$url" &&
+		stream "$label after the sign-in" env GIT_TERMINAL_PROMPT=1 \
+			git -C "$folder" ${user:+-c credential.username=$user} push -q "$target" "$branch"; then
+		status=0
+	else
+		status=1
+	fi
+	rm -f "$log"
+	return $status
+}
+
+# pushonce <folder> <target> <branch> <log>: one push without prompts; its errors also go to <log>.
 pushonce() {
 	local status
 	env GIT_TERMINAL_PROMPT=0 git -C "$1" push -q "$2" "$3" 2> "$4"
@@ -215,14 +261,13 @@ pushonce() {
 	return $status
 }
 
-# signin <folder> <remote>: makes git keep passwords in the keyring of the desktop (libsecret):
-# installs the helper when it is missing, sets `credential.helper` when none is set, then tells
-# what to type.
+# signin <url>: makes git keep passwords in the keyring of the desktop (libsecret): installs the
+# helper when it is missing, sets `credential.helper` when none is set, then tells what to type.
 # NOTE: Arch and Manjaro ship the helper with git and need only the library; Fedora and openSUSE
 # have the package git-credential-libsecret; Debian and Ubuntu ship only its source with git, so it
 # is built into ~/.local/bin.
 signin() {
-	local folder=$1 remote=$2 helper url user token
+	local url=$1 helper user token
 	if ! helper=$(libsecrethelper); then
 		run "Install libsecret for git" installlibsecret || return 1
 		helper=$(libsecrethelper) || { fail "git-credential-libsecret does not work"; return 1; }
@@ -231,8 +276,7 @@ signin() {
 		run "Set credential.helper to libsecret" git config --global credential.helper "$helper" ||
 			return 1
 	fi
-	url=$(git -C "$folder" remote get-url --push "$remote")
-	if user=$(githubuser "$folder" "$remote"); then
+	if user=$(githubuser "$url"); then
 		info "Sign in to $url as $user with a token as the password; git keeps it in the keyring."
 		token="https://github.com/settings/tokens/new?scopes=repo&description=$(basename "$url" .git)"
 		info "Make the token (scope repo) at $token"
@@ -241,11 +285,9 @@ signin() {
 	fi
 }
 
-# githubuser <folder> <remote>: prints the owner of a GitHub remote, the account that pushes there.
+# githubuser <url>: prints the owner of a GitHub repository, the account that pushes there.
 githubuser() {
-	local url
-	url=$(git -C "$1" remote get-url --push "$2") || return 1
-	url=${url#*://}
+	local url=${1#*://}
 	url=${url#*@}
 	case $url in
 	github.com/*/* | github.com:*/*)

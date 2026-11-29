@@ -32,6 +32,7 @@ ENGINE := electron
 
 COMMIT_FILE := scripts/commit.txt
 COMMIT_RUN := scripts/commit.run
+REPO_LIST := $(CURDIR)/scripts/repo.list
 LIBRARIES := $(notdir $(wildcard lib/*))
 
 # NOTE: `make V=1` also prints every command. Colors are on when the output is a terminal;
@@ -41,8 +42,8 @@ V := 0
 TERMINAL := $(shell if [ -t 2 ] && [ "$$TERM" != dumb ]; then echo 1; fi)
 COLOR := $(if $(NO_COLOR),,$(TERMINAL))
 LIVE := $(if $(filter 1,$(V)),,$(TERMINAL))
-SAY := MAKE_VERBOSE=$(V) MAKE_COLOR=$(COLOR) MAKE_LIVE=$(LIVE) MAKE_BUILD_NAME=$(BUILD_NAME) && \
-	source scripts/makefile.sh &&
+SAY := MAKE_VERBOSE=$(V) MAKE_COLOR=$(COLOR) MAKE_LIVE=$(LIVE) MAKE_BUILD_NAME=$(BUILD_NAME) \
+	MAKE_REPO_LIST=$(REPO_LIST) && source scripts/makefile.sh &&
 
 all: prepare mql5 samples metabox metabox.exe mt5expert ex5 commit
 	@$(SAY) ok "Everything is built in $(BUILD_NAME)"

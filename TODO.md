@@ -53,6 +53,7 @@ move to the sections below.
 - [x] `make commit` pushes only after a new commit; a failed push stays pending.
 - [x] GitHub sign-in: the owner of the remote is the user name, only the token is asked, the link
       to make the token is printed.
+- [x] scripts/repo.list: push URLs from git; a new one is added and pushed, `#<url>` is skipped.
 - [ ] Check the libsecret sign-in on the real desktop (only Ubuntu build and a fake server tried).
 
 ### Now: Minimax late start, its window on the chart, calm panes (2026-11-29)
