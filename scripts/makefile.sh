@@ -202,7 +202,8 @@ push() {
 		if [ "${#targets[@]}" = 0 ]; then
 			continue
 		elif [ "${#targets[@]}" = "${#urls[@]}" ]; then
-			pushto "$folder" "Push $name$branch to $remote" "$branch" "$remote" "${urls[0]}" ||
+			target=$(printf '%s, ' "${urls[@]}")
+			pushto "$folder" "Push $name$branch to ${target%, }" "$branch" "$remote" "${urls[0]}" ||
 				failed=1
 		else
 			for target in "${targets[@]}"; do
