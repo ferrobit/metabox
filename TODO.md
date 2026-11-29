@@ -31,6 +31,12 @@ move to the sections below.
       (`samples` x `ticks`), the window keeps what is inside its time.
 - [x] Stand scenes, `deskcheck` checks, docs for all of the above.
 
+### Now: make output (2026-11-29)
+
+- [x] A step is one terminal line: `▶ <step>…` becomes `✔ <step> <time>`
+      when done, no second line; the ellipsis goes away at the end.
+- [x] Shell functions of the make rules in scripts/makefile.sh.
+
 ### Remarks found on the way
 
 - [x] Minimax started at the very beginning of the test data has no history

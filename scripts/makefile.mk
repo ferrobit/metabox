@@ -30,45 +30,14 @@ COMMIT_RUN := scripts/commit.run
 LIBRARIES := $(notdir $(wildcard lib/*))
 
 # NOTE: `make V=1` also prints every command. Colors are on when the output is a terminal;
-# `make COLOR=0` or the variable NO_COLOR turns them off.
+# `make COLOR=0` or the variable NO_COLOR turns them off. The functions of the recipes (`run`,
+# `stream`, `start`, `stop`, `ok`, `info`, `fail`) live in scripts/makefile.sh.
 V := 0
-COLOR := $(shell if [ -t 2 ] && [ -z "$$NO_COLOR" ] && [ "$$TERM" != dumb ]; then echo 1; fi)
-
-ifeq ($(COLOR),1)
-C_STEP := \033[1;36m
-C_OK := \033[1;32m
-C_ERROR := \033[1;31m
-C_INFO := \033[0;37m
-C_DIM := \033[2m
-C_OFF := \033[0m
-endif
-
-# NOTE: Every recipe line starts with these shell functions. `run <label> <command...>` prints
-# the step, keeps the standard error of the command and shows it dimmed after a success or red
-# after a failure, with the time the step took.
-SAY := \
-	step() { printf '$(C_STEP)▶ %s$(C_OFF)\n' "$$*"; }; \
-	ok() { printf '$(C_OK)✔ %s$(C_OFF)\n' "$$*"; }; \
-	info() { printf '$(C_INFO)  %s$(C_OFF)\n' "$$*"; }; \
-	fail() { printf '$(C_ERROR)✘ %s$(C_OFF)\n' "$$*" >&2; }; \
-	size() { du -h "$$1" | cut -f1 | sed 's/[KMG]$$/ &B/'; }; \
-	run() { \
-		local label=$$1 log status start=$$SECONDS; shift; \
-		step "$$label"; \
-		if [ "$(V)" = 1 ]; then printf '$(C_DIM)  %s$(C_OFF)\n' "$$*"; fi; \
-		log=$$(mktemp); \
-		if "$$@" 2> "$$log"; then \
-			if [ -s "$$log" ]; then printf '$(C_DIM)'; sed 's/^/  /' "$$log"; printf '$(C_OFF)'; fi; \
-			rm -f "$$log"; \
-			printf '$(C_OK)✔ %s$(C_OFF)$(C_DIM) · %ss$(C_OFF)\n' "$$label" $$((SECONDS - start)); \
-		else \
-			status=$$?; \
-			printf '$(C_ERROR)' >&2; sed 's/^/  /' "$$log" >&2; printf '$(C_OFF)' >&2; \
-			rm -f "$$log"; \
-			fail "$$label failed (exit $$status)"; \
-			return $$status; \
-		fi; \
-	};
+TERMINAL := $(shell if [ -t 2 ] && [ "$$TERM" != dumb ]; then echo 1; fi)
+COLOR := $(if $(NO_COLOR),,$(TERMINAL))
+LIVE := $(if $(filter 1,$(V)),,$(TERMINAL))
+SAY := MAKE_VERBOSE=$(V) MAKE_COLOR=$(COLOR) MAKE_LIVE=$(LIVE) MAKE_BUILD_NAME=$(BUILD_NAME) && \
+	source scripts/makefile.sh &&
 
 all: prepare mql5 samples metabox metabox.exe mt5expert commit
 	@$(SAY) ok "Everything is built in $(BUILD_NAME)"
@@ -81,9 +50,8 @@ prepare:
 # NOTE: Linux metabox runs the Electron installed in the system; Windows metabox uses WebView2.
 metabox: prepare mql5 samples
 	@mkdir -p $(BUILD_DIR)
-	@$(SAY) run "Build metabox for Linux" \
-		$(GO) build -ldflags "$(LDFLAGS)" -o $(METABOX) \
-		./cmd/metabox && info "$(BUILD_NAME)/metabox, $$(size $(METABOX))"
+	@$(SAY) run --file $(METABOX) "Build metabox for Linux" \
+		$(GO) build -ldflags "$(LDFLAGS)" -o $(METABOX) ./cmd/metabox
 
 # NOTE: Go takes a .syso file only from the package folder, so the external linker adds the
 # resources instead.
@@ -91,10 +59,11 @@ metabox.exe: prepare mql5 samples
 	@mkdir -p $(dir $(WINDOWS_RESOURCES))
 	@$(SAY) run "Compile Windows resources" \
 		$(WINDRES) -I pkg/ports/windows -O coff -o $(WINDOWS_RESOURCES) pkg/ports/windows/metabox.rc
-	@$(SAY) run "Build metabox.exe for Windows" \
+	@$(SAY) run --file $(METABOX_EXE) "Build metabox.exe for Windows" \
 		env CGO_ENABLED=1 GOOS=windows GOARCH=amd64 CC=$(WINCC) \
-		$(GO) build -ldflags "$(LDFLAGS) -H windowsgui -linkmode external -extldflags $(WINDOWS_RESOURCES)" \
-		-o $(METABOX_EXE) ./cmd/metabox && info "$(BUILD_NAME)/metabox.exe, $$(size $(METABOX_EXE))"
+		$(GO) build \
+		-ldflags "$(LDFLAGS) -H windowsgui -linkmode external -extldflags $(WINDOWS_RESOURCES)" \
+		-o $(METABOX_EXE) ./cmd/metabox
 
 commit: metabox metabox.exe mt5expert
 	@$(SAY) for library in $(LIBRARIES); do \
@@ -115,41 +84,15 @@ commit: metabox metabox.exe mt5expert
 		info "No $(COMMIT_FILE), nothing to commit"; \
 	fi
 
-define stop_metabox
-	@$(SAY) if pgrep -x metabox > /dev/null; then \
-		step "Stop the running metabox"; \
-		pkill -x metabox || true; \
-		for attempt in $$(seq 50); do pgrep -x metabox > /dev/null || break; sleep 0.1; done; \
-	fi
-endef
-
-define wait_metabox
-	@$(SAY) for attempt in $$(seq 50); do \
-		sleep 0.1; \
-		pgrep -x metabox > /dev/null || break; \
-		if curl -s $(URL) | grep -qi '<title>metabox</title>'; then \
-			ok "metabox is running at $(URL)"; \
-			info "log: $(BUILD_NAME)/metabox.log"; \
-			exit 0; \
-		fi; \
-	done; \
-	fail "metabox did not start, see $(BUILD_NAME)/metabox.log:"; \
-	printf '$(C_ERROR)' >&2; sed 's/^/  /' $(METABOX_LOG) >&2; printf '$(C_OFF)' >&2; exit 1
-endef
-
 run:
-	$(stop_metabox)
+	@$(SAY) stop
 	@$(MAKE) --no-print-directory metabox
-	@$(SAY) step "Start metabox ($(ENGINE))"
-	@nohup $(METABOX) --engine $(ENGINE) > $(METABOX_LOG) 2>&1 &
-	$(wait_metabox)
+	@$(SAY) start "Start metabox ($(ENGINE))" $(URL) $(METABOX_LOG) $(METABOX) --engine $(ENGINE)
 
 serve:
-	$(stop_metabox)
+	@$(SAY) stop
 	@$(MAKE) --no-print-directory metabox
-	@$(SAY) step "Start the metabox server"
-	@nohup $(METABOX) --serve > $(METABOX_LOG) 2>&1 &
-	$(wait_metabox)
+	@$(SAY) start "Start the metabox server" $(URL) $(METABOX_LOG) $(METABOX) --serve
 
 mql5: prepare
 	@$(SAY) run "Generate the MQL5 API" $(GO) run ./cmd/mql5gen
@@ -162,25 +105,25 @@ format:
 
 mt5expert: prepare mql5
 	@mkdir -p $(BUILD_DIR)
-	@$(SAY) run "Build metabox.dll for MetaTrader 5" \
+	@$(SAY) run --file $(METABOX_DLL) "Build metabox.dll for MetaTrader 5" \
 		env CGO_ENABLED=1 GOOS=windows GOARCH=amd64 CC=$(MT5CC) \
-		$(GO) build -buildmode=c-shared -ldflags "$(LDFLAGS)" -o $(METABOX_DLL) ./cmd/mt5expert && \
-		info "$(BUILD_NAME)/metabox.dll, $$(size $(METABOX_DLL))"
+		$(GO) build -buildmode=c-shared -ldflags "$(LDFLAGS)" -o $(METABOX_DLL) ./cmd/mt5expert
 
 test: prepare
-	@$(SAY) run "Test the Go packages" $(GO) test -cover ./...
+	@$(SAY) stream "Test the Go packages" $(GO) test -cover ./...
 	@$(MAKE) --no-print-directory -C $(SERIES_DIR) test
 
 NODE := node
 SHOTS :=
 
 shots:
-	@$(SAY) run "Take the UI screenshots" $(NODE) scripts/uishots.js $(SHOTS)
+	@$(SAY) stream "Take the UI screenshots" $(NODE) scripts/uishots.js $(SHOTS)
 
 DESKCHECK :=
 
 deskcheck: metabox
-	@$(SAY) run "Check the robots on the real server" $(NODE) scripts/deskcheck.js --binary $(METABOX) \
+	@$(SAY) stream "Check the robots on the real server" \
+		$(NODE) scripts/deskcheck.js --binary $(METABOX) \
 		$(DESKCHECK)
 
 samples: prepare
