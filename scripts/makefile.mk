@@ -78,12 +78,13 @@ commit: metabox metabox.exe mt5expert ex5
 			fail "lib/$$library is not a git repository, $$file is kept"; \
 		else \
 			run "Commit lib/$$library: $$(head -n 1 $$file)" bash -c "git -C lib/$$library add -A && \
-				git -C lib/$$library commit -q -F $(CURDIR)/$$file" && rm -f $$file || exit 1; \
+				git -C lib/$$library commit -q -F $(CURDIR)/$$file" && rm -f $$file && \
+				push lib/$$library || exit 1; \
 		fi; \
 	done
 	@$(SAY) if [ -f $(COMMIT_FILE) ]; then \
 		run "Commit: $$(head -n 1 $(COMMIT_FILE))" bash -c "git add -A && \
-			git commit -q -F $(COMMIT_FILE)" && rm -f $(COMMIT_FILE); \
+			git commit -q -F $(COMMIT_FILE)" && rm -f $(COMMIT_FILE) && push .; \
 	else \
 		info "No $(COMMIT_FILE), nothing to commit"; \
 	fi

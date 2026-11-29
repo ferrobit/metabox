@@ -45,6 +45,7 @@ move to the sections below.
 - [x] Done steps in the default color of the terminal, not white.
 - [x] Results on the step line in gray: `✔ <step> · <N>s · <result>`; generators print a
       short summary without their name, built files without parentheses.
+- [x] After a commit `make` pushes the current branch to every remote (libraries too).
 
 ### Now: Minimax late start, its window on the chart, calm panes (2026-11-29)
 

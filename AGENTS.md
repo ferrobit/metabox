@@ -196,7 +196,9 @@
 - The user makes commits through `make`: the phony target `commit`, the last
   step of `all`, runs after `metabox`, `metabox.exe` and `mt5expert` are built. If
   `scripts/commit.txt` exists, it runs `git add -A`, `git commit -F
-  scripts/commit.txt` and deletes the file. It never pushes.
+  scripts/commit.txt`, deletes the file and pushes the current branch to every remote of
+  `git remote` (`push` in `scripts/makefile.sh`; a library is pushed the same way after its
+  commit, a detached HEAD is not pushed).
 - After every change, show the commit message in your reply and write the
   same text to `scripts/commit.txt`. Keep a single file: if it already
   exists, overwrite it.

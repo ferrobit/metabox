@@ -176,6 +176,23 @@ stop() {
 	fi
 }
 
+# push <folder>: pushes the current branch of the git repository in <folder> to every remote.
+push() {
+	local folder=$1 branch remote failed=0 name=""
+	if [ "$folder" != . ]; then
+		name="$folder "
+	fi
+	if ! branch=$(git -C "$folder" symbolic-ref -q --short HEAD); then
+		info "Detached HEAD${name:+ in $folder}, nothing to push"
+		return 0
+	fi
+	for remote in $(git -C "$folder" remote); do
+		run "Push $name$branch to $remote" \
+			git -C "$folder" push -q "$remote" "$branch" || failed=1
+	done
+	return $failed
+}
+
 # mql5compile <wine> <metaeditor> <root> <source> <origin>: compiles one MQL5 program of the copy
 # <root> with MetaEditor. The errors go to the standard output, the warnings to the standard error;
 # paths of <root> are shown as <origin>.
