@@ -211,7 +211,23 @@ function checkPlots(report, plots, robots, range) {
       report.check(plot.time.length === 0 || (plot.time[0] >= range.from && plot.time[plot.time.length - 1] <=
         plots.time), `${record.name} line "${plot.title}" lies inside the time of the replay`);
     }
-    for (const shown of record.spectra || []) {
+    for (const shown of (record.spectra || []).filter((item) => item.kind === 'curve')) {
+      const values = shown.levels.filter((level) => level !== null).map((level) => shown.base + level);
+      const low = values.reduce((result, value) => Math.min(result, value), Infinity);
+      const high = values.reduce((result, value) => Math.max(result, value), -Infinity);
+      let step = 0;
+      for (let index = 1; index < values.length; index++) {
+        step = Math.max(step, Math.abs(values[index] - values[index - 1]));
+      }
+      report.check(values.length >= 2 && values.length === shown.levels.length && shown.span > 0,
+        `${record.name} (${robot.id}) curve "${shown.title}": ${values.length} points over ${shown.span / 1000} s`);
+      report.check(low >= range.low * (1 - PRICE_MARGIN) && high <= range.high * (1 + PRICE_MARGIN) &&
+        step <= (range.high - range.low) * STEP_SHARE, `${record.name} curve "${shown.title}" stays near the ` +
+        `prices and has no jumps: ${low} .. ${high}, largest step ${step.toPrecision(3)}`);
+      report.check(shown.time >= range.from && shown.time <= plots.time,
+        `${record.name} curve "${shown.title}" is of a moment inside the replay`);
+    }
+    for (const shown of (record.spectra || []).filter((item) => item.kind !== 'curve')) {
       const levels = shown.levels.filter((level) => level !== null && level >= 0);
       report.check(levels.length >= 2 && levels.length === shown.levels.length && shown.top > 1 && shown.window > 0,
         `${record.name} (${robot.id}) spectrum "${shown.pane}": ${levels.length} levels up to ${shown.top} waves ` +
@@ -238,19 +254,99 @@ async function checkSpectra(report, call, terminal, plots) {
     const find = (answer) => ((answer.robots.find((item) => item.robot === record.robot) || {}).spectra || [])
       .find((item) => item.key === shown.key);
     const [latest, earliest] = [find(end), find(first)];
+    const name = `${record.name} ${shown.kind === 'curve' ? 'curve' : 'spectrum'}`;
     report.check(!!latest && latest.time === shown.time && latest.picked === shown.picked,
-      `${record.name} spectrum of a moment after the replay is the last one`);
+      `${name} of a moment after the replay is the last one`);
     if (!earliest) {
-      report.check(false, `${record.name} has a spectrum of the start of the replay`);
+      report.check(false, `${name} of the start of the replay is kept`);
       continue;
     }
     const moment = Math.floor((earliest.time + shown.time) / 2);
     const middle = find(await call('GET', `${address}${moment}`));
     report.check(!!middle && middle.time <= moment && middle.time > earliest.time && middle.time < shown.time &&
       middle.levels.length === shown.levels.length && middle.span > 0,
-    `${record.name} spectrum of the middle of the replay is of that moment: ${earliest.time} < ` +
-      `${middle ? middle.time : 'none'} <= ${moment}, period ${middle ? middle.picked : 0} ${shown.unit}`);
+    `${name} of the middle of the replay is of that moment: ${earliest.time} < ` +
+      `${middle ? middle.time : 'none'} <= ${moment}${shown.kind === 'curve' ? '' :
+        `, period ${middle ? middle.picked : 0} ${shown.unit}`}`);
   }
+}
+
+// NOTE: The inputs of a robot that works are changed in place: the robot starts again with them, keeps
+// its place and its id, and the journal tells it. A wrong value is refused and the robot goes on as it was.
+async function checkInputs(report, call, terminal) {
+  const robot = terminal.instances[0];
+  if (!robot) {
+    return;
+  }
+  const address = `/api/desk/terminals/${terminal.id}/robots/${robot.id}`;
+  const changed = await call('PUT', address, { inputs: { ...robot.inputs, lots: 0.02 } });
+  const after = changed.instances.find((item) => item.id === robot.id);
+  report.check(!!after && after.inputs.lots === 0.02 && changed.instances.length === terminal.instances.length &&
+    changed.instances[0].id === robot.id, `${robot.name} (${robot.id}) took other inputs in place: lots ` +
+    `${robot.inputs.lots} became ${after ? after.inputs.lots : 'none'}`);
+  report.check(changed.journal.some((line) => line.text.includes('other inputs')),
+    'the journal tells that the robot started again with other inputs');
+  let refused = '';
+  try {
+    await call('PUT', address, { inputs: { ...robot.inputs, lots: -1 } });
+  } catch (error) {
+    refused = error.message;
+  }
+  const kept = (await call('GET', `/api/desk/terminals/${terminal.id}`)).instances.find((item) => item.id === robot.id);
+  report.check(refused !== '' && !!kept && kept.inputs.lots === 0.02 && kept.state === after.state,
+    `wrong inputs are refused and the robot goes on: ${refused.slice(0, 80)}`);
+}
+
+// NOTE: A robot attached in the middle of the data asks the terminal for the ticks before its start (CopyTicks):
+// Minimax has its whole window at once, so its filtered line is there after the first tick of the replay.
+async function checkHistory(report, call, terminal) {
+  const first = terminal.history.length ? terminal.history[0].time : 0;
+  const start = Math.floor((first + terminal.time) / 2);
+  let late = await call('POST', '/api/desk/terminals', { kind: 'emulator', name: 'Check · history', balance: 10000,
+    currency: 'USD', leverage: 100, hedging: false, speed: -1, paused: true, start, sources: terminal.sources });
+  const address = `/api/desk/terminals/${late.id}`;
+  late = await call('POST', `${address}/robots`, { program: 'minimax', symbol: late.symbols[0].name, timeframe: 'M1',
+    inputs: { lots: 0.01 } });
+  const taken = late.journal.find((line) => line.text.includes('ticks of the history taken'));
+  report.check(!!taken && taken.text.includes('512 of 512 samples'), 'Minimax attached in the middle of the data ' +
+    `takes its window from the history: ${taken ? taken.text : 'no such line in the journal'}`);
+  const one = await call('POST', `${address}/step`);
+  const plots = await call('GET', `${address}/plots`);
+  const line = plots.robots.length ? plots.robots[0].plots[0] : { time: [] };
+  report.check(one.ticks === 1 && line.time.length === 2 && line.time[0] < start && line.time[1] >= start,
+    `its filtered line is there after the first tick: ${line.time.length} points, ${one.ticks} tick played`);
+  await call('DELETE', address);
+}
+
+// NOTE: A breakpoint stops the replay before the first tick at or after its moment; a step plays one tick
+// from there, Start plays on to the end of the data.
+async function checkBreaks(report, call, terminal) {
+  const address = `/api/desk/terminals/${terminal.id}`;
+  const first = terminal.history.length ? terminal.history[0].time : 0;
+  const moment = Math.floor((first + terminal.time) / 2);
+  const marked = await call('PUT', `${address}/breaks`, { breaks: [moment] });
+  report.check((marked.breaks || []).length === 1 && marked.breaks[0] === moment, `a breakpoint is set at ${moment}`);
+  await call('POST', `${address}/restart`);
+  const stopped = await waitFor('the replay did not stop at the breakpoint', REPLAY_TIMEOUT, async () => {
+    const snapshot = await call('GET', address);
+    return snapshot.state === 'running' || snapshot.state === 'restoring' ? null : snapshot;
+  });
+  report.check(stopped.state === 'paused' && stopped.break === moment && stopped.time < moment && stopped.ticks > 0 &&
+    stopped.ticks < terminal.ticks, `the replay stopped at the breakpoint: ${stopped.state}, clock ${stopped.time} < ` +
+    `${moment}, ${stopped.ticks} of ${terminal.ticks} ticks`);
+  const one = await call('POST', `${address}/step`);
+  const ten = await call('POST', `${address}/step?ticks=10`);
+  report.check(one.ticks === stopped.ticks + 1 && one.time >= moment && one.break === 0 && ten.ticks === one.ticks + 10 &&
+    ten.state === 'paused', `a step plays one tick over the breakpoint, ten more with ticks=10: ${stopped.ticks}, ` +
+    `${one.ticks}, ${ten.ticks}`);
+  const cleared = await call('PUT', `${address}/breaks`, { breaks: [] });
+  await call('POST', `${address}/start`);
+  const ended = await waitFor('the replay did not end after the breakpoint', REPLAY_TIMEOUT, async () => {
+    const snapshot = await call('GET', address);
+    return snapshot.state === 'running' || snapshot.state === 'restoring' ? null : snapshot;
+  });
+  report.check((cleared.breaks || []).length === 0 && ended.state === 'finished' && ended.ticks === terminal.ticks,
+    `without breakpoints the replay plays on to the end: ${ended.state}, ${ended.ticks} ticks`);
 }
 
 async function shoot(report, options, origin, plots, folder) {
@@ -383,7 +479,7 @@ async function run(options, call, report) {
   checkPlots(report, plots, terminal.instances, range);
   await checkSpectra(report, call, terminal, plots);
   console.log(`last bid ${bid.bid}, lines of ${plots.robots.length} robots, epoch ${plots.epoch}`);
-  return plots;
+  return { plots, terminal };
 }
 
 async function main() {
@@ -424,10 +520,15 @@ async function main() {
       return call('GET', '/api/about');
     });
     console.log(`server: ${binary} at ${origin}, scratch ${options.work}`);
-    const plots = await run(options, call, report);
+    const { plots, terminal } = await run(options, call, report);
     if (options.shots) {
       await shoot(report, options, origin, plots, shots);
     }
+    await checkInputs(report, call, terminal);
+    if (!terminal.halt) {
+      await checkBreaks(report, call, terminal);
+    }
+    await checkHistory(report, call, terminal);
     code = report.failures.length === 0 ? 0 : 1;
     console.log(code === 0 ? 'deskcheck: all checks passed' : `deskcheck: ${report.failures.length} checks FAILED`);
   } catch (error) {

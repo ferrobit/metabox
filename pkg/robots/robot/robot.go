@@ -13,7 +13,7 @@ type Journal interface {
 // NOTE: Plot describes a line a robot draws on the chart of its symbol: what it looks at when it
 // NOTE: decides. An empty Pane puts the line over the prices, lines with the same Pane share one
 // NOTE: pane under the prices and Pane is the title of that pane. Kind is set by the chart: a line
-// NOTE: over time or a spectrum. Unit names a sample of a spectrum ("ticks", "bars").
+// NOTE: over time, a spectrum or a curve. Unit names a sample of a spectrum ("ticks", "bars").
 type Plot struct {
 	Key    string `json:"key"`
 	Title  string `json:"title"`
@@ -39,10 +39,19 @@ type Spectrum interface {
 	Set(time int64, levels []float64, top, window, picked float64, span int64)
 }
 
+// NOTE: Curve takes a line that is drawn anew as a whole: the prices a robot has worked out at the
+// NOTE: moment `time` for the stretch of `span` milliseconds that ends at it, len(values) of them
+// NOTE: evenly in time. The values are copied. The chart shows the curve of the moment on the
+// NOTE: screen over the prices, so the earlier curves are kept.
+type Curve interface {
+	Draw(time int64, span int64, values []float64)
+}
+
 // NOTE: Chart is where a robot declares what it draws. It asks once, when it is created.
 type Chart interface {
 	Line(plot Plot) Line
 	Spectrum(plot Plot) Spectrum
+	Curve(plot Plot) Curve
 }
 
 type Input struct {
@@ -73,6 +82,7 @@ type NilJournal struct{}
 type NilChart struct{}
 type NilLine struct{}
 type NilSpectrum struct{}
+type NilCurve struct{}
 
 const (
 	LevelInfo    Level = "info"
@@ -89,6 +99,7 @@ const (
 const (
 	KindLine     = ""
 	KindSpectrum = "spectrum"
+	KindCurve    = "curve"
 )
 
 var (
@@ -96,6 +107,7 @@ var (
 	_ Chart    = NilChart{}
 	_ Line     = NilLine{}
 	_ Spectrum = NilSpectrum{}
+	_ Curve    = NilCurve{}
 )
 
 func (self NilJournal) Record(level Level, text string) {
@@ -114,4 +126,11 @@ func (self NilChart) Spectrum(plot Plot) Spectrum {
 
 func (self NilSpectrum) Set(time int64, levels []float64, top, window, picked float64,
 	span int64) {
+}
+
+func (self NilChart) Curve(plot Plot) Curve {
+	return NilCurve{}
+}
+
+func (self NilCurve) Draw(time int64, span int64, values []float64) {
 }

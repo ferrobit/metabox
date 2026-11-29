@@ -40,12 +40,16 @@
   packing rules and regenerates `proxy/hash.go`, `pkg/ports/mql5/include/metabox` and
   the handlers of `terminal`.
 - Do not edit generated MQL5 files: `wire.mqh`, `structs.mqh`, `trading.mqh`, `account.mqh`,
-  `environment.mqh`, `symbols.mqh`, `functions.mqh`, `events.mqh` (one file per `proxy` file) and
-  `experts/metabox/constants.mq5`.
+  `environment.mqh`, `symbols.mqh`, `timeseries.mqh`, `functions.mqh`, `events.mqh` (one file
+  per `proxy` file) and `experts/metabox/constants.mq5`.
 - Do not edit generated Go files of the emulator `pkg/market/providers/mt5/terminal`:
   `functions.go`, `trading.go`, `account.go`, `environment.go`, `symbols.go`, `events.go`. Change
-  `cmd/mql5gen/terminal.go` and run `make mql5`. `terminal.go`, `links.go`, `types.go` and
-  the tests stay hand-written.
+  `cmd/mql5gen/terminal.go` and run `make mql5`. `terminal.go`, `links.go`, `types.go`,
+  `ticks.go` and the tests stay hand-written.
+- A function that does not fit "arguments in, values out" (an array as a result, an answer in
+  several packets) is a manual function: name it in `manual` of `cmd/mql5gen/mql5gen.go` and
+  write its code by hand on both sides (`ticks.mqh` and `terminal/ticks.go` are the example).
+  Its wire structs, id and dispatch lines are still generated.
 - MQL5 files (`.mqh`, `.mql`, `.mq5`) use the C++ style of `.clang-format` in the project
   root (4 spaces, braces on the same line, `return x;`). Run `make format` after editing them;
   `make mql5` formats the generated files itself.
@@ -215,6 +219,8 @@
 - `pkg/desk` runs robots on terminal emulators: `virtual.Virtual` plus a replay of test data plus a
   loopback bridge per robot. Design and the HTTP API: `docs/architecture.md`.
 - A new endpoint of `/api/desk` gets a mock in `scripts/uishots/mock.js` in the same change.
+- No number of a robot is a constant in its code: it is an input of its `Program`, so the window
+  can change it (dialog "Robot Inputs" of a working robot, `Emulator.SetRobotInputs`).
 - A robot shows what it decides by: it asks `settings.Chart.Line(robot.Plot{...})` for its lines
   when it is created and adds points in `OnTick` (`docs/robots.md`, "Show what the robot looks
   at"). A new robot draws at least the line it trades on.

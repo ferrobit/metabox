@@ -1,6 +1,7 @@
 package virtual
 
 import (
+	"errors"
 	"math"
 	"testing"
 
@@ -14,6 +15,8 @@ type recorder struct {
 	types  []EnumTradeTransactionType
 	trades int
 }
+
+type failingHistory struct{}
 
 const (
 	StartTime  = 1767225600
@@ -68,6 +71,75 @@ func TestAccountInfo_Values(t *testing.T) {
 	require.InDelta(t, 8890, float64(virtual.AccountInfoDouble(types.AccountMarginFree)), 1e-6)
 	require.InDelta(t, 9990.0/1100*100,
 		float64(virtual.AccountInfoDouble(types.AccountMarginLevel)), 1e-6)
+}
+
+func TestCopyTicks_History(t *testing.T) {
+	virtual := makeVirtual(t, types.AccountMarginModeRetailHedging)
+	var ticks []MqlTick
+	{
+		require.Equal(t, Int(-1), virtual.CopyTicks(TestSymbol, &ticks, 3, 0, 10))
+		require.Equal(t, Int(types.ErrHistoryNotFound), virtual.GetLastError())
+		require.Equal(t, Int(-1), virtual.CopyTicksRange(TestSymbol, &ticks, 3, 0, 0))
+		require.Equal(t, Int(types.ErrHistoryNotFound), virtual.GetLastError())
+	}
+	tape := NewTape()
+	virtual.SetHistory(tape)
+	for index := range 3000 {
+		moment := Long(StartTime*1000 + 500*index)
+		require.NoError(t, tape.Add(TestSymbol, &MqlTick{Time: Datetime(moment / 1000),
+			Bid: 1.1 + Double(index)*0.00001, Ask: 1.1001 + Double(index)*0.00001, TimeMsc: moment,
+			Flags: Uint(types.TickFlagBid | types.TickFlagAsk)}))
+	}
+	require.Error(t, tape.Add(TestSymbol, &MqlTick{TimeMsc: 1}))
+	require.Error(t, tape.Add(TestSymbol, nil))
+	first, last := Ulong(StartTime*1000), Ulong(StartTime*1000+500*2999)
+	{
+		require.Equal(t, Int(DefaultTicks), virtual.CopyTicks(TestSymbol, &ticks, 3, 0, 0))
+		require.Len(t, ticks, DefaultTicks)
+		require.Equal(t, Long(last), ticks[DefaultTicks-1].TimeMsc)
+		require.Equal(t, Long(last)-500*(DefaultTicks-1), ticks[0].TimeMsc)
+		require.Equal(t, Int(5), virtual.CopyTicks(TestSymbol, &ticks, 1, 0, 5))
+		require.Equal(t, Long(last)-2000, ticks[0].TimeMsc)
+		require.Equal(t, Int(3000), virtual.CopyTicks(TestSymbol, &ticks, 3, 0, 1<<30))
+		require.Equal(t, Long(first), ticks[0].TimeMsc)
+	}
+	{
+		require.Equal(t, Int(4), virtual.CopyTicks(TestSymbol, &ticks, 3, first+1000, 4))
+		require.Equal(t, Long(first)+1000, ticks[0].TimeMsc)
+		require.Equal(t, Long(first)+2500, ticks[3].TimeMsc)
+		require.Equal(t, Int(2), virtual.CopyTicks(TestSymbol, &ticks, 3, last-500, 100))
+		require.Equal(t, Int(0), virtual.CopyTicks(TestSymbol, &ticks, 3, last+1, 100))
+		require.Empty(t, ticks)
+		require.Equal(t, Int(0), virtual.CopyTicks(TestSymbol, &ticks, 3, 1<<63+5, 100))
+	}
+	{
+		require.Equal(t, Int(3), virtual.CopyTicksRange(TestSymbol, &ticks, 3, first+1,
+			first+1500))
+		require.Equal(t, Long(first)+500, ticks[0].TimeMsc)
+		require.Equal(t, Long(first)+1500, ticks[2].TimeMsc)
+		require.Equal(t, Int(3000), virtual.CopyTicksRange(TestSymbol, &ticks, 3, 0, 0))
+		require.Equal(t, Int(1), virtual.CopyTicksRange(TestSymbol, &ticks, 3, last, 1<<63+5))
+		require.Equal(t, Int(-1), virtual.CopyTicksRange(TestSymbol, &ticks, 3, last, first))
+		require.Equal(t, Int(types.ErrInvalidParameter), virtual.GetLastError())
+		require.Empty(t, ticks)
+	}
+	{
+		require.Equal(t, Int(0), virtual.CopyTicks(TestSymbol, &ticks, 2, 0, 10))
+		require.Equal(t, Int(0), virtual.CopyTicksRange(TestSymbol, &ticks, 2, 0, 0))
+		require.Equal(t, Int(-1), virtual.CopyTicks("GBPUSD", &ticks, 3, 0, 10))
+		require.Equal(t, Int(types.ErrMarketUnknownSymbol), virtual.GetLastError())
+		require.Equal(t, Int(-1), virtual.CopyTicks(TestSymbol, nil, 3, 0, 10))
+		require.Equal(t, Int(types.ErrInvalidParameter), virtual.GetLastError())
+		require.Equal(t, Int(-1), virtual.CopyTicksRange(TestSymbol, nil, 3, 0, 0))
+	}
+	{
+		virtual.SetHistory(failingHistory{})
+		require.Equal(t, Int(-1), virtual.CopyTicks(TestSymbol, &ticks, 3, 0, 10))
+		require.Equal(t, Int(types.ErrHistoryLoadErrors), virtual.GetLastError())
+		require.Equal(t, Int(-1), virtual.CopyTicksRange(TestSymbol, &ticks, 3, 0, 0))
+		require.Equal(t, Int(types.ErrNotEnoughMemory), virtual.GetLastError())
+		require.Empty(t, ticks)
+	}
 }
 
 func TestDispatch_Transactions(t *testing.T) {
@@ -583,4 +655,15 @@ func (self *recorder) OnTradeTransaction(trans *MqlTradeTransaction, request *Mq
 
 func (self *recorder) OnTrade() {
 	self.trades++
+}
+
+func (self failingHistory) Recent(symbol string, count int, ticks *[]MqlTick) error {
+	*ticks = append(*ticks, MqlTick{})
+	return errors.New("the history is broken")
+}
+
+func (self failingHistory) Range(symbol string, from, to Long, count int,
+	ticks *[]MqlTick) error {
+	*ticks = append(*ticks, make([]MqlTick, count)...)
+	return nil
 }

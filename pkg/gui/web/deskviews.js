@@ -302,6 +302,7 @@ function robotMenu(worker) {
   return [
     { label: "Open", action: () => openRobot(worker.id) },
     { label: running ? "Stop" : "Start", action: () => desk.setRobotStatus(worker.id, running ? "stopped" : "running") },
+    { label: "Inputs…", action: () => openInputsDialog(worker.id) },
     "-",
     { label: "Open Chart", action: () => openSymbol("chart", { kind: "live", provider: worker.terminal,
       symbol: worker.symbol }) },
@@ -1008,6 +1009,8 @@ class AccountChart {
 
 const STRIP_INPUTS = 4;
 const STRIP_SPARK = [72, 18];
+const STEP_MANY = 10;
+const BREAK_REACH = 0.01;
 const REPLAY_STATES = { running: ["ok", "Playing"], paused: ["idle", "Paused"], finished: ["accent", "Finished"],
   restoring: ["warn", "Restoring"], error: ["bad", "Error"] };
 
@@ -1040,7 +1043,7 @@ class RobotStrip {
     this.element.hidden = true;
     this.shape = "";
     this.parts = null;
-    this.picking = false;
+    this.picking = "";
   }
 
   get terminal() {
@@ -1076,16 +1079,30 @@ class RobotStrip {
     }).catch((error) => log(`${view.params.symbol}: ${error.message}`, "error"));
   }
 
-  setPicking(value) {
-    this.picking = value;
-    this.view.study.pick(value ? (time) => {
+  // NOTE: Two things are picked by a click on the chart: the start of the replay (one click ends the
+  // mode) and the breakpoints (the mode stays, so many are set in a row; a click on one takes it away).
+  setPicking(mode) {
+    this.picking = mode;
+    this.view.study.pick(mode ? (time) => {
       const item = this.terminal;
-      this.setPicking(false);
-      if (item) {
+      if (mode === "start") {
+        this.setPicking("");
+      }
+      if (item && mode === "start") {
         desk.setReplayStart(item.id, time);
+      } else if (item) {
+        desk.toggleBreak(item.id, time, this.reach());
       }
     } : null);
     this.update();
+  }
+
+  // NOTE: How near a click must be to a breakpoint to mean it: a share of the time on the screen.
+  reach() {
+    const study = this.view.study;
+    const frame = study.frame();
+    const source = study.source;
+    return frame && source ? Math.max(1, (source.time[frame[1]] - source.time[frame[0]]) * BREAK_REACH) : 1;
   }
 
   inputsText(worker) {
@@ -1102,6 +1119,8 @@ class RobotStrip {
       { label: "Start From the Beginning of the Data", disabled: !item.settings.start,
         action: () => desk.setReplayStart(item.id, 0) },
       { label: "Restart Replay", action: () => desk.restartTerminal(item.id) },
+      { label: `Remove All Breakpoints${item.breaks.length ? ` (${item.breaks.length})` : ""}`,
+        disabled: item.breaks.length === 0, action: () => desk.setBreaks(item.id, []) },
       "-",
       { label: "Attach Robot…", action: () => this.attach() },
       { label: "Edit Terminal…", action: () => openTerminalDialog(item.id) },
@@ -1127,25 +1146,38 @@ class RobotStrip {
         }, "text-button strip-play");
       play.classList.remove("button");
       play.title = finished ? "The test data is over: play it again from the chosen start" : playing ?
-        "Pause the replay: the account and the robots keep their state" :
-        "Feed the ticks of the test data to the robots from the chosen moment";
+        "Pause the replay: the account and the robots keep their state" : item.stop ?
+          "Play on from the breakpoint to the next one" :
+          "Feed the ticks of the test data to the robots from the chosen moment";
       play.disabled = item.state === "restoring" || item.state === "error";
       const speed = selectOf(desk.SPEEDS.map(([value, label]) => [String(value), label]),
         String(item.settings.speed));
       speed.classList.add("strip-speed");
       speed.title = "Speed of the replay";
       speed.addEventListener("change", () => desk.setTerminalSpeed(item.id, Number(speed.value)));
-      const pick = actionButton("Start From Here", "milestone", () => this.setPicking(!this.picking),
-        `text-button strip-pick${this.picking ? " active" : ""}`);
-      pick.classList.remove("button");
-      pick.title = "Then click on the chart: the replay will start from that moment. The account starts anew.";
-      pick.setAttribute("aria-pressed", String(this.picking));
-      pick.disabled = item.state === "restoring";
+      const toggle = (mode, glyph, hint) => {
+        const button = iconButton(glyph, hint, () => this.setPicking(this.picking === mode ? "" : mode));
+        button.classList.add("strip-pick", `strip-pick-${mode}`);
+        button.classList.toggle("active", this.picking === mode);
+        button.setAttribute("aria-pressed", String(this.picking === mode));
+        button.disabled = item.state === "restoring";
+        return button;
+      };
+      const pick = toggle("start", "milestone", "Start From Here. Press, then click a moment on the chart: the " +
+        "replay will start from it. The account starts anew.");
+      const stop = toggle("break", "debug-breakpoint", "Breakpoints. Press, then click moments on the chart: the " +
+        "replay stops at each of them, so you can look around and go on. A click on a breakpoint takes it away. " +
+        "Press again to finish.");
+      const step = iconButton("debug-step-over", "Step. Plays one tick of the test data and pauses: watch what " +
+        "the robot does tick by tick. With Shift it plays 10 ticks.", (event) => desk.stepTerminal(item.id,
+        event.shiftKey ? STEP_MANY : 1));
+      step.classList.add("strip-step");
+      step.disabled = item.state === "restoring" || item.state === "error" || finished;
       const more = iconButton("ellipsis", "Replay and terminal", () => menus.dropdown(more,
         () => this.replayMenu(item)));
       parts.state = pill("", "");
       parts.place = element("span", "strip-note");
-      replay.append(play, speed, pick, more, parts.state, parts.place);
+      replay.append(play, step, speed, pick, stop, more, parts.state, parts.place);
       nodes.push(replay);
     }
     for (const worker of workers) {
@@ -1166,8 +1198,9 @@ class RobotStrip {
         "Start the robot", () => desk.setRobotStatus(worker.id, running ? "stopped" : "running"));
       toggle.classList.add(running ? "stop" : "start");
       const more = iconButton("ellipsis", "Robot", () => menus.dropdown(more, () => robotMenu(worker)));
+      const tune = iconButton("settings", "Inputs of the robot…", () => openInputsDialog(worker.id));
       chip.append(name, state, inputs, element("span", "strip-caption", "Profit"), record.profit, record.trades,
-        toggle, more);
+        toggle, tune, more);
       parts.robots.push(record);
       nodes.push(chip);
     }
@@ -1201,6 +1234,7 @@ class RobotStrip {
       return;
     }
     const shape = [item.id, item.state, item.status, item.settings ? item.settings.speed : 0, this.picking,
+      item.stop || 0,
       ...workers.map((worker) => [worker.id, worker.status, worker.error].join("/"))].join("|");
     if (shape !== this.shape) {
       this.shape = shape;
@@ -1224,13 +1258,17 @@ class RobotStrip {
       record.trades.textContent = `${worker.trades} ${worker.trades === 1 ? "trade" : "trades"}`;
     });
     if (parts.state) {
-      const [kind, label] = item.halt ? ["bad", "No money"] : REPLAY_STATES[item.state] || ["", item.state];
+      const [kind, label] = item.halt ? ["bad", "No money"] : item.stop ? ["warn", "Breakpoint"] :
+        REPLAY_STATES[item.state] || ["", item.state];
       parts.state.className = kind ? `pill ${kind}` : "pill";
       parts.state.textContent = item.state === "restoring" && item.resume > 0 ?
         `${label} ${Math.floor(item.ticks / item.resume * 100)}%` : label;
-      parts.state.title = item.error || (item.halt ? `The replay is paused: ${item.halt}. Start plays on.` : "");
+      parts.state.title = item.error || (item.halt ? `The replay is paused: ${item.halt}. Start plays on.` :
+        item.stop ? `The replay stopped at the breakpoint of ${stamp(item.stop)}. Start plays on, Step plays one tick.` :
+          "");
       const start = item.settings.start > 0 ? stamp(item.settings.start) : "the beginning of the data";
-      parts.place.textContent = this.picking ? "Click on the chart to set the start of the replay" :
+      parts.place.textContent = this.picking === "start" ? "Click on the chart to set the start of the replay" :
+        this.picking ? `Click on the chart to add or remove breakpoints (${item.breaks.length} set)` :
         item.ticks > 0 ? `at ${stamp(item.clock)} · ${item.ticks.toLocaleString("en-US")} ticks` : `starts from ${start}`;
       parts.place.title = `The replay starts from ${start}`;
     }
@@ -1410,6 +1448,7 @@ class RobotView {
         actionButton("Start", "play", () => desk.setRobotStatus(worker.id, "running"), "primary"),
       actionButton("Chart", "graph-line", () => openSymbol("chart", { kind: "live", provider: worker.terminal,
         symbol: worker.symbol })),
+      actionButton("Inputs", "settings", () => openInputsDialog(worker.id)),
       ...demoOnly(actionButton("Run in Tester", "beaker", () => openRunDialog({ robot: worker.robot,
         inputs: worker.inputs }))),
       actionButton("Remove", "trash", () => confirmRemoveRobot(worker.id), "ghost"));

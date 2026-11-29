@@ -19,6 +19,9 @@ type Terminal struct {
 	result    MqlTradeResult
 	check     MqlTradeCheckResult
 	tick      MqlTick
+	history   []MqlTick
+	copied    Int
+	failure   Int
 	real      Double
 	integer   Long
 	text      string

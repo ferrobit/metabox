@@ -34,9 +34,17 @@ type testSpectrum struct {
 	span   int64
 }
 
+type testCurve struct {
+	count  int
+	time   int64
+	span   int64
+	values []float64
+}
+
 type testChart struct {
 	lines   []*testLine
 	spectra []*testSpectrum
+	curves  []*testCurve
 }
 
 const (
@@ -50,6 +58,7 @@ var (
 	_ robot.Chart    = &testChart{}
 	_ robot.Line     = &testLine{}
 	_ robot.Spectrum = &testSpectrum{}
+	_ robot.Curve    = &testCurve{}
 )
 
 // NOTE: The section as [b0, b1, b2, a1, a2] of the chart filter.
@@ -85,6 +94,16 @@ func (self *testChart) Spectrum(plot robot.Plot) robot.Spectrum {
 	return self.spectra[len(self.spectra)-1]
 }
 
+func (self *testChart) Curve(plot robot.Plot) robot.Curve {
+	self.curves = append(self.curves, &testCurve{})
+	return self.curves[len(self.curves)-1]
+}
+
+func (self *testCurve) Draw(time int64, span int64, values []float64) {
+	self.count++
+	self.time, self.span, self.values = time, span, append(self.values[:0], values...)
+}
+
 func (self *testSpectrum) Set(time int64, levels []float64, top, window, picked float64,
 	span int64) {
 	self.count++
@@ -111,6 +130,7 @@ func testInputs(changes map[string]float64) map[string]float64 {
 	for _, input := range Program.Inputs {
 		result[input.Key] = input.Value
 	}
+	result["clock"], result["restore"], result["history"] = 0, 0, 0
 	for key, value := range changes {
 		result[key] = value
 	}
@@ -143,6 +163,22 @@ func play(t *testing.T, server *virtual.Virtual, handler mt5.Handler, prices []f
 	}
 }
 
+func playFrom(t *testing.T, server *virtual.Virtual, tape *virtual.Tape, handler mt5.Handler,
+	prices []float64, first int) {
+	for index, bid := range prices {
+		var tick types.MqlTick
+		require.NoError(t, server.Tick(TestSymbol, &types.MqlTick{
+			Time: types.Datetime(TestStart + first + index), Bid: types.Double(bid),
+			Ask: types.Double(bid + 0.00008)}))
+		require.True(t, server.SymbolInfoTick(TestSymbol, &tick))
+		require.NoError(t, tape.Add(TestSymbol, &tick))
+		if handler != nil {
+			handler.OnTick()
+		}
+		server.Dispatch()
+	}
+}
+
 func dealComments(t *testing.T, server *virtual.Virtual) []string {
 	var result []string
 	require.True(t, server.HistorySelect(0, TestStart+TestTicks*10))
@@ -163,6 +199,57 @@ func TestFamilyName_Values(t *testing.T) {
 	require.Equal(t, "Chebyshev", FamilyName(FamilyChebyshev))
 	require.Equal(t, "unknown", FamilyName(-1))
 	require.Equal(t, "unknown", FamilyName(3))
+}
+
+func TestFilter_Advance(t *testing.T) {
+	var filter, reference Filter
+	require.True(t, filter.Design(FamilyBessel, 2, 40))
+	require.True(t, reference.Design(FamilyBessel, 2, 40))
+	filter.Reset(1)
+	reference.Reset(1)
+	{
+		require.Equal(t, 1.0, filter.Advance(2, 0))
+		require.Equal(t, 1.0, filter.Advance(2, -3))
+		require.Equal(t, 1.0, filter.Advance(2, math.NaN()))
+	}
+	{
+		for range 30 {
+			require.Equal(t, reference.Step(2), filter.Advance(2, 1))
+		}
+		require.Greater(t, filter.Advance(2, 1), 1.5)
+	}
+	{
+		filter.Reset(1)
+		reference.Reset(1)
+		for range 12 {
+			reference.Step(2)
+		}
+		require.InDelta(t, reference.Step(2), filter.Advance(2, 13), 5e-3)
+		require.Equal(t, 13.0/11, filter.stride)
+		require.Equal(t, 1.0, reference.stride)
+	}
+	{
+		filter.Reset(1)
+		reference.Reset(1)
+		for range 40 {
+			filter.Advance(2, 0.25)
+			filter.Advance(2, 0)
+		}
+		for range 20 {
+			reference.Advance(2, 0.5)
+		}
+		require.InDelta(t, reference.Advance(2, 0), filter.Advance(2, 0), 1e-2)
+		require.InDelta(t, 1.63, filter.Advance(2, 0), 0.01)
+	}
+	{
+		filter.Reset(1)
+		require.InDelta(t, 2, filter.Advance(2, 1e9), 1e-9)
+		require.Equal(t, 40/AdvanceShare, filter.stride)
+		require.Equal(t, filter.output, filter.Advance(3, 0))
+		require.True(t, filter.Tune(80))
+		require.Equal(t, 1.0, filter.stride)
+		require.InDelta(t, 2, filter.Step(2), 1e-9)
+	}
 }
 
 func TestFilter_Design(t *testing.T) {
@@ -269,7 +356,12 @@ func TestNew_Errors(t *testing.T) {
 	for _, changes := range []map[string]float64{{"window": 16}, {"window": MaxWindow + 1},
 		{"harmonics": 1}, {"harmonics": 300}, {"family": 3}, {"family": 0.5}, {"order": 0},
 		{"order": 9}, {"refit": 0}, {"lots": 0}, {"stop": -1}, {"ticks": -1}, {"ticks": 0.5},
-		{"ticks": MaxTicks + 1}, {"period": 2}, {"period": -8}, {"period": MaxWindow + 1}} {
+		{"history": -1}, {"history": 1.5}, {"history": MaxHistory + 1},
+		{"ticks": MaxTicks + 1}, {"period": 2}, {"period": -8}, {"period": MaxPeriod + 1},
+		{"clock": 2}, {"clock": 0.5}, {"method": 2}, {"method": 0.5}, {"method": -1},
+		{"cycles": 0.25}, {"cycles": MaxCycles + 1}, {"memory": -1}, {"memory": MaxMemory + 1},
+		{"depth": -1}, {"depth": MaxDepth + 1}, {"change": -1}, {"change": 101}, {"glide": -1},
+		{"glide": 101}, {"restore": 2}} {
 		_, err := New(robot.Settings{Symbol: TestSymbol, Inputs: testInputs(changes)})
 		require.Error(t, err)
 	}
@@ -277,6 +369,98 @@ func TestNew_Errors(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, int64(1), handler.(*minimax).timeframe)
 	require.Equal(t, robot.NilJournal{}, handler.(*minimax).journal)
+}
+
+func TestMinimax_History(t *testing.T) {
+	series := testSeries(TestTicks)
+	inputs := map[string]float64{"window": 64, "harmonics": 16, "refit": 4, "stop": 40,
+		"history": 100000}
+	{
+		journal, tape := &testJournal{}, virtual.NewTape()
+		server := makeServer(t, virtual.DefaultSymbol(TestSymbol))
+		server.SetHistory(tape)
+		playFrom(t, server, tape, nil, series[:300], 0)
+		handler := makeRobot(t, server, journal, inputs)
+		require.Equal(t, types.Int(types.InitSucceeded), handler.OnInit())
+		primed := handler.(*minimax)
+		require.True(t, journal.has("info: 64 ticks of the history taken: 64 of 64 samples of "+
+			"the window are there"))
+		require.True(t, primed.filter.Ready())
+		require.Nil(t, primed.past)
+		require.Zero(t, primed.attempts)
+		require.Zero(t, server.PositionsTotal())
+		playFrom(t, server, tape, handler, series[300:], 300)
+		reference := makeServer(t, virtual.DefaultSymbol(TestSymbol))
+		inputs["history"] = 0
+		other := makeRobot(t, reference, &testJournal{}, inputs)
+		inputs["history"] = 100000
+		require.Equal(t, types.Int(types.InitSucceeded), other.OnInit())
+		playFrom(t, reference, virtual.NewTape(), other, series[236:], 236)
+		require.Equal(t, other.(*minimax).line, primed.line)
+		require.Equal(t, other.(*minimax).filter.Period(), primed.filter.Period())
+		require.Equal(t, dealComments(t, reference), dealComments(t, server))
+		require.Greater(t, len(dealComments(t, server)), 10)
+		require.False(t, journal.has("error:"))
+		require.False(t, journal.has("warning:"))
+	}
+	{
+		journal, tape := &testJournal{}, virtual.NewTape()
+		server := makeServer(t, virtual.DefaultSymbol(TestSymbol))
+		server.SetHistory(tape)
+		playFrom(t, server, tape, nil, series[:300], 0)
+		inputs["history"], inputs["ticks"] = 10, 3
+		handler := makeRobot(t, server, journal, inputs)
+		require.Equal(t, types.Int(types.InitSucceeded), handler.OnInit())
+		require.True(t, journal.has("info: 10 ticks of the history taken: 3 of 64 samples"))
+		require.False(t, handler.(*minimax).filter.Ready())
+		inputs["history"], inputs["ticks"] = 250, 0
+		handler = makeRobot(t, server, journal, inputs)
+		require.Equal(t, types.Int(types.InitSucceeded), handler.OnInit())
+		require.True(t, journal.has("info: 250 ticks of the history taken: 49 of 64 samples"))
+		inputs["history"], inputs["ticks"] = 100000, 1
+	}
+	{
+		journal, tape := &testJournal{}, virtual.NewTape()
+		server := makeServer(t, virtual.DefaultSymbol(TestSymbol))
+		handler := makeRobot(t, server, journal, inputs)
+		require.Equal(t, types.Int(types.InitSucceeded), handler.OnInit())
+		late := handler.(*minimax)
+		require.True(t, journal.has("warning: the terminal gave no ticks of the history (error "+
+			"4401): the window fills with the ticks to come"))
+		require.Equal(t, Attempts, late.attempts)
+		playFrom(t, server, tape, handler, series[:1], 0)
+		require.Equal(t, Attempts-1, late.attempts)
+		require.Equal(t, 1, late.filled)
+		playFrom(t, server, tape, nil, series[1:100], 1)
+		server.SetHistory(tape)
+		playFrom(t, server, tape, handler, series[100:101], 100)
+		require.Zero(t, late.attempts)
+		require.True(t, journal.has("info: 64 ticks of the history taken: 64 of 64 samples"))
+		require.Equal(t, int64(TestStart+100)*1000, late.stamp)
+		require.Equal(t, series[100], late.held)
+		require.Equal(t, series[37], late.closes[late.next])
+		playFrom(t, server, tape, handler, series[101:102], 101)
+		require.Equal(t, series[38], late.closes[late.next])
+	}
+	{
+		journal := &testJournal{}
+		server := makeServer(t, virtual.DefaultSymbol(TestSymbol))
+		handler := makeRobot(t, server, journal, inputs)
+		require.Equal(t, types.Int(types.InitSucceeded), handler.OnInit())
+		play(t, server, handler, series[:Attempts+2])
+		require.Zero(t, handler.(*minimax).attempts)
+		require.Equal(t, Attempts+2, handler.(*minimax).filled)
+		require.Equal(t, 1, strings.Count(strings.Join(journal.lines, "\n"), "warning:"))
+	}
+	{
+		journal, tape := &testJournal{}, virtual.NewTape()
+		server := makeServer(t, virtual.DefaultSymbol(TestSymbol))
+		server.SetHistory(tape)
+		handler := makeRobot(t, server, journal, inputs)
+		require.Equal(t, types.Int(types.InitSucceeded), handler.OnInit())
+		require.True(t, journal.has("info: 0 ticks of the history taken: 0 of 64 samples"))
+		require.Zero(t, handler.(*minimax).attempts)
+	}
 }
 
 func TestMinimax_Init(t *testing.T) {
@@ -296,7 +480,7 @@ func TestMinimax_Init(t *testing.T) {
 		handler := makeRobot(t, makeServer(t, spec), journal, map[string]float64{"lots": 0.2})
 		require.Equal(t, types.Int(types.InitSucceeded), handler.OnInit())
 		require.True(t, journal.has("info: started on EURUSD: window 512 samples (every tick), "+
-			"64 waves, filter Bessel order 2, volume 0.50"))
+			"Fourier spectrum, 64 waves, filter Bessel order 2, periods in samples, volume 0.50"))
 		require.Equal(t, types.OrderFillingIoc, handler.(*minimax).filling)
 		handler.OnDeinit(1)
 		require.True(t, journal.has("info: stopped (reason 1)"))
@@ -369,6 +553,74 @@ func TestMinimax_Plots(t *testing.T) {
 	}
 }
 
+func TestMinimax_Clock(t *testing.T) {
+	chart, journal := &testChart{}, &testJournal{}
+	server := makeServer(t, virtual.DefaultSymbol(TestSymbol))
+	handler, err := New(robot.Settings{Symbol: TestSymbol, Timeframe: 5, Magic: 7,
+		Inputs: testInputs(map[string]float64{"window": 64, "harmonics": 16, "refit": 4,
+			"clock": 1, "restore": 1}), Chart: chart, Journal: journal})
+	require.NoError(t, err)
+	handler.(expert.Binder).Bind(server)
+	require.Len(t, chart.curves, 1)
+	require.Equal(t, types.Int(types.InitSucceeded), handler.OnInit())
+	require.True(t, journal.has("periods in s, volume"))
+	target, prices := handler.(*minimax), testSeries(1000)
+	stamp, stamps := int64(TestStart)*1000, make([]int64, 0, len(prices))
+	for index, bid := range prices {
+		switch index % 5 {
+		case 0:
+			stamp += 2500
+		case 1:
+			stamp += 250
+		case 2:
+		default:
+			stamp += 500
+		}
+		stamps = append(stamps, stamp)
+		require.NoError(t, server.Tick(TestSymbol, &types.MqlTick{
+			Time: types.Datetime(stamp / 1000), TimeMsc: types.Long(stamp),
+			Bid: types.Double(bid), Ask: types.Double(bid + 0.00008)}))
+		handler.OnTick()
+		server.Dispatch()
+	}
+	line, shown, curve := chart.lines[0], chart.spectra[0], chart.curves[0]
+	require.True(t, target.clock)
+	require.Len(t, line.values, len(prices)-63)
+	for index, value := range line.values {
+		require.InDelta(t, prices[index+63], value, 0.004)
+	}
+	{
+		last := len(stamps) - 1 - (len(stamps)-64)%4
+		span := stamps[last] - stamps[last-63]
+		require.Equal(t, stamps[last], shown.time)
+		require.InDelta(t, float64(span), float64(shown.span), 1)
+		require.InDelta(t, float64(span)/1000, target.spectrum.Span, 1e-9)
+		require.Equal(t, 63.0, shown.window)
+		require.InDelta(t, target.filter.Period()*63*1000/float64(span), shown.picked, 1e-9)
+		require.True(t, journal.has("goes to the period of"))
+		require.True(t, journal.has(" s"))
+		require.Equal(t, shown.count, curve.count+0)
+		require.Equal(t, stamps[last], curve.time)
+		require.Equal(t, span, curve.span)
+		require.Len(t, curve.values, CurvePoints)
+		require.InDelta(t, prices[last-63], curve.values[0], 0.0006)
+		require.InDelta(t, prices[last], curve.values[CurvePoints-1], 0.0006)
+	}
+	{
+		require.Greater(t, target.filter.Period(), 2.0)
+		require.Less(t, target.filter.Period(), 64.0)
+		require.NotEmpty(t, dealComments(t, server))
+	}
+	{
+		even, err := New(robot.Settings{Symbol: TestSymbol, Timeframe: 5,
+			Inputs: testInputs(map[string]float64{"ticks": 0, "clock": 1})})
+		require.NoError(t, err)
+		require.False(t, even.(*minimax).clock)
+		require.Nil(t, even.(*minimax).moments)
+		require.Equal(t, "samples", even.(*minimax).measure())
+	}
+}
+
 func TestMinimax_Glide(t *testing.T) {
 	changes := map[string]float64{"window": 64, "harmonics": 16, "refit": 4}
 	{
@@ -389,11 +641,11 @@ func TestMinimax_Glide(t *testing.T) {
 		require.Equal(t, 3.0, handler.filter.Period())
 		handler.target = 30
 		handler.glide()
-		require.InDelta(t, 3*(1+PeriodGlide), handler.filter.Period(), 1e-12)
+		require.InDelta(t, 3*(1+handler.pace), handler.filter.Period(), 1e-12)
 		handler.target = 2.5
 		handler.glide()
 		handler.glide()
-		require.InDelta(t, 3/(1+PeriodGlide), handler.filter.Period(), 1e-12)
+		require.InDelta(t, 3/(1+handler.pace), handler.filter.Period(), 1e-12)
 		for range 20 {
 			handler.glide()
 		}
@@ -420,7 +672,7 @@ func TestMinimax_Glide(t *testing.T) {
 			}
 			if current := handler.filter.Period(); current != period {
 				moved++
-				require.LessOrEqual(t, max(current/period, period/current), 1+PeriodGlide+1e-12)
+				require.LessOrEqual(t, max(current/period, period/current), 1+handler.pace+1e-12)
 				require.Less(t, math.Abs(current-wanted), math.Abs(period-wanted))
 				require.True(t, reference.Tune(current))
 			}
@@ -431,7 +683,7 @@ func TestMinimax_Glide(t *testing.T) {
 				require.Equal(t, handler.slope, signal)
 			}
 			if handler.target != wanted {
-				require.Greater(t, math.Abs(handler.target-wanted), wanted*PeriodChange)
+				require.Greater(t, math.Abs(handler.target-wanted), wanted*handler.change)
 				wanted = handler.target
 			}
 		}
@@ -537,10 +789,113 @@ func TestMinimax_Trading(t *testing.T) {
 	}
 }
 
+func TestMinimax_Wavelets(t *testing.T) {
+	for _, clock := range []float64{0, 1} {
+		chart, journal := &testChart{}, &testJournal{}
+		server := makeServer(t, virtual.DefaultSymbol(TestSymbol))
+		handler, err := New(robot.Settings{Symbol: TestSymbol, Timeframe: 5, Magic: 7,
+			Inputs: testInputs(map[string]float64{"window": 64, "harmonics": 16, "refit": 4,
+				"clock": clock, "method": MethodWavelets, "memory": 0, "glide": 0}),
+			Chart: chart, Journal: journal})
+		require.NoError(t, err)
+		handler.(expert.Binder).Bind(server)
+		require.Equal(t, "Wavelet spectrum", chart.spectra[0].plot.Pane)
+		require.Empty(t, chart.curves)
+		require.Equal(t, types.Int(types.InitSucceeded), handler.OnInit())
+		prices := testSeries(1000)
+		for index, bid := range prices {
+			require.NoError(t, server.Tick(TestSymbol, &types.MqlTick{
+				Time: types.Datetime(TestStart + index), TimeMsc: types.Long(TestStart+index) * 1000,
+				Bid: types.Double(bid), Ask: types.Double(bid + 0.00008)}))
+			handler.OnTick()
+			server.Dispatch()
+		}
+		target, shown := handler.(*minimax), chart.spectra[0]
+		require.Equal(t, 1.0, target.share)
+		require.Zero(t, target.spectrum.Span)
+		require.True(t, target.scalogram.Ready())
+		require.Equal(t, 63.0, target.scalogram.span)
+		require.Len(t, shown.levels, ScalogramPoints)
+		require.Equal(t, target.running.Level, shown.levels)
+		require.Equal(t, 16.0, shown.top)
+		require.Equal(t, 63.0, shown.window)
+		require.Equal(t, int64(63000), shown.span)
+		require.True(t, target.filter.Ready())
+		require.Equal(t, target.target, target.filter.Period())
+		require.InDelta(t, target.filter.Period(), shown.picked, 1e-9)
+		require.True(t, journal.has("Wavelet spectrum, 16 waves"))
+		require.NotEmpty(t, dealComments(t, server))
+	}
+}
+
+func TestScalogram_Add(t *testing.T) {
+	scalogram, spectrum := MakeScalogram(), MakeSpectrum(64)
+	{
+		require.False(t, scalogram.Ready())
+		require.False(t, scalogram.Fill(&spectrum, 63))
+		require.Empty(t, spectrum.Amplitude)
+		require.False(t, scalogram.Design(0, 16, 4))
+		require.False(t, scalogram.Design(100, 1, 4))
+		require.False(t, scalogram.Design(100, 16, 0.25))
+		require.False(t, scalogram.Design(100, 16, MaxCycles+1))
+		require.False(t, scalogram.Design(100, 16, math.NaN()))
+		require.False(t, scalogram.Ready())
+	}
+	{
+		require.True(t, scalogram.Design(100, 16, 4))
+		require.True(t, scalogram.Ready())
+		moment, moments, changes, last := 0.0, []float64{}, []float64{}, 0.0
+		for index := range 3000 {
+			elapsed := []float64{0.5, 0.5, 0, 1.25, 0.5, 3}[index%6]
+			moment += elapsed
+			value := math.Sin(2 * math.Pi * moment / 25)
+			if index > 0 {
+				moments, changes = append(moments, moment), append(changes, value-last)
+			}
+			last = value
+			scalogram.Add(value, elapsed)
+		}
+		require.True(t, scalogram.Fill(&spectrum, 63))
+		require.Len(t, spectrum.Amplitude, ScalogramPoints)
+		require.Equal(t, 16, spectrum.Top)
+		require.Equal(t, 63, spectrum.Length)
+		require.Equal(t, 100.0, spectrum.Span)
+		loudest := 0
+		for point, amplitude := range spectrum.Amplitude {
+			if amplitude > spectrum.Amplitude[loudest] {
+				loudest = point
+			}
+			real, imaginary := 0.0, 0.0
+			for index, change := range changes {
+				passed := moment - moments[index]
+				fade := math.Exp(-scalogram.decays[point] * passed)
+				real += change * fade * math.Cos(scalogram.speeds[point]*passed)
+				imaginary -= change * fade * math.Sin(scalogram.speeds[point]*passed)
+			}
+			require.InDelta(t, real, scalogram.real[point], 1e-9)
+			require.InDelta(t, imaginary, scalogram.imaginary[point], 1e-9)
+		}
+		require.InDelta(t, 25, 100/spectrum.Frequency(loudest), 1)
+		require.InDelta(t, 1, spectrum.Amplitude[loudest]/(4*math.Pi), 0.1)
+		spectrum.Average(1)
+		period, _, found := spectrum.FirstDip(0)
+		require.True(t, found)
+		require.Less(t, period, 25.0)
+	}
+	{
+		require.True(t, scalogram.Design(50, 8, 2))
+		require.Equal(t, []float64{0, 0}, scalogram.real[:2])
+		scalogram.Add(1, 1)
+		scalogram.Add(3, 0)
+		require.Equal(t, 2.0, scalogram.real[0])
+		require.Zero(t, scalogram.imaginary[0])
+	}
+}
+
 func TestSpectrum_Compute(t *testing.T) {
 	{
 		spectrum := MakeSpectrum(512)
-		require.True(t, spectrum.Compute(testSeries(512), 64))
+		require.True(t, spectrum.Compute(nil, testSeries(512), 64))
 		require.Len(t, spectrum.Amplitude, 512)
 		require.Equal(t, 64, spectrum.Top)
 		require.Equal(t, 511, spectrum.Length)
@@ -560,14 +915,14 @@ func TestSpectrum_Compute(t *testing.T) {
 	}
 	{
 		spectrum := MakeSpectrum(5000)
-		require.True(t, spectrum.Compute(testSeries(5000), 600))
+		require.True(t, spectrum.Compute(nil, testSeries(5000), 600))
 		require.Len(t, spectrum.Amplitude, SpectrumPoints)
 		require.Len(t, spectrum.residual, SpectrumSamples)
 	}
 	{
 		spectrum := MakeSpectrum(64)
-		require.False(t, spectrum.Compute(testSeries(7), 64))
-		require.False(t, spectrum.Compute(testSeries(64), 1))
+		require.False(t, spectrum.Compute(nil, testSeries(7), 64))
+		require.False(t, spectrum.Compute(nil, testSeries(64), 1))
 		_, _, found := spectrum.FirstDip(0)
 		require.False(t, found)
 	}
@@ -577,15 +932,130 @@ func TestSpectrum_Compute(t *testing.T) {
 		for index := range values {
 			values[index] = float64(index)
 		}
-		require.True(t, spectrum.Compute(values, 16))
+		require.True(t, spectrum.Compute(nil, values, 16))
 		spectrum.Average(1)
 		_, _, found := spectrum.FirstDip(0)
 		require.False(t, found)
 	}
 }
 
+func TestSpectrum_Moments(t *testing.T) {
+	even, timed := MakeSpectrum(512), MakeSpectrum(512)
+	values := testSeries(512)
+	{
+		moments := make([]float64, len(values))
+		for index := range moments {
+			moments[index] = 100 + float64(index)
+		}
+		require.True(t, even.Compute(nil, values, 64))
+		require.True(t, timed.Compute(moments, values, 64))
+		require.InDeltaSlice(t, even.Amplitude, timed.Amplitude, 1e-12)
+		require.Equal(t, 511.0, even.Span)
+		require.Equal(t, 511.0, timed.Span)
+		for index := range moments {
+			moments[index] = 0.25 * float64(index)
+		}
+		require.True(t, timed.Compute(moments, values, 64))
+		require.InDeltaSlice(t, even.Amplitude, timed.Amplitude, 1e-12)
+		require.Equal(t, 127.75, timed.Span)
+		require.Equal(t, 511, timed.Length)
+	}
+	{
+		wave := func(moment float64) float64 {
+			return 1.1 + 0.001*math.Sin(2*math.Pi*moment/50) + 0.0002*math.Sin(2*math.Pi*moment/9)
+		}
+		moments, prices, moment := make([]float64, 512), make([]float64, 512), 0.0
+		for index := range moments {
+			moments[index], prices[index] = moment, wave(moment)
+			if moment += 0.1; index%7 == 0 || index > 300 {
+				moment += 0.9
+			}
+		}
+		require.True(t, timed.Compute(moments, prices, 64))
+		require.InDelta(t, moments[511], timed.Span, 1e-12)
+		loudest := 0
+		for point, amplitude := range timed.Amplitude {
+			if amplitude > timed.Amplitude[loudest] {
+				loudest = point
+			}
+		}
+		require.InDelta(t, 50, timed.Span/timed.Frequency(loudest), 2)
+		require.InDelta(t, 0.001, timed.Amplitude[loudest], 0.0001)
+		require.True(t, even.Compute(nil, prices, 64))
+		loudest = 0
+		for point, amplitude := range even.Amplitude {
+			if amplitude > even.Amplitude[loudest] {
+				loudest = point
+			}
+		}
+		require.Less(t, even.Amplitude[loudest], 0.0008)
+	}
+	{
+		moments := make([]float64, 64)
+		require.False(t, timed.Compute(moments, values[:64], 16))
+		require.Zero(t, timed.Span)
+		require.Empty(t, timed.Amplitude)
+	}
+}
+
+func TestSpectrum_Restore(t *testing.T) {
+	spectrum := MakeSpectrum(513)
+	values, slow := make([]float64, 513), make([]float64, 513)
+	for index := range values {
+		place := float64(index) / 512
+		slow[index] = 1.1 + 0.002*place + 0.001*math.Sin(2*math.Pi*3*place)
+		values[index] = slow[index] + 0.0003*math.Sin(2*math.Pi*40*place)
+	}
+	target := make([]float64, 513)
+	{
+		require.False(t, spectrum.Restore(8, target))
+		require.True(t, spectrum.Compute(nil, values, 64))
+		require.False(t, spectrum.Restore(8, target[:1]))
+		require.False(t, spectrum.Restore(-1, target))
+		require.False(t, spectrum.Restore(math.NaN(), target))
+	}
+	{
+		require.True(t, spectrum.Restore(8, target))
+		for index, value := range target {
+			require.InDelta(t, slow[index], value, 2e-5)
+		}
+		require.True(t, spectrum.Restore(100, target))
+		for index := 1; index < 512; index++ {
+			require.InDelta(t, (values[index-1]+values[index])/2, target[index], 2e-5)
+		}
+	}
+	{
+		short := make([]float64, 33)
+		require.True(t, spectrum.Restore(0, short))
+		for index, value := range short {
+			require.InDelta(t, 1.1+0.002*float64(index)/32, value, 1e-5)
+		}
+		require.True(t, spectrum.Restore(2.5, short))
+		half := append([]float64{}, short...)
+		require.True(t, spectrum.Restore(2, short))
+		whole := make([]float64, 33)
+		require.True(t, spectrum.Restore(3, whole))
+		for index, value := range half {
+			require.InDelta(t, (short[index]+whole[index])/2, value, 1e-12)
+		}
+	}
+	{
+		moments := make([]float64, 513)
+		for index := range moments {
+			moments[index] = 7 * float64(index)
+		}
+		require.True(t, spectrum.Compute(moments, values, 64))
+		require.True(t, spectrum.Restore(8, target))
+		for index, value := range target {
+			require.InDelta(t, slow[index], value, 2e-5)
+		}
+		require.False(t, spectrum.Compute(nil, values[:4], 64))
+		require.False(t, spectrum.Restore(8, target))
+	}
+}
+
 func TestSpectrum_Dip(t *testing.T) {
-	spectrum := Spectrum{Top: 16, Length: 80}
+	spectrum := Spectrum{Top: 16, Length: 80, Span: 80}
 	{
 		spectrum.Level = []float64{10, 9, 9.5, 12, 5, 4, 8, 3, 9}
 		spectrum.Amplitude = spectrum.Level

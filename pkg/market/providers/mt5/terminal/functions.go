@@ -124,6 +124,12 @@ func (self *Terminal) call(index int) error {
 		return self.symbolInfoDouble(index, record.Sequence)
 	case proxy.FunctionSymbolInfoString:
 		return self.symbolInfoString(index, record.Sequence)
+	case proxy.FunctionCopyTicks:
+		return self.copyTicks(index, record.Sequence)
+	case proxy.FunctionCopyTicksRange:
+		return self.copyTicksRange(index, record.Sequence)
+	case proxy.FunctionCopyTicksNext:
+		return self.copyTicksNext(index, record.Sequence)
 	default:
 		return fmt.Errorf("unexpected function '%v'", record.Function)
 	}

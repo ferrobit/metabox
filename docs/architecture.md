@@ -15,24 +15,29 @@ next to a MetaTrader 5 terminal. The terminal side is a small MQL5 expert; the G
 | `pkg/market/providers/mt5/proxy` | Wire format, call packing and unpacking, deferred results, event dispatch. The single source of truth for everything shared with MQL5. |
 | `pkg/market/providers/mt5/direct` | Transport for a DLL loaded by the terminal. Switches between the terminal call and the Go handler with `go-setjmp`. |
 | `pkg/market/providers/mt5/remote` | Transport over UDP. Go is the server and answers the terminal's datagrams. |
-| `pkg/market/providers/mt5/terminal` | Go emulator of the MQL5 side on top of any `mt5.API` (normally `virtual.Virtual`), with direct, UDP and loopback links. Used by tests and by the terminal emulators of `pkg/desk`. `functions.go`, `trading.go`, `account.go`, `environment.go`, `symbols.go` and `events.go` are generated; `terminal.go`, `links.go`, `types.go` are hand-written. |
+| `pkg/market/providers/mt5/terminal` | Go emulator of the MQL5 side on top of any `mt5.API` (normally `virtual.Virtual`), with direct, UDP and loopback links. Used by tests and by the terminal emulators of `pkg/desk`. `functions.go`, `trading.go`, `account.go`, `environment.go`, `symbols.go` and `events.go` are generated; `terminal.go`, `links.go`, `types.go` and `ticks.go` (the manual functions) are hand-written. |
 | `cmd/mql5gen` | Generator: reads the Go sources with `go/ast` and writes the MQL5 side, the Go handlers of `terminal` and `proxy/hash.go`. |
 | `cmd/mt5expert` | Example DLL (`-buildmode=c-shared`) that exports `MetaboxEntry`. |
-| `pkg/ports/mql5/include/metabox` | MQL5 includes: generated `wire.mqh` (ids, header structs, enum converters), `structs.mqh`, `trading.mqh`, `account.mqh`, `environment.mqh`, `symbols.mqh` (one per `proxy` file), `functions.mqh` (`MetaboxExecute` dispatcher) and `events.mqh`, hand-written `packet.mqh`, `bridge.mqh`, `direct.mqh`, `remote.mqh`, `expert.mqh`. |
+| `pkg/ports/mql5/include/metabox` | MQL5 includes: generated `wire.mqh` (ids, header structs, enum converters), `structs.mqh`, `trading.mqh`, `account.mqh`, `environment.mqh`, `symbols.mqh`, `timeseries.mqh` (one per `proxy` file), `functions.mqh` (`MetaboxExecute` dispatcher) and `events.mqh`, hand-written `packet.mqh`, `bridge.mqh`, `direct.mqh`, `remote.mqh`, `expert.mqh`, `ticks.mqh` (the manual functions). |
 | `pkg/ports/mql5/experts/metabox` | Example experts: `direct.mq5` (DLL) and `remote.mq5` (UDP). |
 
 ### Source of truth and generation
 
 Everything that must match on both sides lives in Go files of `proxy`, one file per interface:
-`trading.go`, `account.go`, `environment.go`, `symbols.go`, `events.go`, plus `wire.go` (header,
-record, kinds, constants) and `structs.go` (wire forms of the `Mql*` structs).
+`trading.go`, `account.go`, `environment.go`, `symbols.go`, `timeseries.go`, `events.go`, plus
+`wire.go` (header, record, kinds, constants) and `structs.go` (wire forms of the `Mql*` structs).
 
 - A function id is a `Function` constant: `Function<Method> Function = <number>`. The method
-  name must exist in `Trading`, `Account`, `Environment`, `Symbols` (package `types`) or `Handler`
-  (package `mt5`).
+  name must exist in `Trading`, `Account`, `Environment`, `Symbols`, `Timeseries` (package
+  `types`) or `Handler` (package `mt5`), or be a manual function.
 - Ids: `1` is the return record, `10..` events, `100..` Trading, `200..` Account,
-  `300..` Environment, `400..` Symbols. Values are explicit, so reordering never changes the
-  protocol.
+  `300..` Environment, `400..` Symbols, `500..` Timeseries. Values are explicit, so reordering
+  never changes the protocol.
+- A manual function is listed in `manual` of `cmd/mql5gen/mql5gen.go`: its wire structs, its id
+  and its line in the two dispatchers are generated, the code that executes it is written by hand
+  on both sides (`MetaboxCall<Method>` in the named `.mqh` file, the method of `Terminal` in the
+  `.go` file of the same name). It is the way for a function that does not fit "arguments in,
+  values out", and it may have no method of the API at all (`CopyTicksNext`).
 - Arguments of a call are `<Method>Request`, results are `<Method>Response`, event arguments
   are `<Method>Message`. A field is the parameter name with the first letter in upper case;
   the return value is `Returned`.
@@ -136,8 +141,30 @@ Each record has a 16-byte header, then the fixed part (one wire struct), then th
 - MQL5 has no UDP sockets; `remote.mqh` imports `ws2_32.dll`, so DLL imports must be allowed.
 - Covered so far: 45 Trading functions, 3 Account functions, `GetLastError`,
   `ResetLastError`, `SetUserError`, 7 Symbols functions (`SymbolsTotal`, `SymbolName`,
-  `SymbolSelect`, `SymbolInfoTick`, `SymbolInfoInteger`, `SymbolInfoDouble`, `SymbolInfoString`)
-  and 13 events (no `OnCalculate`).
+  `SymbolSelect`, `SymbolInfoTick`, `SymbolInfoInteger`, `SymbolInfoDouble`, `SymbolInfoString`),
+  2 Timeseries functions (`CopyTicks`, `CopyTicksRange`) and 13 events (no `OnCalculate`).
+
+### Ticks of the history
+
+An array of ticks does not fit into one packet (a UDP datagram holds about a thousand), so
+`CopyTicks` and `CopyTicksRange` are a talk of several exchanges, hidden inside `proxy.Proxy`:
+
+1. The proxy sends the request with `Limit`, the number of ticks it takes at once
+   (`proxy.TicksChunk` = 512, less when its buffer is smaller). Calls deferred before it are
+   flushed first, so the answer has a packet of its own.
+2. The terminal side runs the native function into an array it keeps (`MetaboxTicks` in
+   `ticks.mqh`, `Terminal.history` in Go) and answers with the result of the function and the
+   first part: a block of `Tick` structures at the end of the record (`Text{Offset, Length}`,
+   `Writer.Ticks`).
+3. While it has fewer ticks than the result says, the proxy asks for the next part of the same
+   array with `CopyTicksNext{Offset, Limit}`. Every part carries the error of the request.
+
+The ticks replace the content of the slice of the caller and its memory is used again: a repeated
+call does not allocate. `virtual.Virtual` has no ticks of its own: it asks a `virtual.History`
+(`SetHistory`). In `pkg/desk` that is `archive` (`history.go`): a second stream reads the test
+data of the symbol again, from an earlier moment up to the place of the replay (`stream.edge`)
+and never beyond it, so a robot gets exactly the ticks a replay from the beginning would have
+played. `virtual.Tape` is a history in memory for tests and tools.
 
 ## Robots and terminal emulators
 
@@ -208,6 +235,9 @@ of metabox the replay starts from the beginning.
 | `POST /api/desk/terminals/{id}/trade` | Manual trade (`desk.TradeRequest`: `open`, `close`, `modify`, `cancel`). A rejected request answers 409 with the return code. |
 | `POST /api/desk/terminals/{id}/robots` | Attach a robot (`desk.Robot`: program, symbol, timeframe, inputs). |
 | `DELETE /api/desk/terminals/{id}/robots/{robot}`, `POST .../start`, `.../stop` | Remove, start, stop a robot. |
+| `PUT /api/desk/terminals/{id}/robots/{robot}` | Give a robot other inputs (`{"inputs": {...}}`): it starts again with them in its place. |
+| `PUT /api/desk/terminals/{id}/breaks` | Set the breakpoints (`{"breaks": [ms, ...]}`): the replay stops before the first tick at or after each. |
+| `POST /api/desk/terminals/{id}/step?ticks=N` | Pause the replay and play N ticks (1 by default). |
 
 A snapshot (`desk.Snapshot`) is the settings plus the state: clock, account, symbols with the last
 quote, positions, orders, the last 200 deals and journal lines, robots with their statistics and

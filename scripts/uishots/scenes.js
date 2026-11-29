@@ -20,6 +20,7 @@ const EMULATED = { kind: 'live', provider: 'emu-1', symbol: 'EURUSD' };
 const TALL = [1400, 1000];
 // NOTE: A chart is laid out again one frame after its panel changes size: marks are asked after that.
 const LAYOUT_PAUSE = 300;
+const DETAIL_PAUSE = 1200;
 
 const call = (name, ...values) => (page) => page.evaluate(([name, values]) => {
   window[name](...values);
@@ -58,6 +59,7 @@ const steps = (...list) => async (page) => {
 const EMULATOR = { 'GET /api/desk/terminals$': [mock.emulator()] };
 const BENCH = { 'GET /api/desk/terminals$': [mock.bench()] };
 const BROKE = { 'GET /api/desk/terminals$': [mock.broke()] };
+const STOPPED = { 'GET /api/desk/terminals$': [mock.stopped()] };
 const PAIR = { 'GET /api/desk/terminals$': [mock.pair()],
   'GET /api/desk/terminals/[^/]+/plots$': (query) => mock.plots(query, ['ma-cross', 'minimax']),
   'GET /api/desk/terminals/[^/]+/spectra$': (query) => mock.spectra(query) };
@@ -133,6 +135,20 @@ const closer = (share) => async (page, id) => {
       startValue: window.endValue - (window.endValue - window.startValue) * share });
   }, [id, share]);
   await page.waitForTimeout(LAYOUT_PAUSE);
+  return id;
+};
+
+// NOTE: Shows the minutes around the clock of the replay: the restored curve of a robot covers only its
+// window, which is a few minutes of a chart of ticks. One jump of the window into the middle of the data
+// loads the finer ticks while the lines still move to the new window: no line may stay between the two.
+const replayed = (before, after) => async (page, id) => {
+  await page.evaluate(([id, before, after]) => {
+    const view = views.get(id);
+    const clock = desk.bench(view.params).clock;
+    view.chart.dispatchAction({ type: 'dataZoom', startValue: view.study.placeOf(clock - before * 60000),
+      endValue: view.study.placeOf(clock + after * 60000) });
+  }, [id, before, after]);
+  await page.waitForTimeout(DETAIL_PAUSE);
   return id;
 };
 
@@ -420,13 +436,31 @@ const scenes = [
   { group: 'Chart', name: 'chart-test-robot-spectrum-past',
     title: 'Test data: a chart scrolled back shows the spectrum the robot had at that moment, periods in time',
     mock: PAIR, run: steps(emulated, chart(EURUSD), earlier(0.3)) },
+  { group: 'Chart', name: 'chart-test-robot-curve',
+    title: 'Test data: the dashed line is the price a robot restored with hindsight from its window, the solid ' +
+      'one is its filter that trades',
+    mock: PAIR, run: steps(emulated, chart(EURUSD), replayed(14, 2), robotLines(3)) },
+  { group: 'Chart', name: 'chart-test-robot-curve-light', title: 'Test data: restored price of a robot, light theme',
+    theme: 'themeModernLight', mock: PAIR, run: steps(emulated, chart(EURUSD), replayed(14, 2), robotLines(3)) },
   { group: 'Chart', name: 'chart-test-robot-money',
     title: 'Test data: the replay stopped for lack of money, the error of the robot at its time, a stop out',
     mock: BROKE, run: steps(emulated, chart(EURUSD)) },
   { group: 'Chart', name: 'chart-test-robot-money-light', title: 'Test data: replay stopped for lack of money, light theme',
     theme: 'themeModernLight', mock: BROKE, run: steps(emulated, chart(EURUSD)) },
   { group: 'Chart', name: 'chart-test-robot-pick', title: 'Test data: choosing the moment the replay starts from',
-    mock: BENCH, run: steps(emulated, chart(EURUSD), (page) => page.locator('.strip-pick').click()) },
+    mock: BENCH, run: steps(emulated, chart(EURUSD), (page) => page.locator('.strip-pick-start').click()) },
+  { group: 'Chart', name: 'chart-test-robot-breaks',
+    title: 'Test data: the replay stands at a breakpoint, other breakpoints wait on the chart; the buttons of ' +
+      'the replay are icons with hints',
+    mock: STOPPED, run: steps(emulated, chart(EURUSD)) },
+  { group: 'Chart', name: 'chart-test-robot-breaks-light', title: 'Test data: breakpoints, light theme',
+    theme: 'themeModernLight', mock: STOPPED, run: steps(emulated, chart(EURUSD)) },
+  { group: 'Chart', name: 'chart-test-robot-breaks-pick',
+    title: 'Test data: setting breakpoints by clicks on the chart, the mode stays for many',
+    mock: STOPPED, run: steps(emulated, chart(EURUSD), (page) => page.locator('.strip-pick-break').click()) },
+  { group: 'Chart', name: 'chart-test-robot-breaks-menu', title: 'Test data: the menu of the replay removes all breakpoints',
+    mock: STOPPED, run: steps(emulated, chart(EURUSD), (page) =>
+      page.locator('.strip-replay .icon-button[title="Replay and terminal"]').click()) },
   { group: 'Chart', name: 'chart-live-candles', title: 'Live candles: position lines, signals, notes',
     run: steps(chart(LIVE, 'm5'), command('view.panel')) },
   { group: 'Chart', name: 'chart-test-ticks', title: 'Test data: ticks', run: chart(EURUSD) },
@@ -616,6 +650,11 @@ const scenes = [
     command('terminals.disconnectAll'), command('trade.newOrder')) },
   { group: 'Dialogs', name: 'dialog-attach', title: 'Attach a robot to a symbol', run: (page) =>
     page.evaluate(() => openAttachDialog({ robot: 'grid-master', terminal: 'mt5-main', symbol: 'XAUUSD' })) },
+  { group: 'Dialogs', name: 'dialog-robot-inputs', size: TALL,
+    title: 'Inputs of a robot that works already: every number is tuned in the window, the replay starts again',
+    mock: PAIR, run: steps(emulated, call('openInputsDialog', 'bot-5002')) },
+  { group: 'Dialogs', name: 'dialog-robot-inputs-light', title: 'Inputs of a working robot, light theme', size: TALL,
+    theme: 'themeModernLight', mock: PAIR, run: steps(emulated, call('openInputsDialog', 'bot-5002')) },
   { group: 'Dialogs', name: 'dialog-run', title: 'New test run', run: (page) =>
     page.evaluate(() => openRunDialog({ robot: 'ma-cross', provider: 'dukascopy', symbol: 'EURUSD' })) },
   { group: 'Dialogs', name: 'dialog-terminal', title: 'Add a terminal', run: command('terminals.add') },

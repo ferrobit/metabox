@@ -494,7 +494,24 @@ const DESK_ROBOTS = [{ id: 'ma-cross', name: 'MA Cross', version: '1.5.0', style
   inputs: [{ key: 'fast', title: 'Fast period', value: 12 }, { key: 'slow', title: 'Slow period', value: 48 },
     { key: 'lots', title: 'Volume, lots', value: 0.1 }, { key: 'stop', title: 'Stop loss, points', value: 350 },
     { key: 'take', title: 'Take profit, points', value: 700 },
-    { key: 'trail', title: 'Trailing stop, points', value: 200 }] }];
+    { key: 'trail', title: 'Trailing stop, points', value: 200 }] },
+{ id: 'minimax', name: 'Minimax', version: '2.0.0', style: 'Cycles',
+  description: 'Finds the first dip of the spectrum of the last samples of the price, moves a low-pass filter ' +
+    'to that period and trades the turns of the filtered price.',
+  inputs: [{ key: 'window', title: 'Spectrum window, samples', value: 512 },
+    { key: 'ticks', title: 'Ticks per sample (0: bars)', value: 1 },
+    { key: 'clock', title: 'Time of a tick (0: its number, 1: the clock)', value: 1 },
+    { key: 'method', title: 'Spectrum (0: Fourier of the window, 1: running wavelets)', value: 0 },
+    { key: 'cycles', title: 'Wavelet length, periods', value: 4 }, { key: 'harmonics', title: 'Waves', value: 64 },
+    { key: 'memory', title: 'Spectrum averaging, windows (0: none)', value: 2 },
+    { key: 'depth', title: 'Dip depth, dB', value: 0 }, { key: 'change', title: 'Period dead band, %', value: 20 },
+    { key: 'glide', title: 'Period glide, % per sample (0: at once)', value: 2 },
+    { key: 'family', title: 'Filter', value: 0 }, { key: 'order', title: 'Filter order', value: 2 },
+    { key: 'refit', title: 'Refit every N samples', value: 16 },
+    { key: 'period', title: 'Filter period, s or samples (0: first dip)', value: 0 },
+    { key: 'restore', title: 'Restored price on the chart (0: off, 1: on)', value: 1 },
+    { key: 'history', title: 'Ticks of the history at the start, at most (0: none)', value: 100000 },
+    { key: 'lots', title: 'Volume, lots', value: 1 }, { key: 'stop', title: 'Stop loss, points', value: 300 }] }];
 const DESK_SYMBOLS = [['dukascopy', 'EURUSD', 100000], ['dukascopy', 'GBPUSD', 100000], ['dukascopy', 'USDJPY', 100000],
   ['dukascopy', 'XAUUSD', 100], ['binance', 'BTCUSDT', 1]];
 const PLOT_EPOCH = 7;
@@ -599,12 +616,24 @@ function broke() {
       { id: last + 2, time: DESK_TIME, source: base.name, robot: '', level: 'error', text: `replay paused: ${halt}` }] });
 }
 
+// NOTE: The test chart whose replay stands at a breakpoint: one breakpoint is behind, the replay stopped
+// at the second, two more wait ahead.
+function stopped() {
+  const base = bench();
+  const minute = 60000;
+  const last = base.journal[base.journal.length - 1].id;
+  return Object.assign(base, { break: DESK_TIME + 1000,
+    breaks: [DESK_TIME - 95 * minute, DESK_TIME + 1000, DESK_TIME + 70 * minute, DESK_TIME + 150 * minute],
+    journal: [...base.journal, { id: last + 1, time: DESK_TIME, source: base.name, robot: '', level: 'info',
+      text: 'replay paused at a breakpoint' }] });
+}
+
 // NOTE: The bench with two different robots on one chart: MA Cross and Minimax.
 function pair() {
   const base = bench();
   const robot = { id: 'bot-5002', program: 'minimax', symbol: 'EURUSD', timeframe: 'M1', magic: 5002,
-    inputs: { window: 512, ticks: 1, harmonics: 64, family: 0, order: 2, refit: 16, period: 0, lots: 0.01,
-      stop: 300 },
+    inputs: Object.assign(Object.fromEntries(DESK_ROBOTS[1].inputs.map((input) => [input.key, input.value])),
+      { lots: 0.01 }),
     stopped: false };
   return Object.assign(base, { robots: [...base.robots, robot],
     instances: [...base.instances, Object.assign({ name: 'Minimax', state: 'running', error: '',
@@ -635,10 +664,47 @@ function spectrumAt(moment) {
     span: Math.floor(time - ticks[Math.max(0, last - window) * 3]), levels };
 }
 
+// NOTE: The restored price Minimax had at a moment: its window of 512 ticks without the short waves, drawn
+// with hindsight, as prices less the first one evenly in time.
+function curveAt(moment) {
+  const ticks = ticksOf('EURUSD');
+  const window = 511;
+  const reach = 40;
+  let last = 0;
+  while (last + 1 < TICK_COUNT && ticks[(last + 1) * 3] <= moment) {
+    last++;
+  }
+  const first = Math.max(0, last - window);
+  const time = Math.floor(ticks[last * 3]);
+  const start = ticks[first * 3];
+  const smooth = (index) => {
+    const from = Math.max(first, index - reach);
+    const to = Math.min(last, index + reach);
+    let sum = 0;
+    for (let place = from; place <= to; place++) {
+      sum += ticks[place * 3 + 1];
+    }
+    const share = Math.min(index - first, last - index, reach) / reach;
+    return ticks[index * 3 + 1] + (sum / (to - from + 1) - ticks[index * 3 + 1]) * share;
+  };
+  let index = first;
+  const values = Array.from({ length: 160 }, (unused, point) => {
+    const wanted = start + (time - start) * point / 159;
+    while (index < last && ticks[(index + 1) * 3] <= wanted) {
+      index++;
+    }
+    return smooth(index);
+  });
+  return { key: 'restored', title: 'Restored price', pane: '', format: 'price', kind: 'curve', unit: '', time,
+    top: 0, window: 0, picked: 0, span: Math.floor(time - start), base: values[0],
+    levels: values.map((value) => round(value - values[0], 7)) };
+}
+
 // NOTE: What GET /api/desk/terminals/{id}/spectra?at= answers for the bench with Minimax.
 function spectra(query) {
+  const moment = Number(query && query.get('at')) || 0;
   return { epoch: PLOT_EPOCH, time: DESK_TIME, robots: [{ robot: 'bot-5002', program: 'minimax', name: 'Minimax',
-    symbol: 'EURUSD', plots: [], spectra: [spectrumAt(Number(query && query.get('at')) || 0)] }] };
+    symbol: 'EURUSD', plots: [], spectra: [spectrumAt(moment), curveAt(moment)] }] };
 }
 
 // NOTE: The lines the robots of an emulator draw on the chart of EURUSD, up to the clock of the desk:
@@ -664,7 +730,7 @@ function plots(query, programs) {
     Object.assign({ key: 'slow', title: 'Slow average 48', pane: '', format: 'price' }, smooth(1 / 240))] },
   minimax: { robot: 'bot-5002', program: 'minimax', name: 'Minimax', symbol: 'EURUSD', plots: [
     Object.assign({ key: 'line', title: 'Filtered price', pane: '', format: 'price' }, smooth(1 / 25))],
-  spectra: [spectrumAt(DESK_TIME)] } };
+  spectra: [spectrumAt(DESK_TIME), curveAt(DESK_TIME)] } };
   return { epoch: PLOT_EPOCH, time: DESK_TIME, robots: (programs || ['ma-cross']).map((name) => all[name]) };
 }
 
@@ -727,7 +793,9 @@ const ROUTES = [
   ['GET', /^\/api\/desk\/terminals\/[^/]+$/, () => emulator()],
   ['PUT', /^\/api\/desk\/terminals\/[^/]+$/, () => emulator()],
   ['DELETE', /^\/api\/desk\/terminals\/[^/]+$/, () => ({})],
-  ['POST', /^\/api\/desk\/terminals\/[^/]+\/(start|pause|restart)$/, () => emulator()],
+  ['PUT', /^\/api\/desk\/terminals\/[^/]+\/robots\/[^/]+$/, () => emulator()],
+  ['POST', /^\/api\/desk\/terminals\/[^/]+\/(start|pause|restart|step)$/, () => emulator()],
+  ['PUT', /^\/api\/desk\/terminals\/[^/]+\/breaks$/, () => emulator()],
   ['POST', /^\/api\/desk\/terminals\/[^/]+\/trade$/, () => TRADE_DONE],
   ['POST', /^\/api\/desk\/terminals\/[^/]+\/robots$/, () => ({ status: 201, json: emulator() })],
   ['DELETE', /^\/api\/desk\/terminals\/[^/]+\/robots\/[^/]+$/, () => emulator()],
@@ -776,5 +844,5 @@ function respond(method, url, overrides, delivered) {
   return { status: UNKNOWN_STATUS, json: { error: `no mock for ${key}` } };
 }
 
-module.exports = { respond, UNKNOWN_STATUS, benchmarkStatus, jobStatus, webStatus, emulator, bench, broke, pair, plots, spectra, planFor,
+module.exports = { respond, UNKNOWN_STATUS, benchmarkStatus, jobStatus, webStatus, emulator, bench, broke, stopped, pair, plots, spectra, planFor,
   MESSAGES, PROVIDERS, PLAN, SETTINGS };

@@ -284,9 +284,12 @@ One chart is one price plot with linked panes below it. The code is `ChartStudy`
   all of them away.
 - **The robots of a chart live in a strip under its toolbar** (`RobotStrip`): name, state, the
   main inputs, profit, balance and equity with a sparkline, stop and start. On a chart of test
-  data the strip also holds the replay: Start or Pause, speed, "Start From Here" (a toggle, the
-  next click on the chart sets the start). The start and the place of the replay are vertical
-  lines with a tag at the bottom of the plot. Numbers of the strip change in place, the strip
+  data the strip also holds the replay: Start or Pause, Step (one tick), speed, and two icon
+  toggles that pick moments by a click on the chart: "Start From Here" (one click sets the start)
+  and "Breakpoints" (the mode stays, every click adds a breakpoint or takes the clicked one away).
+  An icon button without a text says in its hint what it is and how to use it, in full
+  sentences. The start and the place of the replay are vertical lines with a tag at the bottom
+  of the plot; breakpoints are dashed red lines with a red dot, all on one line. Numbers of the strip change in place, the strip
   is built again only when its set of controls changes.
 - **Every mark is clickable** and opens a popover: what happened, from which robot, when, the
   facts, switches that act at once (pause the robot, a filter of that robot, hide the marks of

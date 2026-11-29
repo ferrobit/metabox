@@ -13,6 +13,8 @@ import (
 // NOTE: A stream replays one symbol of the test data as ticks in time order. Candles are
 // NOTE: played as four ticks: open, the two extremes and close, the ask is the bid plus the spread.
 // NOTE: The replay starts at the first record not older than `from` (milliseconds).
+// NOTE: A stream knows its place: `edge` and `edgeStep` are the key of the first record that is
+// NOTE: not played yet and the phase of its candle. Everything before the place is the history.
 type stream struct {
 	library   Library
 	provider  string
@@ -38,6 +40,11 @@ type stream struct {
 	high      float64
 	low       float64
 	received  uint64
+	origin    int64
+	key       uint64
+	step      int
+	edge      uint64
+	edgeStep  int
 }
 
 type feed struct {
@@ -62,15 +69,50 @@ func makeStream(library Library, provider, source string, info catalog.SymbolInf
 			result.period = seconds
 		}
 		result.rates = make([]quote.MqlRate, RateChunk)
-		result.next = uint64((from + MillisecondsInUnit - 1) / MillisecondsInUnit)
 	} else {
 		result.ticks = make([]quote.Tick, TickChunk)
-		result.next = uint64(from) * MicrosecondsInUnit
 	}
-	if err := result.fill(); err != nil {
+	if err := result.seek(from); err != nil {
 		return stream{}, err
 	}
 	return result, nil
+}
+
+// NOTE: seek puts the stream at the first record not older than `from` and forgets what was.
+func (self *stream) seek(from int64) error {
+	self.origin, self.count, self.offset, self.phase = from, 0, 0, 0
+	self.bid, self.ask, self.time, self.loaded, self.finished = 0, 0, 0, false, false
+	if self.next = uint64(from) * MicrosecondsInUnit; self.data == quote.DataCandles {
+		self.next = uint64((from + MillisecondsInUnit - 1) / MillisecondsInUnit)
+	}
+	self.key, self.step, self.edge, self.edgeStep = 0, 0, self.next, 0
+	return self.fill()
+}
+
+// NOTE: follow makes the stream read the same test data as `source`, with buffers of its own.
+func (self *stream) follow(source *stream) {
+	self.library, self.provider, self.source = source.library, source.provider, source.source
+	self.name, self.data, self.timeframe = source.name, source.data, source.timeframe
+	if self.period, self.point = source.period, source.point; self.data != quote.DataCandles {
+		if self.ticks == nil {
+			self.ticks = make([]quote.Tick, TickChunk)
+		}
+	} else if self.rates == nil {
+		self.rates = make([]quote.MqlRate, RateChunk)
+	}
+}
+
+// NOTE: lead is how long before a moment a record may begin and still have ticks after it.
+func (self *stream) lead() int64 {
+	if self.data == quote.DataCandles {
+		return self.period * MillisecondsInUnit
+	}
+	return 0
+}
+
+// NOTE: played tells that the record `other` stands at lies before the place of the stream.
+func (self *stream) played(other *stream) bool {
+	return other.key < self.edge || (other.key == self.edge && other.step < self.edgeStep)
 }
 
 func (self *stream) digits() int {
@@ -117,6 +159,7 @@ func (self *stream) load() error {
 func (self *stream) loadTick() {
 	tick := &self.ticks[self.offset]
 	self.offset++
+	self.key, self.step = catalog.QuoteKey(tick), 0
 	bid, ask := float64(tick.Price.Bid), float64(tick.Price.Ask)
 	if bid <= 0 {
 		bid = self.bid
@@ -139,6 +182,7 @@ func (self *stream) loadTick() {
 func (self *stream) loadRate() {
 	rate := &self.rates[self.offset]
 	phase := self.phase
+	self.key, self.step = uint64(rate.Time), phase
 	if self.phase++; self.phase == CandlePhases {
 		self.phase = 0
 		self.offset++
@@ -173,6 +217,10 @@ func (self *stream) set(time int64, bid, ask float64) {
 func (self *stream) consume() {
 	if self.loaded = false; self.received == 0 {
 		self.open, self.high, self.low = self.bid, self.bid, self.bid
+	}
+	if self.edge, self.edgeStep = self.key+1, 0; self.data == quote.DataCandles &&
+		self.step+1 < CandlePhases {
+		self.edge, self.edgeStep = self.key, self.step+1
 	}
 	self.high, self.low = max(self.high, self.bid), min(self.low, self.bid)
 	self.received++

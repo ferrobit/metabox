@@ -164,6 +164,7 @@ func (self *Manager) Update(id string, settings Settings) (Snapshot, error) {
 	}
 	current := item.current()
 	settings.ID, settings.Kind, settings.Robots = current.ID, current.Kind, current.Robots
+	settings.Breaks = current.Breaks
 	normalized, err := normalizeSettings(settings)
 	if err != nil {
 		return Snapshot{}, fmt.Errorf("desk.Update failed: %w", err)
@@ -232,6 +233,42 @@ func (self *Manager) SetActive(id string, active bool) (Snapshot, error) {
 	return item.snapshot(), nil
 }
 
+// NOTE: SetBreaks sets the breakpoints of a terminal: the moments its replay stops at.
+func (self *Manager) SetBreaks(id string, breaks []int64) (Snapshot, error) {
+	self.mutex.Lock()
+	defer self.mutex.Unlock()
+	item, err := self.ready(id)
+	if err != nil {
+		return Snapshot{}, fmt.Errorf("desk.SetBreaks failed: %w", err)
+	} else if err = item.emulator.SetBreaks(breaks); err != nil {
+		return Snapshot{}, err
+	} else if err = self.save(); err != nil {
+		return Snapshot{}, fmt.Errorf("desk.SetBreaks failed: %w", err)
+	}
+	return item.snapshot(), nil
+}
+
+// NOTE: Step pauses the replay of a terminal and plays `count` ticks of it at once.
+func (self *Manager) Step(id string, count int) (Snapshot, error) {
+	if count < 1 || count > MaxStep {
+		return Snapshot{}, fmt.Errorf("desk.Step failed: %w: invalid number of ticks (%v)",
+			ErrInvalid, count)
+	}
+	self.mutex.Lock()
+	defer self.mutex.Unlock()
+	item, err := self.ready(id)
+	if err != nil {
+		return Snapshot{}, fmt.Errorf("desk.Step failed: %w", err)
+	}
+	item.emulator.Pause()
+	if _, err = item.emulator.Advance(count); err != nil {
+		return Snapshot{}, fmt.Errorf("desk.Step failed: %w", err)
+	} else if err = self.save(); err != nil {
+		return Snapshot{}, fmt.Errorf("desk.Step failed: %w", err)
+	}
+	return item.snapshot(), nil
+}
+
 func (self *Manager) Restart(id string) (Snapshot, error) {
 	self.mutex.Lock()
 	defer self.mutex.Unlock()
@@ -282,6 +319,21 @@ func (self *Manager) RemoveRobot(id, robot string) (Snapshot, error) {
 		return Snapshot{}, err
 	} else if err = self.save(); err != nil {
 		return Snapshot{}, fmt.Errorf("desk.RemoveRobot failed: %w", err)
+	}
+	return item.snapshot(), nil
+}
+
+func (self *Manager) SetRobotInputs(id, robot string, inputs map[string]float64) (Snapshot,
+	error) {
+	self.mutex.Lock()
+	defer self.mutex.Unlock()
+	item, err := self.ready(id)
+	if err != nil {
+		return Snapshot{}, fmt.Errorf("desk.SetRobotInputs failed: %w", err)
+	} else if err = item.emulator.SetRobotInputs(robot, inputs); err != nil {
+		return Snapshot{}, err
+	} else if err = self.save(); err != nil {
+		return Snapshot{}, fmt.Errorf("desk.SetRobotInputs failed: %w", err)
 	}
 	return item.snapshot(), nil
 }

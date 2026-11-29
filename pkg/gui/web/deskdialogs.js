@@ -187,7 +187,9 @@ function openOrderDialog(preset) {
 
 // NOTE: Inputs of a server robot are numbers. A number that picks one of a few names (the filter of
 // Minimax) is shown as a list of the names.
-const INPUT_CHOICES = { minimax: { family: ["Bessel", "Butterworth", "Chebyshev"] } };
+const INPUT_CHOICES = { minimax: { family: ["Bessel", "Butterworth", "Chebyshev"],
+  clock: ["Number of the tick", "Clock"], method: ["Fourier of the window", "Running wavelets"],
+  restore: ["Off", "On"] } };
 
 // NOTE: Minimax reads the spectrum like the chart indicator FT: a new robot takes the filter, the order
 // and the waves of the FT indicator saved with the charts, so it trades the filter set there.
@@ -211,7 +213,7 @@ function inputsGrid(program, values) {
     const value = values && values[key] !== undefined ? values[key] : fallback;
     controls[key] = choices[key] ? selectOf(choices[key].map((name, index) => [String(index), name]),
       String(value)) : inputOf("text", value, { inputMode: typeof fallback === "number" ? "decimal" : "text" });
-    grid.append(field(label, controls[key]));
+    grid.append(field(choices[key] ? label.replace(/\s*\(.*\)$/, "") : label, controls[key]));
   }
   grid.read = () => Object.fromEntries(program.inputs.map(([key, , fallback]) => {
     const text = controls[key].value.trim();
@@ -246,6 +248,42 @@ function robotAside(context) {
   const box = element("span", "pill-row");
   box.append(context.style, context.version);
   return box;
+}
+
+// NOTE: The inputs of a robot that is attached already: every number of the robot, to be tuned by hand.
+// On a terminal of test data the replay may start again at once, so the whole test shows the new inputs.
+function openInputsDialog(id) {
+  const worker = desk.instance(id);
+  if (!worker) {
+    return;
+  }
+  const program = desk.robot(worker.robot);
+  const owner = desk.terminal(worker.terminal);
+  const replayed = !!owner && !!owner.remote;
+  const aside = {};
+  formDialog({ title: "Robot Inputs", icon: "symbol-parameter", className: "wide", submit: "Apply",
+    submitIcon: "check", lead: { icon: "robot", aside: robotAside(aside) }, build: (context) => {
+      Object.assign(context, aside);
+      context.lead.set({ title: desk.instanceTitle(worker), text: program.description });
+      context.style.textContent = program.style;
+      context.version.textContent = `v${program.version}`;
+      const grid = inputsGrid(program, worker.inputs);
+      const inputs = group("symbol-parameter", "Inputs", grid);
+      inputs.setNote(`${program.inputs.length} parameters`);
+      const again = element("input");
+      again.type = "checkbox";
+      again.checked = replayed;
+      const check = element("label", "check");
+      check.append(again, element("span", "", "Play the test data again from its start"));
+      context.body.append(inputs);
+      if (replayed) {
+        context.side.append(check);
+      }
+      context.read = () => ({ inputs: grid.read(), restart: replayed && again.checked });
+    }, onSubmit: (context) => {
+      const data = context.read();
+      return desk.setRobotInputs(worker.id, data.inputs, data.restart);
+    } });
 }
 
 // NOTE: A preset may name a terminal that is not connected (a paused emulator of a test data chart) and

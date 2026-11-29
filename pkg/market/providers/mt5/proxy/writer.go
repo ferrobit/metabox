@@ -50,6 +50,26 @@ func (self *Writer) Text(field *Text, value string) {
 	self.size += uint32(copy(self.data[self.size:], value))
 }
 
+// NOTE: Room is the size of the text and blocks that a record of `fixed` bytes may still take.
+func (self *Writer) Room(fixed int) int {
+	if self.count >= self.limit {
+		return 0
+	}
+	return max(len(self.data)-int(self.size)-RecordSize-fixed, 0)
+}
+
+// NOTE: Ticks takes a block of `count` ticks at the end of the record for the caller to fill.
+func (self *Writer) Ticks(field *Text, count int) []Tick {
+	field.Offset, field.Length = self.size-self.record, uint32(count*TickSize)
+	if count == 0 {
+		return nil
+	}
+	start := self.size
+	self.size += field.Length
+	clear(self.data[start:self.size])
+	return unsafe.Slice((*Tick)(unsafe.Pointer(&self.data[start])), count)
+}
+
 func (self *Writer) End() {
 	end := align(self.size)
 	clear(self.data[self.size:end])

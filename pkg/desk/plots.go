@@ -21,7 +21,9 @@ type PlotRecord struct {
 
 // NOTE: SpectrumRecord is a spectrum a robot has shown at the moment Time: Levels at frequencies
 // NOTE: from 1 to Top waves per window on a log scale, Window in samples, Span is the time the
-// NOTE: window covers (milliseconds), Picked is the period the robot took (samples).
+// NOTE: window covers (milliseconds), Picked is the period the robot took (samples). A curve of a
+// NOTE: robot (Kind is "curve") is such a record too: its Levels are prices less Base, evenly in
+// NOTE: time over the Span that ends at Time.
 type SpectrumRecord struct {
 	robots.Plot
 	Time   int64       `json:"time"`
@@ -29,6 +31,7 @@ type SpectrumRecord struct {
 	Window float64     `json:"window"`
 	Picked float64     `json:"picked"`
 	Span   int64       `json:"span"`
+	Base   float64     `json:"base"`
 	Levels LevelValues `json:"levels"`
 }
 
@@ -74,6 +77,7 @@ type frame struct {
 	window float64
 	picked float64
 	span   int64
+	base   float64
 	levels []float32
 }
 
@@ -103,6 +107,7 @@ const (
 var (
 	_ robots.Line     = &trace{}
 	_ robots.Spectrum = &picture{}
+	_ robots.Curve    = &picture{}
 )
 
 func (self PlotValues) MarshalJSON() ([]byte, error) {
@@ -209,6 +214,19 @@ func makePicture(plot robots.Plot) *picture {
 
 func (self *picture) Set(time int64, levels []float64, top, window, picked float64,
 	span int64) {
+	self.put(time, levels, top, window, picked, span, 0)
+}
+
+// NOTE: Draw keeps a curve as a picture: the prices less the first one, so that the short numbers
+// NOTE: of a picture hold every digit of a price.
+func (self *picture) Draw(time int64, span int64, values []float64) {
+	if len(values) > 0 {
+		self.put(time, values, 0, 0, 0, span, values[0])
+	}
+}
+
+func (self *picture) put(time int64, levels []float64, top, window, picked float64, span int64,
+	base float64) {
 	target := &self.ring[self.next]
 	if self.filled == len(self.ring) {
 		self.keep(target)
@@ -220,9 +238,9 @@ func (self *picture) Set(time int64, levels []float64, top, window, picked float
 	}
 	target.time, target.top, target.window, target.picked, target.span = time, top, window, picked,
 		span
-	target.levels = target.levels[:0]
+	target.base, target.levels = base, target.levels[:0]
 	for _, level := range levels {
-		target.levels = append(target.levels, float32(level))
+		target.levels = append(target.levels, float32(level-base))
 	}
 	if self.next++; self.next == len(self.ring) {
 		self.next = 0
@@ -277,7 +295,7 @@ func (self *picture) at(time int64) (SpectrumRecord, bool) {
 		return SpectrumRecord{Plot: self.plot, Levels: LevelValues{}}, false
 	}
 	return SpectrumRecord{Plot: self.plot, Time: found.time, Top: found.top, Window: found.window,
-		Picked: found.picked, Span: found.span,
+		Picked: found.picked, Span: found.span, Base: found.base,
 		Levels: append(make(LevelValues, 0, len(found.levels)), found.levels...)}, true
 }
 

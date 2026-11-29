@@ -26,6 +26,7 @@ type recorder struct {
 	position types.Ulong
 	order    types.Ulong
 	open     types.Double
+	past     []types.MqlTick
 }
 
 type loopbackLink struct {
@@ -37,6 +38,7 @@ const (
 	ChainSymbol = "EURUSD"
 	ChainStart  = 1767225600
 	ChainTicks  = 300
+	ChainPast   = 1000
 	ChainMagic  = 42
 )
 
@@ -99,14 +101,24 @@ func makeChainVirtual(t *testing.T) *virtual.Virtual {
 func runChain(t *testing.T, target *virtual.Virtual, driver mt5.Handler,
 	recorder *recorder) string {
 	target.SetHandler(driver)
+	tape := virtual.NewTape()
+	target.SetHistory(tape)
+	for index := range ChainPast {
+		moment := types.Long(ChainStart-ChainPast+index) * 1000
+		require.NoError(t, tape.Add(ChainSymbol, &types.MqlTick{
+			Time: types.Datetime(moment / 1000), Bid: 1.1 + types.Double(index%7)*0.0001,
+			Ask: 1.1002, TimeMsc: moment, Flags: types.Uint(types.TickFlagBid)}))
+	}
 	recorder.note("return OnInit %v", driver.OnInit())
 	driver.OnStart()
 	state, bid := uint64(1), types.Double(1.1)
 	for index := range ChainTicks {
 		state = state*6364136223846793005 + 1442695040888963407
 		bid += types.Double(int(state>>60)-8) * 0.0001
-		require.NoError(t, target.Tick(ChainSymbol, &types.MqlTick{
-			Time: types.Datetime(ChainStart + 60*(index+1)), Bid: bid, Ask: bid + 0.0001}))
+		played := types.MqlTick{Time: types.Datetime(ChainStart + 60*(index+1)), Bid: bid,
+			Ask: bid + 0.0001, TimeMsc: types.Long(ChainStart+60*(index+1)) * 1000}
+		require.NoError(t, target.Tick(ChainSymbol, &played))
+		require.NoError(t, tape.Add(ChainSymbol, &played))
 		driver.OnTick()
 		target.Dispatch()
 	}
@@ -180,6 +192,8 @@ func TestChain_Reference(t *testing.T) {
 	journal := runReference(t)
 	require.Equal(t, journal, runReference(t))
 	for _, text := range []string{"return OnInit 7", "OnTradeTransaction", "OnTrade\n",
+		"CopyTicks 5000: 1000 1000 ", "CopyTicks 300: 300 300 ", "CopyTicksRange 50: 10 10 status=0",
+		"CopyTicks GBPUSD: -1 0 status=4301",
 		"OnChartEvent 1001 -5 2.5 \"chart\"", "OnDeinit 4", "SetUserError 9 status=65545",
 		fmt.Sprintf("Retcode:%v", types.TradeRetcodeDone)} {
 		require.Contains(t, journal, text)
@@ -504,12 +518,32 @@ func (self *recorder) trade() {
 	}
 	if self.ticks%50 == 0 {
 		self.dump()
+		self.dumpTicks(types.Uint(self.ticks))
 	}
+}
+
+func (self *recorder) dumpTicks(count types.Uint) {
+	copied := self.api.CopyTicks(ChainSymbol, &self.past, types.Uint(types.CopyTicksAll), 0, count)
+	sum := types.Double(0)
+	for index := range self.past {
+		sum += self.past[index].Bid + types.Double(self.past[index].TimeMsc%1000003)
+	}
+	self.record("CopyTicks %v: %v %v %v", count, copied, len(self.past), sum)
+	if len(self.past) != 0 {
+		self.note("CopyTicks first %+v last %+v", self.past[0], self.past[len(self.past)-1])
+	}
+	from := types.Ulong(ChainStart-10) * 1000
+	copied = self.api.CopyTicksRange(ChainSymbol, &self.past, types.Uint(types.CopyTicksInfo), from,
+		from+types.Ulong(count)*1000)
+	self.record("CopyTicksRange %v: %v %v", count, copied, len(self.past))
+	copied = self.api.CopyTicks("GBPUSD", &self.past, types.Uint(types.CopyTicksAll), from, count)
+	self.record("CopyTicks GBPUSD: %v %v", copied, len(self.past))
 }
 
 func (self *recorder) OnInit() types.Int {
 	self.note("OnInit")
 	self.dumpAccount()
+	self.dumpTicks(5000)
 	return 7
 }
 

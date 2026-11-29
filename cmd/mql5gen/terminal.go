@@ -13,7 +13,7 @@ const (
 )
 
 var terminalOrder = []string{"functions", "trading", "account", "environment", "symbols",
-	"events"}
+	"timeseries", "events"}
 
 var scratches = map[string]string{
 	"Double":              "real",
@@ -110,7 +110,9 @@ func (self *model) terminalFiles() (map[string]string, error) {
 	}
 	result := make(map[string]string)
 	for _, name := range terminalOrder {
-		if text, err := finishGo(bodies[name]); err != nil {
+		if strings.TrimSpace(bodies[name]) == "" {
+			continue
+		} else if text, err := finishGo(bodies[name]); err != nil {
 			return nil, fmt.Errorf("failed to finish '%v.go': %w", name, err)
 		} else {
 			result[name] = text
@@ -139,7 +141,7 @@ func (self *model) goGroup(group string) (string, error) {
 	result := &output{}
 	for _, function := range self.calls() {
 		method := self.methods[strings.TrimPrefix(function.name, "Function")]
-		if method.group != group {
+		if method.group != group || manual[method.name] != "" {
 			continue
 		} else if err := self.writeHandler(result, method); err != nil {
 			return "", fmt.Errorf("failed to generate handler '%v': %w", method.name, err)

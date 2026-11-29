@@ -27,27 +27,50 @@ so the same code runs on a terminal emulator and on a real terminal.
 ## Minimax in five lines
 
 1. `update` takes a sample of the bid: every N-th tick (input `ticks`, default 1) or, with
-   `ticks` 0, the close of a bar of the timeframe; `add` keeps the last `window` samples.
-2. Every `refit` samples `fit` computes the Fourier spectrum of the window, the same as the chart
-   indicator FT (`Spectrum.Compute`), blends it into the average of the recent spectra
-   (`Spectrum.Average`, about `SpectrumMemory` windows) and finds the first dip of the average
-   from the long waves (`FirstDip`). One window of a noisy price has ripples that move with
-   every sample; the average keeps what lasts. Input `period` gives the period by hand instead.
-3. The dip is the period the filter is wanted at. It changes only when the dip moved by more
-   than `PeriodChange` of it. The filter of the chosen family and order (`Filter.Design`: Bessel,
-   Butterworth or Chebyshev 0.5 dB) is one for the whole run: its period glides to the wanted
-   one by `PeriodGlide` of itself per sample (`Filter.Tune`), so the line has no jumps.
-4. The filter runs forward only (`Filter.Step`): a live robot cannot look ahead, so the line lags
-   by about 0.22 of the period (Bessel of order 2). The chart runs the same filter forward and
-   backward, looks at the ticks after the point and has no lag; nobody can trade by that line.
-5. The filtered line turns up: buy 1 lot; turns down: sell. The opposite turn closes the position,
-   the stop loss closes it earlier.
+   `ticks` 0, the close of a bar of the timeframe; `add` keeps the last `window` samples and the
+   time of each. A price is a step: it stands until the next tick.
+2. Input `clock` 1 (default, ticks only): the samples stand at their real time and every period is
+   in seconds. `clock` 0 or bars: a sample is one step and periods are in samples, as in 1.2.
+3. Every `refit` samples `fit` takes the spectrum of the window. `method` 0 is the Fourier
+   spectrum, the same as the chart indicator FT (`Spectrum.Compute`: with the times it cuts the
+   window into even cells of time, a cell is the mean of the prices by the time each of them
+   stood), blended into the average of the last `memory` windows (`Spectrum.Average`). `method` 1
+   is the running wavelet spectrum (`Scalogram`): 120 waves that fade into the past, `cycles`
+   periods long, each tick adds its change of the price to all of them; nothing is computed again
+   and an old error fades with the wave. `FirstDip` finds the first dip from the long waves
+   (deeper than `depth` dB). Input `period` gives the period by hand instead.
+4. The dip is the period the filter is wanted at. It changes only when the dip moved by more
+   than `change` percent. The filter of the chosen `family` and `order` (`Filter.Design`) is one
+   for the whole run: its period glides to the wanted one by `glide` percent per sample
+   (`Filter.Tune`), so the line has no jumps. With the clock the filter runs over the time between
+   two ticks with the price that stood there (`Filter.Advance`): a pause moves the line to the
+   price as far as the pause was long.
+5. The filtered line turns up: buy `lots`; turns down: sell. The opposite turn closes the
+   position, the stop loss closes it earlier.
+
+The window does not wait for the ticks to come. In `OnInit` Minimax asks the terminal for the
+last ticks of the history (`prime`: `CopyTicks(symbol, &ticks, COPY_TICKS_INFO, 0, count)`) and
+takes them as if they had come one by one: the window is full, the filter stands and the spectrum
+is on the chart before the first tick of the trading. No turn of the past is traded. With ticks
+as samples it asks for `window` x `ticks` ticks, with bars for as many as the input `history`
+allows (100000 by default, 0 switches the history off). A real terminal may still be loading its
+history at the start and refuse: Minimax then asks again on the next three ticks. In an emulator
+the history is the test data before the place of the replay, so a robot attached at the very
+beginning of the data has none and waits for its window as before.
+
+The filter runs forward only: a live robot cannot look ahead, so the line lags by about 0.22 of
+the period (Bessel of order 2). No setting removes that lag: a shorter period lags less and
+lets more noise through. With `restore` 1 Minimax also draws the price restored from the window
+with hindsight (`Spectrum.Restore`: the waves of the window up to the first dip, put back
+together): a dashed line over the last window that has no lag and is drawn anew with every
+fit. It shows what the filter is after; nobody can trade by it, its right end moves.
 
 Minimax draws what it looks at. Over the prices: the filtered price (green while it rises, red
-while it falls: a change of the color is a signal). In a pane: the averaged Fourier spectrum it
-had at the moment at the right edge of the screen, in dB, long waves on the left, with a dashed
-line and a label at the period its filter had then. The periods are told in time (the window of
-the robot is `window` samples, not the screen), so they compare with the indicator FT.
+while it falls: a change of the color is a signal) and the dashed restored price. In a pane: the
+spectrum it had at the moment at the right edge of the screen, in dB, long waves on the left,
+with a dashed line and a label at the period its filter had then. The periods are told in time
+(the window of the robot is `window` samples, not the screen), so they compare with the
+indicator FT.
 
 Do not put the filter back into sections `[b0, b1, b2, a1, a2]`: their state is a mix of the
 coefficients and of the price level, a change of the period then throws the line by points. The
@@ -59,8 +82,14 @@ of 1:200 or more.
 
 ## Change the numbers (no code)
 
-Periods, volume, stop loss, take profit and trailing stop are inputs. Set them in the window:
-Robots → Attach Robot… → [Inputs]. The defaults are in `maCrossProgram.Inputs`.
+Every number of a robot is an input. Set them in the window: Robots → Attach Robot… →
+[Inputs]. The defaults are in `maCrossProgram.Inputs` and `minimax.Program.Inputs`.
+
+A robot that works already: the gear on its strip under the chart toolbar (or "Inputs" on the
+page of the robot) opens "Robot Inputs". "Apply" starts the robot again with the new numbers in
+its place (`Emulator.SetRobotInputs`, `PUT /api/desk/terminals/{id}/robots/{robot}`); on test
+data the replay may start again from its beginning at once, so the whole test shows them. The
+change is an event of the replay (`EventInputs`) and comes back after a restart of metabox.
 
 ## Change the logic
 
@@ -133,6 +162,12 @@ them as the replay goes; several robots on one chart draw each its own.
    robot picked (0: none) and the time the window covers in milliseconds. The pane is drawn like
    the chart indicator FT, marks the picked period and tells the periods in time.
 
+6. A curve is a whole line for one moment, drawn anew each time (a forecast, a price restored
+   with hindsight): `settings.Chart.Curve(robot.Plot{Key: "restored", Title: "Restored price",
+   Format: robot.FormatPrice})`, then `Draw(time, span, values)`: the values lie evenly in time
+   over `span` milliseconds that end at `time`. The chart draws it dashed over the prices and
+   shows the curve the robot had at the right edge of the screen, as it does with a spectrum.
+
 The emulator keeps the last 4096 points of a line as they came and a thinned history (131072
 points at most), breaks the line where the robot was stopped and gives the lines with the last
 spectrum to the window through `GET /api/desk/terminals/{id}/plots?epoch=&after=`. It keeps the
@@ -180,5 +215,18 @@ menu and Settings → Charts) takes all of them away; the eye of a chip in the l
   From Here" and a click on the chart set the moment the replay starts from (`Settings.Start`,
   milliseconds; the account starts anew), "Start" feeds the ticks to the robot from there. The
   chart shows the start, the place of the replay and the deals.
+- Breakpoints. The red dot on the strip of a test data chart switches the mode on: every click
+  on the chart sets a breakpoint, a click on one takes it away (`Settings.Breaks`, `PUT
+  /api/desk/terminals/{id}/breaks`). The replay stops before the first tick at or after a
+  breakpoint (`Snapshot.Break`, pill "Breakpoint"). "Step" plays one tick and pauses (`POST
+  .../step?ticks=N`, Shift: 10 ticks), "Start" plays on to the next breakpoint. Breakpoints are
+  kept with the terminal and survive a restart of the replay and of metabox.
+- Ticks of the past. A robot may ask the terminal for them: `CopyTicks(symbol, &ticks, flags,
+  from, count)` gives the last `count` ticks (`from` 0) or the first `count` ticks since `from`
+  (milliseconds), `CopyTicksRange(symbol, &ticks, flags, from, to)` the ticks of a span. The
+  slice is filled anew and its memory is used again; the result is the number of ticks, -1 on an
+  error (`GetLastError`). An emulator answers with the test data before the place of the replay
+  and never with a tick it has not played yet; a candle of test data is four ticks there too.
+  Rates (`CopyRates` and the like) are not there yet.
 - Of the robots in the library of the window only MA Cross and Minimax run on the server; the
   others are a demo of the window.

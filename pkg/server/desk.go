@@ -30,10 +30,13 @@ func addDeskRoutes(mux *http.ServeMux, terminals *desk.Manager) {
 	mux.HandleFunc("POST /api/desk/terminals/{id}/start", api.startTerminal)
 	mux.HandleFunc("POST /api/desk/terminals/{id}/pause", api.pauseTerminal)
 	mux.HandleFunc("POST /api/desk/terminals/{id}/restart", api.restartTerminal)
+	mux.HandleFunc("POST /api/desk/terminals/{id}/step", api.stepTerminal)
+	mux.HandleFunc("PUT /api/desk/terminals/{id}/breaks", api.setBreaks)
 	mux.HandleFunc("POST /api/desk/terminals/{id}/trade", api.trade)
 	mux.HandleFunc("GET /api/desk/terminals/{id}/plots", api.readPlots)
 	mux.HandleFunc("GET /api/desk/terminals/{id}/spectra", api.readSpectra)
 	mux.HandleFunc("POST /api/desk/terminals/{id}/robots", api.attachRobot)
+	mux.HandleFunc("PUT /api/desk/terminals/{id}/robots/{robot}", api.changeRobot)
 	mux.HandleFunc("DELETE /api/desk/terminals/{id}/robots/{robot}", api.removeRobot)
 	mux.HandleFunc("POST /api/desk/terminals/{id}/robots/{robot}/start", api.startRobot)
 	mux.HandleFunc("POST /api/desk/terminals/{id}/robots/{robot}/stop", api.stopRobot)
@@ -122,6 +125,30 @@ func (self *deskHandler) restartTerminal(writer http.ResponseWriter, request *ht
 	writeSnapshot(writer, http.StatusOK, snapshot, err)
 }
 
+// NOTE: stepTerminal pauses the replay and plays `ticks` ticks of it (1 without the parameter).
+func (self *deskHandler) stepTerminal(writer http.ResponseWriter, request *http.Request) {
+	count := 1
+	if text := request.URL.Query().Get("ticks"); text != "" {
+		var err error
+		if count, err = strconv.Atoi(text); err != nil {
+			writeJSON(writer, http.StatusBadRequest, map[string]string{"error": "invalid ticks"})
+			return
+		}
+	}
+	snapshot, err := self.terminals.Step(request.PathValue("id"), count)
+	writeSnapshot(writer, http.StatusOK, snapshot, err)
+}
+
+// NOTE: setBreaks takes the whole list of the breakpoints of a terminal. Only `breaks` of the
+// NOTE: body is taken.
+func (self *deskHandler) setBreaks(writer http.ResponseWriter, request *http.Request) {
+	var settings desk.Settings
+	if readBody(writer, request, &settings) {
+		snapshot, err := self.terminals.SetBreaks(request.PathValue("id"), settings.Breaks)
+		writeSnapshot(writer, http.StatusOK, snapshot, err)
+	}
+}
+
 func (self *deskHandler) trade(writer http.ResponseWriter, request *http.Request) {
 	var body desk.TradeRequest
 	if !readBody(writer, request, &body) {
@@ -160,6 +187,16 @@ func (self *deskHandler) attachRobot(writer http.ResponseWriter, request *http.R
 	if readBody(writer, request, &robot) {
 		snapshot, err := self.terminals.AttachRobot(request.PathValue("id"), robot)
 		writeSnapshot(writer, http.StatusCreated, snapshot, err)
+	}
+}
+
+// NOTE: changeRobot gives a robot other inputs. Only the inputs of the body are taken.
+func (self *deskHandler) changeRobot(writer http.ResponseWriter, request *http.Request) {
+	var robot desk.Robot
+	if readBody(writer, request, &robot) {
+		snapshot, err := self.terminals.SetRobotInputs(request.PathValue("id"),
+			request.PathValue("robot"), robot.Inputs)
+		writeSnapshot(writer, http.StatusOK, snapshot, err)
 	}
 }
 

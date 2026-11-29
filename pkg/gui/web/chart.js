@@ -362,7 +362,10 @@ function spectrumWindow(source, frame, inputs) {
 // first, so the trend does not cover the spectrum. A long window is averaged down to SPECTRUM_SAMPLES points,
 // a Hann window keeps the waves between whole harmonics from leaking. The spectrum is sampled at `points`
 // frequencies from 1 to `top` waves per window: the period of the frequency f is length / f bars.
-function spectrumOf(values, first, last, harmonics, points) {
+// With `moments` (a tick chart) the samples stand at their real places in time: a price holds until the
+// next tick, the window is cut into even cells of time and a cell takes the mean of the prices by the time
+// each of them held. Ticks of one moment weigh nothing, a long pause weighs as long as it lasted.
+function spectrumOf(values, first, last, harmonics, points, moments) {
   const size = last - first + 1;
   const length = size - 1;
   const samples = Math.min(length, SPECTRUM_SAMPLES);
@@ -374,15 +377,28 @@ function spectrumOf(values, first, last, harmonics, points) {
   result.slope = (values[last] - values[first]) / length;
   const residual = new Float64Array(samples);
   const counts = new Float64Array(samples);
-  for (let index = 0; index < length; index++) {
+  const span = moments ? moments[last] - moments[first] : 0;
+  for (let index = 0; index < length && !(span > 0); index++) {
     const bin = Math.floor(index * samples / length);
     residual[bin] += values[first + index] - values[first] - result.slope * index;
     counts[bin]++;
   }
+  for (let index = 0; index < length && span > 0; index++) {
+    const start = (moments[first + index] - moments[first]) / span * samples;
+    const end = Math.min(samples, (moments[first + index + 1] - moments[first]) / span * samples);
+    for (let bin = Math.min(samples - 1, Math.floor(start)); bin < end; bin++) {
+      const share = Math.min(end, bin + 1) - Math.max(start, bin);
+      if (share > 0) {
+        residual[bin] += (values[first + index] - values[first] - (values[last] - values[first]) *
+          (bin + 0.5) / samples) * share;
+        counts[bin] += share;
+      }
+    }
+  }
   let weights = 0;
   for (let index = 0; index < samples; index++) {
     const weight = 0.5 - 0.5 * Math.cos(2 * Math.PI * index / samples);
-    residual[index] = residual[index] / counts[index] * weight;
+    residual[index] = counts[index] > 0 ? residual[index] / counts[index] * weight : 0;
     weights += weight;
   }
   result.amplitude = new Float64Array(points);
@@ -644,7 +660,8 @@ const INDICATORS = [
     about: "Frequency analysis of the price: the amplitude spectrum of the window in dB, long waves on the " +
       "left, short ones on the right, periods in time at the bottom. The window is the visible area, a " +
       "timeframe or a custom length (2m, 1h30m, 3d) that ends at the right edge of the screen; pauses of the " +
-      "market do not count. A click on a frequency puts a " +
+      "market do not count. Ticks are taken at their real time: a price counts for as long as it stood. " +
+      "A click on a frequency puts a " +
       "low-pass filter on the price: the line over the chart keeps only the waves slower than the clicked one. " +
       "The filter (Bessel, Butterworth or Chebyshev with 0.5 dB ripple) runs forward and backward, so it has " +
       "no lag. One more click on the same frequency takes the line away.",
@@ -657,7 +674,7 @@ const INDICATORS = [
       const size = last - first + 1;
       const window = spectrumWindow(source, frame, inputs);
       const spectrum = spectrumOf(source.close, window.first, window.last, inputs.harmonics, Math.max(2,
-        Math.min(size, SPECTRUM_POINTS)));
+        Math.min(size, SPECTRUM_POINTS)), source.candles ? null : source.x);
       const periodText = (period) => window.step > 0 ? formatDuration(period * window.step) :
         formatPeriod(period);
       const values = emptySeries(source.count);
@@ -730,22 +747,55 @@ function robotIndicator(group) {
     indicator = { key: group.id, robot: true, inputs: [],
       compute: (source, inputs, frame) => indicator.plots.spectrum ?
         robotSpectrum(source, frame, indicator.plots) :
-        { parts: indicator.plots.lines.map((plot, index) => line(plot.title,
+        { parts: [...indicator.plots.lines.map((plot, index) => line(plot.title,
           robotValues(source, plot, indicator.plots.clock), { color: index,
-            colored: !indicator.plots.pane && indicator.plots.lines.length === 1 })) } };
+            colored: !indicator.plots.pane && indicator.plots.lines.length === 1 })),
+        ...(indicator.plots.curves || []).map((curve, index) => line(curve.title,
+          robotCurve(source, frame, curve), { color: indicator.plots.lines.length + index,
+            style: { type: "dashed", width: 1.25 } }))] } };
     ROBOT_INDICATORS.set(group.id, indicator);
   }
-  const titles = group.lines.map((plot) => plot.title).join(", ");
+  const curves = group.curves || [];
+  const titles = [...group.lines, ...curves].map((plot) => plot.title).join(", ");
   const spectrum = !!group.spectrum;
   return Object.assign(indicator, { plots: group, short: group.pane ? `${group.name} · ${group.pane}` : group.name,
     title: group.pane ? `${group.name}: ${group.pane}` : `${group.name}: lines over the prices`,
-    group: group.pane ? "pane" : "price", format: group.format, windowed: spectrum,
+    group: group.pane ? "pane" : "price", format: group.format, windowed: spectrum || curves.length > 0,
     bounds: spectrum ? [SPECTRUM_FLOOR, 0] : undefined,
     about: spectrum ? "The amplitude spectrum the robot had computed from its own window of the price by the " +
       "moment at the right edge of the screen, in dB: long waves on the left, short ones on the right, periods " +
       "in time at the bottom. The dashed line is the period its filter had then. The window of the robot is " +
       "not the screen: compare the periods, not the places." :
-      `Drawn by the robot, this is what it looks at when it decides: ${titles}.` });
+      `Drawn by the robot, this is what it looks at when it decides: ${titles}.${curves.length > 0 ?
+        " A dashed line is drawn anew as a whole for the moment at the right edge of the screen: it knows the " +
+        "prices on both sides of each of its points, so it has no lag and its end moves with every tick." : ""}` });
+}
+
+// NOTE: The moment at the right edge of the frame: the end of its last bar.
+function frameMoment(source, frame) {
+  const last = frame ? frame[1] : source.count - 1;
+  return last < 0 || last >= source.count ? Infinity : last + 1 < source.count ?
+    source.time[last + 1] - 1 : source.time[last] + (source.candles && source.interval ? source.interval - 1 : 0);
+}
+
+// NOTE: A curve of a robot is a whole line for one moment: its values lie evenly in time over the `span`
+// that ends at `time`. The chart draws the curve the robot had at the right edge of the screen.
+function robotCurve(source, frame, curve) {
+  const shown = curve.at(frameMoment(source, frame));
+  const result = emptySeries(source.count);
+  const levels = shown.levels;
+  const last = levels.length - 1;
+  if (last < 1 || !(shown.span > 0)) {
+    return result;
+  }
+  const start = shown.time - shown.span;
+  for (let index = TimeGaps.below(source.time, start); index < source.count && source.time[index] <= shown.time;
+    index++) {
+    const place = (source.time[index] - start) / shown.span * last;
+    const below = Math.min(last - 1, Math.floor(place));
+    result[index] = shown.base + levels[below] + (levels[below + 1] - levels[below]) * (place - below);
+  }
+  return result;
 }
 
 // NOTE: The spectrum of a robot is drawn like the indicator FT: the frequencies from 1 to `top` waves per
@@ -755,9 +805,7 @@ function robotIndicator(group) {
 // the robot saw then. The periods are told in time: the window of the robot covers `span` milliseconds.
 function robotSpectrum(source, frame, plots) {
   const [first, last] = frame || [0, source.count - 1];
-  const moment = last < 0 || last >= source.count ? Infinity : last + 1 < source.count ?
-    source.time[last + 1] - 1 : source.time[last] + (source.candles && source.interval ? source.interval - 1 : 0);
-  const shown = plots.at ? plots.at(moment) : plots.spectrum;
+  const shown = plots.at ? plots.at(frameMoment(source, frame)) : plots.spectrum;
   const size = last - first + 1;
   const values = emptySeries(source.count);
   const levels = shown.levels;
@@ -2051,16 +2099,21 @@ class ChartStudy {
     }
     // NOTE: The labels of the cursors sit above the bottom edge of the plot, clear of the legend, one
     // line higher each, so two cursors side by side stay readable.
-    this.cursors.forEach((cursor, row) => {
+    // Cursors that come in numbers (breakpoints) are `flat`: they share the lowest line and their label is
+    // a glyph in their color, with no plate.
+    let rows = this.cursors.some((cursor) => cursor.flat) ? 1 : 0;
+    for (const cursor of this.cursors) {
       const x = this.placeOf(cursor.time);
+      const row = cursor.flat ? 0 : rows++;
       if (Number.isFinite(x)) {
         const color = tone[cursor.level] || colors.accent;
         links.push({ xAxis: x, lineStyle: { color, type: cursor.dashed ? "dashed" : "solid", width: 1 },
           label: { show: true, position: "start", distance: -(CURSOR_LABEL * (row + 1)), formatter: cursor.label,
-            color: "#ffffff", backgroundColor: color, padding: [2, 4], borderRadius: 2, fontFamily: colors.font,
-            fontSize: 11, fontWeight: 600 } });
+            color: cursor.glyph ? color : "#ffffff", backgroundColor: cursor.glyph ? "transparent" : color,
+            padding: cursor.glyph ? 0 : [2, 4], borderRadius: 2, fontFamily: cursor.glyph ? "codicon" : colors.font,
+            fontSize: cursor.glyph ? 14 : 11, fontWeight: cursor.glyph ? 400 : 600 } });
       }
-    });
+    }
     return { id: "marks", type: "scatter", xAxisIndex: 0, yAxisIndex: 0, data, z: 10, cursor: "pointer",
       animation: this.animated(), emphasis: { scale: 1.25 },
       markLine: { silent: true, symbol: "none", animation: false, label: { show: false }, data: links } };
@@ -2525,6 +2578,16 @@ class ChartStudy {
       }
     }
     this.axes = axes;
+    // NOTE: An update animation of a line that still runs (the window has just changed) goes on over the
+    // shape a draw without animation sets, and the line stays between its old and its new records until
+    // the next repaint: such animations are taken to their end first.
+    if (this.still) {
+      for (const shape of this.chart.getZr().storage.getDisplayList(false)) {
+        if (shape.animators.length !== 0) {
+          shape.stopAnimation(null, true);
+        }
+      }
+    }
     this.chart.setOption(option, reset || rebuild ? { notMerge: true } :
       { replaceMerge: ["series", "grid", "xAxis", "yAxis", "graphic"] });
     this.renderOverlay(colors);

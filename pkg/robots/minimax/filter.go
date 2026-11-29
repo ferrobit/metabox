@@ -22,12 +22,16 @@ type section struct {
 // NOTE: so the line lags behind the price (the chart runs the sections forward and backward,
 // NOTE: without lag). The sections are state variable filters with trapezoidal integrators: the
 // NOTE: state of a section is its own output and the speed of it, not a mix of coefficients, so
-// NOTE: Tune moves the cut-off while the filter runs and the line goes on without a jump.
+// NOTE: Tune moves the cut-off while the filter runs and the line goes on without a jump. The
+// NOTE: rates of the sections are those of one step of the length stride, in the units of the
+// NOTE: period: Step takes a step of 1, Advance a step of any length (see there).
 type Filter struct {
 	sections [MaxOrder/2 + 1]section
 	states   [MaxOrder/2 + 1][2]float64
 	count    int
 	period   float64
+	stride   float64
+	output   float64
 	ready    bool
 }
 
@@ -37,15 +41,21 @@ type Filter struct {
 // NOTE: the amplitude is sampled at Points frequencies from 1 to Top waves per window on a log
 // NOTE: scale. Level is the spectrum averaged over the recent windows (see Average): one window
 // NOTE: of a noisy price has ripples that move with every new sample, the average keeps what
-// NOTE: lasts.
+// NOTE: lasts. Length is the number of steps between the samples of the window, Span is the time
+// NOTE: the window covers: Length when the samples have no moments, else the time between the
+// NOTE: first and the last one.
 type Spectrum struct {
 	Amplitude []float64
 	Level     []float64
 	Top       int
 	Length    int
+	Span      float64
 	residual  []float64
 	counts    []float64
 	power     []float64
+	plain     []float64
+	first     float64
+	rise      float64
 }
 
 const (
@@ -60,6 +70,8 @@ const (
 	SpectrumSamples = 4096
 	SpectrumPoints  = 600
 	SpectrumLeast   = 8
+	AdvanceShare    = 32.0
+	AdvanceSteps    = 4096
 	BesselRounds    = 500
 	CutoffRounds    = 100
 	PoleTolerance   = 1e-9
@@ -78,7 +90,8 @@ func MakeSpectrum(window int) Spectrum {
 	samples := min(max(window-1, 1), SpectrumSamples)
 	return Spectrum{Amplitude: make([]float64, 0, SpectrumPoints),
 		Level: make([]float64, 0, SpectrumPoints), residual: make([]float64, samples),
-		counts: make([]float64, samples), power: make([]float64, 0, SpectrumPoints)}
+		counts: make([]float64, samples), power: make([]float64, 0, SpectrumPoints),
+		plain: make([]float64, 0, samples)}
 }
 
 func analogPoles(family Family, order int, target *[MaxOrder]complex128) {
@@ -199,8 +212,18 @@ func (self *Filter) Tune(period float64) bool {
 	if !self.ready || !(period > 2) {
 		return false
 	}
-	warped := math.Tan(math.Pi / period)
-	self.period = period
+	self.period, self.stride = period, 0
+	self.pace(1)
+	return true
+}
+
+// NOTE: pace sets the rates of the sections for steps of the given length.
+func (self *Filter) pace(stride float64) {
+	if stride == self.stride {
+		return
+	}
+	warped := math.Tan(math.Pi * stride / self.period)
+	self.stride = stride
 	for index := range self.count {
 		target := &self.sections[index]
 		if rate := target.speed * warped; target.pair {
@@ -210,11 +233,11 @@ func (self *Filter) Tune(period float64) bool {
 			target.rates = [3]float64{rate / (1 + rate), 0, 0}
 		}
 	}
-	return true
 }
 
 // NOTE: Reset puts every section into the steady state of a constant price.
 func (self *Filter) Reset(value float64) {
+	self.output = value
 	for index := range self.count {
 		if self.sections[index].pair {
 			self.states[index] = [2]float64{0, value}
@@ -225,6 +248,31 @@ func (self *Filter) Reset(value float64) {
 }
 
 func (self *Filter) Step(value float64) float64 {
+	self.pace(1)
+	self.output = self.run(value)
+	return self.output
+}
+
+// NOTE: Advance runs the filter over a stretch of time in which the price stood at `value`: the
+// NOTE: time between two ticks, in the units of the period. Ticks do not come evenly, so the
+// NOTE: stretch is any: none leaves the line where it is, a long one is cut into steps of at most
+// NOTE: 1/AdvanceShare of the period (a section takes its input as a slope from the price before
+// NOTE: to this one over a step, so a step must be short against the period), and after
+// NOTE: AdvanceSteps of them the line has come to the price anyway.
+func (self *Filter) Advance(value, elapsed float64) float64 {
+	if !(elapsed > 0) {
+		return self.output
+	}
+	limit := self.period / AdvanceShare
+	steps := min(max(int(math.Ceil(elapsed/limit)), 1), AdvanceSteps)
+	self.pace(min(elapsed/float64(steps), limit))
+	for range steps {
+		self.output = self.run(value)
+	}
+	return self.output
+}
+
+func (self *Filter) run(value float64) float64 {
 	for index := range self.count {
 		target, state := &self.sections[index], &self.states[index]
 		if target.pair {
@@ -241,30 +289,59 @@ func (self *Filter) Step(value float64) float64 {
 	return value
 }
 
-func (self *Spectrum) Compute(values []float64, harmonics int) bool {
+// NOTE: Compute takes the samples of the window and the moments they came at: nil when the samples
+// NOTE: are even (bars, or ticks counted by number). Ticks do not come evenly, and a price stands
+// NOTE: until the next tick: the window is cut into even cells of time and a cell gets the mean
+// NOTE: of the standing price over it, the exact integral, whatever the pauses between the ticks.
+func (self *Spectrum) Compute(moments, values []float64, harmonics int) bool {
 	size := len(values)
 	length := size - 1
 	samples := min(length, len(self.residual))
 	top := min(harmonics, samples/2)
-	self.Amplitude, self.Top, self.Length = self.Amplitude[:0], top, length
+	self.Amplitude, self.Top, self.Length, self.Span = self.Amplitude[:0], top, length, 0
+	self.plain = self.plain[:0]
 	if size < SpectrumLeast || top < 2 {
 		return false
 	}
-	slope := (values[length] - values[0]) / float64(length)
+	span, origin := float64(length), 0.0
+	if moments != nil {
+		span, origin = moments[length]-moments[0], moments[0]
+	}
+	if !(span > 0) {
+		return false
+	}
+	slope, cell := (values[length]-values[0])/span, span/float64(samples)
 	residual, counts := self.residual[:samples], self.counts[:samples]
 	clear(residual)
 	clear(counts)
 	for index := range length {
-		bin := index * samples / length
-		residual[bin] += values[index] - values[0] - slope*float64(index)
-		counts[bin]++
+		from, to := float64(index), float64(index+1)
+		if moments != nil {
+			from, to = moments[index]-origin, moments[index+1]-origin
+		}
+		for bin := min(int(from/cell), samples-1); from < to; bin++ {
+			edge := to
+			if bin < samples-1 {
+				edge = min(float64(bin+1)*cell, to)
+			}
+			if edge > from {
+				residual[bin] += (values[index] - values[0] - slope*from) * (edge - from)
+				counts[bin] += edge - from
+				from = edge
+			}
+		}
 	}
 	weights := 0.0
 	for index := range samples {
 		weight := 0.5 - 0.5*math.Cos(2*math.Pi*float64(index)/float64(samples))
-		residual[index] = residual[index] / counts[index] * weight
+		if counts[index] > 0 {
+			residual[index] /= counts[index]
+		}
+		self.plain = append(self.plain, residual[index])
+		residual[index] *= weight
 		weights += weight
 	}
+	self.Span, self.first, self.rise = span, values[0], values[length]-values[0]
 	points := min(size, SpectrumPoints)
 	for point := range points {
 		frequency := math.Pow(float64(top), float64(point)/float64(points-1))
@@ -277,6 +354,49 @@ func (self *Spectrum) Compute(values []float64, harmonics int) bool {
 			cos, sin = cos*turnCos-sin*turnSin, sin*turnCos+cos*turnSin
 		}
 		self.Amplitude = append(self.Amplitude, 2*math.Hypot(real, imaginary)/weights)
+	}
+	return true
+}
+
+// NOTE: Restore rebuilds the prices of the last window without its short waves: the Fourier
+// NOTE: series of the window is cut after `waves` waves per window and turned back into prices,
+// NOTE: len(target) of them, evenly in time from the first sample of the window to the last. The
+// NOTE: last kept wave fades in with the fraction of `waves`, so the curve does not jump when
+// NOTE: the cut moves. This is hindsight: every point knows the prices on both sides of it, and
+// NOTE: the ends are tied to the first and the last price of the window.
+func (self *Spectrum) Restore(waves float64, target []float64) bool {
+	samples := len(self.plain)
+	if samples < 2 || len(target) < 2 || !(waves >= 0) {
+		return false
+	}
+	mean := 0.0
+	for _, value := range self.plain {
+		mean += value
+	}
+	mean /= float64(samples)
+	for index := range target {
+		target[index] = self.first + self.rise*float64(index)/float64(len(target)-1) + mean
+	}
+	for wave := 1; wave <= min(int(waves)+1, samples/2); wave++ {
+		weight := min(waves-float64(wave-1), 1)
+		if !(weight > 0) {
+			break
+		}
+		step := 2 * math.Pi * float64(wave) / float64(samples)
+		turnCos, turnSin := math.Cos(step), math.Sin(step)
+		cos, sin, real, imaginary := math.Cos(step/2), math.Sin(step/2), 0.0, 0.0
+		for _, value := range self.plain {
+			real += value * cos
+			imaginary += value * sin
+			cos, sin = cos*turnCos-sin*turnSin, sin*turnCos+cos*turnSin
+		}
+		scale := weight * 2 / float64(samples) * (step / 2) / math.Sin(step/2)
+		step = 2 * math.Pi * float64(wave) / float64(len(target)-1)
+		turnCos, turnSin, cos, sin = math.Cos(step), math.Sin(step), 1, 0
+		for index := range target {
+			target[index] += scale * (real*cos + imaginary*sin)
+			cos, sin = cos*turnCos-sin*turnSin, sin*turnCos+cos*turnSin
+		}
 	}
 	return true
 }
@@ -308,9 +428,9 @@ func (self *Spectrum) Average(share float64) {
 }
 
 // NOTE: FirstDip finds the first dip of Level from the long waves on the left, the dip a trader
-// NOTE: sees first on the chart, and returns its period in samples. A dip counts when the level
-// NOTE: falls into it by `depth` dB from the peak before it and rises by `depth` dB after it:
-// NOTE: 0 takes the first local minimum, however shallow.
+// NOTE: sees first on the chart, and returns its period in the units of Span. A dip counts when
+// NOTE: the level falls into it by `depth` dB from the peak before it and rises by `depth` dB
+// NOTE: after it: 0 takes the first local minimum, however shallow.
 func (self *Spectrum) FirstDip(depth float64) (float64, int, bool) {
 	if len(self.Level) < 3 {
 		return 0, -1, false
@@ -321,7 +441,7 @@ func (self *Spectrum) FirstDip(depth float64) (float64, int, bool) {
 		if level := self.Level[point]; level < low {
 			low, place = level, point
 		} else if low < peak && level >= low*ratio && peak >= low*ratio {
-			return float64(self.Length) / self.Frequency(place), place, true
+			return self.Span / self.Frequency(place), place, true
 		} else if level > peak {
 			peak, low, place = level, level, point
 		}

@@ -52,6 +52,8 @@ const desk = (() => {
   const BENCH_NAME = 48;
   const REMOTE_ROBOT_STATUS = { running: "running", error: "error" };
   const REMOTE_NOTES = { paused: "paused", finished: "test data is over", stopped: "stopped" };
+  // NOTE: The codicon of a breakpoint (debug-breakpoint): the label of its line on a chart.
+  const BREAK_GLYPH = "\uea71";
   const REMOTE_WINDOW = 20 * 60000;
   const REMOTE_WINDOW_GROWTH = 8;
   const REMOTE_WINDOW_TRIES = 4;
@@ -675,6 +677,29 @@ const desk = (() => {
       setRobotStatus(worker.id, "running");
     }
     return worker;
+  }
+
+  // NOTE: Other inputs for an attached robot. A robot of the server is made again in its place with
+  // them: its positions stay, its lines start anew. `restart` plays the test data of its terminal again
+  // from the start, so the whole test is seen with the new inputs.
+  function setRobotInputs(id, inputs, restart) {
+    const worker = instance(id);
+    if (!worker) {
+      return null;
+    } else if (!worker.remote) {
+      worker.inputs = { ...inputs };
+      workerLog(worker, "inputs changed");
+      journal(instanceTitle(worker), "robot got other inputs");
+      emit("robots");
+      return worker;
+    }
+    const owner = terminal(worker.terminal);
+    const numbers = Object.fromEntries(Object.entries(inputs || {}).filter(([, value]) => typeof value === "number"));
+    return call("PUT", `/terminals/${encodeURIComponent(owner.id)}/robots/${encodeURIComponent(id)}`,
+      { inputs: numbers }).then((snapshot) => {
+      applyOne(snapshot);
+      return restart ? command(owner, "restart") : null;
+    }).then(() => instance(id));
   }
 
   function removeRobot(id) {
@@ -1335,16 +1360,19 @@ const desk = (() => {
     // had reached: it is shown as it will be after that, with the share of the way it has gone.
     const restoring = snapshot.state === "restoring";
     const restored = restoring && snapshot.resume > 0 ? Math.floor(snapshot.ticks / snapshot.resume * 100) : 0;
+    const breaks = snapshot.breaks || [];
     const signature = [snapshot.name, snapshot.state, snapshot.error, snapshot.halt || "", snapshot.speed,
-      symbols.join(","), snapshot.start || 0, restored].join("|");
+      symbols.join(","), snapshot.start || 0, restored, breaks.join(","), snapshot.break || 0].join("|");
     Object.assign(item, { name: snapshot.name, status: restoring ? (snapshot.paused ? "disconnected" : "connected") :
       REMOTE_STATUS[snapshot.state] || "disconnected",
       state: snapshot.state, error: snapshot.error || "", halt: snapshot.halt || "", clock: snapshot.time, funds,
+      breaks, stop: snapshot.break || 0,
       symbols,
       history: snapshot.history || [], ticks: snapshot.ticks || 0, resume: snapshot.resume || 0,
       note: snapshot.state === "error" ? snapshot.error || "error" : restoring ? `restoring ${restored}%` :
         snapshot.state === "running" ? `replay ${speedLabel(snapshot.speed)}` :
-          snapshot.halt ? "paused: not enough money" : REMOTE_NOTES[snapshot.state] || snapshot.state,
+          snapshot.halt ? "paused: not enough money" : snapshot.break ? "paused at a breakpoint" :
+            REMOTE_NOTES[snapshot.state] || snapshot.state,
       address: `test data, ${speedLabel(snapshot.speed)}`, server: "Emulator",
       account: sources.map((source) => providerName(source.provider)).join(", "), currency: snapshot.currency,
       balance: funds.balance, leverage: `1:${snapshot.leverage}`,
@@ -1498,7 +1526,8 @@ const desk = (() => {
         target.set(`${record.robot}/${shown.key}`, { robot: record.robot, program: record.program,
           name: record.name, symbol: record.symbol, key: shown.key, title: shown.title, pane: shown.pane || shown.title,
           unit: shown.unit || "samples", time: shown.time, top: shown.top, window: shown.window, picked: shown.picked,
-          span: shown.span || 0, levels: shown.levels || [] });
+          span: shown.span || 0, levels: shown.levels || [], kind: shown.kind || "spectrum", base: shown.base || 0,
+          format: shown.format || "" });
       }
     }
   }
@@ -1561,7 +1590,9 @@ const desk = (() => {
   // the lines of one robot that share a place: over the prices (an empty pane) or in a pane of their
   // own. A line holds its value until its next point and up to the clock of the terminal. A spectrum
   // (kind "spectrum") is a group of its own, not a line over time: `at(moment)` gives the picture the
-  // robot had at that moment of the chart, `spectrum` is the last one.
+  // robot had at that moment of the chart, `spectrum` is the last one. A curve (kind "curve") is a line
+  // the robot draws anew as a whole: it joins the lines over the prices as `curves`, each with its own
+  // `at(moment)`.
   function chartPlots(params) {
     const stand = bench(params);
     const holder = stand || (params && params.kind === "live" ? terminal(params.provider) : null);
@@ -1588,7 +1619,16 @@ const desk = (() => {
       groups.get(id).lines.push(line);
     }
     for (const shown of state.spectra.values()) {
-      if (String(shown.symbol).toLowerCase() === symbol) {
+      if (String(shown.symbol).toLowerCase() === symbol && shown.kind === "curve") {
+        const id = `robot:${holder.id}/${shown.robot}/`;
+        if (!groups.has(id)) {
+          groups.set(id, { id, saved: `${shown.program}/`, name: shown.name, pane: "", format: shown.format,
+            clock: state.clock, lines: [] });
+        }
+        const group = groups.get(id);
+        group.curves = [...(group.curves || []), { title: shown.title, last: shown,
+          at: (moment) => spectrumAt(holder, state, shown, moment) }];
+      } else if (String(shown.symbol).toLowerCase() === symbol) {
         const id = `robot:${holder.id}/${shown.robot}/${shown.pane}`;
         groups.set(id, { id, saved: `${shown.program}/${shown.pane}`, name: shown.name, pane: shown.pane,
           kind: "spectrum", format: "decibel", clock: state.clock, lines: [shown], spectrum: shown,
@@ -1597,7 +1637,7 @@ const desk = (() => {
     }
     // NOTE: Two robots of one program on a chart are told apart by their magic numbers.
     for (const group of groups.values()) {
-      const [first] = group.lines;
+      const first = group.lines[0] || group.curves[0].last;
       const worker = instance(first.robot);
       if (worker && [...state.lines.values(), ...state.spectra.values()].some((line) => line.robot !== first.robot &&
         line.program === first.program && String(line.symbol).toLowerCase() === symbol)) {
@@ -1702,14 +1742,45 @@ const desk = (() => {
     }
   }
 
+  // NOTE: A breakpoint is a moment of the test data the replay stops at. A click near a breakpoint
+  // that is there already (closer than `reach` milliseconds) takes it away, another click adds one.
+  function toggleBreak(id, time, reach) {
+    const item = terminal(id);
+    if (!item || !item.remote) {
+      return;
+    }
+    const moment = Math.floor(time);
+    const near = item.breaks.find((other) => Math.abs(other - moment) <= reach);
+    setBreaks(id, near === undefined ? [...item.breaks, moment] : item.breaks.filter((other) => other !== near));
+  }
+
+  function setBreaks(id, breaks) {
+    const item = terminal(id);
+    if (item && item.remote) {
+      report(item, call("PUT", `/terminals/${encodeURIComponent(item.id)}/breaks`, { breaks }).then(applyOne));
+    }
+  }
+
+  // NOTE: A step pauses the replay and plays `ticks` ticks of it at once.
+  function stepTerminal(id, ticks) {
+    const item = terminal(id);
+    if (item && item.remote) {
+      report(item, call("POST", `/terminals/${encodeURIComponent(item.id)}/step?ticks=${ticks || 1}`).then(applyOne));
+    }
+  }
+
   function replayCursors(item) {
     const cursors = [];
+    for (const time of item.breaks || []) {
+      cursors.push({ time, label: BREAK_GLYPH, glyph: true, flat: true, level: "error", dashed: time !== item.stop });
+    }
     if (item.settings.start > 0) {
       cursors.push({ time: item.settings.start, label: "Start", level: "info", dashed: true });
     }
     if (item.ticks > 0 && item.clock > 0) {
       cursors.push(item.halt ? { time: item.clock, label: "No money", level: "error" } :
-        { time: item.clock, label: item.state === "finished" ? "End" : "Replay", level: "warning" });
+        { time: item.clock, label: item.state === "finished" ? "End" : item.stop ? "Breakpoint" : "Replay",
+          level: "warning" });
     }
     return cursors;
   }
@@ -2093,7 +2164,8 @@ const desk = (() => {
     TIMEFRAMES, PROVIDER_KINDS, SPEEDS, SPEED_MAX, model, on, now, spec, quote, terminal, robot, instance,
     instanceTitle, provider, providerName, account, summary, positionProfit, placeOrder, closePosition, closeAll,
     cancelOrder, setTerminalStatus, saveTerminal, removeTerminal, restartTerminal, setRobotStatus, setAllRobots, attachRobot,
-    removeRobot, bench, openBench, setReplayStart, setTerminalSpeed,
+    setRobotInputs,
+    removeRobot, bench, openBench, setReplayStart, setTerminalSpeed, toggleBreak, setBreaks, stepTerminal,
     startRun, stopRun, removeRun, runTrades, saveProvider, removeProvider, handles, request, series, tick,
     pinJournal, flag, setFlag, chartMarks, chartPlots, refresh, setDemo,
     get demo() {

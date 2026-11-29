@@ -7,6 +7,8 @@
 #include "account.mqh"
 #include "environment.mqh"
 #include "symbols.mqh"
+#include "timeseries.mqh"
+#include "ticks.mqh"
 
 bool MetaboxExecute(CMetaboxPacket &incoming, const int index, CMetaboxPacket &outgoing) {
     switch (incoming.Function(index)) {
@@ -124,6 +126,12 @@ bool MetaboxExecute(CMetaboxPacket &incoming, const int index, CMetaboxPacket &o
             return MetaboxCallSymbolInfoDouble(incoming, index, outgoing);
         case METABOX_SYMBOL_INFO_STRING:
             return MetaboxCallSymbolInfoString(incoming, index, outgoing);
+        case METABOX_COPY_TICKS:
+            return MetaboxCallCopyTicks(incoming, index, outgoing);
+        case METABOX_COPY_TICKS_RANGE:
+            return MetaboxCallCopyTicksRange(incoming, index, outgoing);
+        case METABOX_COPY_TICKS_NEXT:
+            return MetaboxCallCopyTicksNext(incoming, index, outgoing);
     }
     return false;
 }

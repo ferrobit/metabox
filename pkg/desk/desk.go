@@ -61,6 +61,7 @@ type Settings struct {
 	From     string   `json:"from" toml:"from"`
 	Start    int64    `json:"start" toml:"start"`
 	Paused   bool     `json:"paused" toml:"paused"`
+	Breaks   []int64  `json:"breaks" toml:"breaks"`
 	Robots   []Robot  `json:"robots" toml:"robot"`
 }
 
@@ -182,6 +183,7 @@ type Snapshot struct {
 	State     State            `json:"state"`
 	Error     string           `json:"error"`
 	Halt      string           `json:"halt"`
+	Break     int64            `json:"break"`
 	Time      int64            `json:"time"`
 	Ticks     uint64           `json:"ticks"`
 	Account   Account          `json:"account"`
@@ -251,6 +253,7 @@ const (
 	EventStart  = "start"
 	EventStop   = "stop"
 	EventTrade  = "trade"
+	EventInputs = "inputs"
 )
 
 const (
@@ -264,6 +267,8 @@ const (
 	MaxLeverage     = 10000
 	MaxSymbols      = 256
 	MaxRobots       = 64
+	MaxBreaks       = 256
+	MaxStep         = 100000
 	MaxNameLength   = 64
 	DateLayout      = "2006-01-02"
 )
@@ -337,6 +342,10 @@ func normalizeSettings(settings Settings) (Settings, error) {
 	} else if len(result.Robots) > MaxRobots {
 		return Settings{}, fmt.Errorf("%w: too many robots (%v)", ErrInvalid, len(result.Robots))
 	}
+	var err error
+	if result.Breaks, err = normalizeBreaks(settings.Breaks); err != nil {
+		return Settings{}, err
+	}
 	result.Sources = make([]Source, 0, len(settings.Sources))
 	for _, source := range settings.Sources {
 		provider, err := catalog.NormalizeName(source.Provider)
@@ -365,6 +374,22 @@ func normalizeSettings(settings Settings) (Settings, error) {
 	return result, nil
 }
 
+// NOTE: normalizeBreaks puts the breakpoints (moments in milliseconds) in the order of time and
+// NOTE: drops the repeated ones.
+func normalizeBreaks(breaks []int64) ([]int64, error) {
+	if len(breaks) == 0 {
+		return nil, nil
+	}
+	result := slices.Clone(breaks)
+	slices.Sort(result)
+	if result = slices.Compact(result); result[0] <= 0 {
+		return nil, fmt.Errorf("%w: invalid breakpoint time (%v)", ErrInvalid, result[0])
+	} else if len(result) > MaxBreaks {
+		return nil, fmt.Errorf("%w: too many breakpoints (%v)", ErrInvalid, len(result))
+	}
+	return result, nil
+}
+
 func parseFrom(text string) (int64, error) {
 	if text == "" {
 		return 0, nil
@@ -385,6 +410,7 @@ func cloneInputs(inputs map[string]float64) map[string]float64 {
 
 func cloneSettings(settings Settings) Settings {
 	result := settings
+	result.Breaks = slices.Clone(settings.Breaks)
 	result.Sources = make([]Source, len(settings.Sources))
 	for index, source := range settings.Sources {
 		result.Sources[index] = Source{Provider: source.Provider, Symbols: slices.Clone(source.Symbols)}

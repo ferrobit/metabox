@@ -17,6 +17,8 @@ type NilChart = robot.NilChart
 type NilLine = robot.NilLine
 type Spectrum = robot.Spectrum
 type NilSpectrum = robot.NilSpectrum
+type Curve = robot.Curve
+type NilCurve = robot.NilCurve
 
 const (
 	LevelInfo    = robot.LevelInfo
@@ -33,4 +35,5 @@ const (
 const (
 	KindLine     = robot.KindLine
 	KindSpectrum = robot.KindSpectrum
+	KindCurve    = robot.KindCurve
 )

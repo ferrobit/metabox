@@ -90,6 +90,7 @@ type Virtual struct {
 	lastError Int
 	requestID Uint
 	handler   mt5.Handler
+	archive   History
 	events    []event
 	changed   bool
 }

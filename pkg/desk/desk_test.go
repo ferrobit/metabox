@@ -124,6 +124,87 @@ func journalHas(snapshot Snapshot, text string) bool {
 	return false
 }
 
+func TestEmulator_Breaks(t *testing.T) {
+	library := makeLibrary(t)
+	settings := makeSettings(Source{Provider: "alpha", Symbols: []string{"eurusd"}})
+	start := time.Date(2024, 1, 2, 0, 0, 0, 0, time.UTC).UnixMilli()
+	settings.Breaks = []int64{start + 200500, start + 100000, start + 100000, start + 200900}
+	emulator, err := NewEmulator(library, settings)
+	require.NoError(t, err)
+	defer emulator.Close()
+	require.Equal(t, []int64{start + 100000, start + 200500, start + 200900},
+		emulator.Settings().Breaks)
+	wait := func() Snapshot {
+		require.Eventually(t, func() bool {
+			return emulator.Snapshot().State != StateRunning
+		}, 10*time.Second, time.Millisecond)
+		return emulator.Snapshot()
+	}
+	{
+		emulator.Start()
+		snapshot := wait()
+		require.Equal(t, StatePaused, snapshot.State)
+		require.True(t, snapshot.Paused)
+		require.Equal(t, start+100000, snapshot.Break)
+		require.Equal(t, uint64(100), snapshot.Ticks)
+		require.Equal(t, start+99000, snapshot.Time)
+		require.True(t, journalHas(snapshot, "replay paused at a breakpoint"))
+	}
+	{
+		count, err := emulator.Advance(2)
+		require.NoError(t, err)
+		require.Equal(t, 2, count)
+		snapshot := emulator.Snapshot()
+		require.Equal(t, uint64(102), snapshot.Ticks)
+		require.Zero(t, snapshot.Break)
+		require.Equal(t, StatePaused, snapshot.State)
+	}
+	{
+		emulator.Start()
+		snapshot := wait()
+		require.Equal(t, start+200500, snapshot.Break)
+		require.Equal(t, uint64(201), snapshot.Ticks)
+		emulator.Start()
+		snapshot = wait()
+		require.Equal(t, StateFinished, snapshot.State)
+		require.Zero(t, snapshot.Break)
+		require.Equal(t, uint64(TestTicks), snapshot.Ticks)
+	}
+	{
+		require.NoError(t, emulator.Restart())
+		snapshot := wait()
+		require.Equal(t, start+100000, snapshot.Break)
+		require.Equal(t, uint64(100), snapshot.Ticks)
+		require.NoError(t, emulator.SetBreaks(nil))
+		require.Empty(t, emulator.Settings().Breaks)
+		emulator.Start()
+		require.Equal(t, StateFinished, wait().State)
+	}
+	{
+		require.NoError(t, emulator.SetBreaks([]int64{start + 100000}))
+		emulator.Pause()
+		require.NoError(t, emulator.Resume(Replay{ID: emulator.ID(), Ticks: 150}))
+		snapshot := waitRestored(t, emulator)
+		require.Equal(t, uint64(150), snapshot.Ticks)
+		require.Equal(t, StatePaused, snapshot.State)
+		require.Zero(t, snapshot.Break)
+		require.Equal(t, []int64{start + 100000}, snapshot.Breaks)
+	}
+	{
+		require.ErrorIs(t, emulator.SetBreaks([]int64{5, -1}), ErrInvalid)
+		many := make([]int64, MaxBreaks+1)
+		for index := range many {
+			many[index] = start + int64(index)
+		}
+		require.ErrorIs(t, emulator.SetBreaks(many), ErrInvalid)
+		require.NoError(t, emulator.SetBreaks(many[1:]))
+		require.Len(t, emulator.Settings().Breaks, MaxBreaks)
+		settings.Breaks = []int64{0}
+		_, err := NewEmulator(library, settings)
+		require.ErrorIs(t, err, ErrInvalid)
+	}
+}
+
 func TestEmulator_Errors(t *testing.T) {
 	library := makeLibrary(t)
 	_, err := NewEmulator(nil, makeSettings(Source{Provider: "alpha"}))
@@ -199,6 +280,86 @@ func TestEmulator_History(t *testing.T) {
 		snapshot = emulator.Snapshot()
 		require.Empty(t, snapshot.History)
 		require.Equal(t, int64(HistoryStep), emulator.sampleStep)
+	}
+}
+
+func TestEmulator_Inputs(t *testing.T) {
+	library := makeLibrary(t)
+	settings := makeSettings(Source{Provider: "alpha", Symbols: []string{"eurusd"}})
+	second := makeRobot("EURUSD")
+	second.ID, second.Magic, second.Stopped = "bot-2", 78, true
+	settings.Robots = []Robot{makeRobot("EURUSD"), second}
+	emulator, err := NewEmulator(library, settings)
+	require.NoError(t, err)
+	defer emulator.Close()
+	_, err = emulator.Advance(900)
+	require.NoError(t, err)
+	before := emulator.Plots(0, 0)
+	{
+		require.ErrorIs(t, emulator.SetRobotInputs("missing", nil), ErrNotFound)
+		require.ErrorIs(t, emulator.SetRobotInputs("bot-1", map[string]float64{"unknown": 1}),
+			ErrInvalid)
+		require.ErrorIs(t, emulator.SetRobotInputs("bot-1", map[string]float64{"fast": 9,
+			"slow": 4}), ErrInvalid)
+		snapshot := emulator.Snapshot()
+		require.Equal(t, "bot-1", snapshot.Instances[0].ID)
+		require.Equal(t, StateRunning, snapshot.Instances[0].State)
+		require.Equal(t, 3.0, emulator.Settings().Robots[0].Inputs["fast"])
+		require.Equal(t, before.Epoch, emulator.Plots(0, 0).Epoch)
+		require.Len(t, emulator.Replay().Events, 2)
+	}
+	{
+		require.NoError(t, emulator.SetRobotInputs("bot-1", map[string]float64{"fast": 4,
+			"slow": 10}))
+		snapshot := emulator.Snapshot()
+		require.Len(t, snapshot.Instances, 2)
+		require.Equal(t, "bot-1", snapshot.Instances[0].ID)
+		require.Equal(t, StateRunning, snapshot.Instances[0].State)
+		require.Equal(t, "Fast average 4", snapshot.Instances[0].Plots[0].Title)
+		require.True(t, journalHas(snapshot, "robot started again with other inputs"))
+		require.True(t, journalHas(snapshot, "started on EURUSD: averages 4/10, volume 0.10"))
+		inputs := emulator.Settings().Robots[0].Inputs
+		require.Equal(t, 4.0, inputs["fast"])
+		require.Equal(t, 10.0, inputs["slow"])
+		require.Equal(t, 0.1, inputs["lots"])
+		require.Equal(t, uint64(77), emulator.Settings().Robots[0].Magic)
+		after := emulator.Plots(before.Epoch, 0)
+		require.Greater(t, after.Epoch, before.Epoch)
+		require.Empty(t, after.Robots[0].Plots[0].Time)
+		require.NoError(t, emulator.SetRobotInputs("bot-2", map[string]float64{"fast": 2}))
+		snapshot = emulator.Snapshot()
+		require.Equal(t, "bot-2", snapshot.Instances[1].ID)
+		require.Equal(t, StateStopped, snapshot.Instances[1].State)
+		require.True(t, emulator.Settings().Robots[1].Stopped)
+		require.Equal(t, 2.0, emulator.Settings().Robots[1].Inputs["fast"])
+	}
+	{
+		_, err = emulator.Advance(900)
+		require.NoError(t, err)
+		expected, replay := emulator.Snapshot(), emulator.Replay()
+		actions := make([]string, 0, len(replay.Events))
+		for _, event := range replay.Events {
+			actions = append(actions, fmt.Sprint(event.Ticks, " ", event.Action))
+		}
+		require.Equal(t, []string{"0 attach", "0 attach", "900 inputs", "900 inputs"}, actions)
+		require.Equal(t, 4.0, replay.Events[2].Robot.Inputs["fast"])
+		other, err := NewEmulator(library, expected.Settings)
+		require.NoError(t, err)
+		defer other.Close()
+		require.NoError(t, other.Resume(replay))
+		restored := waitRestored(t, other)
+		require.Equal(t, expected.Deals, restored.Deals)
+		require.Equal(t, expected.Account.Balance, restored.Account.Balance)
+		require.Equal(t, 4.0, other.Settings().Robots[0].Inputs["fast"])
+		require.Equal(t, 2.0, other.Settings().Robots[1].Inputs["fast"])
+		require.Equal(t, "Fast average 4", restored.Instances[0].Plots[0].Title)
+		other.mutex.Lock()
+		other.state = StateRestoring
+		other.mutex.Unlock()
+		require.ErrorIs(t, other.SetRobotInputs("bot-1", nil), ErrInvalid)
+		other.mutex.Lock()
+		other.state = StatePaused
+		other.mutex.Unlock()
 	}
 }
 
@@ -410,10 +571,20 @@ func TestEmulator_Plots(t *testing.T) {
 		require.Len(t, both.Robots, 2)
 		require.Equal(t, "bot-2", both.Robots[1].Robot)
 		require.Len(t, both.Robots[1].Plots, 1)
-		require.Len(t, both.Robots[1].Plots[0].Time, 500-63)
+		require.Len(t, both.Robots[1].Plots[0].Time, 500+1)
+		require.True(t, journalHas(emulator.Snapshot(), "64 ticks of the history taken: 64 of 64"))
 		require.Empty(t, both.Robots[0].Spectra)
-		require.Len(t, both.Robots[1].Spectra, 1)
-		shown := both.Robots[1].Spectra[0]
+		require.Len(t, both.Robots[1].Spectra, 2)
+		shown, curve := both.Robots[1].Spectra[0], both.Robots[1].Spectra[1]
+		require.Equal(t, robots.Plot{Key: "restored", Title: "Restored price",
+			Format: robots.FormatPrice, Kind: robots.KindCurve}, curve.Plot)
+		require.Equal(t, curve.Plot, emulator.Snapshot().Instances[1].Plots[2])
+		require.Equal(t, shown.Time, curve.Time)
+		require.Len(t, curve.Levels, minimax.CurvePoints)
+		require.Greater(t, curve.Base, 1.0)
+		require.Zero(t, curve.Levels[0])
+		require.Greater(t, curve.Span, int64(0))
+		require.Zero(t, shown.Base)
 		require.Equal(t, robots.Plot{Key: "spectrum", Title: "Amplitude", Pane: "Fourier spectrum",
 			Kind: robots.KindSpectrum, Unit: "ticks"}, shown.Plot)
 		require.Equal(t, shown.Plot, emulator.Snapshot().Instances[1].Plots[1])
@@ -449,10 +620,11 @@ func TestEmulator_Plots(t *testing.T) {
 		require.Greater(t, again.Epoch, both.Epoch)
 		require.Empty(t, again.Robots[0].Plots[0].Time)
 		require.Empty(t, again.Robots[0].Spectra[0].Levels)
+		require.Empty(t, again.Robots[0].Spectra[1].Levels)
 		require.Empty(t, emulator.Spectra(math.MaxInt64).Robots)
 		require.NoError(t, emulator.SetRobotActive("bot-2", false))
 		require.NoError(t, emulator.SetRobotActive("bot-2", true))
-		require.Len(t, emulator.Plots(again.Epoch, 0).Robots[0].Spectra, 1)
+		require.Len(t, emulator.Plots(again.Epoch, 0).Robots[0].Spectra, 2)
 	}
 }
 
@@ -852,6 +1024,122 @@ func TestEmulator_TickAllocations(t *testing.T) {
 	require.Equal(t, StateRunning, snapshot.Instances[0].State)
 }
 
+func TestEmulator_Ticks(t *testing.T) {
+	library := makeLibrary(t)
+	start := time.Date(2024, 1, 2, 0, 0, 0, 0, time.UTC).UnixMilli()
+	all := types.Uint(types.CopyTicksAll)
+	var played, ticks []types.MqlTick
+	{
+		reference, err := NewEmulator(library, makeSettings(Source{Provider: "alpha",
+			Symbols: []string{"eurusd"}}))
+		require.NoError(t, err)
+		defer reference.Close()
+		require.Equal(t, types.Int(0), reference.virtual.CopyTicks("EURUSD", &played, all, 0, 10))
+		_, err = reference.Advance(TestTicks)
+		require.NoError(t, err)
+		require.Equal(t, types.Int(TestTicks), reference.virtual.CopyTicks("EURUSD", &played, all,
+			0, 1<<20))
+		require.Equal(t, types.Long(start), played[0].TimeMsc)
+		require.Equal(t, types.Long(start+(TestTicks-1)*1000), played[TestTicks-1].TimeMsc)
+		require.Equal(t, types.Uint(types.TickFlagBid|types.TickFlagAsk), played[0].Flags)
+		require.InDelta(t, 0.00008, float64(played[7].Ask-played[7].Bid), 1e-9)
+	}
+	{
+		settings := makeSettings(Source{Provider: "alpha", Symbols: []string{"eurusd"}})
+		settings.Start = start + 3000500
+		emulator, err := NewEmulator(library, settings)
+		require.NoError(t, err)
+		defer emulator.Close()
+		server := emulator.virtual
+		require.Equal(t, types.Int(virtual.DefaultTicks), server.CopyTicks("EURUSD", &ticks, all,
+			0, 0))
+		require.Equal(t, played[3001-virtual.DefaultTicks:3001], ticks)
+		require.Equal(t, types.Int(5), server.CopyTicks("EURUSD", &ticks, all, 0, 5))
+		require.Equal(t, played[2996:3001], ticks)
+		require.Equal(t, types.Int(3001), server.CopyTicks("EURUSD", &ticks, all, 0, 1<<20))
+		require.Equal(t, played[:3001], ticks)
+		require.Equal(t, types.Int(700), server.CopyTicks("EURUSD", &ticks, all, 0, 700))
+		require.Equal(t, played[2301:3001], ticks)
+		_, err = emulator.Advance(40)
+		require.NoError(t, err)
+		require.Equal(t, types.Int(100), server.CopyTicks("EURUSD", &ticks, all, 0, 100))
+		require.Equal(t, played[2941:3041], ticks)
+		var last types.MqlTick
+		require.True(t, server.SymbolInfoTick("EURUSD", &last))
+		require.Equal(t, last, ticks[99])
+		from := types.Ulong(start + 2990000)
+		require.Equal(t, types.Int(20), server.CopyTicks("EURUSD", &ticks, all, from, 20))
+		require.Equal(t, played[2990:3010], ticks)
+		require.Equal(t, types.Int(51), server.CopyTicks("EURUSD", &ticks, all, from, 5000))
+		require.Equal(t, played[2990:3041], ticks)
+		require.Equal(t, types.Int(11), server.CopyTicksRange("EURUSD", &ticks, all, from+1,
+			from+11000))
+		require.Equal(t, played[2991:3002], ticks)
+		require.Equal(t, types.Int(41), server.CopyTicksRange("EURUSD", &ticks, all, from+10000, 0))
+		require.Equal(t, played[3000:3041], ticks)
+		require.Equal(t, types.Int(0), server.CopyTicksRange("EURUSD", &ticks, all,
+			from+60000, 0))
+		require.Equal(t, types.Int(-1), server.CopyTicks("GBPUSD", &ticks, all, 0, 5))
+		require.Equal(t, types.Int(types.ErrMarketUnknownSymbol), server.GetLastError())
+		require.Error(t, emulator.archive.Recent("GBPUSD", 5, &ticks))
+		require.Error(t, emulator.archive.Range("GBPUSD", 0, 1, 5, &ticks))
+		require.NoError(t, emulator.archive.Recent("EURUSD", 0, &ticks))
+		require.NoError(t, emulator.archive.Range("EURUSD", 0, 1, 0, &ticks))
+	}
+	{
+		settings := makeSettings(Source{Provider: "alpha", Symbols: []string{"gbpusd.m1"}})
+		settings.Start = start + 600000
+		emulator, err := NewEmulator(library, settings)
+		require.NoError(t, err)
+		defer emulator.Close()
+		server := emulator.virtual
+		require.Equal(t, types.Int(40), server.CopyTicks("GBPUSD", &ticks, all, 0, 1000))
+		require.Equal(t, types.Long(start), ticks[0].TimeMsc)
+		require.Equal(t, types.Long(start+599999), ticks[39].TimeMsc)
+		require.InDelta(t, 1.27+0.00011*2+0.00021, float64(ticks[39].Bid), 1e-9)
+		_, err = emulator.Advance(2)
+		require.NoError(t, err)
+		var last types.MqlTick
+		require.True(t, server.SymbolInfoTick("GBPUSD", &last))
+		require.Equal(t, types.Int(3), server.CopyTicks("GBPUSD", &ticks, all, 0, 3))
+		require.Equal(t, last, ticks[2])
+		require.Equal(t, types.Long(start+599999), ticks[0].TimeMsc)
+		require.Equal(t, types.Long(start+615000), ticks[2].TimeMsc)
+		require.Equal(t, types.Int(4), server.CopyTicksRange("GBPUSD", &ticks, all,
+			types.Ulong(start+570000), 0))
+		require.Equal(t, types.Long(start+570000), ticks[0].TimeMsc)
+		require.Equal(t, types.Long(start+599999), ticks[1].TimeMsc)
+		require.Equal(t, types.Int(2), server.CopyTicks("GBPUSD", &ticks, all,
+			types.Ulong(start+600000), 100))
+		require.Equal(t, last, ticks[1])
+	}
+	{
+		settings := makeSettings(Source{Provider: "alpha", Symbols: []string{"eurusd"}})
+		settings.Start = start + 3000000
+		emulator, err := NewEmulator(library, settings)
+		require.NoError(t, err)
+		defer emulator.Close()
+		robot := makeRobot("EURUSD")
+		robot.Program, robot.Inputs = minimax.ID, map[string]float64{"window": 256, "lots": 0.01}
+		require.NoError(t, emulator.AttachRobot(robot))
+		require.True(t, journalHas(emulator.Snapshot(), "256 ticks of the history taken: 256 of "+
+			"256 samples of the window are there"))
+		require.True(t, journalHas(emulator.Snapshot(), "first dip at"))
+		_, err = emulator.Advance(300)
+		require.NoError(t, err)
+		snapshot := emulator.Snapshot()
+		require.Equal(t, StateRunning, snapshot.Instances[0].State)
+		require.NotEmpty(t, snapshot.Deals)
+		require.Less(t, snapshot.Deals[len(snapshot.Deals)-1].Time, start+3000000+256000)
+		replay := emulator.Replay()
+		other, err := NewEmulator(library, settings)
+		require.NoError(t, err)
+		defer other.Close()
+		require.NoError(t, other.Resume(replay))
+		requireSameState(t, snapshot, waitRestored(t, other))
+	}
+}
+
 func TestEmulator_Trade(t *testing.T) {
 	library := makeLibrary(t)
 	emulator, err := NewEmulator(library, makeSettings(Source{Provider: "alpha",
@@ -1016,6 +1304,68 @@ func TestMakeSpec_Kinds(t *testing.T) {
 	}
 }
 
+func TestManager_Breaks(t *testing.T) {
+	library := makeLibrary(t)
+	directory := filepath.Join(t.TempDir(), "config")
+	manager, err := NewManager(library, directory)
+	require.NoError(t, err)
+	start := time.Date(2024, 1, 2, 0, 0, 0, 0, time.UTC).UnixMilli()
+	{
+		_, err := manager.Add(makeSettings(Source{Provider: "alpha", Symbols: []string{"eurusd"}}))
+		require.NoError(t, err)
+		snapshot, err := manager.SetBreaks("emu-1", []int64{start + 50000, start + 20000})
+		require.NoError(t, err)
+		require.Equal(t, []int64{start + 20000, start + 50000}, snapshot.Breaks)
+		_, err = manager.SetBreaks("emu-1", []int64{0})
+		require.ErrorIs(t, err, ErrInvalid)
+		_, err = manager.SetBreaks("emu-2", nil)
+		require.ErrorIs(t, err, ErrNotFound)
+	}
+	{
+		snapshot, err := manager.Step("emu-1", 3)
+		require.NoError(t, err)
+		require.Equal(t, uint64(3), snapshot.Ticks)
+		require.Equal(t, StatePaused, snapshot.State)
+		_, err = manager.Step("emu-1", 0)
+		require.ErrorIs(t, err, ErrInvalid)
+		_, err = manager.Step("emu-1", MaxStep+1)
+		require.ErrorIs(t, err, ErrInvalid)
+		_, err = manager.Step("emu-2", 1)
+		require.ErrorIs(t, err, ErrNotFound)
+	}
+	{
+		_, err := manager.SetActive("emu-1", true)
+		require.NoError(t, err)
+		require.Eventually(t, func() bool {
+			snapshot, err := manager.Terminal("emu-1")
+			return err == nil && snapshot.Break == start+20000
+		}, 10*time.Second, time.Millisecond)
+		snapshot, err := manager.Step("emu-1", 1)
+		require.NoError(t, err)
+		require.Equal(t, uint64(21), snapshot.Ticks)
+		require.Zero(t, snapshot.Break)
+		require.True(t, snapshot.Paused)
+	}
+	{
+		settings := makeSettings(Source{Provider: "alpha", Symbols: []string{"eurusd"}})
+		settings.Name, settings.Breaks = "Other", []int64{start + 1000}
+		snapshot, err := manager.Update("emu-1", settings)
+		require.NoError(t, err)
+		require.Equal(t, "Other", snapshot.Name)
+		require.Equal(t, []int64{start + 20000, start + 50000}, snapshot.Breaks)
+		require.Equal(t, uint64(21), snapshot.Ticks)
+	}
+	{
+		require.NoError(t, manager.Close())
+		manager, err = NewManager(library, directory)
+		require.NoError(t, err)
+		defer manager.Close()
+		snapshot, err := manager.Terminal("emu-1")
+		require.NoError(t, err)
+		require.Equal(t, []int64{start + 20000, start + 50000}, snapshot.Breaks)
+	}
+}
+
 func TestManager_Errors(t *testing.T) {
 	library := makeLibrary(t)
 	_, err := NewManager(nil, "")
@@ -1047,6 +1397,8 @@ func TestManager_Errors(t *testing.T) {
 	require.ErrorIs(t, err, ErrNotFound)
 	_, err = manager.SetRobotActive("emu-1", "bot-1", true)
 	require.ErrorIs(t, err, ErrNotFound)
+	_, err = manager.SetRobotInputs("emu-1", "bot-1", nil)
+	require.ErrorIs(t, err, ErrNotFound)
 	_, err = manager.Trade("emu-1", TradeRequest{})
 	require.ErrorIs(t, err, ErrNotFound)
 	snapshot, err := manager.Add(makeSettings(Source{Provider: "alpha"}))
@@ -1061,6 +1413,8 @@ func TestManager_Errors(t *testing.T) {
 	_, err = manager.RemoveRobot("emu-1", "bot-1")
 	require.ErrorIs(t, err, ErrNotFound)
 	_, err = manager.SetRobotActive("emu-1", "bot-1", true)
+	require.ErrorIs(t, err, ErrNotFound)
+	_, err = manager.SetRobotInputs("emu-1", "bot-1", nil)
 	require.ErrorIs(t, err, ErrNotFound)
 	_, err = manager.Trade("emu-1", TradeRequest{Action: "other"})
 	require.ErrorIs(t, err, ErrInvalid)
@@ -1111,6 +1465,13 @@ func TestManager_Terminals(t *testing.T) {
 		snapshot, err = manager.SetRobotActive("emu-2", "bot-5002", true)
 		require.NoError(t, err)
 		require.Equal(t, StateRunning, snapshot.Instances[0].State)
+		_, err = manager.SetRobotInputs("emu-2", "bot-5002", map[string]float64{"unknown": 1})
+		require.ErrorIs(t, err, ErrInvalid)
+		snapshot, err = manager.SetRobotInputs("emu-2", "bot-5002", map[string]float64{"fast": 12,
+			"slow": 48})
+		require.NoError(t, err)
+		require.Equal(t, StateRunning, snapshot.Instances[0].State)
+		require.Equal(t, 48.0, snapshot.Instances[0].Inputs["slow"])
 		snapshot, err = manager.SetActive("emu-2", false)
 		require.NoError(t, err)
 		require.Equal(t, StatePaused, snapshot.State)
@@ -1309,7 +1670,7 @@ func TestLevelValues_MarshalJSON(t *testing.T) {
 		Window: 511, Picked: 37.5, Span: 9000, Levels: LevelValues{}})
 	require.NoError(t, err)
 	require.Equal(t, `{"key":"spectrum","title":"","pane":"","format":"","kind":"","unit":"",`+
-		`"time":5,"top":64,"window":511,"picked":37.5,"span":9000,"levels":[]}`, string(data))
+		`"time":5,"top":64,"window":511,"picked":37.5,"span":9000,"base":0,"levels":[]}`, string(data))
 }
 
 func TestPicture_Frames(t *testing.T) {
@@ -1318,6 +1679,8 @@ func TestPicture_Frames(t *testing.T) {
 		empty, found := shown.at(100)
 		require.False(t, found)
 		require.Equal(t, SpectrumRecord{Plot: shown.plot, Levels: LevelValues{}}, empty)
+		require.Equal(t, empty, shown.read())
+		shown.Draw(500, 100, nil)
 		require.Equal(t, empty, shown.read())
 		shown.Set(1000, []float64{3, 2, 1}, 16, 63, 20, 9000)
 		shown.Set(2000, []float64{4, 5}, 16, 63, 21, 9500)
@@ -1330,6 +1693,9 @@ func TestPicture_Frames(t *testing.T) {
 		require.Equal(t, first, early)
 		require.Equal(t, LevelValues{4, 5}, shown.read().Levels)
 		require.Equal(t, int64(2000), shown.read().Time)
+		shown.Draw(3000, 700, []float64{1.25, 1.5, 1})
+		require.Equal(t, SpectrumRecord{Plot: shown.plot, Time: 3000, Span: 700, Base: 1.25,
+			Levels: LevelValues{0, 0.25, -0.25}}, shown.read())
 	}
 	{
 		shown := makePicture(robots.Plot{Key: "spectrum"})

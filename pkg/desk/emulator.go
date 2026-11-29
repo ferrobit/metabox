@@ -31,6 +31,7 @@ type Emulator struct {
 	settings    Settings
 	virtual     *virtual.Virtual
 	feed        feed
+	archive     archive
 	hub         hub
 	workers     []*worker
 	journal     []JournalRecord
@@ -48,6 +49,8 @@ type Emulator struct {
 	failure     string
 	short       bool
 	broke       string
+	reached     int64
+	stood       uint64
 	ticks       uint64
 	clock       int64
 	stop        chan struct{}
@@ -233,7 +236,7 @@ func (self *Emulator) Start() {
 	if self.settings.Paused = false; self.state != StatePaused || self.stop != nil {
 		return
 	}
-	self.broke = ""
+	self.broke, self.reached = "", 0
 	self.state, self.anchored, self.stop = StateRunning, false, make(chan struct{})
 	self.running.Add(1)
 	go self.run(self.stop)
@@ -302,14 +305,28 @@ func (self *Emulator) Rename(name string) error {
 	return nil
 }
 
-// NOTE: Advance plays up to count ticks at once, without waiting for the model clock.
+// NOTE: SetBreaks sets the moments the replay stops at (breakpoints). The account and the place
+// NOTE: of the replay stay as they are.
+func (self *Emulator) SetBreaks(breaks []int64) error {
+	normalized, err := normalizeBreaks(breaks)
+	if err != nil {
+		return fmt.Errorf("desk.SetBreaks failed: %w", err)
+	}
+	self.mutex.Lock()
+	defer self.mutex.Unlock()
+	self.settings.Breaks = normalized
+	return nil
+}
+
+// NOTE: Advance plays up to count ticks at once, without waiting for the model clock and without
+// NOTE: a stop at a breakpoint: it is the step of a paused replay.
 func (self *Emulator) Advance(count int) (int, error) {
 	self.mutex.Lock()
 	defer self.mutex.Unlock()
 	if self.state == StateRestoring {
 		return 0, fmt.Errorf("desk.Advance failed: %w", errRestoring)
 	}
-	self.broke = ""
+	self.broke, self.reached = "", 0
 	for index := range count {
 		if played, err := self.step(); err != nil {
 			self.fail(err)
@@ -355,6 +372,21 @@ func (self *Emulator) RemoveRobot(id string) error {
 	return nil
 }
 
+// NOTE: SetRobotInputs gives a robot other inputs: the robot is made again in its place, with
+// NOTE: its magic number and so with its positions, and its lines start again. Inputs that are
+// NOTE: not given take their default values.
+func (self *Emulator) SetRobotInputs(id string, inputs map[string]float64) error {
+	self.mutex.Lock()
+	defer self.mutex.Unlock()
+	if self.state == StateRestoring {
+		return fmt.Errorf("desk.SetRobotInputs failed: %w", errRestoring)
+	} else if err := self.setRobotInputs(id, inputs); err != nil {
+		return fmt.Errorf("desk.SetRobotInputs failed: %w", err)
+	}
+	self.log(Event{Action: EventInputs, Robot: &self.workers[self.findWorker(id)].config})
+	return nil
+}
+
 func (self *Emulator) SetRobotActive(id string, active bool) error {
 	self.mutex.Lock()
 	defer self.mutex.Unlock()
@@ -391,7 +423,7 @@ func (self *Emulator) Snapshot() Snapshot {
 	defer self.mutex.Unlock()
 	target := self.virtual
 	result := Snapshot{Settings: self.current(), State: self.state,
-		Error: self.failure, Halt: self.broke, Time: self.now(), Ticks: self.ticks,
+		Error: self.failure, Halt: self.broke, Break: self.reached, Time: self.now(), Ticks: self.ticks,
 		Resume: self.resume,
 		Deals:  append([]DealRecord{}, self.deals...), Journal: append([]JournalRecord{}, self.journal...),
 		History:   append([]AccountPoint{}, self.history...),
@@ -509,6 +541,8 @@ func (self *Emulator) build() error {
 		}
 	}
 	self.virtual, self.feed, self.hub = target, feed{streams: streams}, hub{owner: self}
+	self.archive.owner = self
+	target.SetHistory(&self.archive)
 	self.deals, self.ticks, self.state, self.failure = self.deals[:0], 0, StatePaused, ""
 	if self.history = self.history[:0]; cap(self.history) < 2*HistoryLimit {
 		self.history = make([]AccountPoint, 0, 2*HistoryLimit)
@@ -516,6 +550,7 @@ func (self *Emulator) build() error {
 	self.sampleStep, self.sampleNext = HistoryStep, 0
 	self.workers, self.anchored, self.clock = self.workers[:0], false, 0
 	self.short, self.broke, self.journal = false, "", self.journal[:0]
+	self.reached, self.stood = 0, 0
 	self.epoch++
 	self.events, self.applied, self.resume, self.kept = nil, 0, 0, nil
 	configs := self.settings.Robots
@@ -584,6 +619,30 @@ func (self *Emulator) removeRobot(id string) error {
 	return nil
 }
 
+func (self *Emulator) setRobotInputs(id string, inputs map[string]float64) error {
+	index := self.findWorker(id)
+	if index < 0 {
+		return fmt.Errorf("robot '%v' %w", id, ErrNotFound)
+	}
+	previous := self.workers[index]
+	config := previous.config
+	config.Inputs = cloneInputs(inputs)
+	self.workers = slices.Delete(self.workers, index, index+1)
+	created, err := self.makeWorker(config)
+	if err != nil {
+		self.workers = slices.Insert(self.workers, index, previous)
+		return fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	self.stopWorker(previous)
+	self.workers = slices.Insert(self.workers, index, created)
+	self.settings.Robots[index] = created.config
+	self.report(created, robots.LevelInfo, "robot started again with other inputs")
+	if !created.config.Stopped {
+		self.startWorker(created)
+	}
+	return nil
+}
+
 func (self *Emulator) setRobotActive(id string, active bool) error {
 	index := self.findWorker(id)
 	if index < 0 {
@@ -637,6 +696,8 @@ func (self *Emulator) apply(event *Event) {
 		err = self.setRobotActive(event.ID, true)
 	case event.Action == EventStop:
 		err = self.setRobotActive(event.ID, false)
+	case event.Action == EventInputs && event.Robot != nil:
+		err = self.setRobotInputs(event.Robot.ID, event.Robot.Inputs)
 	case event.Action == EventTrade && event.Trade != nil:
 		request := *event.Trade
 		_, err = self.trade(&request)
@@ -793,6 +854,12 @@ func (self *Emulator) pace() (time.Duration, bool) {
 			self.record(self.settings.Name, robots.LevelInfo, "test data is over")
 			return 0, false
 		}
+		if self.reached = self.crossed(self.feed.streams[index].time); self.reached != 0 {
+			self.stood = self.ticks + 1
+			self.state, self.stop, self.settings.Paused = StatePaused, nil, true
+			self.record(self.settings.Name, robots.LevelInfo, "replay paused at a breakpoint")
+			return 0, false
+		}
 		if speed := self.settings.Speed; speed > 0 {
 			if wait := self.due(self.feed.streams[index].time, speed); wait > MinWait {
 				return wait, true
@@ -807,6 +874,22 @@ func (self *Emulator) pace() (time.Duration, bool) {
 		}
 	}
 	return 0, true
+}
+
+// NOTE: crossed gives the breakpoint the next tick would step over: a moment after the clock and
+// NOTE: not after that tick. A replay that goes on from a breakpoint does not stop at it again.
+func (self *Emulator) crossed(next int64) int64 {
+	if self.stood == self.ticks+1 {
+		return 0
+	}
+	for _, moment := range self.settings.Breaks {
+		if moment > next {
+			return 0
+		} else if moment > self.clock {
+			return moment
+		}
+	}
+	return 0
 }
 
 func (self *Emulator) due(model int64, speed float64) time.Duration {
@@ -1269,6 +1352,20 @@ func (self *worker) Line(plot robots.Plot) robots.Line {
 // NOTE: The spectrum of a robot that is created again goes on in the same picture.
 func (self *worker) Spectrum(plot robots.Plot) robots.Spectrum {
 	plot.Kind = robots.KindSpectrum
+	for _, shown := range self.pictures {
+		if shown.plot.Key == plot.Key {
+			shown.plot = plot
+			return shown
+		}
+	}
+	created := makePicture(plot)
+	self.pictures = append(self.pictures, created)
+	return created
+}
+
+// NOTE: A curve is kept as the spectra are: one picture per moment.
+func (self *worker) Curve(plot robots.Plot) robots.Curve {
+	plot.Kind = robots.KindCurve
 	for _, shown := range self.pictures {
 		if shown.plot.Key == plot.Key {
 			shown.plot = plot

@@ -40,6 +40,7 @@ type Proxy struct {
 	batch       uint64
 	received    uint64
 	exchanges   uint64
+	chunk       Uint
 	lastError   Int
 	err         error
 	transaction MqlTradeTransaction
@@ -69,7 +70,8 @@ func New(config Config, transport Transport) (*Proxy, error) {
 	}
 	return &Proxy{transport: transport, calls: NewWriter(config.Capacity, config.Records),
 		results: NewReader(config.Capacity, config.Records, pool),
-		events:  NewReader(config.Capacity, config.Records, pool), pool: pool, batch: 1}, nil
+		events:  NewReader(config.Capacity, config.Records, pool), pool: pool, batch: 1,
+		chunk: ticksChunk(config.Capacity)}, nil
 }
 
 func (self *Proxy) SetHandler(handler mt5.Handler) {

@@ -249,6 +249,96 @@ func TestProxy_Symbols(t *testing.T) {
 	}
 }
 
+func TestProxy_Ticks(t *testing.T) {
+	target, api, terminal := makeLocal(t)
+	tape := virtual.NewTape()
+	target.SetHistory(tape)
+	for index := range 1300 {
+		moment := Long(StartTime*1000 + 250*index)
+		require.NoError(t, tape.Add(TestSymbol, &MqlTick{Time: types.Datetime(moment / 1000),
+			Bid: 1.1 + Double(index)*0.00001, Ask: 1.1001 + Double(index)*0.00001,
+			Last: Double(index), Volume: types.Ulong(index), TimeMsc: moment,
+			Flags: Uint(types.TickFlagBid), VolumeReal: Double(index) / 2}))
+	}
+	var ticks, direct []MqlTick
+	{
+		exchanges := api.Exchanges()
+		require.Equal(t, Int(1300), api.CopyTicks(TestSymbol, &ticks, 3, 0, 5000))
+		require.Equal(t, exchanges+3, api.Exchanges())
+		require.Equal(t, Int(1300), target.CopyTicks(TestSymbol, &direct, 3, 0, 5000))
+		require.Equal(t, direct, ticks)
+		require.Equal(t, Double(1299)/2, ticks[1299].VolumeReal)
+		require.Equal(t, Int(0), api.GetLastError())
+		require.Equal(t, Int(7), api.CopyTicks(TestSymbol, &ticks, 1, 0, 7))
+		require.Equal(t, direct[1293:], ticks)
+		require.Equal(t, exchanges+4, api.Exchanges())
+		require.Equal(t, Int(600), api.CopyTicks(TestSymbol, &ticks, 3, StartTime*1000+2500, 600))
+		require.Equal(t, direct[10:610], ticks)
+		require.Equal(t, Int(0), api.CopyTicks(TestSymbol, &ticks, 2, 0, 7))
+		require.Empty(t, ticks)
+		require.NoError(t, api.Err())
+	}
+	{
+		require.Equal(t, Int(1300), api.CopyTicksRange(TestSymbol, &ticks, 3, 0, 0))
+		require.Equal(t, direct, ticks)
+		require.Equal(t, Int(3), api.CopyTicksRange(TestSymbol, &ticks, 3, StartTime*1000+1,
+			StartTime*1000+750))
+		require.Equal(t, direct[1:4], ticks)
+		require.NoError(t, api.Err())
+	}
+	{
+		pending := api.DeferAccountInfoDouble(types.AccountBalance)
+		require.Equal(t, Int(2), api.CopyTicks(TestSymbol, &ticks, 3, 0, 2))
+		_, err := pending.Get()
+		require.Error(t, err)
+		require.Equal(t, Int(-1), api.CopyTicks("GBPUSD", &ticks, 3, 0, 2))
+		require.Equal(t, Int(types.ErrMarketUnknownSymbol), api.GetLastError())
+		require.Empty(t, ticks)
+		require.Equal(t, Int(-1), api.CopyTicksRange(TestSymbol, &ticks, 3, 9, 1))
+		require.Equal(t, Int(types.ErrInvalidParameter), api.GetLastError())
+		require.NoError(t, api.Err())
+		require.NoError(t, terminal.Err())
+	}
+	{
+		allocations := testing.AllocsPerRun(20, func() {
+			api.CopyTicks(TestSymbol, &ticks, 3, 0, 1000)
+			api.CopyTicksRange(TestSymbol, &ticks, 3, StartTime*1000, 0)
+		})
+		require.Zero(t, allocations)
+		require.Len(t, ticks, 1300)
+	}
+	{
+		config := proxy.DefaultConfig()
+		config.Capacity = proxy.MinCapacity
+		terminal, err := New(target, nil, config)
+		require.NoError(t, err)
+		small, err := proxy.New(config, terminal)
+		require.NoError(t, err)
+		exchanges := small.Exchanges()
+		require.Equal(t, Int(1300), small.CopyTicks(TestSymbol, &ticks, 3, 0, 5000))
+		require.Equal(t, direct, ticks)
+		require.Equal(t, exchanges+87, small.Exchanges())
+		require.NoError(t, small.Err())
+	}
+	{
+		config := proxy.DefaultConfig()
+		config.Capacity = proxy.MinCapacity
+		terminal, err := New(target, nil, config)
+		require.NoError(t, err)
+		wide, err := proxy.New(proxy.DefaultConfig(), terminal)
+		require.NoError(t, err)
+		require.Equal(t, Int(1300), wide.CopyTicksRange(TestSymbol, &ticks, 3, 0, 0))
+		require.Equal(t, direct, ticks)
+		require.NoError(t, wide.Err())
+	}
+	{
+		require.Equal(t, Int(-1), api.CopyTicks(TestSymbol, nil, 3, 0, 2))
+		require.Error(t, api.Err())
+		require.Equal(t, Int(-1), api.CopyTicksRange(TestSymbol, nil, 3, 0, 2))
+		require.Equal(t, Int(types.ErrInternalError), api.GetLastError())
+	}
+}
+
 func TestProxy_Trading(t *testing.T) {
 	target, api, _ := makeLocal(t)
 	var margin, profit, value Double

@@ -93,10 +93,20 @@ const (
 )
 
 var (
-	groups    = []string{"Trading", "Account", "Environment", "Symbols", "Handler"}
+	groups    = []string{"Trading", "Account", "Environment", "Symbols", "Timeseries", "Handler"}
 	fileOrder = []string{"wire", "structs", "trading", "account", "environment", "symbols",
-		"functions", "events"}
+		"timeseries", "functions", "events"}
 )
+
+// NOTE: A manual function is executed by hand-written code on both sides: the name is the function
+// NOTE: without its prefix, the value is the hand-written MQL5 file (the Go side is a file of the
+// NOTE: same name in the terminal package). Its wire structures and its place in the dispatch are
+// NOTE: generated as for any other function. A manual function may have no method of the API.
+var manual = map[string]string{
+	"CopyTicks":      "ticks",
+	"CopyTicksRange": "ticks",
+	"CopyTicksNext":  "ticks",
+}
 
 var scalars = map[string][3]string{
 	"bool":     {"1", "1", "bool"},
@@ -172,14 +182,15 @@ func run(root string) error {
 		return fmt.Errorf("failed to generate terminal files: %w", err)
 	} else {
 		for _, name := range terminalOrder {
-			if err = writeFile(filepath.Join(root, terminalPath, name+".go"),
-				files[name]); err != nil {
+			if text, ok := files[name]; !ok {
+				continue
+			} else if err = writeFile(filepath.Join(root, terminalPath, name+".go"), text); err != nil {
 				return err
 			}
 		}
 	}
-	fmt.Printf("mql5gen: %v functions, %v structs, %v terminal files, hash %#016x\n",
-		len(model.functions), len(model.structs), len(terminalOrder), hash)
+	fmt.Printf("mql5gen: %v functions, %v structs, %v manual functions, hash %#016x\n",
+		len(model.functions), len(model.structs), len(manual), hash)
 	return nil
 }
 
@@ -445,7 +456,7 @@ func (self *model) resolve() error {
 	}
 	for _, function := range self.functions {
 		name := strings.TrimPrefix(function.name, "Function")
-		if _, ok := self.methods[name]; !ok && name != "Return" {
+		if _, ok := self.methods[name]; !ok && name != "Return" && manual[name] == "" {
 			return fmt.Errorf("method '%v' does not exist", name)
 		}
 	}
@@ -680,7 +691,7 @@ func (self *model) group(group string) (string, error) {
 	self.writeStructs(result, file)
 	for _, function := range self.calls() {
 		method := self.methods[strings.TrimPrefix(function.name, "Function")]
-		if method.group != group {
+		if method.group != group || manual[method.name] != "" {
 			continue
 		} else if err := self.writeCall(result, method); err != nil {
 			return "", fmt.Errorf("failed to generate call '%v': %w", method.name, err)
@@ -694,10 +705,21 @@ func (self *model) calls() []functionInfo {
 	var result []functionInfo
 	for _, function := range self.functions {
 		name := strings.TrimPrefix(function.name, "Function")
-		if method, ok := self.methods[name]; ok && method.group != "Handler" {
+		if method, ok := self.methods[name]; (ok && method.group != "Handler") || manual[name] != "" {
 			result = append(result, function)
 		}
 	}
+	return result
+}
+
+func (self *model) manualFiles() []string {
+	var result []string
+	for _, file := range manual {
+		if !slices.Contains(result, file) {
+			result = append(result, file)
+		}
+	}
+	sort.Strings(result)
 	return result
 }
 
@@ -706,6 +728,7 @@ func (self *model) functionsFile() string {
 	for _, group := range groups[:len(groups)-1] {
 		includes = append(includes, strings.ToLower(group))
 	}
+	includes = append(includes, self.manualFiles()...)
 	result := self.begin("functions", includes...)
 	result.line("bool MetaboxExecute(CMetaboxPacket &incoming, const int index, " +
 		"CMetaboxPacket &outgoing)")
