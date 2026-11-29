@@ -187,14 +187,22 @@ function openOrderDialog(preset) {
 
 // NOTE: Inputs of a server robot are numbers. A number that picks one of a few names (the filter of
 // Minimax) is shown as a list of the names.
-const INPUT_CHOICES = { minimax: { family: ["Bessel", "Butterworth", "Chebyshev"],
+const INPUT_CHOICES = { minimax: { family: ["Bessel", "Butterworth", "Chebyshev", "No smoothing"],
   clock: ["Number of the tick", "Clock"], method: ["Fourier of the window", "Running wavelets"],
   restore: ["Off", "On"] } };
 
 // NOTE: An input that only one mode of a robot reads is shown with that mode only: the length of a wavelet
-// with the wavelets, the clock with samples of ticks, the share of the window with a window in time.
+// with the wavelets, the clock with samples of ticks, the share of the window with a window in time, the
+// numbers of the filter with a filter (not with "No smoothing").
+const MINIMAX_PLAIN = 3;
+const smoothed = (inputs) => inputs.family !== MINIMAX_PLAIN;
 const INPUT_WHEN = { minimax: { cycles: (inputs) => inputs.method === 1, clock: (inputs) => inputs.ticks !== 0,
-  least: (inputs) => inputs.window !== 0 } };
+  least: (inputs) => inputs.window !== 0, order: smoothed, period: smoothed, depth: smoothed, change: smoothed,
+  glide: smoothed, restore: smoothed } };
+
+// NOTE: The inputs of a robot stand in sections of the dialog: the group of an input (the 4th item of
+// its record, given by the program of the robot) is the title of its section. No group: "Inputs".
+const INPUT_GROUP_ICONS = { Window: "history", Spectrum: "pulse", Smoothing: "filter", Trading: "arrow-swap" };
 
 // NOTE: Minimax reads the spectrum like the chart indicator FT: a new robot takes the filter, the order
 // and the waves of the FT indicator saved with the charts, so it trades the filter set there.
@@ -211,41 +219,52 @@ function spectrumInputs() {
 }
 
 function inputsGrid(program, values) {
-  const grid = element("div", "form-grid inputs-grid");
+  const box = element("div", "inputs-box");
   const controls = {};
   const choices = INPUT_CHOICES[program.id] || {};
   const when = INPUT_WHEN[program.id] || {};
   const rows = {};
-  for (const [key, label, fallback] of program.inputs) {
+  const sections = new Map();
+  for (const [key, label, fallback, title = ""] of program.inputs) {
+    if (!sections.has(title)) {
+      const grid = element("div", "form-grid inputs-grid");
+      const section = group(INPUT_GROUP_ICONS[title] || "symbol-parameter", title || "Inputs", grid);
+      sections.set(title, { section, grid, keys: [] });
+      box.append(section);
+    }
     const value = values && values[key] !== undefined ? values[key] : fallback;
     controls[key] = choices[key] ? selectOf(choices[key].map((name, index) => [String(index), name]),
       String(value)) : inputOf("text", value, { inputMode: typeof fallback === "number" ? "decimal" : "text" });
     rows[key] = field(choices[key] ? label.replace(/\s*\(.*\)$/, "") : label, controls[key]);
-    grid.append(rows[key]);
+    sections.get(title).grid.append(rows[key]);
+    sections.get(title).keys.push(key);
   }
-  grid.read = () => Object.fromEntries(program.inputs.map(([key, , fallback]) => {
+  box.read = () => Object.fromEntries(program.inputs.map(([key, , fallback]) => {
     const text = controls[key].value.trim();
     return [key, typeof fallback === "number" && text !== "" && !Number.isNaN(Number(text)) ? Number(text) : text];
   }));
+  // NOTE: A section tells how many of its inputs are in use now; a section with none is not shown.
   const fit = () => {
-    const inputs = grid.read();
-    let shown = 0;
-    for (const key of Object.keys(rows)) {
-      rows[key].hidden = !!when[key] && !when[key](inputs);
-      shown += rows[key].hidden ? 0 : 1;
+    const inputs = box.read();
+    for (const { section, keys } of sections.values()) {
+      let shown = 0;
+      for (const key of keys) {
+        rows[key].hidden = !!when[key] && !when[key](inputs);
+        shown += rows[key].hidden ? 0 : 1;
+      }
+      section.hidden = shown === 0;
+      section.setNote(`${shown} ${shown === 1 ? "parameter" : "parameters"}`);
     }
-    grid.shown = shown;
   };
-  grid.addEventListener("input", fit);
-  grid.addEventListener("change", fit);
+  box.addEventListener("input", fit);
+  box.addEventListener("change", fit);
   fit();
-  return grid;
+  return box;
 }
 
 function robotPicker(context, selected, values) {
   const program = selectOf(desk.robots.map((item) => [item.id, `${item.name} · ${item.style}`]), selected);
   const holder = element("div", "inputs-holder");
-  const inputs = group("symbol-parameter", "Inputs", holder);
   const state = { program, grid: null };
   const fill = () => {
     const item = desk.robot(program.value);
@@ -255,11 +274,10 @@ function robotPicker(context, selected, values) {
     state.grid = inputsGrid(item, item.id === selected && values ? values :
       item.id === "minimax" ? spectrumInputs() : null);
     holder.replaceChildren(state.grid);
-    inputs.setNote(`${item.inputs.length} parameters`);
   };
   program.addEventListener("change", fill);
   fill();
-  return { program, inputs, read: () => state.grid.read() };
+  return { program, inputs: holder, read: () => state.grid.read() };
 }
 
 function robotAside(context) {
@@ -288,14 +306,12 @@ function openInputsDialog(id) {
       context.style.textContent = program.style;
       context.version.textContent = `v${program.version}`;
       const grid = inputsGrid(program, worker.inputs);
-      const inputs = group("symbol-parameter", "Inputs", grid);
-      inputs.setNote(`${program.inputs.length} parameters`);
       const again = element("input");
       again.type = "checkbox";
       again.checked = replayed;
       const check = element("label", "check");
       check.append(again, element("span", "", "Play the test data again from its start"));
-      context.body.append(inputs);
+      context.body.append(grid);
       if (replayed) {
         context.side.append(check);
       }

@@ -51,6 +51,7 @@ type minimax struct {
 	stamp     int64
 	origin    int64
 	family    Family
+	plain     bool
 	order     int
 	harmonics int
 	refit     int
@@ -132,6 +133,14 @@ const (
 	WaitWindow = "its window to fill"
 	WaitDip    = "a dip in the spectrum"
 	WaitTurn   = "a turn of the filtered price"
+	WaitPrice  = "a turn of the price"
+)
+
+const (
+	GroupWindow    = "Window"
+	GroupSpectrum  = "Spectrum"
+	GroupSmoothing = "Smoothing"
+	GroupTrading   = "Trading"
 )
 
 const (
@@ -143,34 +152,37 @@ const (
 // NOTE: The spectrum is averaged over about `memory` windows. A dip of `depth` dB counts. The
 // NOTE: wanted period follows a dip that moved by more than `change` percent of it, the period of
 // NOTE: the filter goes to the wanted one by `glide` percent of itself per sample at most.
-var Program = robot.Program{ID: ID, Name: "Minimax", Version: "2.0.0", Style: "Cycles",
-	Description: "Trades the turns of the price filtered at the first dip of its spectrum. " +
-		"The spectrum (Fourier of the window or running wavelets) is taken over the last " +
-		"seconds of the ticks, a low-pass filter glides to the period of the dip. Buys when " +
-		"the filtered line turns up, sells when it turns down.",
+var Program = robot.Program{ID: ID, Name: "Minimax", Version: "2.1.0", Style: "Cycles",
+	Description: "Trades the turns of the price filtered at the first dip of its spectrum " +
+		"(Fourier or wavelets). Buys when the filtered line turns up, sells when it turns down.",
 	Inputs: []robot.Input{
-		{Key: "window", Title: "Spectrum window, seconds (0: by samples)", Value: 600},
-		{Key: "samples", Title: "Samples in the window, at most", Value: 4096},
-		{Key: "least", Title: "Window filled before trading, %", Value: 100},
-		{Key: "ticks", Title: "Ticks per sample (0: bars)", Value: 1},
-		{Key: "clock", Title: "Time of a tick (0: its number, 1: the clock)", Value: 1},
-		{Key: "method", Title: "Spectrum (0: Fourier of the window, 1: running wavelets)",
-			Value: 0},
-		{Key: "cycles", Title: "Wavelet length, periods", Value: 4},
-		{Key: "harmonics", Title: "Waves", Value: 64},
-		{Key: "memory", Title: "Spectrum averaging, windows (0: none)", Value: 2},
-		{Key: "depth", Title: "Dip depth, dB", Value: 0},
-		{Key: "change", Title: "Period dead band, %", Value: 20},
-		{Key: "glide", Title: "Period glide, % per sample (0: at once)", Value: 2},
-		{Key: "family", Title: "Filter", Value: 0},
-		{Key: "order", Title: "Filter order", Value: 2},
-		{Key: "refit", Title: "Refit every N samples", Value: 16},
-		{Key: "period", Title: "Filter period, s or samples (0: first dip)", Value: 0},
-		{Key: "restore", Title: "Restored price on the chart (0: off, 1: on)", Value: 1},
+		{Key: "window", Title: "Length, seconds (0: by samples)", Value: 600, Group: GroupWindow},
+		{Key: "samples", Title: "Samples, at most", Value: 4096, Group: GroupWindow},
+		{Key: "least", Title: "Filled before trading, %", Value: 100, Group: GroupWindow},
+		{Key: "ticks", Title: "Ticks per sample (0: bars)", Value: 1, Group: GroupWindow},
+		{Key: "clock", Title: "Time of a tick (0: its number, 1: the clock)", Value: 1,
+			Group: GroupWindow},
 		{Key: "history", Title: "Ticks of the history at the start, at most (0: none)",
-			Value: 100000},
-		{Key: "lots", Title: "Volume, lots", Value: 1},
-		{Key: "stop", Title: "Stop loss, points", Value: 300}}}
+			Value: 100000, Group: GroupWindow},
+		{Key: "method", Title: "Transform (0: Fourier of the window, 1: running wavelets)",
+			Value: 0, Group: GroupSpectrum},
+		{Key: "harmonics", Title: "Waves", Value: 64, Group: GroupSpectrum},
+		{Key: "cycles", Title: "Wavelet length, periods", Value: 4, Group: GroupSpectrum},
+		{Key: "memory", Title: "Averaging, windows (0: none)", Value: 2, Group: GroupSpectrum},
+		{Key: "refit", Title: "Look again every N samples", Value: 16, Group: GroupSpectrum},
+		{Key: "family", Title: "Filter (0: Bessel, 1: Butterworth, 2: Chebyshev, 3: none)",
+			Value: 0, Group: GroupSmoothing},
+		{Key: "order", Title: "Filter order", Value: 2, Group: GroupSmoothing},
+		{Key: "period", Title: "Filter period, s or samples (0: first dip)", Value: 0,
+			Group: GroupSmoothing},
+		{Key: "depth", Title: "Dip depth, dB", Value: 0, Group: GroupSmoothing},
+		{Key: "change", Title: "Period dead band, %", Value: 20, Group: GroupSmoothing},
+		{Key: "glide", Title: "Period glide, % per sample (0: at once)", Value: 2,
+			Group: GroupSmoothing},
+		{Key: "restore", Title: "Restored price on the chart (0: off, 1: on)", Value: 1,
+			Group: GroupSmoothing},
+		{Key: "lots", Title: "Volume, lots", Value: 1, Group: GroupTrading},
+		{Key: "stop", Title: "Stop loss, points", Value: 300, Group: GroupTrading}}}
 
 var paneNames = []string{"Fourier spectrum", "Wavelet spectrum"}
 
@@ -198,7 +210,7 @@ func New(settings robot.Settings) (mt5.Handler, error) {
 		return nil, fmt.Errorf("invalid number of ticks per sample (%v)", inputs["ticks"])
 	} else if harmonics < 2 || harmonics > window/2 {
 		return nil, fmt.Errorf("invalid number of waves (%v)", inputs["harmonics"])
-	} else if family < FamilyBessel || family > FamilyChebyshev ||
+	} else if family < FamilyBessel || family > FamilyNone ||
 		float64(family) != inputs["family"] {
 		return nil, fmt.Errorf("invalid filter (%v)", inputs["family"])
 	} else if order < 1 || order > MaxOrder {
@@ -245,6 +257,7 @@ func New(settings robot.Settings) (mt5.Handler, error) {
 	}
 	result := &minimax{symbol: settings.Symbol, timeframe: timeframe,
 		magic: settings.Magic, journal: journal, family: family, order: order,
+		plain: family == FamilyNone,
 		traced: chart.Line(robot.Plot{Key: "line", Title: "Filtered price",
 			Format: robot.FormatPrice}),
 		picture: chart.Spectrum(robot.Plot{Key: "spectrum", Title: "Amplitude",
@@ -256,8 +269,9 @@ func New(settings robot.Settings) (mt5.Handler, error) {
 		status:    status,
 		shown:     make([]float64, min(window, WindowPoints)),
 		harmonics: harmonics, refit: refit, every: every, manual: manual, method: method,
-		clock: inputs["clock"] == 1 && every > 0, restore: inputs["restore"] == 1,
-		cycles: inputs["cycles"], depth: inputs["depth"], change: inputs["change"] / 100,
+		clock:   inputs["clock"] == 1 && every > 0,
+		restore: inputs["restore"] == 1 && family != FamilyNone,
+		cycles:  inputs["cycles"], depth: inputs["depth"], change: inputs["change"] / 100,
 		pace: inputs["glide"] / 100, memory: memory, history: int(inputs["history"]),
 		span: int64(span * 1000), least: inputs["least"] / 100,
 		lots: types.Double(inputs["lots"]), stop: types.Double(inputs["stop"]),
@@ -305,9 +319,9 @@ func (self *minimax) OnInit() types.Int {
 	}
 	self.ready = true
 	self.journal.Record(robot.LevelInfo, fmt.Sprintf("started on %v: window %v (%v), "+
-		"%v, %v waves, filter %v order %v, periods in %v, volume %.2f", self.symbol,
+		"%v, %v waves, %v, periods in %v, volume %.2f", self.symbol,
 		self.extent(), self.sampling(), paneNames[self.method], self.harmonics,
-		FamilyName(self.family), self.order, self.measure(), float64(self.volume)))
+		self.smoothing(), self.measure(), float64(self.volume)))
 	if self.attempts = 0; self.history > 0 && !self.prime() {
 		self.attempts = Attempts
 		self.journal.Record(robot.LevelWarning, fmt.Sprintf("the terminal gave no ticks of the "+
@@ -350,14 +364,16 @@ func (self *minimax) OnTick() {
 // NOTE: waiting names what the robot waits for before its first trade: its window, then a dip of
 // NOTE: the spectrum to put the filter at, then the first turn of the filtered price.
 func (self *minimax) waiting() string {
-	if !self.begun {
+	if !self.begun && !self.plain {
 		return WaitWindow
-	} else if !self.filter.Ready() {
+	} else if !self.drawn() {
 		return WaitDip
-	} else if !self.turned {
-		return WaitTurn
+	} else if self.turned {
+		return ""
+	} else if self.plain {
+		return WaitPrice
 	}
-	return ""
+	return WaitTurn
 }
 
 // NOTE: tell lets the terminal know what the robot waits for, only when that has changed.
@@ -417,6 +433,26 @@ func unit(every int) string {
 	return "samples"
 }
 
+// NOTE: drawn tells whether the robot has the line it trades the turns of: the filtered price,
+// NOTE: or the price itself when the smoothing is off.
+func (self *minimax) drawn() bool {
+	return self.plain || self.filter.Ready()
+}
+
+func (self *minimax) turn() string {
+	if self.plain {
+		return "the turn of the price"
+	}
+	return "the turn of the filtered price"
+}
+
+func (self *minimax) smoothing() string {
+	if self.plain {
+		return "no smoothing"
+	}
+	return fmt.Sprintf("filter %v order %v", FamilyName(self.family), self.order)
+}
+
 // NOTE: measure names the unit of the periods: seconds with the clock, samples without it.
 func (self *minimax) measure() string {
 	if self.clock {
@@ -470,7 +506,7 @@ func (self *minimax) update(seconds int64, price types.Double) int {
 // NOTE: and 0 otherwise. The line goes to the chart.
 func (self *minimax) add(sample float64) int {
 	result := self.advance(sample)
-	if self.filter.Ready() {
+	if self.drawn() {
 		self.traced.Add(self.stamp, self.line)
 	}
 	return result
@@ -493,7 +529,12 @@ func (self *minimax) advance(sample float64) int {
 		return 0
 	}
 	previous := self.slope
-	if self.filter.Ready() {
+	if self.plain {
+		if self.length > 1 {
+			self.slope = direction(sample-self.line, self.slope)
+		}
+		self.line = sample
+	} else if self.filter.Ready() {
 		self.glide()
 		line := self.step(sample, held, elapsed)
 		self.slope, self.line = direction(line-self.line, self.slope), line
@@ -505,7 +546,7 @@ func (self *minimax) advance(sample float64) int {
 		self.elapsed, self.looked = 0, true
 		self.fit()
 	}
-	if self.filter.Ready() && previous != 0 && self.slope != previous {
+	if self.drawn() && previous != 0 && self.slope != previous {
 		return self.slope
 	}
 	return 0
@@ -541,7 +582,7 @@ func (self *minimax) whole() bool {
 // NOTE: from there. After a pause of the market the window is not whole for a few samples: the
 // NOTE: filter keeps its period and runs on, the spectrum is looked at again when there is one.
 func (self *minimax) covered() bool {
-	self.begun = self.begun || self.whole()
+	self.begun = self.begun || self.plain || self.whole()
 	return self.begun
 }
 
@@ -657,7 +698,9 @@ func (self *minimax) choose() *Spectrum {
 		shown.Average(share)
 		period, point, found = shown.FirstDip(self.depth)
 	}
-	if self.manual > 0 {
+	if self.plain {
+		return shown
+	} else if self.manual > 0 {
 		period, found = self.manual, true
 	}
 	if !found || !(period > 2) {
@@ -783,8 +826,8 @@ func (self *minimax) close(current *holding) bool {
 	if !self.send() {
 		return false
 	}
-	self.journal.Record(robot.LevelInfo, fmt.Sprintf("position #%v closed at %v by the turn of "+
-		"the filtered price", current.ticket, self.format(self.pick(self.result.Price, price))))
+	self.journal.Record(robot.LevelInfo, fmt.Sprintf("position #%v closed at %v by %v",
+		current.ticket, self.format(self.pick(self.result.Price, price)), self.turn()))
 	return true
 }
 

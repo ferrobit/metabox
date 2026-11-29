@@ -69,10 +69,13 @@ type Status interface {
 	Wait(text string)
 }
 
+// NOTE: Group is the section of the dialog the input stands in: inputs of one group are shown
+// NOTE: together under that title, in the order of the program. No group: the common section.
 type Input struct {
 	Key   string  `json:"key"`
 	Title string  `json:"title"`
 	Value float64 `json:"value"`
+	Group string  `json:"group,omitempty"`
 }
 
 type Program struct {

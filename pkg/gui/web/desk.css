@@ -690,6 +690,13 @@
   text-transform: uppercase;
 }
 
+.inputs-box,
+.inputs-holder {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-16);
+}
+
 .inputs-grid .field[hidden] {
   display: none;
 }

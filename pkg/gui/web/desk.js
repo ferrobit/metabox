@@ -1661,7 +1661,7 @@ const desk = (() => {
       for (const program of await call("GET", "/robots")) {
         const record = { id: program.id, name: program.name, version: program.version, style: program.style,
           description: program.description, server: true,
-          inputs: program.inputs.map((input) => [input.key, input.title, input.value]) };
+          inputs: program.inputs.map((input) => [input.key, input.title, input.value, input.group || ""]) };
         const index = ROBOTS.findIndex((item) => item.id === program.id);
         ROBOTS.splice(index < 0 ? 0 : index, index < 0 ? 0 : 1, record);
       }

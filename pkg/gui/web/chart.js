@@ -832,9 +832,9 @@ function robotSpectrum(plots) {
   const clock = (time) => new Date(time).toISOString().slice(11, 19);
   const window = step > 0 ? ` · window ${clock(shown.time - shown.span)}–${clock(shown.time)}, ${
     formatDuration(shown.span)}, ${count(shown.window)}` : "";
-  const picked = shown.picked > 0 ? `filter ${text(shown.picked)}` : "no dip";
+  const picked = shown.picked > 0 ? `filter ${text(shown.picked)}` : "no filter";
   const whole = `${shown.picked > 0 ? `filter at the period of ${text(shown.picked)}` :
-    "no dip: no filter, no trades"}${window}`;
+    "no filter: no dip in the spectrum yet, or the smoothing is off"}${window}`;
   const inside = (place) => place >= 0 && place <= 1;
   return { still: true, parts, labels,
     note: (place) => inside(place) ? `${text(shown.window / frequencyAt(place))} · ${picked}` : picked,
@@ -2963,8 +2963,13 @@ class ChartStudy {
     const actions = element("span", "chart-chip-actions");
     actions.append(iconButton(item.hidden ? "eye-closed" : "eye", item.hidden ? "Show" : "Hide",
       () => this.change(item.id, { hidden: !item.hidden })),
-    iconButton("settings-gear", "Settings", () => openIndicatorPopover(this, item.id, name)),
-    iconButton("trash", item.guest ? "Remove the robot…" : "Remove the indicator…",
+    iconButton("settings-gear", item.guest ? "Settings of the lines" : "Settings",
+      () => openIndicatorPopover(this, item.id, name)));
+    if (item.guest) {
+      actions.append(iconButton("settings", "Inputs of the robot…",
+        () => openInputsDialog(indicatorOf(item.key).plots.robot)));
+    }
+    actions.append(iconButton("trash", item.guest ? "Remove the robot…" : "Remove the indicator…",
       () => this.confirmRemove(item)));
     chip.append(name, values, actions);
     this.chips.push({ item, values });
@@ -3165,7 +3170,8 @@ function openIndicatorPopover(study, id, anchor) {
       body.append(switchControl("Visible", "A hidden indicator keeps its settings.", !item.hidden,
         (value) => study.change(item.id, { hidden: !value })));
       body.append(popoverActions([{ label: item.guest ? "Remove Robot…" : "Remove…", className: "danger",
-        action: () => study.confirmRemove(item) }, { label: "Add Another…", action: () =>
+        action: () => study.confirmRemove(item) }, ...(item.guest ? [{ label: "Robot Inputs…",
+        action: () => openInputsDialog(indicatorOf(item.key).plots.robot) }] : []), { label: "Add Another…", action: () =>
         openIndicatorPicker(study, anchor.isConnected ? anchor : study.view.indicatorButton), keep: true }]));
     } });
 }

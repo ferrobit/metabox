@@ -245,8 +245,9 @@ func TestFamilyName_Values(t *testing.T) {
 	require.Equal(t, "Bessel", FamilyName(FamilyBessel))
 	require.Equal(t, "Butterworth", FamilyName(FamilyButterworth))
 	require.Equal(t, "Chebyshev", FamilyName(FamilyChebyshev))
+	require.Equal(t, "None", FamilyName(FamilyNone))
 	require.Equal(t, "unknown", FamilyName(-1))
-	require.Equal(t, "unknown", FamilyName(3))
+	require.Equal(t, "unknown", FamilyName(4))
 }
 
 func TestFilter_Advance(t *testing.T) {
@@ -404,7 +405,7 @@ func TestNew_Errors(t *testing.T) {
 	for _, changes := range []map[string]float64{{"samples": 16}, {"samples": MaxWindow + 1},
 		{"harmonics": 1}, {"harmonics": 2049}, {"samples": 64.5}, {"window": -1},
 		{"window": MaxSpan + 1}, {"least": 0}, {"least": 101}, {"ticks": 0, "window": 20},
-		{"family": 3}, {"family": 0.5}, {"order": 0}, {"order": 9}, {"refit": 0}, {"lots": 0},
+		{"family": 4}, {"family": -1}, {"family": 0.5}, {"order": 0}, {"order": 9}, {"refit": 0}, {"lots": 0},
 		{"stop": -1}, {"ticks": -1}, {"ticks": 0.5},
 		{"history": -1}, {"history": 1.5}, {"history": MaxHistory + 1},
 		{"ticks": MaxTicks + 1}, {"period": 2}, {"period": -8}, {"period": MaxPeriod + 1},
@@ -541,6 +542,50 @@ func TestMinimax_Init(t *testing.T) {
 		handler := makeRobot(t, makeServer(t, spec), &testJournal{}, nil)
 		require.Equal(t, types.Int(types.InitSucceeded), handler.OnInit())
 		require.Equal(t, types.OrderFillingReturn, handler.(*minimax).filling)
+	}
+}
+
+func TestMinimax_Plain(t *testing.T) {
+	series := testSeries(TestTicks)
+	chart, status, journal := &testChart{}, &testStatus{}, &testJournal{}
+	server := makeServer(t, virtual.DefaultSymbol(TestSymbol))
+	handler, err := New(robot.Settings{Symbol: TestSymbol, Timeframe: 5, Magic: 7,
+		Inputs: testInputs(map[string]float64{"window": 63, "samples": 64, "harmonics": 16,
+			"refit": 4, "stop": 40, "restore": 1, "family": float64(FamilyNone)}),
+		Chart: chart, Status: status, Journal: journal})
+	require.NoError(t, err)
+	handler.(expert.Binder).Bind(server)
+	require.Equal(t, types.Int(types.InitSucceeded), handler.OnInit())
+	require.Equal(t, []string{WaitPrice}, status.texts)
+	require.True(t, journal.has("no smoothing, periods in"))
+	{
+		playSince(t, server, handler, series[:1], 0)
+		require.Equal(t, []float64{series[0]}, chart.lines[0].values)
+		require.Equal(t, []string{WaitPrice}, status.texts)
+		require.Zero(t, server.PositionsTotal())
+	}
+	{
+		playSince(t, server, handler, series[1:1000], 1)
+		line := chart.lines[0]
+		require.Len(t, line.values, 1000)
+		for index, value := range line.values {
+			require.InDelta(t, series[index], value, 1e-9)
+			require.Equal(t, int64(TestStart+index)*1000, line.times[index])
+		}
+		require.Equal(t, []string{WaitPrice, ""}, status.texts)
+		require.Greater(t, len(dealComments(t, server)), 10)
+		require.True(t, journal.has("by the turn of the price"))
+		require.False(t, journal.has("first dip at "))
+		require.False(t, journal.has("the spectrum has no dip"))
+		require.False(t, journal.has("error:"))
+	}
+	{
+		shown := chart.spectra[0]
+		require.NotZero(t, shown.count)
+		require.Zero(t, shown.picked)
+		require.Len(t, shown.levels, 64)
+		require.False(t, handler.(*minimax).filter.Ready())
+		require.Empty(t, chart.curves)
 	}
 }
 

@@ -47,6 +47,9 @@ move to the sections below.
       short summary without their name, built files without parentheses.
 - [x] After a commit `make` pushes the current branch to every remote (libraries too).
 - [x] Push goes to origin first; git never asks for a password (fails instead).
+- [x] Push without rights: install libsecret (Arch/Manjaro, Fedora, openSUSE, Debian/Ubuntu),
+      set credential.helper if none, push again asking the name and password.
+- [ ] Check the libsecret sign-in on the real desktop (only Ubuntu build and a fake server tried).
 
 ### Now: Minimax late start, its window on the chart, calm panes (2026-11-29)
 

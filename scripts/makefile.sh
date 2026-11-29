@@ -1,8 +1,9 @@
 # Shell functions of scripts/makefile.mk. Every recipe line sources this file first.
 #
 # On a terminal a step is one line: `begin` writes `▶ <label> …` in blue and `finish` puts
-# `✔ <label> · <time>` in the default color in its place: `⚠` in yellow when the command wrote remarks to
-# its standard error, `✘` in red when it failed. Elsewhere, and with `make V=1`, they are two lines.
+# `✔ <label> · <time>` in the default color in its place: `⚠` in yellow when the command wrote
+# remarks to its standard error, `✘` in red when it failed. Elsewhere, and with `make V=1`, they
+# are two lines.
 # `run [--file <path>] <label> <command...>` keeps the output of the command: one or two lines of
 # the standard output (or the built file) go gray after the time, `✔ <label> · <time> · <result>`;
 # longer output goes gray under the step, the remarks yellow, everything red after a failure.
@@ -177,9 +178,10 @@ stop() {
 }
 
 # push <folder>: pushes the current branch of the git repository in <folder> to origin first,
-# then to every other remote. Git never asks for a password: without stored credentials it fails.
+# then to every other remote. Git does not ask for a password on the first try; when it needs one
+# and make runs on a terminal, `signin` sets up libsecret and the push is tried again with prompts.
 push() {
-	local folder=$1 branch remote remotes failed=0 name=""
+	local folder=$1 branch remote remotes failed=0 name="" log
 	if [ "$folder" != . ]; then
 		name="$folder "
 	fi
@@ -188,11 +190,105 @@ push() {
 		return 0
 	fi
 	remotes=$(git -C "$folder" remote)
+	log=$(mktemp)
 	for remote in $(grep -x origin <<< "$remotes"; grep -vx origin <<< "$remotes"); do
-		run "Push $name$branch to $remote" \
-			env GIT_TERMINAL_PROMPT=0 git -C "$folder" push -q "$remote" "$branch" || failed=1
+		if run "Push $name$branch to $remote" pushonce "$folder" "$remote" "$branch" "$log"; then
+			continue
+		elif grep -q 'terminal prompts disabled' "$log" && [ -t 0 ] && signin "$folder" "$remote" &&
+			stream "Push $name$branch to $remote after the sign-in" \
+				env GIT_TERMINAL_PROMPT=1 git -C "$folder" push -q "$remote" "$branch"; then
+			continue
+		fi
+		failed=1
 	done
+	rm -f "$log"
 	return $failed
+}
+
+# pushonce <folder> <remote> <branch> <log>: one push without prompts; its errors also go to <log>.
+pushonce() {
+	local status
+	env GIT_TERMINAL_PROMPT=0 git -C "$1" push -q "$2" "$3" 2> "$4"
+	status=$?
+	cat "$4" >&2
+	return $status
+}
+
+# signin <folder> <remote>: makes git keep passwords in the keyring of the desktop (libsecret):
+# installs the helper when it is missing, sets `credential.helper` when none is set, then tells
+# what to type.
+# NOTE: Arch and Manjaro ship the helper with git and need only the library; Fedora and openSUSE
+# have the package git-credential-libsecret; Debian and Ubuntu ship only its source with git, so it
+# is built into ~/.local/bin.
+signin() {
+	local folder=$1 remote=$2 helper url
+	if ! helper=$(libsecrethelper); then
+		run "Install libsecret for git" installlibsecret || return 1
+		helper=$(libsecrethelper) || { fail "git-credential-libsecret does not work"; return 1; }
+	fi
+	if [ -z "$(git config --global --get-all credential.helper)" ]; then
+		run "Set credential.helper to libsecret" git config --global credential.helper "$helper" ||
+			return 1
+	fi
+	url=$(git -C "$folder" remote get-url --push "$remote")
+	info "Sign in to $url; git keeps the password in the keyring"
+	case $url in
+	*github.com*)
+		info "The GitHub password is a token: Settings → Developer settings → Personal access tokens"
+		;;
+	esac
+}
+
+# libsecrethelper: prints the path of a working git-credential-libsecret.
+libsecrethelper() {
+	local path name=git-credential-libsecret
+	for path in "$(git --exec-path)/$name" "$HOME/.local/bin/$name"; do
+		if [ -x "$path" ] && ! ldd "$path" 2> /dev/null | grep -q 'not found'; then
+			echo "$path"
+			return 0
+		fi
+	done
+	return 1
+}
+
+installlibsecret() {
+	local root="" source build status
+	if [ "$(id -u)" != 0 ]; then
+		if command -v sudo > /dev/null; then
+			root=sudo
+		elif command -v pkexec > /dev/null; then
+			root=pkexec
+		else
+			echo "neither sudo nor pkexec to install packages"
+			return 1
+		fi
+	fi
+	if command -v pacman > /dev/null; then
+		$root pacman -S --needed --noconfirm libsecret > /dev/null
+	elif command -v dnf > /dev/null; then
+		$root dnf install -y git-credential-libsecret > /dev/null
+	elif command -v zypper > /dev/null; then
+		$root zypper --non-interactive install git-credential-libsecret > /dev/null
+	elif command -v apt-get > /dev/null; then
+		source=/usr/share/doc/git/contrib/credential/libsecret
+		$root apt-get install -y git libsecret-1-0 libsecret-1-dev libglib2.0-dev pkg-config gcc \
+			make > /dev/null || return 1
+		if [ ! -d "$source" ]; then
+			echo "no $source, the git package has no contrib sources"
+			return 1
+		fi
+		build=$(mktemp -d)
+		cp -r "$source/." "$build" && gunzip -fq "$build"/*.gz 2> /dev/null
+		make -C "$build" > /dev/null &&
+			install -D -m 755 "$build/git-credential-libsecret" \
+				"$HOME/.local/bin/git-credential-libsecret"
+		status=$?
+		rm -rf "$build"
+		return $status
+	else
+		echo "no known package manager (pacman, dnf, zypper, apt-get)"
+		return 1
+	fi
 }
 
 # mql5compile <wine> <metaeditor> <root> <source> <origin>: compiles one MQL5 program of the copy

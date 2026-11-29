@@ -64,6 +64,7 @@ const (
 	FamilyBessel Family = iota
 	FamilyButterworth
 	FamilyChebyshev
+	FamilyNone
 )
 
 const (
@@ -79,7 +80,7 @@ const (
 	PoleTolerance   = 1e-9
 )
 
-var familyNames = []string{"Bessel", "Butterworth", "Chebyshev"}
+var familyNames = []string{"Bessel", "Butterworth", "Chebyshev", "None"}
 
 func FamilyName(family Family) string {
 	if family < 0 || int(family) >= len(familyNames) {

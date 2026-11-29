@@ -251,10 +251,13 @@ function checkPlots(report, plots, robots, range) {
       report.check(levels.length >= 2 && levels.length === shown.levels.length && shown.top > 1 && shown.window > 0,
         `${record.name} (${robot.id}) spectrum "${shown.pane}": ${levels.length} levels up to ${shown.top} waves ` +
         `per window of ${shown.window} ${shown.unit}`);
-      report.check(robot.wait ? shown.picked === 0 || shown.picked <= shown.window :
+      // NOTE: No period is right for a robot that waits and for Minimax without smoothing (family 3).
+      const idle = robot.wait ? `it waits for ${robot.wait}` : (robot.inputs || {}).family === 3 ?
+        'no smoothing' : '';
+      report.check(idle ? shown.picked === 0 || shown.picked <= shown.window :
         shown.picked >= shown.window / shown.top && shown.picked <= shown.window,
       `${record.name} picked the period of ${shown.picked} ${shown.unit} inside the spectrum` +
-        `${robot.wait ? ` (0: it waits for ${robot.wait})` : ''}`);
+        `${idle ? ` (0: ${idle})` : ''}`);
       report.check(shown.time >= range.from && shown.time <= plots.time && shown.span > 0,
         `${record.name} spectrum is of a moment inside the replay, its window covers ${shown.span / 1000} s`);
     }
