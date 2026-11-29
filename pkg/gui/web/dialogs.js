@@ -124,6 +124,9 @@ const dialogs = (() => {
     decorate(dialog);
     const title = dialog.querySelector(":scope > form > h2");
     title.querySelector(".dialog-title-text").textContent = text;
+    if (dialog.ownerDocument !== document) {
+      dialog.ownerDocument.title = text;
+    }
     let extra = title.querySelector(".dialog-title-note");
     if (note && !extra) {
       extra = element("span", "dialog-title-note");
@@ -191,6 +194,10 @@ const dialogs = (() => {
   const showModal = HTMLDialogElement.prototype.showModal;
   HTMLDialogElement.prototype.showModal = function showModalWindow() {
     decorate(this);
+    if (separateWindows()) {
+      openWindow(this);
+      return;
+    }
     const size = this.classList.contains("resizable") && this.id ? storedSize(this) : null;
     if (size) {
       applySize(this, size.width, size.height);
@@ -198,6 +205,218 @@ const dialogs = (() => {
     showModal.call(this);
     focus(this);
   };
+
+  // NOTE: In the desktop window (Electron, WebView2 of Windows) a modal dialog gets a window of
+  // its own. dialog.html asks its opener for the dialog, the element moves into that window and
+  // comes back when it closes, so its listeners keep working. Lookups by id and selector of the
+  // main document also search these windows.
+  const portals = new Map();
+  let portalCount = 0;
+  let observer = null;
+
+  function separateWindows() {
+    const gui = window.metaboxGui;
+    return gui ? gui.engine === "electron" : Boolean(window.chrome && window.chrome.webview);
+  }
+
+  function portalDocuments() {
+    return [...portals.values()].filter((portal) => portal.attached && !portal.child.closed)
+      .map((portal) => portal.child.document);
+  }
+
+  function patchLookups() {
+    const getById = Document.prototype.getElementById;
+    const query = Document.prototype.querySelector;
+    const queryAll = Document.prototype.querySelectorAll;
+    document.getElementById = (id) => getById.call(document, id) ||
+      portalDocuments().map((target) => target.getElementById(id)).find(Boolean) || null;
+    document.querySelector = (selector) => query.call(document, selector) ||
+      portalDocuments().map((target) => target.querySelector(selector)).find(Boolean) || null;
+    document.querySelectorAll = (selector) => {
+      const own = queryAll.call(document, selector);
+      const others = portalDocuments();
+      return others.length ? [...own, ...others.flatMap((target) => [...target.querySelectorAll(selector)])] :
+        own;
+    };
+  }
+
+  function windowSize(dialog) {
+    const stored = dialog.classList.contains("resizable") && dialog.id ? storedSize(dialog) : null;
+    if (stored) {
+      return stored;
+    }
+    dialog.classList.add("dialog-measure");
+    dialog.setAttribute("open", "");
+    const rect = dialog.getBoundingClientRect();
+    const title = titleHeight(dialog);
+    dialog.removeAttribute("open");
+    dialog.classList.remove("dialog-measure");
+    return { width: Math.max(DIALOG_MIN_WIDTH, Math.round(rect.width)),
+      height: Math.max(DIALOG_MIN_HEIGHT / 2, Math.round(rect.height - title)) };
+  }
+
+  function titleText(dialog) {
+    const text = dialog.querySelector(":scope > form > h2 .dialog-title-text");
+    return (text ? text.textContent : "") || (typeof APP_NAME === "string" ? APP_NAME : "");
+  }
+
+  function openWindow(dialog) {
+    const previous = portals.get(dialog);
+    if (previous) {
+      finish(previous);
+    }
+    if (!dialog.isConnected) {
+      document.body.append(dialog);
+    }
+    portalCount++;
+    const size = windowSize(dialog);
+    const portal = { dialog, name: `metabox-dialog-${portalCount}`, anchor: document.createComment("dialog"),
+      child: null, attached: false, timer: 0 };
+    portal.onClose = () => finish(portal);
+    dialog.before(portal.anchor);
+    dialog.classList.add("dialog-pending");
+    dialog.setAttribute("open", "");
+    dialog.addEventListener("close", portal.onClose);
+    portals.set(dialog, portal);
+    const left = Math.round(window.screenX + (window.outerWidth - size.width) / 2);
+    const top = Math.round(window.screenY + (window.outerHeight - size.height) / 2);
+    const features = `popup,width=${size.width},height=${size.height},left=${left},top=${top}` +
+      (dialog.classList.contains("resizable") ? "" : ",resizable=no");
+    portal.child = window.open(`dialog.html?${portalCount}`, portal.name, features);
+    if (!portal.child) {
+      // NOTE: The window was refused: the dialog stays inside the page.
+      dialog.removeEventListener("close", portal.onClose);
+      portals.delete(dialog);
+      portal.anchor.remove();
+      dialog.classList.remove("dialog-pending");
+      dialog.removeAttribute("open");
+      showModal.call(dialog);
+      focus(dialog);
+      return;
+    }
+    portal.timer = setInterval(() => {
+      if (portal.child.closed) {
+        lost(portal);
+      }
+    }, 500);
+  }
+
+  function copyStyles(target) {
+    const head = target.head;
+    for (const node of [...head.querySelectorAll("style")]) {
+      node.remove();
+    }
+    for (const node of document.head.querySelectorAll("style")) {
+      head.append(target.importNode(node, true));
+    }
+    const classes = [...document.documentElement.classList].filter((name) =>
+      name !== "gui" && name !== "maximized" && name !== "system-titlebar");
+    target.documentElement.className = [...classes, "dialog-window"].join(" ");
+    target.documentElement.setAttribute("style", document.documentElement.getAttribute("style") || "");
+    target.body.className = document.body.className;
+  }
+
+  function watchStyles() {
+    if (observer) {
+      return;
+    }
+    observer = new MutationObserver(() => portalDocuments().forEach(copyStyles));
+    observer.observe(document.head, { childList: true, subtree: true, characterData: true });
+    observer.observe(document.body, { attributes: true, attributeFilter: ["class"] });
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "style"] });
+  }
+
+  function attach(child) {
+    const portal = [...portals.values()].find((item) => item.name === child.name);
+    if (!portal || portal.attached) {
+      return false;
+    }
+    const target = child.document;
+    const links = [...document.head.querySelectorAll("link[rel=stylesheet], link[rel=icon]")].map((node) => {
+      const link = target.createElement("link");
+      link.rel = node.rel;
+      link.href = node.href;
+      target.head.append(link);
+      return link;
+    });
+    copyStyles(target);
+    target.title = titleText(portal.dialog);
+    target.body.style.visibility = "hidden";
+    const dialog = portal.dialog;
+    dialog.classList.remove("dialog-pending");
+    dialog.removeAttribute("open");
+    target.body.append(dialog);
+    portal.attached = true;
+    watchStyles();
+    showModal.call(dialog);
+    focus(dialog);
+    child.addEventListener("pagehide", () => lost(portal));
+    const sheets = links.filter((link) => link.rel === "stylesheet").map((link) => new Promise((resolve) => {
+      link.addEventListener("load", resolve, { once: true });
+      link.addEventListener("error", resolve, { once: true });
+    }));
+    Promise.race([Promise.all(sheets), new Promise((resolve) => setTimeout(resolve, 1500))]).then(() => {
+      target.body.style.visibility = "";
+      focus(dialog);
+    });
+    return true;
+  }
+
+  function restore(portal) {
+    const dialog = portal.dialog;
+    if (dialog.isConnected && dialog.ownerDocument !== document) {
+      portal.anchor.replaceWith(dialog);
+    } else {
+      portal.anchor.remove();
+    }
+    dialog.classList.remove("dialog-pending");
+  }
+
+  function finish(portal) {
+    const dialog = portal.dialog;
+    dialog.removeEventListener("close", portal.onClose);
+    clearInterval(portal.timer);
+    if (portals.get(dialog) !== portal) {
+      return;
+    }
+    portals.delete(dialog);
+    if (portal.attached && !portal.child.closed && dialog.classList.contains("resizable") && dialog.id) {
+      storageSet(DIALOG_SIZE_KEY + dialog.id, JSON.stringify({ width: portal.child.innerWidth,
+        height: portal.child.innerHeight }));
+    }
+    restore(portal);
+    if (!portal.child.closed) {
+      portal.child.close();
+    }
+  }
+
+  // NOTE: The user closed the window of the dialog: the dialog comes back and is cancelled like
+  // with its close button; a dialog that refuses to close gets a new window.
+  function lost(portal) {
+    const dialog = portal.dialog;
+    clearInterval(portal.timer);
+    if (portals.get(dialog) !== portal) {
+      return;
+    }
+    portals.delete(dialog);
+    dialog.removeEventListener("close", portal.onClose);
+    restore(portal);
+    if (!dialog.open) {
+      return;
+    }
+    dialog.classList.add("dialog-pending");
+    close(dialog);
+    if (dialog.open) {
+      dialog.removeAttribute("open");
+      dialog.classList.remove("dialog-pending");
+      dialog.showModal();
+    }
+  }
+
+  if (separateWindows()) {
+    patchLookups();
+  }
+  window.dialogWindows = { attach };
 
   function watch() {
     document.querySelectorAll("dialog").forEach(decorate);

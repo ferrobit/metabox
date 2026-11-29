@@ -96,6 +96,57 @@ dialog::backdrop {
   background: rgba(0, 0, 0, 0.45);
 }
 
+/* A dialog of the desktop window in a window of its own (dialog.html): the system draws the
+   title bar and the frame, the dialog fills the window. */
+
+.dialog-pending {
+  display: none !important;
+}
+
+dialog.dialog-measure {
+  position: fixed;
+  visibility: hidden;
+}
+
+html.dialog-window,
+html.dialog-window body {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+}
+
+html.dialog-window body {
+  background: var(--dialog-background);
+}
+
+html.dialog-window dialog {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+html.dialog-window dialog::backdrop {
+  background: transparent;
+}
+
+html.dialog-window dialog > form > h2,
+html.dialog-window .dialog-close,
+html.dialog-window .dialog-grip {
+  display: none;
+}
+
+html.dialog-window dialog.resizable > form > menu {
+  padding-right: var(--space-16);
+}
+
 dialog > form {
   display: flex;
   flex: 1;

@@ -130,6 +130,12 @@
 - `window.metaboxGui` (window buttons, maximized state, file dialogs) has one API in `gui.c` and
   `preload.js`; change them together. The WebView2 window has no bridge and keeps the system
   title bar.
+- Modal dialogs get a system window of their own in Electron and WebView2 (not in WebKitGTK and
+  not in a browser): the patched `showModal` in `dialogs.js` opens `dialog.html`, which calls
+  `dialogWindows.attach`; the `<dialog>` element moves into that window and back on close, so its
+  listeners keep working. `document.getElementById` / `querySelector(All)` of the main page also
+  search these windows. Electron allows `dialog.html` in `setWindowOpenHandler` (modal child);
+  WebView2 handles `NewWindowRequested` in `gui_windows.c` (owned window, owner disabled).
 
 ## Database versions
 

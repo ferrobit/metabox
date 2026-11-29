@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en" class="dialog-window">
+<head>
+<meta charset="utf-8">
+<title></title>
+</head>
+<body>
+<script>
+"use strict";
+
+// NOTE: The window of one dialog of the desktop window. The opener moves the dialog element here
+// (dialogWindows.attach in dialogs.js); a window nobody waits for closes at once.
+if (!window.opener || !window.opener.dialogWindows || !window.opener.dialogWindows.attach(window)) {
+  window.close();
+}
+</script>
+</body>
+</html>

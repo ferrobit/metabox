@@ -72,6 +72,28 @@ function toggleMaximize() {
   }
 }
 
+// NOTE: A dialog of the page gets a window of its own (pkg/gui/web/dialog.html): a modal child of
+// the window it was opened from, with the system title bar. The page gives its size and place.
+function dialogWindow(target) {
+  try {
+    return sameOrigin(target) && new URL(target).pathname === "/dialog.html";
+  } catch {
+    return false;
+  }
+}
+
+function dialogOptions() {
+  const focused = BrowserWindow.getFocusedWindow();
+  const options = { parent: focused && !focused.isDestroyed() ? focused : window, modal: true, show: true,
+    useContentSize: true, minimizable: false, maximizable: false, fullscreenable: false, autoHideMenuBar: true,
+    backgroundColor: nativeTheme.shouldUseDarkColors ? "#181818" : "#f8f8f8",
+    webPreferences: { contextIsolation: false, nodeIntegration: false, sandbox: false, spellcheck: false } };
+  if (icon) {
+    options.icon = icon;
+  }
+  return options;
+}
+
 function createWindow() {
   const options = { title, width: geometry.width, height: geometry.height, minWidth: MINIMUM_SIZE,
     minHeight: MINIMUM_SIZE, frame: false, show: false,
@@ -99,8 +121,24 @@ function createWindow() {
     closed = { ...bounds, maximized: window.isMaximized() };
   });
   window.webContents.setWindowOpenHandler(({ url: target }) => {
+    if (dialogWindow(target)) {
+      return { action: "allow", overrideBrowserWindowOptions: dialogOptions() };
+    }
     openOutside(target);
     return { action: "deny" };
+  });
+  window.webContents.on("did-create-window", (child) => {
+    child.removeMenu();
+    child.webContents.setWindowOpenHandler(({ url: target }) => {
+      openOutside(target);
+      return { action: "deny" };
+    });
+    child.webContents.on("will-navigate", (event, target) => {
+      if (!dialogWindow(target)) {
+        event.preventDefault();
+        openOutside(target);
+      }
+    });
   });
   window.webContents.on("will-navigate", (event, target) => {
     if (!sameOrigin(target)) {
