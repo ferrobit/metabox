@@ -82,11 +82,16 @@ periods spread on a log scale from `PeriodMin` to `PeriodMax` (`Array[Wave]`).
   transform of each step is exact: `p * (e^(-iwa) - e^(-iwb)) / (iw)`.
 - Sliding DFT: a new tick adds the step of the previous price, the tick that left the ring
   subtracts its step. Each bin keeps `e^(-iwt)` of the first and last tick, so one tick
-  costs two `sincos` per bin and the ring is never repacked (about 4 us for 64 waves).
-- The time-weighted mean is removed: `X - mean * W`, where `W` is the transform of the
-  window itself. `Wave.Value = 2 X e^(iwt) / span`, `t` is the last tick (`complex128`, two
-  `float64`: real, imaginary); its modulus is the amplitude in price units, its argument is
-  the phase at the last tick.
+  costs two `sincos` per bin and the ring is never repacked (about 6 us for 64 waves).
+- `Conf.Trend` says what is taken out of the price before the transform (`X - mean * W0 -
+  slope * W1`, `W0` and `W1` are the exact transforms of the window and of `t - middle`):
+  `TrendMean` the time-weighted mean only; `TrendEnds` the line with the slope from the first
+  to the last tick through the mean (the ends of the rest meet, the seam of the looped window
+  is gone); `TrendFit` the least squares line (sums `p dt` and `p t dt` slide like the
+  transform). Without it a slope `s` gives false waves of about `s * T / pi` at period `T`.
+- `Wave.Value = 2 X e^(iwt) / span`, `t` is the last tick (`complex128`, two `float64`:
+  real, imaginary); its modulus is the amplitude in price units, its argument is the phase
+  at the last tick.
 - Everything is counted again from the ring once per ring length (rounding drift), and when
   more than one tick came or left between two runs.
 
@@ -102,11 +107,19 @@ a wave lasts.
 - A step of price `p` that held for `d` seconds is added exactly:
   `S = S e^(-(l + iw) d) + p (1 - e^(-(l + iw) d)) / (l + iw)`. Nothing is recounted and no
   error piles up; when `d` repeats (even ticks), the rotations are reused.
-- The mean is a fading average with the same `l`, its response is removed:
-  `Wave.Value = 2 l (S - l M / (l + iw))`, the phase is at the last tick.
+- `Conf.Trend` `TrendMean` removes a fading mean `M` with the same `l`; `TrendFit` removes
+  a fading least squares line (level `L = 2 l M - l^2 M1`, slope `s = l^2 M - l^3 M1`,
+  `M1` is the fading moment `p * age`, Brown's double smoothing). The response of the line
+  is exact: `Wave.Value = 2 l (S - (L - s / (l + iw)) / (l + iw))`, the phase is at the last
+  tick. `TrendEnds` has no meaning here and is refused.
 - The ring is not read back: only new ticks are added, so the window is not the ring length
   but the fading memory (`Cycles` periods). Relative bandwidth is `1 / (pi * Cycles)`.
-- About 1.3 us per tick for 64 waves, nothing is allocated.
+- About 1.7 us per tick for 64 waves, nothing is allocated.
+
+## Restored curve
+
+The price is the removed line plus the waves: `p(t) = L(t) + sum Re(Value e^(iw (t - last)))`
+over the chosen waves. A low-pass curve keeps the line; a cycle (band) leaves it out.
 
 ## Packages
 

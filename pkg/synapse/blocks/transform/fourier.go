@@ -14,6 +14,7 @@ type Fourier struct {
 		Waves     int
 		PeriodMin synapse.Period
 		PeriodMax synapse.Period
+		Trend     Trend
 	}
 	In struct {
 		In *synapse.Array[synapse.Point]
@@ -27,6 +28,7 @@ type Fourier struct {
 	length int
 	origin uint64
 	area   float64
+	moment float64
 	runs   int
 }
 
@@ -51,6 +53,8 @@ func (self *Fourier) Init(init *synapse.Init) error {
 	} else if conf.PeriodMin.Microsecond() == 0 || conf.PeriodMax.Microsecond() <
 		conf.PeriodMin.Microsecond() {
 		return fmt.Errorf("invalid periods (%v - %v)", conf.PeriodMin, conf.PeriodMax)
+	} else if conf.Trend < TrendMean || conf.Trend > TrendFit {
+		return fmt.Errorf("invalid trend (%v)", conf.Trend)
 	} else if self.Out.Out, err = synapse.NewArray[synapse.Wave](init.Arena,
 		conf.Waves); err != nil {
 		return fmt.Errorf("failed to create fourier output: %w", err)
@@ -108,7 +112,7 @@ func (self *Fourier) seconds(point synapse.Point) float64 {
 func (self *Fourier) refresh() {
 	input := self.In.In
 	first := input.Get(0)
-	self.origin, self.area, self.runs = first.Time.Microsecond(), 0, 0
+	self.origin, self.area, self.moment, self.runs = first.Time.Microsecond(), 0, 0, 0
 	for iterator := self.bins.First(); iterator.Valid(); iterator.Next() {
 		bin := iterator.Get()
 		bin.sum, bin.first = 0, rotation(bin.omega, self.seconds(first))
@@ -129,6 +133,7 @@ func (self *Fourier) slide(first, last synapse.Point, removed bool) {
 	if removed {
 		start, end := self.seconds(self.first), self.seconds(first)
 		self.area -= float64(self.first.Price) * (end - start)
+		self.moment -= float64(self.first.Price) * (end*end - start*start) / 2
 		for iterator := self.bins.First(); iterator.Valid(); iterator.Next() {
 			bin := iterator.Get()
 			next := rotation(bin.omega, end)
@@ -141,6 +146,7 @@ func (self *Fourier) slide(first, last synapse.Point, removed bool) {
 func (self *Fourier) add(previous, point synapse.Point) {
 	start, end := self.seconds(previous), self.seconds(point)
 	self.area += float64(previous.Price) * (end - start)
+	self.moment += float64(previous.Price) * (end*end - start*start) / 2
 	for iterator := self.bins.First(); iterator.Valid(); iterator.Next() {
 		bin := iterator.Get()
 		next := rotation(bin.omega, end)
@@ -152,14 +158,24 @@ func (self *Fourier) add(previous, point synapse.Point) {
 func (self *Fourier) publish() {
 	output := &self.Out.Out
 	output.Reset()
-	span := self.seconds(self.last) - self.seconds(self.first)
+	start, end := self.seconds(self.first), self.seconds(self.last)
+	span := end - start
 	if span <= 0 {
 		return
+	}
+	middle, slope := (start+end)/2, 0.0
+	switch self.Conf.Trend {
+	case TrendEnds:
+		slope = float64(self.last.Price-self.first.Price) / span
+	case TrendFit:
+		slope = (self.moment - middle*self.area) * 12 / (span * span * span)
 	}
 	mean := complex(self.area/span, 0)
 	for iterator := self.bins.First(); iterator.Valid(); iterator.Next() {
 		bin := iterator.Get()
-		sum := bin.sum - mean*segment(bin.omega, bin.first, bin.last)
+		window := segment(bin.omega, bin.first, bin.last)
+		line := ramp(bin.omega, start, end, bin.first, bin.last) - complex(middle, 0)*window
+		sum := bin.sum - mean*window - complex(slope, 0)*line
 		output.Push(synapse.Wave{Period: bin.period,
 			Value: sum * complex(real(bin.last)*2/span, -imag(bin.last)*2/span)})
 	}
@@ -172,4 +188,9 @@ func rotation(omega, seconds float64) complex128 {
 
 func segment(omega float64, start, end complex128) complex128 {
 	return (start - end) * complex(0, -1/omega)
+}
+
+func ramp(omega, start, end float64, first, last complex128) complex128 {
+	square := 1 / (omega * omega)
+	return last*complex(square, end/omega) - first*complex(square, start/omega)
 }

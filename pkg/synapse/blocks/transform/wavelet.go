@@ -15,6 +15,7 @@ type Wavelet struct {
 		PeriodMin synapse.Period
 		PeriodMax synapse.Period
 		Cycles    synapse.Double
+		Trend     Trend
 	}
 	In struct {
 		In *synapse.Array[synapse.Point]
@@ -34,10 +35,12 @@ type waveletBin struct {
 	decay  float64
 	wave   complex128
 	mean   float64
+	moment float64
 	turn   complex128
 	gain   complex128
 	fade   float64
 	weight float64
+	ramp   float64
 }
 
 var _ synapse.Block = &Wavelet{}
@@ -55,6 +58,8 @@ func (self *Wavelet) Init(init *synapse.Init) error {
 		return fmt.Errorf("invalid periods (%v - %v)", conf.PeriodMin, conf.PeriodMax)
 	} else if !(conf.Cycles > 0) {
 		return fmt.Errorf("invalid cycles (%v)", conf.Cycles)
+	} else if conf.Trend != TrendMean && conf.Trend != TrendFit {
+		return fmt.Errorf("invalid trend (%v)", conf.Trend)
 	} else if self.Out.Out, err = synapse.NewArray[synapse.Wave](init.Arena,
 		conf.Waves); err != nil {
 		return fmt.Errorf("failed to create wavelet output: %w", err)
@@ -108,6 +113,7 @@ func (self *Wavelet) add(point synapse.Point) {
 		for iterator := self.bins.First(); iterator.Valid(); iterator.Next() {
 			bin := iterator.Get()
 			bin.wave, bin.mean = complex(price, 0)/bin.speed, price/bin.decay
+			bin.moment = bin.mean / bin.decay
 		}
 		return
 	}
@@ -121,16 +127,19 @@ func (self *Wavelet) add(point synapse.Point) {
 		self.elapsed = elapsed
 		for iterator := self.bins.First(); iterator.Valid(); iterator.Next() {
 			bin := iterator.Get()
-			fade := math.Exp(-bin.decay * elapsed)
+			fall := bin.decay * elapsed
+			fade, rise := math.Exp(-fall), -math.Expm1(-fall)
 			sin, cos := math.Sincos(imag(bin.speed) * elapsed)
 			bin.turn = complex(fade*cos, -fade*sin)
 			bin.gain = (1 - bin.turn) / bin.speed
-			bin.fade, bin.weight = fade, (1-fade)/bin.decay
+			bin.fade, bin.weight = fade, rise/bin.decay
+			bin.ramp = (rise - fall*fade) / (bin.decay * bin.decay)
 		}
 	}
 	for iterator := self.bins.First(); iterator.Valid(); iterator.Next() {
 		bin := iterator.Get()
 		bin.wave = bin.wave*bin.turn + complex(price, 0)*bin.gain
+		bin.moment = (bin.moment+elapsed*bin.mean)*bin.fade + price*bin.ramp
 		bin.mean = bin.mean*bin.fade + price*bin.weight
 	}
 }
@@ -140,7 +149,12 @@ func (self *Wavelet) publish() {
 	output.Reset()
 	for iterator := self.bins.First(); iterator.Valid(); iterator.Next() {
 		bin := iterator.Get()
-		wave := bin.wave - complex(bin.decay*bin.mean, 0)/bin.speed
+		level, slope := bin.decay*bin.mean, 0.0
+		if self.Conf.Trend == TrendFit {
+			moment := bin.decay * bin.decay * bin.moment
+			level, slope = 2*level-moment, bin.decay*(level-moment)
+		}
+		wave := bin.wave - (complex(level, 0)-complex(slope, 0)/bin.speed)/bin.speed
 		output.Push(synapse.Wave{Period: bin.period, Value: wave * complex(2*bin.decay, 0)})
 	}
 }

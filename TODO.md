@@ -6,6 +6,15 @@ The running plan of the current work: every request and every remark found
 on the way goes here first. Done items stay until the next commit, then
 move to the sections below.
 
+### Now: synapse transform blocks (2026-11-30)
+
+- [x] `quote.Time` holds real Unix microseconds (56 bits, 8 bits of flags).
+- [x] Fourier and Wavelet remove the slope of the price, not only the mean
+      (`Conf.Trend`: Fourier line through the ends or least squares;
+      Wavelet fading line). The restored curve adds the line back.
+- [ ] Inverse transform: a block that restores the curve from the waves.
+- [ ] Meaning of `Accum.Conf.CapacityMin` and `CapacityMax`.
+
 ### Now: chart of test data, replay debugging, Minimax (2026-11-29)
 
 - [x] Minimax pane shows what the robot itself had: the prices of its
@@ -842,5 +851,5 @@ Design and the HTTP API: `docs/architecture.md`.
 - [x] `database.toml` next to `config.toml` holds the defaults for new
       databases; `catalog.SaveRoot` changes `data_path` and closes open
       databases (refused while an import or a benchmark runs).
-- [ ] Fix `quote.Time`: `TimeBits = 24` cannot hold real Unix microseconds;
-      the catalog reads the raw 64-bit key instead of `Time.Microsecond()`.
+- [x] Fix `quote.Time`: `TimeBits = 56` (microseconds up to year 4253, the
+      top 8 bits are flags); the catalog still reads the raw 64-bit key.

@@ -9,7 +9,7 @@ import (
 
 const (
 	MaxMicrosecond = 1000000
-	TimeBits       = 24
+	TimeBits       = 56 // NOTE: Microseconds up to year 4253, top 8 bits are flags.
 	TimeMask       = uint64((1 << TimeBits) - 1)
 	FlagsMask      = uint64(^TimeMask)
 	DateFormat     = "20060102-150405"
@@ -48,5 +48,6 @@ func (self Time) String() string {
 }
 
 func (self Time) ToString(format string) string {
-	return fmt.Sprintf("%v.%6.6v", self.DateTime().Format(format), self.value%MaxMicrosecond)
+	return fmt.Sprintf("%v.%6.6v", self.DateTime().Format(format),
+		self.Microsecond()%MaxMicrosecond)
 }
