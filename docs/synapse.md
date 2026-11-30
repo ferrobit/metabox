@@ -73,12 +73,48 @@ block that misses a method of an extended `Block` does not build. Ports (`Conf`,
 `Out`) are read from the type by reflection when a scheme is built; `Run` never uses
 reflection.
 
+## Fourier block
+
+`transform.Fourier` turns a ring of ticks (`Array[Point]`) into amplitudes of `Conf.Waves`
+periods spread on a log scale from `PeriodMin` to `PeriodMax` (`Array[Wave]`).
+
+- Ticks are uneven, so the price is a step: it holds from its tick to the next one. The
+  transform of each step is exact: `p * (e^(-iwa) - e^(-iwb)) / (iw)`.
+- Sliding DFT: a new tick adds the step of the previous price, the tick that left the ring
+  subtracts its step. Each bin keeps `e^(-iwt)` of the first and last tick, so one tick
+  costs two `sincos` per bin and the ring is never repacked (about 4 us for 64 waves).
+- The time-weighted mean is removed: `X - mean * W`, where `W` is the transform of the
+  window itself. `Wave.Value = 2 X e^(iwt) / span`, `t` is the last tick (`complex128`, two
+  `float64`: real, imaginary); its modulus is the amplitude in price units, its argument is
+  the phase at the last tick.
+- Everything is counted again from the ring once per ring length (rounding drift), and when
+  more than one tick came or left between two runs.
+
+## Wavelet block
+
+`transform.Wavelet` has the same ports as `Fourier` (`Array[Point]` in, `Array[Wave]` out,
+`Conf.Waves`, `PeriodMin`, `PeriodMax`) and `Conf.Cycles`: how many periods the memory of
+a wave lasts.
+
+- Each period is a fading complex resonator: a wavelet with a one-sided exponential
+  envelope that looks only into the past, `e^(-(l + iw) s)`, `l = 1 / (Cycles * Period)`.
+  A longer period remembers longer, so the time and frequency resolution scale together.
+- A step of price `p` that held for `d` seconds is added exactly:
+  `S = S e^(-(l + iw) d) + p (1 - e^(-(l + iw) d)) / (l + iw)`. Nothing is recounted and no
+  error piles up; when `d` repeats (even ticks), the rotations are reused.
+- The mean is a fading average with the same `l`, its response is removed:
+  `Wave.Value = 2 l (S - l M / (l + iw))`, the phase is at the last tick.
+- The ring is not read back: only new ticks are added, so the window is not the ring length
+  but the fading memory (`Cycles` periods). Relative bandwidth is `1 / (pi * Cycles)`.
+- About 1.3 us per tick for 64 waves, nothing is allocated.
+
 ## Packages
 
 - `pkg/synapse` - types (aliases of `quote` types, `Array`, `Block`, `Init`), arena, array.
 - `pkg/synapse/blocks` - registry of all blocks (`NewRegistry`).
 - `pkg/synapse/blocks/<group>` - blocks: `market` (`Tick`, `Bid`, `Ask`), `generic`
-  (`Accum`). Blocks import `synapse`; `synapse` never imports blocks.
+  (`Accum`), `transform` (`Fourier`, `Wavelet`). Blocks import `synapse`; `synapse` never
+  imports blocks.
 
 ## Open questions
 

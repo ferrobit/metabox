@@ -18,8 +18,8 @@ type Tick = quote.Tick
 type Time = quote.Time
 
 type Wave struct {
-	Period    Period
-	Amplitude Double
+	Period Period
+	Value  complex128
 }
 
 type Array[T any] struct {

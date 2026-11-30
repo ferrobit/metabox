@@ -3,13 +3,17 @@ package transform
 import (
 	"errors"
 	"fmt"
+	"math"
 
+	"orion.io/tools/metabox/pkg/market/quote"
 	"orion.io/tools/metabox/pkg/synapse"
 )
 
 type Fourier struct {
 	Conf struct {
-		Waves int
+		Waves     int
+		PeriodMin synapse.Period
+		PeriodMax synapse.Period
 	}
 	In struct {
 		In *synapse.Array[synapse.Point]
@@ -17,6 +21,21 @@ type Fourier struct {
 	Out struct {
 		Out synapse.Array[synapse.Wave]
 	}
+	bins   synapse.Array[fourierBin]
+	first  synapse.Point
+	last   synapse.Point
+	length int
+	origin uint64
+	area   float64
+	runs   int
+}
+
+type fourierBin struct {
+	period synapse.Period
+	omega  float64
+	sum    complex128
+	first  complex128
+	last   complex128
 }
 
 var _ synapse.Block = &Fourier{}
@@ -24,22 +43,133 @@ var _ synapse.Block = &Fourier{}
 func (self *Fourier) Init(init *synapse.Init) error {
 	var err error
 	self.Free()
+	conf := &self.Conf
 	if init == nil || init.Arena == nil {
 		return errors.New("unexpected <nil> arena")
 	} else if self.In.In == nil {
 		return errors.New("unexpected <nil> input 'In'")
+	} else if conf.PeriodMin.Microsecond() == 0 || conf.PeriodMax.Microsecond() <
+		conf.PeriodMin.Microsecond() {
+		return fmt.Errorf("invalid periods (%v - %v)", conf.PeriodMin, conf.PeriodMax)
 	} else if self.Out.Out, err = synapse.NewArray[synapse.Wave](init.Arena,
-		self.Conf.Waves); err != nil {
+		conf.Waves); err != nil {
 		return fmt.Errorf("failed to create fourier output: %w", err)
+	} else if self.bins, err = synapse.NewArray[fourierBin](init.Arena, conf.Waves); err != nil {
+		return fmt.Errorf("failed to create fourier bins: %w", err)
+	}
+	ratio := conf.PeriodMax.Seconds() / conf.PeriodMin.Seconds()
+	for index := range conf.Waves {
+		seconds := conf.PeriodMin.Seconds() * math.Pow(ratio,
+			float64(index)/float64(max(conf.Waves-1, 1)))
+		self.bins.Push(fourierBin{period: quote.NewPeriod(uint64(math.Round(seconds * 1e6))),
+			omega: 2 * math.Pi / seconds})
 	}
 	return nil
 }
 
 func (self *Fourier) Run() error {
-	// TODO: Compute amplitudes of the input window by period.
+	input := self.In.In
+	length := input.Length()
+	if length < 2 {
+		self.length = 0
+		self.Out.Out.Reset()
+		return nil
+	}
+	added := 0
+	for added < length && (self.length == 0 ||
+		input.Get(length-1-added).Time.Microsecond() > self.last.Time.Microsecond()) {
+		added++
+	}
+	if added == 0 {
+		return nil
+	}
+	first, last := input.Get(0), input.Last()
+	if removed := self.length + added - length; self.length < 2 || added != 1 || removed > 1 ||
+		self.runs >= input.Capacity() {
+		self.refresh()
+	} else {
+		self.slide(first, last, removed == 1)
+	}
+	self.first, self.last, self.length = first, last, length
+	self.publish()
 	return nil
 }
 
 func (self *Fourier) Free() {
 	self.Out.Out = synapse.Array[synapse.Wave]{}
+	self.bins = synapse.Array[fourierBin]{}
+	self.length = 0
+}
+
+func (self *Fourier) seconds(point synapse.Point) float64 {
+	return float64(int64(point.Time.Microsecond())-int64(self.origin)) / 1e6
+}
+
+func (self *Fourier) refresh() {
+	input := self.In.In
+	first := input.Get(0)
+	self.origin, self.area, self.runs = first.Time.Microsecond(), 0, 0
+	for iterator := self.bins.First(); iterator.Valid(); iterator.Next() {
+		bin := iterator.Get()
+		bin.sum, bin.first = 0, rotation(bin.omega, self.seconds(first))
+		bin.last = bin.first
+	}
+	iterator := input.First()
+	previous := *iterator.Get()
+	for iterator.Next(); iterator.Valid(); iterator.Next() {
+		point := *iterator.Get()
+		self.add(previous, point)
+		previous = point
+	}
+}
+
+func (self *Fourier) slide(first, last synapse.Point, removed bool) {
+	self.runs++
+	self.add(self.last, last)
+	if removed {
+		start, end := self.seconds(self.first), self.seconds(first)
+		self.area -= float64(self.first.Price) * (end - start)
+		for iterator := self.bins.First(); iterator.Valid(); iterator.Next() {
+			bin := iterator.Get()
+			next := rotation(bin.omega, end)
+			bin.sum -= complex(float64(self.first.Price), 0) * segment(bin.omega, bin.first, next)
+			bin.first = next
+		}
+	}
+}
+
+func (self *Fourier) add(previous, point synapse.Point) {
+	start, end := self.seconds(previous), self.seconds(point)
+	self.area += float64(previous.Price) * (end - start)
+	for iterator := self.bins.First(); iterator.Valid(); iterator.Next() {
+		bin := iterator.Get()
+		next := rotation(bin.omega, end)
+		bin.sum += complex(float64(previous.Price), 0) * segment(bin.omega, bin.last, next)
+		bin.last = next
+	}
+}
+
+func (self *Fourier) publish() {
+	output := &self.Out.Out
+	output.Reset()
+	span := self.seconds(self.last) - self.seconds(self.first)
+	if span <= 0 {
+		return
+	}
+	mean := complex(self.area/span, 0)
+	for iterator := self.bins.First(); iterator.Valid(); iterator.Next() {
+		bin := iterator.Get()
+		sum := bin.sum - mean*segment(bin.omega, bin.first, bin.last)
+		output.Push(synapse.Wave{Period: bin.period,
+			Value: sum * complex(real(bin.last)*2/span, -imag(bin.last)*2/span)})
+	}
+}
+
+func rotation(omega, seconds float64) complex128 {
+	sin, cos := math.Sincos(omega * seconds)
+	return complex(cos, -sin)
+}
+
+func segment(omega float64, start, end complex128) complex128 {
+	return (start - end) * complex(0, -1/omega)
 }
