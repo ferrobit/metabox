@@ -15,8 +15,12 @@ move to the sections below.
 - [ ] Inverse transform: a block that restores the curve from the waves.
 - [x] Catalog of blocks for the scheme editor: `Registry.Catalog()`,
       `GET /api/synapse/blocks`; a generic block is one entry with variants.
+- [x] Drawing library for the scheme: AntV X6 3.1.8 (MIT, SVG, palette,
+      undo, minimap in core) + dagre 3.1.4 (MIT) for auto layout; checked
+      on a prototype (drop from the palette, typed links, two themes).
 - [ ] Web UI: palette "Blocks" in the left column (groups, drawing of a
-      block), panel "Scheme", links narrow the variant of a generic block.
+      block), panel "Scheme", links narrow the variant of a generic block;
+      vendor `x6.min.js` and `dagre.min.js`, Conf in our dialogs.
 - [ ] Save a scheme from the UI back to Go (`PUT /api/synapse/schemes/{name}`),
       build it with the registry and reflection, run order by the links.
 - [x] Defaults of `Conf`: tags `default`, `min`, `max`, `choices`; names of
@@ -24,7 +28,6 @@ move to the sections below.
       `~/.config/metabox/synapse/defaults.json` (`PUT`/`DELETE
       /api/synapse/blocks/{name}/defaults`); `Period` and `Trend` as text.
 - [ ] Meaning of `Accum.Conf.CapacityMin` and `CapacityMax` (no defaults yet).
-- [ ] Meaning of `Accum.Conf.CapacityMin` and `CapacityMax`.
 
 ### Now: chart of test data, replay debugging, Minimax (2026-11-29)
 
