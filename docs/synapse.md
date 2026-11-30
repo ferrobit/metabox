@@ -1,0 +1,88 @@
+# Synapse: function block engine (`pkg/synapse`)
+
+Synapse runs trading logic as a function block diagram (FBD, IEC 61131-3): small blocks
+connected by pointers into chains. Blocks are written in Go; a scheme decides which blocks
+exist and how they are wired.
+
+## Block
+
+Every block is a struct with three groups of fields:
+
+- `Conf` - configuration set by the user (sizes, periods, thresholds).
+- `In` - inputs. An input is a pointer to an output of another block (`In *T`), unless
+  stated otherwise. Inputs own no memory.
+- `Out` - outputs. Outputs are static: the value lives inside the block (`Out T`), so other
+  blocks can point at it. Memory an output needs (for example a ring buffer) is allocated in
+  `Init` from the shared arena.
+
+Fields of a group are named after the port: `Bid.Out.Bid`, `Tick.Out.Tick`, `Accum.In.In`,
+`Accum.Out.Out`.
+
+```go
+type Block interface {
+	Init(init *Init) error
+	Run() error
+}
+```
+
+- `Init(init *Init)` checks `Conf` and the wiring, then allocates output memory from
+  `init.Arena`. Everything `Init` needs is a field of `synapse.Init`.
+- `Run()` reads inputs through their pointers and writes outputs. It must not allocate.
+- `Free()` drops what the block points to in the arena; then the arena itself is dropped.
+
+## Life of a scheme
+
+1. Create one `synapse.Arena`, create blocks and fill `Conf`.
+2. Wire: set every input pointer to an output of another block.
+3. `Init` every block (inputs are checked here).
+4. `Run` blocks in order of the data flow on every event (tick).
+5. `Free` every block, then `Arena.Free()` drops all memory at once.
+
+## Memory
+
+- One `synapse.Arena` serves the whole scheme: it is created before `Init`, passed to every
+  block in `synapse.Init`, and dropped as a whole after `Free` of every block.
+- The arena only allocates: it takes big chunks (1 MiB by default) from Go and hands out
+  8-byte aligned pieces one after another. There is no free of a single piece.
+  `Arena.Free()` forgets all chunks at once. Requests bigger than a chunk get a chunk of
+  their own. Memory is zeroed.
+- Arena memory is not scanned by the garbage collector for pointers, so only types without
+  Go pointers live there; `NewArray` refuses others. A block that still points into a
+  dropped arena keeps that chunk alive (Go memory), it never reads freed memory.
+- `synapse.Array[T]` is a ring buffer of `capacity` items in arena memory: `Push` overwrites
+  the oldest item when full; `Get`, `Last`, `Copy` and `First` (an `ArrayIterator`) read it.
+  Access goes through `utils.Pointer[T]` without bounds checks, on purpose.
+
+## Registry
+
+Go cannot instantiate a generic type at run time, so every generic block is instantiated
+in code for each supported type. `synapse.Registry` keeps the supported block types as a
+list of `reflect.Type` (`reflect.TypeFor[generic.Accum[synapse.Double]]()`), checks that
+`*T` implements `Block`, and creates blocks by name with `reflect.New`. The name is the Go
+type name without package paths: `generic.Accum[quote.Double]`.
+
+`blocks.NewRegistry()` (`pkg/synapse/blocks`) builds the registry from two short lists
+instead of a "blocks x types" table:
+
+- group functions, one per type constraint (`plain[T any]`, later `number[T Number]`), list
+  every block of the group once: `add[generic.Accum[T]](registry)`;
+- `NewRegistry` calls each group once per supported type: `plain[synapse.Double]`, ...
+
+`add[B, P interface{ *B; Block }]` checks at compile time that `*B` implements `Block`, so a
+block that misses a method of an extended `Block` does not build. Ports (`Conf`, `In`,
+`Out`) are read from the type by reflection when a scheme is built; `Run` never uses
+reflection.
+
+## Packages
+
+- `pkg/synapse` - types (aliases of `quote` types, `Array`, `Block`, `Init`), arena, array.
+- `pkg/synapse/blocks` - registry of all blocks (`NewRegistry`).
+- `pkg/synapse/blocks/<group>` - blocks: `market` (`Tick`, `Bid`, `Ask`), `generic`
+  (`Accum`). Blocks import `synapse`; `synapse` never imports blocks.
+
+## Open questions
+
+- How a scheme is described and wired at run time (no text format chosen; data comes
+  from the registry and reflection).
+- The run order and feedback loops.
+- Meaning of `Accum.Conf.CapacityMin` and `CapacityMax`.

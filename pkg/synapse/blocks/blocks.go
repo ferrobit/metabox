@@ -1,0 +1,37 @@
+package blocks
+
+import (
+	"errors"
+	"fmt"
+	"reflect"
+
+	"orion.io/tools/metabox/pkg/synapse"
+	"orion.io/tools/metabox/pkg/synapse/blocks/generic"
+)
+
+func NewRegistry() (*synapse.Registry, error) {
+	if registry, err := synapse.NewRegistry(); err != nil {
+		return nil, fmt.Errorf("failed to create block registry: %w", err)
+	} else if err = errors.Join(
+		plain[synapse.Double](registry),
+		plain[synapse.Point](registry),
+		plain[synapse.Tick](registry),
+	); err != nil {
+		return nil, fmt.Errorf("failed to register blocks: %w", err)
+	} else {
+		return registry, nil
+	}
+}
+
+func add[B any, P interface {
+	*B
+	synapse.Block
+}](registry *synapse.Registry) error {
+	return registry.Register(reflect.TypeFor[B]())
+}
+
+func plain[T any](registry *synapse.Registry) error {
+	return errors.Join(
+		add[generic.Accum[T]](registry),
+	)
+}
