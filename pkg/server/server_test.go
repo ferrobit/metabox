@@ -29,6 +29,7 @@ import (
 	"orion.io/tools/metabox/pkg/market/import/providers/histdata"
 	"orion.io/tools/metabox/pkg/market/import/symbols"
 	"orion.io/tools/metabox/pkg/market/quote"
+	"orion.io/tools/metabox/pkg/synapse"
 )
 
 const ticks = "<DATE>\t<TIME>\t<BID>\t<ASK>\n" +
@@ -941,6 +942,52 @@ func TestNewHandler_Symbols(t *testing.T) {
 		require.NoError(t, os.WriteFile(dictionary.Path(), []byte("bad = 1\n"), 0o644))
 		status, _ = doRequest(t, "POST", api+"/reload", "")
 		require.Equal(t, http.StatusInternalServerError, status)
+	}
+}
+
+func TestNewHandler_Synapse(t *testing.T) {
+	directory := t.TempDir()
+	library := catalog.NewCatalog(t.TempDir())
+	defer library.Free()
+	require.NoError(t, library.SetDatabase(directory, config.DefaultDatabase()))
+	server := httptest.NewServer(NewHandler(library, makeDictionary(t), makeTerminals(t, library)))
+	defer server.Close()
+	api := server.URL + "/api/synapse/blocks"
+	var result []synapse.CatalogBlock
+	{
+		status, body := doRequest(t, "GET", api, "")
+		require.Equal(t, http.StatusOK, status)
+		require.NoError(t, json.Unmarshal([]byte(body), &result))
+		require.Len(t, result, 3)
+		require.Equal(t, "Accum", result[0].Name)
+		require.Len(t, result[0].Variants, 3)
+		require.Equal(t, "*synapse.Array[quote.Point]", result[1].Variants[0].In[0].Type)
+		require.Equal(t, `"ends"`, string(result[1].Variants[0].Conf[3].Default))
+	}
+	{
+		status, body := doRequest(t, "PUT", api+"/transform.Fourier/defaults",
+			`{"Waves":128,"Trend":"fit"}`)
+		require.Equal(t, http.StatusOK, status)
+		require.NoError(t, json.Unmarshal([]byte(body), &result))
+		require.Equal(t, "128", string(result[1].Variants[0].Conf[0].Default))
+		require.Equal(t, "64", string(result[1].Variants[0].Conf[0].Factory))
+		data, err := os.ReadFile(filepath.Join(directory, SynapseFolder, SynapseDefaults))
+		require.NoError(t, err)
+		require.Contains(t, string(data), `"Waves": 128`)
+	}
+	{
+		status, _ := doRequest(t, "PUT", api+"/transform.Fourier/defaults", `{"Trend":"slope"}`)
+		require.Equal(t, http.StatusBadRequest, status)
+		status, _ = doRequest(t, "PUT", api+"/transform.Gone/defaults", `{}`)
+		require.Equal(t, http.StatusBadRequest, status)
+		status, _ = doRequest(t, "PUT", api+"/transform.Fourier/defaults", `{`)
+		require.Equal(t, http.StatusBadRequest, status)
+	}
+	{
+		status, body := doRequest(t, "DELETE", api+"/transform.Fourier/defaults", "")
+		require.Equal(t, http.StatusOK, status)
+		require.NoError(t, json.Unmarshal([]byte(body), &result))
+		require.Equal(t, "64", string(result[1].Variants[0].Conf[0].Default))
 	}
 }
 

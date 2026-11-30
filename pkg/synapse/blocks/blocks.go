@@ -7,6 +7,7 @@ import (
 
 	"orion.io/tools/metabox/pkg/synapse"
 	"orion.io/tools/metabox/pkg/synapse/blocks/generic"
+	"orion.io/tools/metabox/pkg/synapse/blocks/transform"
 )
 
 func NewRegistry() (*synapse.Registry, error) {
@@ -16,6 +17,7 @@ func NewRegistry() (*synapse.Registry, error) {
 		plain[synapse.Double](registry),
 		plain[synapse.Point](registry),
 		plain[synapse.Tick](registry),
+		single(registry),
 	); err != nil {
 		return nil, fmt.Errorf("failed to register blocks: %w", err)
 	} else {
@@ -33,5 +35,12 @@ func add[B any, P interface {
 func plain[T any](registry *synapse.Registry) error {
 	return errors.Join(
 		add[generic.Accum[T]](registry),
+	)
+}
+
+func single(registry *synapse.Registry) error {
+	return errors.Join(
+		add[transform.Fourier](registry),
+		add[transform.Wavelet](registry),
 	)
 }

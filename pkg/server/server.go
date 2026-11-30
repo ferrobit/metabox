@@ -116,6 +116,7 @@ func makeHandler(catalog *catalog.Catalog, dictionary *symbols.Database,
 	catalog.SetDictionary(dictionary)
 	mux := http.NewServeMux()
 	addDeskRoutes(mux, terminals)
+	addSynapseRoutes(mux, catalog.Directory())
 	mux.Handle("GET /", http.FileServerFS(web.Files))
 	mux.HandleFunc("POST /api/ping", hub.watchdog.ping)
 	mux.HandleFunc("POST /api/browser", openBrowser)

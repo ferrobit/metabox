@@ -1,6 +1,7 @@
 package transform
 
 import (
+	"encoding/json"
 	"math"
 	"math/cmplx"
 	"testing"
@@ -173,6 +174,35 @@ func TestFourier_Run(t *testing.T) {
 			fourier.Run()
 		})
 		require.Zero(t, allocs)
+	}
+}
+
+func TestTrend_MarshalText(t *testing.T) {
+	{
+		data, err := json.Marshal(struct{ Trend Trend }{TrendFit})
+		require.NoError(t, err)
+		require.Equal(t, `{"Trend":"fit"}`, string(data))
+		var value struct{ Trend Trend }
+		require.NoError(t, json.Unmarshal([]byte(`{"Trend":"ends"}`), &value))
+		require.Equal(t, TrendEnds, value.Trend)
+	}
+	{
+		_, err := Trend(3).MarshalText()
+		require.ErrorContains(t, err, "failed to encode trend: invalid choice (3)")
+		value := TrendFit
+		require.ErrorContains(t, value.UnmarshalText([]byte("slope")),
+			"failed to decode trend: unknown choice 'slope'")
+		require.Equal(t, TrendFit, value)
+	}
+	{
+		fourier, wavelet := &Fourier{}, &Wavelet{}
+		require.NoError(t, synapse.ResetConf(fourier))
+		require.NoError(t, synapse.ResetConf(wavelet))
+		require.Equal(t, 64, fourier.Conf.Waves)
+		require.Equal(t, uint64(600000000), fourier.Conf.PeriodMax.Microsecond())
+		require.Equal(t, TrendEnds, fourier.Conf.Trend)
+		require.Equal(t, synapse.Double(4), wavelet.Conf.Cycles)
+		require.Equal(t, TrendFit, wavelet.Conf.Trend)
 	}
 }
 

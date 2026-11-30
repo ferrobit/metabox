@@ -11,11 +11,11 @@ import (
 
 type Wavelet struct {
 	Conf struct {
-		Waves     int
-		PeriodMin synapse.Period
-		PeriodMax synapse.Period
-		Cycles    synapse.Double
-		Trend     Trend
+		Waves     int            `default:"64" min:"1" max:"1024"`
+		PeriodMin synapse.Period `default:"1s"`
+		PeriodMax synapse.Period `default:"10m"`
+		Cycles    synapse.Double `default:"4" min:"0.5" max:"64"`
+		Trend     Trend          `default:"fit" choices:"mean,fit"`
 	}
 	In struct {
 		In *synapse.Array[synapse.Point]

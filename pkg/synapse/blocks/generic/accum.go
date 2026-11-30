@@ -9,7 +9,7 @@ import (
 
 type Accum[T any] struct {
 	Conf struct {
-		Capacity    int
+		Capacity    int `default:"1024" min:"1"`
 		CapacityMin int
 		CapacityMax int
 	}

@@ -1,19 +1,78 @@
 package synapse
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"orion.io/tools/metabox/pkg/market/quote"
 )
 
+type testMode int
+type testPlainMode int
+
 type testBlock[T any] struct {
+	Conf struct {
+		Capacity int `default:"8" min:"1" max:"64"`
+		count    int
+	}
+	In struct {
+		In *T
+	}
 	Out struct {
 		Out T
 	}
 }
 
+type testConf[C any] struct {
+	Conf C
+}
+
+type testKinds struct {
+	Count  uint     `default:"0x10"`
+	Ratio  float64  `default:"0.5"`
+	Shown  bool     `default:"true"`
+	Title  string   `default:"wave"`
+	Mode   testMode `default:"fast" choices:"slow,fast"`
+	Period Period   `default:"1m"`
+	Speed  testMode
+}
+
 type testPlain struct {
+}
+
+type testSource struct {
+	In  int
+	Out struct {
+		Out Double
+	}
+}
+
+const (
+	testModeSlow testMode = iota
+	testModeFast
+	testModeAuto
+)
+
+func (self testMode) Choices() []string {
+	return []string{"slow", "fast", "auto"}
+}
+
+func (self testMode) MarshalText() ([]byte, error) {
+	return MarshalChoice(self.Choices(), int(self))
+}
+
+func (self *testMode) UnmarshalText(text []byte) error {
+	index, err := UnmarshalChoice(self.Choices(), text)
+	*self = testMode(index)
+	return err
+}
+
+func (self testPlainMode) Choices() []string {
+	return []string{"one"}
 }
 
 func (self *testBlock[T]) Init(init *Init) error {
@@ -21,6 +80,23 @@ func (self *testBlock[T]) Init(init *Init) error {
 }
 
 func (self *testBlock[T]) Run() error {
+	self.Conf.count++
+	return nil
+}
+
+func (self *testConf[C]) Init(init *Init) error {
+	return nil
+}
+
+func (self *testConf[C]) Run() error {
+	return nil
+}
+
+func (self *testSource) Init(init *Init) error {
+	return nil
+}
+
+func (self *testSource) Run() error {
 	return nil
 }
 
@@ -29,6 +105,26 @@ func TestBlockName_Generic(t *testing.T) {
 		BlockName(reflect.TypeFor[testBlock[Double]]()))
 	require.Equal(t, "synapse.testPlain", BlockName(reflect.TypeFor[testPlain]()))
 	require.Equal(t, "int", BlockName(reflect.TypeFor[int]()))
+}
+
+func TestMarshalChoice_Values(t *testing.T) {
+	choices := testModeAuto.Choices()
+	{
+		data, err := MarshalChoice(choices, 1)
+		require.NoError(t, err)
+		require.Equal(t, "fast", string(data))
+		_, err = MarshalChoice(choices, 3)
+		require.ErrorContains(t, err, "invalid choice (3)")
+		_, err = MarshalChoice(choices, -1)
+		require.ErrorContains(t, err, "invalid choice (-1)")
+	}
+	{
+		index, err := UnmarshalChoice(choices, []byte("auto"))
+		require.NoError(t, err)
+		require.Equal(t, 2, index)
+		_, err = UnmarshalChoice(choices, []byte("never"))
+		require.ErrorContains(t, err, "unknown choice 'never'")
+	}
 }
 
 func TestNewRegistry_Errors(t *testing.T) {
@@ -49,6 +145,134 @@ func TestNewRegistry_Errors(t *testing.T) {
 		_, err := NewRegistry(reflect.TypeFor[testBlock[Double]](),
 			reflect.TypeFor[testBlock[Double]]())
 		require.ErrorContains(t, err, "block 'synapse.testBlock[quote.Double]' is already registered")
+	}
+	{
+		_, err := NewRegistry(reflect.TypeFor[testConf[struct {
+			Count int `default:"many"`
+		}]]())
+		require.ErrorContains(t, err, "failed to read configuration defaults")
+		require.ErrorContains(t, err, `cannot parse "many" as int`)
+	}
+	{
+		_, err := NewRegistry(reflect.TypeFor[testConf[struct {
+			Count int `min:"few"`
+		}]]())
+		require.ErrorContains(t, err, "failed to read configuration tags")
+		require.ErrorContains(t, err, "failed to parse min of 'Count'")
+	}
+	{
+		_, err := NewRegistry(reflect.TypeFor[testConf[struct {
+			Count int `max:"lots"`
+		}]]())
+		require.ErrorContains(t, err, "failed to parse max of 'Count'")
+	}
+	{
+		_, err := NewRegistry(reflect.TypeFor[testConf[struct {
+			Count int `choices:"one,two"`
+		}]]())
+		require.ErrorContains(t, err, "unexpected choices of 'Count'")
+	}
+	{
+		_, err := NewRegistry(reflect.TypeFor[testConf[struct {
+			Mode testMode `choices:"slow,never"`
+		}]]())
+		require.ErrorContains(t, err, "unknown choice 'never' of 'Mode'")
+	}
+	{
+		_, err := NewRegistry(reflect.TypeFor[testConf[struct {
+			Mode testMode `default:"auto" choices:"slow,fast"`
+		}]]())
+		require.ErrorContains(t, err, "default 'auto' of 'Mode' is not a choice")
+	}
+	{
+		_, err := NewRegistry(reflect.TypeFor[testConf[struct {
+			Mode testPlainMode
+		}]]())
+		require.ErrorContains(t, err, "choices of 'Mode' are not marshaled as text")
+	}
+	{
+		_, err := NewRegistry(reflect.TypeFor[testConf[struct {
+			List []int `default:"1"`
+		}]]())
+		require.ErrorContains(t, err, "unsupported type '[]int'")
+	}
+}
+
+func TestReadDefaults_File(t *testing.T) {
+	{
+		values, err := ReadDefaults("")
+		require.NoError(t, err)
+		require.Empty(t, values)
+		require.NoError(t, WriteDefaults("", values))
+	}
+	{
+		path := filepath.Join(t.TempDir(), "synapse", "defaults.json")
+		values, err := ReadDefaults(path)
+		require.NoError(t, err)
+		require.Empty(t, values)
+		values["transform.Fourier"] = json.RawMessage(`{"Waves":128}`)
+		require.NoError(t, WriteDefaults(path, values))
+		result, err := ReadDefaults(path)
+		require.NoError(t, err)
+		require.JSONEq(t, `{"Waves":128}`, string(result["transform.Fourier"]))
+		require.NoError(t, os.WriteFile(path, []byte("{"), 0o644))
+		_, err = ReadDefaults(path)
+		require.ErrorContains(t, err, "failed to decode")
+		_, err = ReadDefaults(filepath.Dir(path))
+		require.ErrorContains(t, err, "failed to read")
+		require.ErrorContains(t, WriteDefaults(path, map[string]json.RawMessage{
+			"bad": json.RawMessage("{")}), "failed to encode")
+		require.ErrorContains(t, WriteDefaults(filepath.Join(path, "defaults.json"), values),
+			"failed to create folder")
+		require.NoError(t, os.Mkdir(path+".tmp", 0o755))
+		require.ErrorContains(t, WriteDefaults(path, values), "failed to write")
+	}
+}
+
+func TestRegistry_Catalog(t *testing.T) {
+	{
+		registry, err := NewRegistry(reflect.TypeFor[testBlock[Double]](),
+			reflect.TypeFor[testSource](), reflect.TypeFor[testBlock[Point]]())
+		require.NoError(t, err)
+		require.NoError(t, registry.SetDefaults("synapse.testBlock", json.RawMessage(`{"Capacity":16}`)))
+		capacity := CatalogField{Name: "Capacity", Type: "int", Kind: "int",
+			Default: json.RawMessage("16"), Factory: json.RawMessage("8"), Min: json.RawMessage("1"),
+			Max: json.RawMessage("64")}
+		catalog, err := registry.Catalog()
+		require.NoError(t, err)
+		require.Equal(t, []CatalogBlock{
+			{Group: "synapse", Name: "testBlock", Variants: []CatalogVariant{
+				{Type: "synapse.testBlock[quote.Double]", Conf: []CatalogField{capacity},
+					In:  []CatalogField{{Name: "In", Type: "*quote.Double", Kind: "ptr"}},
+					Out: []CatalogField{{Name: "Out", Type: "quote.Double", Kind: "float64"}}},
+				{Type: "synapse.testBlock[quote.Point]", Conf: []CatalogField{capacity},
+					In:  []CatalogField{{Name: "In", Type: "*quote.Point", Kind: "ptr"}},
+					Out: []CatalogField{{Name: "Out", Type: "quote.Point", Kind: "struct"}}}}},
+			{Group: "synapse", Name: "testSource", Variants: []CatalogVariant{
+				{Type: "synapse.testSource", Conf: []CatalogField{}, In: []CatalogField{},
+					Out: []CatalogField{{Name: "Out", Type: "quote.Double", Kind: "float64"}}}}},
+		}, catalog)
+	}
+	{
+		registry, err := NewRegistry(reflect.TypeFor[testConf[testKinds]]())
+		require.NoError(t, err)
+		catalog, err := registry.Catalog()
+		require.NoError(t, err)
+		conf := catalog[0].Variants[0].Conf
+		require.Len(t, conf, 7)
+		require.Equal(t, "16", string(conf[0].Default))
+		require.Equal(t, []string{"slow", "fast"}, conf[4].Choices)
+		require.Equal(t, `"fast"`, string(conf[4].Default))
+		require.Equal(t, `"1m"`, string(conf[5].Default))
+		require.Equal(t, []string{"slow", "fast", "auto"}, conf[6].Choices)
+		require.Equal(t, `"slow"`, string(conf[6].Factory))
+	}
+	{
+		registry, err := NewRegistry()
+		require.NoError(t, err)
+		catalog, err := registry.Catalog()
+		require.NoError(t, err)
+		require.Equal(t, []CatalogBlock{}, catalog)
 	}
 }
 
@@ -71,11 +295,77 @@ func TestRegistry_Create(t *testing.T) {
 		block, err := registry.Create("synapse.testBlock[quote.Double]")
 		require.NoError(t, err)
 		require.IsType(t, &testBlock[Double]{}, block)
+		require.Equal(t, 8, block.(*testBlock[Double]).Conf.Capacity)
 		require.NoError(t, block.Init(nil))
 		require.NoError(t, block.Run())
 	}
 	{
 		_, err := registry.Create("synapse.testBlock[quote.Tick]")
 		require.ErrorContains(t, err, "unknown block 'synapse.testBlock[quote.Tick]'")
+	}
+	{
+		registry.defaults["synapse.testBlock"] = json.RawMessage(`{"Capacity":"x"}`)
+		_, err := registry.Create("synapse.testBlock[quote.Double]")
+		require.ErrorContains(t, err, "failed to create block 'synapse.testBlock[quote.Double]'")
+		_, err = registry.Catalog()
+		require.ErrorContains(t, err, "failed to describe block 'synapse.testBlock[quote.Double]'")
+	}
+}
+
+func TestRegistry_SetDefaults(t *testing.T) {
+	registry, err := NewRegistry(reflect.TypeFor[testBlock[Double]](),
+		reflect.TypeFor[testSource]())
+	require.NoError(t, err)
+	{
+		require.ErrorContains(t, registry.SetDefaults("synapse.testGone", nil),
+			"unknown block 'synapse.testGone'")
+		require.ErrorContains(t, registry.SetDefaults("synapse.testBlock",
+			json.RawMessage(`{"Capacity":"x"}`)), "failed to set defaults of block")
+		require.ErrorContains(t, registry.SetDefaults("synapse.testSource", json.RawMessage(`{}`)),
+			"block has no configuration")
+		require.Empty(t, registry.Defaults())
+	}
+	{
+		require.NoError(t, registry.LoadDefaults(map[string]json.RawMessage{
+			"synapse.testGone":  json.RawMessage(`{"Size":1}`),
+			"synapse.testBlock": json.RawMessage(`{"Capacity":32}`)}))
+		require.Len(t, registry.Defaults(), 2)
+		block, err := registry.Create("synapse.testBlock[quote.Double]")
+		require.NoError(t, err)
+		require.Equal(t, 32, block.(*testBlock[Double]).Conf.Capacity)
+		require.NoError(t, registry.SetDefaults("synapse.testBlock", nil))
+		require.Len(t, registry.Defaults(), 1)
+		block, err = registry.Create("synapse.testBlock[quote.Double]")
+		require.NoError(t, err)
+		require.Equal(t, 8, block.(*testBlock[Double]).Conf.Capacity)
+	}
+	{
+		require.ErrorContains(t, registry.LoadDefaults(map[string]json.RawMessage{
+			"synapse.testBlock": json.RawMessage(`{"Capacity":[]}`)}), "failed to set defaults")
+	}
+}
+
+func TestResetConf_Kinds(t *testing.T) {
+	{
+		block := &testConf[testKinds]{}
+		block.Conf.Count = 3
+		require.NoError(t, ResetConf(block))
+		require.Equal(t, testKinds{Count: 16, Ratio: 0.5, Shown: true, Title: "wave",
+			Mode: testModeFast, Period: quote.NewPeriod(60000000)}, block.Conf)
+	}
+	{
+		require.NoError(t, ResetConf(&testSource{}))
+		require.ErrorContains(t, ResetConf(&testConf[struct {
+			Count uint `default:"-1"`
+		}]{}), `synapse.ResetConf failed: failed to parse default of 'Count'`)
+		require.ErrorContains(t, ResetConf(&testConf[struct {
+			Ratio float64 `default:"half"`
+		}]{}), `cannot parse "half" as float64`)
+		require.ErrorContains(t, ResetConf(&testConf[struct {
+			Shown bool `default:"maybe"`
+		}]{}), `cannot parse "maybe" as bool`)
+		require.ErrorContains(t, ResetConf(&testConf[struct {
+			Mode testMode `default:"never"`
+		}]{}), "unknown choice 'never'")
 	}
 }

@@ -68,6 +68,38 @@ instead of a "blocks x types" table:
   every block of the group once: `add[generic.Accum[T]](registry)`;
 - `NewRegistry` calls each group once per supported type: `plain[synapse.Double]`, ...
 
+`Registry.Catalog()` describes the blocks for the scheme editor (`GET /api/synapse/blocks`):
+one entry per block, a generic block is one entry too (`generic.Accum`, the name without
+`[...]`), with the list of its registered variants (`generic.Accum[quote.Point]`, ...). A
+variant lists the fields of `Conf`, `In` and `Out` with their types (package paths cut) and
+kinds. On a scheme a dropped generic block stays open: every link keeps only the variants
+whose port fits (an input fits an output when its type is `"*"` + the type of the output);
+no variant left means the link is refused (there is no such instantiation in the registry).
+
+## Configuration defaults
+
+A value of a `Conf` field comes from three layers:
+
+1. Factory: struct tags of the field, `` Waves int `default:"64" min:"1" max:"1024"` ``. The
+   text of a tag is parsed like a value from the UI: `encoding.TextUnmarshaler` when the type has
+   it (`Period` "10m", `Trend` "ends"), else by the kind (`int`, `uint`, `float`, `bool`,
+   `string`). `Registry.Register` parses every tag, so a typo fails the registry test.
+   `Registry.Create` and `synapse.ResetConf(block)` fill `Conf` from these tags.
+2. User: `~/.config/metabox/synapse/defaults.json`, `{"transform.Fourier": {"Waves": 128}}`,
+   keyed by the name without `[...]` and decoded over the factory values (missing fields
+   stay factory). `PUT /api/synapse/blocks/{name}/defaults` sets them,
+   `DELETE /api/synapse/blocks/{name}/defaults` returns to the factory values; both answer
+   with the new catalog. Entries of blocks that are gone are kept in the file.
+3. Scheme: a saved scheme keeps every value of every block, so new defaults never change a
+   saved scheme silently.
+
+Choices: a field type that implements `synapse.Chooser` (`Choices() []string`) gets its
+names in the catalog; the index of a name is the value of the constant, and the type
+marshals as text through `synapse.MarshalChoice` / `UnmarshalChoice` (`"fit"`, not `2`).
+A tag `choices:"mean,fit"` narrows the list for one field. A catalog field carries
+`default` (factory + user), `factory`, `min`, `max` and `choices`, values in JSON as the
+`Conf` encodes them.
+
 `add[B, P interface{ *B; Block }]` checks at compile time that `*B` implements `Block`, so a
 block that misses a method of an extended `Block` does not build. Ports (`Conf`, `In`,
 `Out`) are read from the type by reflection when a scheme is built; `Run` never uses

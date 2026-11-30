@@ -1,0 +1,97 @@
+package server
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"path/filepath"
+	"sync"
+
+	"orion.io/tools/metabox/pkg/synapse"
+	"orion.io/tools/metabox/pkg/synapse/blocks"
+)
+
+type synapseHandler struct {
+	mutex  sync.Mutex
+	path   string
+	values map[string]json.RawMessage
+}
+
+const (
+	SynapseFolder   = "synapse"
+	SynapseDefaults = "defaults.json"
+)
+
+func addSynapseRoutes(mux *http.ServeMux, directory string) {
+	api := &synapseHandler{}
+	if directory != "" {
+		api.path = filepath.Join(directory, SynapseFolder, SynapseDefaults)
+	}
+	mux.HandleFunc("GET /api/synapse/blocks", api.listBlocks)
+	mux.HandleFunc("PUT /api/synapse/blocks/{name}/defaults", api.setDefaults)
+	mux.HandleFunc("DELETE /api/synapse/blocks/{name}/defaults", api.resetDefaults)
+}
+
+func writeCatalog(writer http.ResponseWriter, registry *synapse.Registry) {
+	if catalog, err := registry.Catalog(); err != nil {
+		writeError(writer, fmt.Errorf("failed to describe blocks: %w", err))
+	} else {
+		writeJSON(writer, http.StatusOK, catalog)
+	}
+}
+
+func (self *synapseHandler) listBlocks(writer http.ResponseWriter, request *http.Request) {
+	self.mutex.Lock()
+	defer self.mutex.Unlock()
+	if registry, err := self.registry(); err != nil {
+		writeError(writer, err)
+	} else {
+		writeCatalog(writer, registry)
+	}
+}
+
+func (self *synapseHandler) setDefaults(writer http.ResponseWriter, request *http.Request) {
+	var body json.RawMessage
+	if !readBody(writer, request, &body) {
+		return
+	}
+	self.mutex.Lock()
+	defer self.mutex.Unlock()
+	self.change(writer, request.PathValue("name"), body)
+}
+
+func (self *synapseHandler) resetDefaults(writer http.ResponseWriter, request *http.Request) {
+	self.mutex.Lock()
+	defer self.mutex.Unlock()
+	self.change(writer, request.PathValue("name"), nil)
+}
+
+func (self *synapseHandler) change(writer http.ResponseWriter, name string, data json.RawMessage) {
+	if registry, err := self.registry(); err != nil {
+		writeError(writer, err)
+	} else if err = registry.SetDefaults(name, data); err != nil {
+		writeJSON(writer, http.StatusBadRequest, map[string]string{"error": err.Error()})
+	} else if err = synapse.WriteDefaults(self.path, registry.Defaults()); err != nil {
+		writeError(writer, err)
+	} else {
+		self.values = registry.Defaults()
+		writeCatalog(writer, registry)
+	}
+}
+
+func (self *synapseHandler) registry() (*synapse.Registry, error) {
+	if self.values == nil {
+		if values, err := synapse.ReadDefaults(self.path); err != nil {
+			return nil, err
+		} else {
+			self.values = values
+		}
+	}
+	if registry, err := blocks.NewRegistry(); err != nil {
+		return nil, fmt.Errorf("failed to create block registry: %w", err)
+	} else if err = registry.LoadDefaults(self.values); err != nil {
+		return nil, fmt.Errorf("failed to load block defaults '%v': %w", self.path, err)
+	} else {
+		return registry, nil
+	}
+}

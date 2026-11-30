@@ -13,6 +13,17 @@ move to the sections below.
       (`Conf.Trend`: Fourier line through the ends or least squares;
       Wavelet fading line). The restored curve adds the line back.
 - [ ] Inverse transform: a block that restores the curve from the waves.
+- [x] Catalog of blocks for the scheme editor: `Registry.Catalog()`,
+      `GET /api/synapse/blocks`; a generic block is one entry with variants.
+- [ ] Web UI: palette "Blocks" in the left column (groups, drawing of a
+      block), panel "Scheme", links narrow the variant of a generic block.
+- [ ] Save a scheme from the UI back to Go (`PUT /api/synapse/schemes/{name}`),
+      build it with the registry and reflection, run order by the links.
+- [x] Defaults of `Conf`: tags `default`, `min`, `max`, `choices`; names of
+      choices from `synapse.Chooser`; user defaults in
+      `~/.config/metabox/synapse/defaults.json` (`PUT`/`DELETE
+      /api/synapse/blocks/{name}/defaults`); `Period` and `Trend` as text.
+- [ ] Meaning of `Accum.Conf.CapacityMin` and `CapacityMax` (no defaults yet).
 - [ ] Meaning of `Accum.Conf.CapacityMin` and `CapacityMax`.
 
 ### Now: chart of test data, replay debugging, Minimax (2026-11-29)

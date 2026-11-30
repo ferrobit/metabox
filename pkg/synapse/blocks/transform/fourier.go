@@ -11,10 +11,10 @@ import (
 
 type Fourier struct {
 	Conf struct {
-		Waves     int
-		PeriodMin synapse.Period
-		PeriodMax synapse.Period
-		Trend     Trend
+		Waves     int            `default:"64" min:"1" max:"1024"`
+		PeriodMin synapse.Period `default:"1s"`
+		PeriodMax synapse.Period `default:"10m"`
+		Trend     Trend          `default:"ends"`
 	}
 	In struct {
 		In *synapse.Array[synapse.Point]

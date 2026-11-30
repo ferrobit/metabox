@@ -36,6 +36,10 @@ type ArrayIterator[T any] struct {
 	count    int
 }
 
+type Chooser interface {
+	Choices() []string
+}
+
 type Block interface {
 	Init(init *Init) error
 	Run() error

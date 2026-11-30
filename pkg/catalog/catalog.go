@@ -213,6 +213,12 @@ func (self *Catalog) Root() string {
 	return self.root
 }
 
+func (self *Catalog) Directory() string {
+	self.mutex.Lock()
+	defer self.mutex.Unlock()
+	return self.directory
+}
+
 func (self *Catalog) SaveRoot(root string) error {
 	if err := self.internalSaveRoot(root); err != nil {
 		return fmt.Errorf("catalog.SaveRoot failed: %w", err)
