@@ -18,11 +18,15 @@ move to the sections below.
 - [x] Drawing library for the scheme: AntV X6 3.1.8 (MIT, SVG, palette,
       undo, minimap in core) + dagre 3.1.4 (MIT) for auto layout; checked
       on a prototype (drop from the palette, typed links, two themes).
-- [ ] Web UI: palette "Blocks" in the left column (groups, drawing of a
-      block), panel "Scheme", links narrow the variant of a generic block;
-      vendor `x6.min.js` and `dagre.min.js`, Conf in our dialogs.
-- [ ] Save a scheme from the UI back to Go (`PUT /api/synapse/schemes/{name}`),
-      build it with the registry and reflection, run order by the links.
+- [x] Web UI: side view "Blocks" (saved schemes, palette by group, filter,
+      drag onto a scheme), page "Scheme" (X6: typed links, a generic block
+      takes the variant of its first link, Arrange by dagre, undo, minimap),
+      dialog of the configuration with Factory Values and Save as Defaults.
+- [x] Schemes saved by the server: `synapse.Scheme`, `GET/PUT/DELETE
+      /api/synapse/schemes[/{name}]`, files in `~/.config/metabox/synapse/schemes`;
+      market blocks `Bid`, `Ask`, `Tick` registered as sources.
+- [ ] Build a saved scheme with the registry and reflection, run order by
+      the links.
 - [x] Defaults of `Conf`: tags `default`, `min`, `max`, `choices`; names of
       choices from `synapse.Chooser`; user defaults in
       `~/.config/metabox/synapse/defaults.json` (`PUT`/`DELETE

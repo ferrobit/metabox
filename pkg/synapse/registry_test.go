@@ -107,6 +107,16 @@ func TestBlockName_Generic(t *testing.T) {
 	require.Equal(t, "int", BlockName(reflect.TypeFor[int]()))
 }
 
+func TestCheckSchemeName_Values(t *testing.T) {
+	require.NoError(t, CheckSchemeName("Minimax 2.0_fast-1"))
+	require.ErrorContains(t, CheckSchemeName(""), "invalid scheme name ''")
+	require.Error(t, CheckSchemeName(" padded"))
+	require.Error(t, CheckSchemeName(".hidden"))
+	require.Error(t, CheckSchemeName("a/b"))
+	require.Error(t, CheckSchemeName("тест"))
+	require.Error(t, CheckSchemeName(string(make([]byte, SchemeNameLimit+1))))
+}
+
 func TestMarshalChoice_Values(t *testing.T) {
 	choices := testModeAuto.Choices()
 	{
@@ -226,6 +236,69 @@ func TestReadDefaults_File(t *testing.T) {
 			"failed to create folder")
 		require.NoError(t, os.Mkdir(path+".tmp", 0o755))
 		require.ErrorContains(t, WriteDefaults(path, values), "failed to write")
+	}
+}
+
+func TestReadSchemes_Folder(t *testing.T) {
+	{
+		result, err := ReadSchemes("")
+		require.NoError(t, err)
+		require.Empty(t, result)
+		result, err = ReadSchemes(filepath.Join(t.TempDir(), "missing"))
+		require.NoError(t, err)
+		require.Empty(t, result)
+	}
+	{
+		folder := filepath.Join(t.TempDir(), "schemes")
+		scheme := Scheme{Blocks: []SchemeBlock{{ID: "bid1", Block: "market.Bid", Type: "market.Bid"},
+			{ID: "accum1", Block: "generic.Accum", Conf: json.RawMessage(`{"Capacity":16}`), X: 10, Y: 20}},
+			Links: []SchemeLink{{From: "bid1.Out.Bid", To: "accum1.In.In"}}}
+		require.NoError(t, WriteScheme(folder, "first", scheme))
+		require.NoError(t, WriteScheme(folder, "empty", Scheme{}))
+		require.NoError(t, os.WriteFile(filepath.Join(folder, "notes.txt"), []byte("x"), 0o644))
+		require.NoError(t, os.Mkdir(filepath.Join(folder, "dir.json"), 0o755))
+		result, err := ReadSchemes(folder)
+		require.NoError(t, err)
+		require.Len(t, result, 2)
+		require.Equal(t, "empty", result[0].Name)
+		require.Equal(t, 0, result[0].Blocks)
+		require.Equal(t, "first", result[1].Name)
+		require.Equal(t, 2, result[1].Blocks)
+		require.Positive(t, result[1].Modified)
+		loaded, err := ReadScheme(folder, "first")
+		require.NoError(t, err)
+		expected, err := json.Marshal(scheme)
+		require.NoError(t, err)
+		actual, err := json.Marshal(loaded)
+		require.NoError(t, err)
+		require.JSONEq(t, string(expected), string(actual))
+		loaded, err = ReadScheme(folder, "empty")
+		require.NoError(t, err)
+		require.Equal(t, Scheme{Blocks: []SchemeBlock{}, Links: []SchemeLink{}}, loaded)
+		data, err := os.ReadFile(filepath.Join(folder, "empty.json"))
+		require.NoError(t, err)
+		require.Equal(t, "{\n\t\"blocks\": [],\n\t\"links\": []\n}\n", string(data))
+		require.NoError(t, RemoveScheme(folder, "empty"))
+		require.ErrorIs(t, RemoveScheme(folder, "empty"), os.ErrNotExist)
+		_, err = ReadScheme(folder, "empty")
+		require.ErrorIs(t, err, os.ErrNotExist)
+		require.Error(t, RemoveScheme(folder, ""))
+	}
+	{
+		folder := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(folder, "broken.json"), []byte("{"), 0o644))
+		_, err := ReadSchemes(folder)
+		require.ErrorContains(t, err, "failed to parse scheme 'broken'")
+		require.NoError(t, os.WriteFile(filepath.Join(folder, "broken.json"),
+			[]byte(`{"blocks":[{"id":"","block":"market.Bid"}]}`), 0o644))
+		_, err = ReadSchemes(folder)
+		require.ErrorContains(t, err, "failed to check scheme 'broken'")
+		_, err = ReadScheme(folder, "../broken")
+		require.ErrorContains(t, err, "invalid scheme name")
+		file := filepath.Join(folder, "file")
+		require.NoError(t, os.WriteFile(file, nil, 0o644))
+		_, err = ReadSchemes(file)
+		require.ErrorContains(t, err, "failed to read scheme folder")
 	}
 }
 
@@ -368,4 +441,51 @@ func TestResetConf_Kinds(t *testing.T) {
 			Mode testMode `default:"never"`
 		}]{}), "unknown choice 'never'")
 	}
+}
+
+func TestScheme_Check(t *testing.T) {
+	blocks := []SchemeBlock{{ID: "bid1", Block: "market.Bid"}, {ID: "accum1", Block: "generic.Accum"}}
+	{
+		scheme := Scheme{Blocks: blocks, Links: []SchemeLink{{From: "bid1.Out.Bid", To: "accum1.In.In"}}}
+		require.NoError(t, scheme.Check())
+	}
+	{
+		scheme := Scheme{Blocks: []SchemeBlock{{ID: "a.b", Block: "market.Bid"}}}
+		require.ErrorContains(t, scheme.Check(), "invalid identity 'a.b' of block 0")
+		scheme = Scheme{Blocks: []SchemeBlock{{ID: "bid1", Block: "market.Bid"},
+			{ID: "bid1", Block: "market.Bid"}}}
+		require.ErrorContains(t, scheme.Check(), "duplicate block 'bid1'")
+		scheme = Scheme{Blocks: []SchemeBlock{{ID: "bid1"}}}
+		require.ErrorContains(t, scheme.Check(), "unexpected empty name of block 'bid1'")
+	}
+	{
+		scheme := Scheme{Blocks: blocks, Links: []SchemeLink{{From: "bid1.Out", To: "accum1.In.In"}}}
+		require.ErrorContains(t, scheme.Check(), "invalid port 'bid1.Out'")
+		scheme.Links = []SchemeLink{{From: "bid1.In.Bid", To: "accum1.In.In"}}
+		require.ErrorContains(t, scheme.Check(), "unexpected port group 'In'")
+		scheme.Links = []SchemeLink{{From: "bid1.Out.Bid", To: "gone.In.In"}}
+		require.ErrorContains(t, scheme.Check(),
+			"failed to check link 'gone.In.In': unknown block 'gone'")
+		scheme.Links = []SchemeLink{{From: "bid1.Out.Bid", To: "accum1.In.In"},
+			{From: "bid1.Out.Bid", To: "accum1.In.In"}}
+		require.ErrorContains(t, scheme.Check(), "input 'accum1.In.In' has more than one link")
+	}
+}
+
+func TestWriteScheme_Errors(t *testing.T) {
+	folder := t.TempDir()
+	require.ErrorContains(t, WriteScheme("", "first", Scheme{}), "unexpected empty scheme folder")
+	require.ErrorContains(t, WriteScheme(folder, "a/b", Scheme{}), "invalid scheme name 'a/b'")
+	require.ErrorContains(t, WriteScheme(folder, "first", Scheme{Blocks: []SchemeBlock{{ID: "x"}}}),
+		"failed to check scheme 'first'")
+	require.ErrorContains(t, WriteScheme(folder, "first", Scheme{Blocks: []SchemeBlock{{ID: "x",
+		Block: "market.Bid", Conf: json.RawMessage("{")}}}), "failed to encode scheme 'first'")
+	file := filepath.Join(folder, "file")
+	require.NoError(t, os.WriteFile(file, nil, 0o644))
+	require.ErrorContains(t, WriteScheme(filepath.Join(file, "schemes"), "first", Scheme{}),
+		"failed to create scheme folder")
+	require.NoError(t, os.Mkdir(filepath.Join(folder, "taken.json"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(folder, "taken.json", "x"), nil, 0o644))
+	require.ErrorContains(t, WriteScheme(folder, "taken", Scheme{}),
+		"failed to replace scheme 'taken'")
 }

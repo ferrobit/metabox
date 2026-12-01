@@ -43,7 +43,8 @@ const OLD_SIDE_ID = "sidebar";
 const BOTTOM_PANELS = [["positions", "Positions"], ["orders", "Orders"], ["history", "History"],
   ["journal", "Journal"], ["output", "Output"]];
 const BOTTOM_IDS = BOTTOM_PANELS.map(([id]) => id);
-const TAB_ICONS = { home: "home", chart: "graph-line", quotes: "table", robot: "robot", run: "beaker" };
+const TAB_ICONS = { home: "home", chart: "graph-line", quotes: "table", robot: "robot", run: "beaker",
+  scheme: SCHEME_ICON };
 
 const ACCENTS = [
   ["None", ""],
@@ -3855,6 +3856,10 @@ const commands = [
   { id: "view.data", category: "View", label: "Show Test Data", shortcut: "Ctrl+Alt+4", run: () => showSide("data") },
   { id: "view.terminals", category: "View", label: "Show Terminals", shortcut: "Ctrl+Alt+5",
     run: () => showSide("terminals") },
+  { id: "view.blocks", category: "View", label: "Show Blocks", shortcut: "Ctrl+Alt+6", run: () => showSide("blocks") },
+  { id: "robots.newScheme", category: "Robots", label: "New Scheme…", run: () => openNewSchemeDialog() },
+  { id: "robots.arrangeScheme", category: "Robots", label: "Arrange Scheme",
+    run: () => activeScheme() && activeScheme().arrange() },
   ...BOTTOM_PANELS.map(([id, title]) => ({ id: `view.${id}`, category: "View", label: `Show ${title}`,
     shortcut: id === "output" ? "Ctrl+Alt+O" : "", run: () => showBottom(id) })),
   { id: "view.home", category: "View", label: "Home", shortcut: "Ctrl+Alt+H", run: () => showUnique("home") },
@@ -3975,6 +3980,7 @@ function menubarEntries() {
       side("view.tester", "tester"),
       side("view.data", "data"),
       side("view.terminals", "terminals"),
+      side("view.blocks", "blocks"),
       "-",
       commandItem("view.home"),
       "-",
@@ -3998,7 +4004,11 @@ function menubarEntries() {
       commandItem("robots.startAll"),
       commandItem("robots.stopAll"),
       "-",
+      commandItem("robots.newScheme"),
+      commandItem("robots.arrangeScheme"),
+      "-",
       commandItem("view.robots", "Show Robots"),
+      commandItem("view.blocks", "Show Blocks"),
     ] },
     { label: "Tester", items: () => [
       commandItem("tester.newRun"),
@@ -4168,6 +4178,8 @@ function createDock() {
           return new RobotView();
         case "run":
           return new RunView();
+        case "scheme":
+          return new SchemeView();
         case "chart":
           return new SymbolView("chart");
         case "quotes":

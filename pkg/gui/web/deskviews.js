@@ -523,6 +523,7 @@ const SIDE_VIEWS = {
   tester: { title: "Tester", icon: "beaker", create: () => new TesterSide() },
   data: { title: "Test Data", icon: "database", create: () => new NavigatorView() },
   terminals: { title: "Terminals", icon: "plug", create: () => new TerminalsSide() },
+  blocks: { title: "Blocks", icon: "circuit-board", create: () => new BlocksSide() },
 };
 
 // NOTE: A view of the side bar is a panel of the workbench like the panels at the bottom: its tab is

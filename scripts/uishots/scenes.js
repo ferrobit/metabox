@@ -354,6 +354,57 @@ const USER_THEME = { name: 'Night Owl', type: 'dark', colors: { 'editor.backgrou
   'list.activeSelectionBackground': '#234d70', 'list.hoverBackground': '#011d32', 'input.background': '#0b253a',
   'editorWidget.background': '#021320', 'charts.green': '#22da6e', 'charts.red': '#ef5350' } };
 
+// NOTE: Schemes of synapse come from the mock: Minimax has 7 blocks and 4 links, any other name is empty.
+// A block is found by its name on the scheme (bid1, accum2), a port by its id (out:Bid, in:In).
+const scheme = (name) => async (page) => {
+  await page.evaluate((name) => openScheme(name), name);
+  await page.waitForFunction((name) => {
+    const view = views.get(`scheme:${name}`);
+    return view && !view.loading;
+  }, name);
+  await page.waitForTimeout(LAYOUT_PAUSE);
+};
+const schemePoint = (page, id, port) => page.evaluate(([id, port]) => {
+  const view = activeScheme();
+  const node = view.graph.getNodes().find((item) => item.getData().id === id);
+  const cell = view.graph.findViewByCell(node);
+  const box = (port ? cell.findPortElem(port, 'circle') : cell.container).getBoundingClientRect();
+  return { x: box.x + box.width / 2, y: port ? box.y + box.height / 2 : box.y + 14 };
+}, [id, port]);
+const mouseDrag = async (page, from, to) => {
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 8, from.y + 4, { steps: 2 });
+  await page.mouse.move(to.x, to.y, { steps: 12 });
+  await page.mouse.up();
+  await page.waitForTimeout(LAYOUT_PAUSE);
+};
+const schemeLink = (from, output, to, input) => async (page) =>
+  mouseDrag(page, await schemePoint(page, from, output), await schemePoint(page, to, input));
+const schemeDrop = (block, x, y) => async (page) => {
+  const box = await page.locator(`.block-row[data-block="${block}"]`).boundingBox();
+  await mouseDrag(page, { x: box.x + 40, y: box.y + 12 }, { x, y });
+};
+const schemeBlock = (id, button) => async (page) => {
+  const point = await schemePoint(page, id);
+  if (button === 'double') {
+    await page.mouse.dblclick(point.x, point.y);
+  } else {
+    await page.mouse.click(point.x, point.y, { button: button || 'left' });
+  }
+  await page.waitForTimeout(LAYOUT_PAUSE);
+};
+const minimax = steps(side('blocks'), scheme('Minimax'));
+// NOTE: Drags a rubberband from the top left corner of the scheme over a block and holds the mouse:
+// the blocks under the band must stay visible.
+const schemeBand = (id) => async (page) => {
+  const box = await page.locator('.scheme-view .scheme-surface').boundingBox();
+  const point = await schemePoint(page, id);
+  await page.mouse.move(box.x + 24, box.y + 24);
+  await page.mouse.down();
+  await page.mouse.move(point.x + 120, point.y + 40, { steps: 12 });
+};
+
 const scenes = [
   { group: 'Workbench', name: 'main-home', title: 'First start: home page of the trading desk' },
   { group: 'Workbench', name: 'main-home-tall', title: 'Home page, tall window', size: TALL },
@@ -1010,6 +1061,46 @@ const scenes = [
       page.locator('.tree-row.symbol', { hasText: 'BTCUSDT' }).last().click()) },
   { group: 'Themes', name: 'theme-modernlight-disk', title: 'Theme ModernLight: import test data',
     theme: 'themeModernLight', run: disk('Folder', '/home/user/quotes') },
+
+  { group: 'Scheme', name: 'scheme-blocks', title: 'Blocks: saved schemes and the palette of function blocks',
+    run: side('blocks') },
+  { group: 'Scheme', name: 'scheme-blocks-filter', title: 'Blocks filtered by "ac": Accum only',
+    run: steps(side('blocks'), (page) => page.locator('.blocks-side input[type=search]').fill('ac')) },
+  { group: 'Scheme', name: 'scheme-page', title: 'Scheme Minimax: blocks, typed ports, links and the minimap',
+    run: minimax },
+  { group: 'Scheme', name: 'scheme-page-light', title: 'Scheme Minimax, light theme', theme: 'themeModernLight',
+    run: minimax },
+  { group: 'Scheme', name: 'scheme-page-arcplus', title: 'Scheme Minimax, VS Code theme Arc+',
+    theme: 'vscode:bundled/arcplus', run: minimax },
+  { group: 'Scheme', name: 'scheme-drop-link',
+    title: 'Accum dropped from the palette, linked from Tick (it becomes Accum[Tick]) and arranged',
+    run: steps(minimax, schemeDrop('generic.Accum', 1000, 560), schemeLink('tick1', 'out:Tick', 'accum3', 'in:In'),
+      (page) => page.locator('.scheme-view .text-button', { hasText: 'Arrange' }).click(),
+      (page) => page.waitForTimeout(LAYOUT_PAUSE)) },
+  { group: 'Scheme', name: 'scheme-select', title: 'Two blocks selected: Configure is off, Delete is on',
+    run: steps(minimax, schemeBlock('fourier1'), (page) => page.keyboard.down('Control'),
+      schemeBlock('wavelet1'), (page) => page.keyboard.up('Control')) },
+  { group: 'Scheme', name: 'scheme-rubberband', title: 'Rubberband over blocks: the blocks show through',
+    run: steps(minimax, schemeBand('accum2')) },
+  { group: 'Scheme', name: 'scheme-rubberband-arcplus', title: 'Rubberband over blocks, VS Code theme Arc+',
+    theme: 'vscode:bundled/arcplus', run: steps(minimax, schemeBand('accum2')) },
+  { group: 'Scheme', name: 'scheme-menu', title: 'Menu of a block', run: steps(minimax, schemeBlock('accum1', 'right')) },
+  { group: 'Scheme', name: 'scheme-conf', title: 'Configure Block: Wavelet with periods, cycles and trend',
+    run: steps(minimax, schemeBlock('wavelet1', 'double')) },
+  { group: 'Scheme', name: 'scheme-conf-error', title: 'Configure Block: a value out of its limits',
+    run: steps(minimax, schemeBlock('accum1', 'double'), async (page) => {
+      await page.locator('dialog[open] input').first().fill('0');
+      await page.locator('dialog[open] button.primary').click();
+    }) },
+  { group: 'Scheme', name: 'scheme-conf-none', title: 'Configure Block: Bid has no configuration',
+    run: steps(minimax, schemeBlock('bid1'), (page) => page.locator('.scheme-view .icon-button[title^="Configure"]')
+      .click()) },
+  { group: 'Scheme', name: 'scheme-new', title: 'New Scheme', run: steps(side('blocks'), command('robots.newScheme')) },
+  { group: 'Scheme', name: 'scheme-empty', title: 'An empty scheme asks for blocks',
+    run: steps(side('blocks'), scheme('Empty')) },
+  { group: 'Scheme', name: 'scheme-delete', title: 'Delete Scheme asks first',
+    run: steps(side('blocks'), (page) => page.evaluate(() => openDeleteSchemeDialog('Minimax'))) },
+  { group: 'Scheme', name: 'scheme-small', title: '1000×640: scheme Minimax', size: [1000, 640], run: minimax },
 
   { group: 'Sizes', name: 'size-small-workbench', title: '1000×640: workbench', size: [1000, 640], run: workspace },
   { group: 'Sizes', name: 'size-small-home', title: '1000×640: home page', size: [1000, 640] },

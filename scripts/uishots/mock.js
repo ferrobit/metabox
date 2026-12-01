@@ -819,7 +819,154 @@ const ABOUT = { version: '0.2.0', revision: '3f9c2a71d0be', built: '2026-11-28T2
     ['github.com/ulikunitz/xz', 'v0.5.15'], ['go4.org', 'v0.0.0-20260112195520-a5071408f32f'],
     ['golang.org/x/text', 'v0.40.0']].map(([path, version, local]) => ({ path, version, local: !!local })) };
 
+// NOTE: The catalog is what blocks.NewRegistry of pkg/synapse/blocks describes (GET /api/synapse/blocks).
+const SYNAPSE_BLOCKS = [
+  {
+    group: 'market',
+    name: 'Bid',
+    variants: [{ type: 'market.Bid', conf: [], in: [], out: [{ name: 'Bid', type: 'quote.Point', kind: 'struct' }] }],
+  },
+  {
+    group: 'market',
+    name: 'Ask',
+    variants: [{ type: 'market.Ask', conf: [], in: [], out: [{ name: 'Ask', type: 'quote.Point', kind: 'struct' }] }],
+  },
+  {
+    group: 'market',
+    name: 'Tick',
+    variants: [{ type: 'market.Tick', conf: [], in: [], out: [{ name: 'Tick', type: 'quote.Tick', kind: 'struct' }] }],
+  },
+  {
+    group: 'generic',
+    name: 'Accum',
+    variants: [
+      {
+        type: 'generic.Accum[quote.Double]',
+        conf: [
+          { name: 'Capacity', type: 'int', kind: 'int', default: 1024, factory: 1024, min: 1 },
+          { name: 'CapacityMin', type: 'int', kind: 'int', default: 0, factory: 0 },
+          { name: 'CapacityMax', type: 'int', kind: 'int', default: 0, factory: 0 },
+        ],
+        in: [{ name: 'In', type: '*quote.Double', kind: 'ptr' }],
+        out: [{ name: 'Out', type: 'synapse.Array[quote.Double]', kind: 'struct' }],
+      },
+      {
+        type: 'generic.Accum[quote.Point]',
+        conf: [
+          { name: 'Capacity', type: 'int', kind: 'int', default: 1024, factory: 1024, min: 1 },
+          { name: 'CapacityMin', type: 'int', kind: 'int', default: 0, factory: 0 },
+          { name: 'CapacityMax', type: 'int', kind: 'int', default: 0, factory: 0 },
+        ],
+        in: [{ name: 'In', type: '*quote.Point', kind: 'ptr' }],
+        out: [{ name: 'Out', type: 'synapse.Array[quote.Point]', kind: 'struct' }],
+      },
+      {
+        type: 'generic.Accum[quote.Tick]',
+        conf: [
+          { name: 'Capacity', type: 'int', kind: 'int', default: 1024, factory: 1024, min: 1 },
+          { name: 'CapacityMin', type: 'int', kind: 'int', default: 0, factory: 0 },
+          { name: 'CapacityMax', type: 'int', kind: 'int', default: 0, factory: 0 },
+        ],
+        in: [{ name: 'In', type: '*quote.Tick', kind: 'ptr' }],
+        out: [{ name: 'Out', type: 'synapse.Array[quote.Tick]', kind: 'struct' }],
+      },
+    ],
+  },
+  {
+    group: 'transform',
+    name: 'Fourier',
+    variants: [
+      {
+        type: 'transform.Fourier',
+        conf: [
+          { name: 'Waves', type: 'int', kind: 'int', default: 64, factory: 64, min: 1, max: 1024 },
+          { name: 'PeriodMin', type: 'quote.Period', kind: 'struct', default: '1s', factory: '1s' },
+          { name: 'PeriodMax', type: 'quote.Period', kind: 'struct', default: '10m', factory: '10m' },
+          {
+            name: 'Trend',
+            type: 'transform.Trend',
+            kind: 'int',
+            default: 'ends',
+            factory: 'ends',
+            choices: ['mean', 'ends', 'fit'],
+          },
+        ],
+        in: [{ name: 'In', type: '*synapse.Array[quote.Point]', kind: 'ptr' }],
+        out: [{ name: 'Out', type: 'synapse.Array[synapse.Wave]', kind: 'struct' }],
+      },
+    ],
+  },
+  {
+    group: 'transform',
+    name: 'Wavelet',
+    variants: [
+      {
+        type: 'transform.Wavelet',
+        conf: [
+          { name: 'Waves', type: 'int', kind: 'int', default: 64, factory: 64, min: 1, max: 1024 },
+          { name: 'PeriodMin', type: 'quote.Period', kind: 'struct', default: '1s', factory: '1s' },
+          { name: 'PeriodMax', type: 'quote.Period', kind: 'struct', default: '10m', factory: '10m' },
+          {
+            name: 'Cycles',
+            type: 'quote.Double',
+            kind: 'float64',
+            default: 4,
+            factory: 4,
+            min: 0.5,
+            max: 64,
+          },
+          {
+            name: 'Trend',
+            type: 'transform.Trend',
+            kind: 'int',
+            default: 'fit',
+            factory: 'fit',
+            choices: ['mean', 'fit'],
+          },
+        ],
+        in: [{ name: 'In', type: '*synapse.Array[quote.Point]', kind: 'ptr' }],
+        out: [{ name: 'Out', type: 'synapse.Array[synapse.Wave]', kind: 'struct' }],
+      },
+    ],
+  },
+];
+
+const SYNAPSE_SCHEMES = [
+  { name: 'Minimax', modified: Date.UTC(2026, 10, 30, 21, 40), blocks: 7 },
+  { name: 'Spectrum lab', modified: Date.UTC(2026, 10, 29, 18, 5), blocks: 3 },
+];
+
+const SYNAPSE_MINIMAX = {
+  blocks: [
+    { id: 'bid1', block: 'market.Bid', type: 'market.Bid', conf: {}, x: 40, y: 40 },
+    { id: 'ask1', block: 'market.Ask', type: 'market.Ask', conf: {}, x: 40, y: 170 },
+    { id: 'tick1', block: 'market.Tick', type: 'market.Tick', conf: {}, x: 40, y: 300 },
+    { id: 'accum1', block: 'generic.Accum', type: 'generic.Accum[quote.Point]',
+      conf: { Capacity: 4096, CapacityMin: 0, CapacityMax: 0 }, x: 300, y: 40 },
+    { id: 'accum2', block: 'generic.Accum', type: 'generic.Accum[quote.Point]',
+      conf: { Capacity: 4096, CapacityMin: 0, CapacityMax: 0 }, x: 300, y: 190 },
+    { id: 'fourier1', block: 'transform.Fourier', type: 'transform.Fourier',
+      conf: { Waves: 64, PeriodMin: '1s', PeriodMax: '10m', Trend: 'ends' }, x: 560, y: 0 },
+    { id: 'wavelet1', block: 'transform.Wavelet', type: 'transform.Wavelet',
+      conf: { Waves: 64, PeriodMin: '1s', PeriodMax: '10m', Cycles: 4, Trend: 'fit' }, x: 560, y: 150 },
+  ],
+  links: [
+    { from: 'bid1.Out.Bid', to: 'accum1.In.In' },
+    { from: 'ask1.Out.Ask', to: 'accum2.In.In' },
+    { from: 'accum1.Out.Out', to: 'fourier1.In.In' },
+    { from: 'accum1.Out.Out', to: 'wavelet1.In.In' },
+  ],
+};
+
 const ROUTES = [
+  ['GET', /^\/api\/synapse\/blocks$/, () => SYNAPSE_BLOCKS],
+  ['PUT', /^\/api\/synapse\/blocks\/[^/]+\/defaults$/, () => SYNAPSE_BLOCKS],
+  ['DELETE', /^\/api\/synapse\/blocks\/[^/]+\/defaults$/, () => SYNAPSE_BLOCKS],
+  ['GET', /^\/api\/synapse\/schemes$/, () => SYNAPSE_SCHEMES],
+  ['GET', /^\/api\/synapse\/schemes\/([^/]+)$/, (match) =>
+    decodeURIComponent(match[1]) === 'Minimax' ? SYNAPSE_MINIMAX : { blocks: [], links: [] }],
+  ['PUT', /^\/api\/synapse\/schemes\/[^/]+$/, () => ({ blocks: [], links: [] })],
+  ['DELETE', /^\/api\/synapse\/schemes\/[^/]+$/, () => ({})],
   ['GET', /^\/api\/desk\/terminals\/[^/]+\/plots$/, (match, query) => plots(query)],
   ['GET', /^\/api\/desk\/terminals\/[^/]+\/spectra$/, () => ({ epoch: PLOT_EPOCH, time: DESK_TIME, robots: [] })],
   ['POST', /^\/api\/ping$/, () => ({})],

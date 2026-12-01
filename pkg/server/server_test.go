@@ -958,19 +958,19 @@ func TestNewHandler_Synapse(t *testing.T) {
 		status, body := doRequest(t, "GET", api, "")
 		require.Equal(t, http.StatusOK, status)
 		require.NoError(t, json.Unmarshal([]byte(body), &result))
-		require.Len(t, result, 3)
-		require.Equal(t, "Accum", result[0].Name)
-		require.Len(t, result[0].Variants, 3)
-		require.Equal(t, "*synapse.Array[quote.Point]", result[1].Variants[0].In[0].Type)
-		require.Equal(t, `"ends"`, string(result[1].Variants[0].Conf[3].Default))
+		require.Len(t, result, 6)
+		require.Equal(t, "Accum", result[3].Name)
+		require.Len(t, result[3].Variants, 3)
+		require.Equal(t, "*synapse.Array[quote.Point]", result[4].Variants[0].In[0].Type)
+		require.Equal(t, `"ends"`, string(result[4].Variants[0].Conf[3].Default))
 	}
 	{
 		status, body := doRequest(t, "PUT", api+"/transform.Fourier/defaults",
 			`{"Waves":128,"Trend":"fit"}`)
 		require.Equal(t, http.StatusOK, status)
 		require.NoError(t, json.Unmarshal([]byte(body), &result))
-		require.Equal(t, "128", string(result[1].Variants[0].Conf[0].Default))
-		require.Equal(t, "64", string(result[1].Variants[0].Conf[0].Factory))
+		require.Equal(t, "128", string(result[4].Variants[0].Conf[0].Default))
+		require.Equal(t, "64", string(result[4].Variants[0].Conf[0].Factory))
 		data, err := os.ReadFile(filepath.Join(directory, SynapseFolder, SynapseDefaults))
 		require.NoError(t, err)
 		require.Contains(t, string(data), `"Waves": 128`)
@@ -987,7 +987,47 @@ func TestNewHandler_Synapse(t *testing.T) {
 		status, body := doRequest(t, "DELETE", api+"/transform.Fourier/defaults", "")
 		require.Equal(t, http.StatusOK, status)
 		require.NoError(t, json.Unmarshal([]byte(body), &result))
-		require.Equal(t, "64", string(result[1].Variants[0].Conf[0].Default))
+		require.Equal(t, "64", string(result[4].Variants[0].Conf[0].Default))
+	}
+	schemes := server.URL + "/api/synapse/schemes"
+	{
+		status, body := doRequest(t, "GET", schemes, "")
+		require.Equal(t, http.StatusOK, status)
+		require.Equal(t, "[]\n", body)
+		status, body = doRequest(t, "PUT", schemes+"/Minimax%201", `{"blocks":[{"id":"bid1",`+
+			`"block":"market.Bid","type":"market.Bid","x":10,"y":20},{"id":"accum1",`+
+			`"block":"generic.Accum","type":"","conf":{"Capacity":16}}],`+
+			`"links":[{"from":"bid1.Out.Bid","to":"accum1.In.In"}]}`)
+		require.Equal(t, http.StatusOK, status, body)
+		_, err := os.Stat(filepath.Join(directory, SynapseFolder, SynapseSchemes, "Minimax 1.json"))
+		require.NoError(t, err)
+		status, body = doRequest(t, "GET", schemes, "")
+		require.Equal(t, http.StatusOK, status)
+		require.Contains(t, body, `"name":"Minimax 1"`)
+		require.Contains(t, body, `"blocks":2`)
+		status, body = doRequest(t, "GET", schemes+"/Minimax%201", "")
+		require.Equal(t, http.StatusOK, status)
+		require.Contains(t, body, `"conf":{"Capacity":16}`)
+	}
+	{
+		status, _ := doRequest(t, "PUT", schemes+"/broken", `{"blocks":[{"id":"x"}]}`)
+		require.Equal(t, http.StatusBadRequest, status)
+		status, _ = doRequest(t, "PUT", schemes+"/.hidden", `{}`)
+		require.Equal(t, http.StatusBadRequest, status)
+		status, _ = doRequest(t, "PUT", schemes+"/broken", `{`)
+		require.Equal(t, http.StatusBadRequest, status)
+		status, _ = doRequest(t, "GET", schemes+"/.hidden", "")
+		require.Equal(t, http.StatusBadRequest, status)
+		status, _ = doRequest(t, "GET", schemes+"/gone", "")
+		require.Equal(t, http.StatusNotFound, status)
+	}
+	{
+		status, _ := doRequest(t, "DELETE", schemes+"/Minimax%201", "")
+		require.Equal(t, http.StatusOK, status)
+		status, _ = doRequest(t, "DELETE", schemes+"/Minimax%201", "")
+		require.Equal(t, http.StatusNotFound, status)
+		status, _ = doRequest(t, "DELETE", schemes+"/.hidden", "")
+		require.Equal(t, http.StatusBadRequest, status)
 	}
 }
 

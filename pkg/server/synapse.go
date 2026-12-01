@@ -12,24 +12,31 @@ import (
 )
 
 type synapseHandler struct {
-	mutex  sync.Mutex
-	path   string
-	values map[string]json.RawMessage
+	mutex   sync.Mutex
+	path    string
+	schemes string
+	values  map[string]json.RawMessage
 }
 
 const (
 	SynapseFolder   = "synapse"
 	SynapseDefaults = "defaults.json"
+	SynapseSchemes  = "schemes"
 )
 
 func addSynapseRoutes(mux *http.ServeMux, directory string) {
 	api := &synapseHandler{}
 	if directory != "" {
 		api.path = filepath.Join(directory, SynapseFolder, SynapseDefaults)
+		api.schemes = filepath.Join(directory, SynapseFolder, SynapseSchemes)
 	}
 	mux.HandleFunc("GET /api/synapse/blocks", api.listBlocks)
 	mux.HandleFunc("PUT /api/synapse/blocks/{name}/defaults", api.setDefaults)
 	mux.HandleFunc("DELETE /api/synapse/blocks/{name}/defaults", api.resetDefaults)
+	mux.HandleFunc("GET /api/synapse/schemes", api.listSchemes)
+	mux.HandleFunc("GET /api/synapse/schemes/{name}", api.readScheme)
+	mux.HandleFunc("PUT /api/synapse/schemes/{name}", api.writeScheme)
+	mux.HandleFunc("DELETE /api/synapse/schemes/{name}", api.removeScheme)
 }
 
 func writeCatalog(writer http.ResponseWriter, registry *synapse.Registry) {
@@ -93,5 +100,60 @@ func (self *synapseHandler) registry() (*synapse.Registry, error) {
 		return nil, fmt.Errorf("failed to load block defaults '%v': %w", self.path, err)
 	} else {
 		return registry, nil
+	}
+}
+
+func (self *synapseHandler) listSchemes(writer http.ResponseWriter, request *http.Request) {
+	self.mutex.Lock()
+	defer self.mutex.Unlock()
+	if schemes, err := synapse.ReadSchemes(self.schemes); err != nil {
+		writeError(writer, err)
+	} else {
+		writeJSON(writer, http.StatusOK, schemes)
+	}
+}
+
+func (self *synapseHandler) readScheme(writer http.ResponseWriter, request *http.Request) {
+	name := request.PathValue("name")
+	self.mutex.Lock()
+	defer self.mutex.Unlock()
+	if err := synapse.CheckSchemeName(name); err != nil {
+		writeJSON(writer, http.StatusBadRequest, map[string]string{"error": err.Error()})
+	} else if scheme, err := synapse.ReadScheme(self.schemes, name); err != nil {
+		writeError(writer, err)
+	} else {
+		writeJSON(writer, http.StatusOK, scheme)
+	}
+}
+
+func (self *synapseHandler) writeScheme(writer http.ResponseWriter, request *http.Request) {
+	var scheme synapse.Scheme
+	name := request.PathValue("name")
+	if !readBody(writer, request, &scheme) {
+		return
+	}
+	self.mutex.Lock()
+	defer self.mutex.Unlock()
+	if err := synapse.CheckSchemeName(name); err != nil {
+		writeJSON(writer, http.StatusBadRequest, map[string]string{"error": err.Error()})
+	} else if err = scheme.Check(); err != nil {
+		writeJSON(writer, http.StatusBadRequest, map[string]string{"error": err.Error()})
+	} else if err = synapse.WriteScheme(self.schemes, name, scheme); err != nil {
+		writeError(writer, err)
+	} else {
+		writeJSON(writer, http.StatusOK, scheme)
+	}
+}
+
+func (self *synapseHandler) removeScheme(writer http.ResponseWriter, request *http.Request) {
+	name := request.PathValue("name")
+	self.mutex.Lock()
+	defer self.mutex.Unlock()
+	if err := synapse.CheckSchemeName(name); err != nil {
+		writeJSON(writer, http.StatusBadRequest, map[string]string{"error": err.Error()})
+	} else if err = synapse.RemoveScheme(self.schemes, name); err != nil {
+		writeError(writer, err)
+	} else {
+		writeJSON(writer, http.StatusOK, map[string]string{})
 	}
 }

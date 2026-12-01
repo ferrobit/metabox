@@ -7,6 +7,7 @@ import (
 
 	"orion.io/tools/metabox/pkg/synapse"
 	"orion.io/tools/metabox/pkg/synapse/blocks/generic"
+	"orion.io/tools/metabox/pkg/synapse/blocks/market"
 	"orion.io/tools/metabox/pkg/synapse/blocks/transform"
 )
 
@@ -14,6 +15,7 @@ func NewRegistry() (*synapse.Registry, error) {
 	if registry, err := synapse.NewRegistry(); err != nil {
 		return nil, fmt.Errorf("failed to create block registry: %w", err)
 	} else if err = errors.Join(
+		sources(registry),
 		plain[synapse.Double](registry),
 		plain[synapse.Point](registry),
 		plain[synapse.Tick](registry),
@@ -35,6 +37,14 @@ func add[B any, P interface {
 func plain[T any](registry *synapse.Registry) error {
 	return errors.Join(
 		add[generic.Accum[T]](registry),
+	)
+}
+
+func sources(registry *synapse.Registry) error {
+	return errors.Join(
+		add[market.Bid](registry),
+		add[market.Ask](registry),
+		add[market.Tick](registry),
 	)
 }
 

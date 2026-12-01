@@ -31,6 +31,7 @@ Style sheets, in this order (a later file may refine an earlier one, never the o
 | `style.css` | side bar, trees, tables, import and dictionary parts |
 | `desk.css` | lists, pages, tiles, cards of the trading desk, the order dialog |
 | `chart.css` | chart overlay, legend, popovers, switches, indicator picker |
+| `synapse.css` | the scheme editor: blocks, ports and links drawn by X6, the Blocks view |
 | `settings.css` | settings pages |
 | `messages.css` | server messages |
 
@@ -47,6 +48,7 @@ Scripts, in this order:
 | `deskdialogs.js` | dialogs of the desk: order, robot, test run, terminal, provider |
 | `chart.js` | `ChartStudy`, indicators, popovers, `switchControl`, chart options |
 | `series.js` | `seriesCache` (answers of the server kept in the browser), `TimeGaps`: the time axis without the pauses of the market, `TickDetail`: the level of detail of a tick chart |
+| `synapse.js` | `synapse` (the catalog of blocks and the list of schemes of the server), the side view `BlocksSide`, the page `SchemeView` (an AntV X6 graph), dialogs of schemes and of the configuration of a block |
 | `app.js` | `element`, `api`, `state`, dock layout, `SymbolView`, commands, menus, import, dictionary |
 | `settings.js` | the Settings dialog and its pages |
 | `messages.js` | long poll of server messages |

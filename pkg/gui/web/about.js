@@ -64,6 +64,10 @@ const ABOUT_WEB = [
     role: "Panels, tabs and splits of the workbench", url: "https://dockview.dev" },
   { name: "Apache ECharts", version: "6.1.0", license: "Apache-2.0", owner: "© 2017–2026 The Apache Software Foundation",
     role: "Charts, indicators and the benchmark plot", url: "https://echarts.apache.org" },
+  { name: "AntV X6", version: "3.1.8", license: "MIT", owner: "© 2021–2025 Alipay.inc",
+    role: "Scheme editor of function blocks", url: "https://github.com/antvis/x6" },
+  { name: "dagre", version: "3.1.4", license: "MIT", owner: "© 2012–2014 Chris Pettitt",
+    role: "Arrangement of the blocks of a scheme", url: "https://github.com/dagrejs/dagre" },
 ];
 
 const ABOUT_WINDOW = [

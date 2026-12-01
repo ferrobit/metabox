@@ -1,0 +1,241 @@
+/* The scheme editor of synapse: the side view Blocks and the page Scheme drawn by AntV X6.
+   X6 draws SVG: blocks, ports and links take their colors from the tokens of workbench.css. */
+
+body {
+  --scheme-grid: var(--border-strong);
+  --scheme-block: var(--mb-card);
+  --scheme-block-border: var(--border-strong);
+  --scheme-link: var(--muted);
+  --scheme-head-opacity: 0.45;
+}
+
+body.scheme-light {
+  --scheme-head-opacity: 0.22;
+}
+
+.blocks-side .block-mark,
+.blocks-side .scheme-mark {
+  align-self: flex-start;
+  margin-top: var(--space-2);
+  font-size: var(--icon-size);
+}
+
+.blocks-side .scheme-mark {
+  color: var(--mb-accent);
+}
+
+.blocks-side .block-row {
+  cursor: grab;
+}
+
+.blocks-side .block-row:active {
+  cursor: grabbing;
+}
+
+.scheme-view {
+  background: var(--mb-content);
+}
+
+.scheme-view .view-toolbar .icon-button:disabled {
+  opacity: var(--disabled-opacity);
+  cursor: default;
+}
+
+.toolbar-separator {
+  width: 1px;
+  align-self: stretch;
+  margin: var(--space-2) var(--space-2);
+  background: var(--border);
+}
+
+.scheme-status {
+  color: var(--text-secondary);
+  font-size: var(--font-size-small);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.scheme-status.error {
+  color: var(--error-color);
+}
+
+.scheme-canvas {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.scheme-surface {
+  position: absolute;
+  inset: 0;
+}
+
+.scheme-surface:focus {
+  outline: none;
+}
+
+.scheme-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-12);
+  color: var(--text-secondary);
+  pointer-events: none;
+  text-align: center;
+  padding: var(--space-24);
+}
+
+.scheme-empty[hidden] {
+  display: none;
+}
+
+.scheme-empty p {
+  margin: 0;
+  max-width: 320px;
+}
+
+.scheme-empty .button {
+  pointer-events: auto;
+}
+
+.scheme-empty-icon {
+  font-size: var(--font-size-number);
+  color: var(--muted);
+}
+
+.scheme-minimap {
+  position: absolute;
+  right: var(--space-12);
+  bottom: var(--space-12);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-inner);
+  background: var(--bar);
+  overflow: hidden;
+  box-shadow: var(--menu-shadow);
+}
+
+.scheme-minimap[hidden] {
+  display: none;
+}
+
+.scheme-minimap .x6-widget-minimap,
+.scheme-minimap .x6-graph {
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+.scheme-minimap .x6-widget-minimap-viewport {
+  border-color: var(--mb-accent) !important;
+}
+
+.scheme-minimap .x6-widget-minimap-viewport-zoom {
+  border-color: var(--mb-accent) !important;
+  background: var(--bar) !important;
+}
+
+.scheme-view .x6-graph-svg {
+  font-family: var(--font);
+}
+
+.scheme-block-body {
+  fill: var(--scheme-block);
+  stroke: var(--scheme-block-border);
+  stroke-width: 1;
+}
+
+.x6-node-selected .scheme-block-body,
+.x6-node.selected .scheme-block-body {
+  stroke: var(--mb-accent);
+  stroke-width: 2;
+}
+
+.scheme-block-head {
+  fill-opacity: var(--scheme-head-opacity);
+}
+
+.scheme-block-rule {
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.scheme-block-title {
+  fill: var(--text-strong);
+  font-size: var(--font-size-small);
+  font-weight: 600;
+}
+
+.scheme-block-name {
+  fill: var(--text-secondary);
+  font-size: var(--font-size-caption);
+  font-family: var(--mono);
+}
+
+.scheme-block-summary {
+  fill: var(--text-secondary);
+  font-size: var(--font-size-caption);
+}
+
+.scheme-port {
+  stroke: var(--scheme-block);
+  stroke-width: 2;
+}
+
+.scheme-port.scheme-port-available {
+  stroke: var(--mb-accent);
+  stroke-width: 3;
+}
+
+.scheme-port.scheme-port-adsorbed {
+  stroke: var(--mb-accent);
+  stroke-width: 4;
+}
+
+.scheme-view .x6-port-label {
+  fill: var(--text);
+  font-size: var(--font-size-caption);
+}
+
+.scheme-link-line {
+  stroke: var(--scheme-link);
+}
+
+.x6-edge:hover .scheme-link-line {
+  stroke-width: 2.4;
+}
+
+.x6-edge-selected .scheme-link-line,
+.x6-edge.selected .scheme-link-line {
+  stroke: var(--mb-accent) !important;
+  stroke-width: 2.4;
+}
+
+.scheme-view marker path {
+  fill: var(--scheme-link);
+  stroke: var(--scheme-link);
+}
+
+.scheme-snapline .x6-widget-snapline-vertical,
+.scheme-snapline .x6-widget-snapline-horizontal {
+  border-color: var(--mb-accent) !important;
+}
+
+.x6-widget-selection-rubberband {
+  border: 1px solid var(--mb-accent) !important;
+  background: transparent !important;
+  background: color-mix(in srgb, var(--mb-accent) 12%, transparent) !important;
+  opacity: 1 !important;
+}
+
+.x6-widget-dnd {
+  opacity: 0.85;
+}
+
+.scheme-conf-dialog .field {
+  min-width: 0;
+}

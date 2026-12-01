@@ -153,17 +153,56 @@ a wave lasts.
 The price is the removed line plus the waves: `p(t) = L(t) + sum Re(Value e^(iw (t - last)))`
 over the chosen waves. A low-pass curve keeps the line; a cycle (band) leaves it out.
 
+## Schemes and the editor
+
+A scheme is a JSON file `~/.config/metabox/synapse/schemes/<name>.json` (`synapse.Scheme`):
+
+```json
+{
+	"blocks": [
+		{"id": "bid1", "block": "market.Bid", "type": "market.Bid", "conf": {}, "x": 40, "y": 40},
+		{"id": "accum1", "block": "generic.Accum", "type": "generic.Accum[quote.Point]",
+			"conf": {"Capacity": 4096, "CapacityMin": 0, "CapacityMax": 0}, "x": 300, "y": 40}
+	],
+	"links": [{"from": "bid1.Out.Bid", "to": "accum1.In.In"}]
+}
+```
+
+- `id` is the name of the block on the scheme, `block` the name without `[...]`, `type` the
+  registered variant; an open generic block (nothing linked yet) has `type` "".
+- A link goes from `<id>.Out.<field>` to `<id>.In.<field>`; an input takes one link, an
+  output feeds any number of inputs. `Scheme.Check` refuses unknown ids and a second link
+  into one input; types are checked when the scheme is built.
+- A name is 1 to 64 letters, digits, spaces, dots, dashes and underscores, not starting with
+  a dot or a space (`CheckSchemeName`).
+- `GET /api/synapse/schemes` lists `{name, modified, blocks}`, `GET`, `PUT` and `DELETE
+  /api/synapse/schemes/{name}` read, write and remove one scheme.
+
+The editor in the web UI (`pkg/gui/web/synapse.js`, AntV X6 and dagre in `vendor`):
+
+- The side view Blocks (`Ctrl+Alt+6`) lists the saved schemes and the catalog by group; a
+  block is dragged from there onto a scheme, a click adds it to the open scheme.
+- A link is drawn from an output to an input. It is allowed when the input type is `"*"` +
+  the output type of some variant; a generic block takes the variant of its first link
+  (`Accum[T]` becomes `Accum[Point]`) and is open again when its last link is removed.
+- A double click on a block opens its configuration: limits and choices of the catalog,
+  Factory Values, Save as Defaults (the user layer above).
+- Arrange lays the blocks out from left to right by their links (dagre); every change is
+  saved at once, Undo and Redo work on the page.
+
 ## Packages
 
-- `pkg/synapse` - types (aliases of `quote` types, `Array`, `Block`, `Init`), arena, array.
+- `pkg/synapse` - types (aliases of `quote` types, `Array`, `Block`, `Init`), arena, array,
+  registry and catalog, configuration defaults, schemes (`scheme.go`).
 - `pkg/synapse/blocks` - registry of all blocks (`NewRegistry`).
-- `pkg/synapse/blocks/<group>` - blocks: `market` (`Tick`, `Bid`, `Ask`), `generic`
+- `pkg/synapse/blocks/<group>` - blocks: `market` (`Bid`, `Ask`, `Tick`: sources, the engine
+  writes their `Out` before a run), `generic`
   (`Accum`), `transform` (`Fourier`, `Wavelet`). Blocks import `synapse`; `synapse` never
   imports blocks.
 
 ## Open questions
 
-- How a scheme is described and wired at run time (no text format chosen; data comes
-  from the registry and reflection).
+- How a saved scheme is built and wired at run time (blocks from the registry, ports by
+  reflection).
 - The run order and feedback loops.
 - Meaning of `Accum.Conf.CapacityMin` and `CapacityMax`.
