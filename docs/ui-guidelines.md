@@ -364,6 +364,9 @@ One chart is one price plot with linked panes below it. The code is `ChartStudy`
   the download source.
 - Test data (providers, symbols, import, database settings) is real and comes from the server
   API. Never mix it with demo values in one list.
+- A list that offers real and demo items at once shows them in two groups: the real ones
+  first, the demo in a group of its own (the robots of Attach Robot and New Test Run:
+  `ROBOT_GROUPS` in `deskdialogs.js`). With the demo off the list has no groups.
 - The demo can be switched off: Settings → Miscellaneous → Demo Mode (on by default; the
   `Demo desk` mark of the status bar opens that page). Without the demo the window shows only
   what the server does. So a new part that is a demo must go away with the switch: its records

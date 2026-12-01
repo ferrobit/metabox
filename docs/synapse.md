@@ -46,6 +46,12 @@ type Block interface {
    allocation.
 4. `Engine.Free()` calls `Free` of every block backwards, then drops the arena.
 
+History: a block that wants past ticks before it trades implements `synapse.Historian`
+(`History() int`: how many ticks, `Primed(copied int)`: they were given). `Engine.History()`
+is the largest wish, `Engine.Replay(tick)` runs one past tick with `*Init.Replay` true (a
+block does not trade, draw zones or tell its status then), `Engine.Primed(copied)` tells every
+historian how many came.
+
 ## Memory
 
 - One `synapse.Arena` serves the whole scheme: it is created before `Init`, passed to every
@@ -182,11 +188,49 @@ redraws when the version changed.
 - `chart.Line`: `Double` in, a line on the chart of the robot (over the prices, or in the pane
   `Conf.Pane`), keyed by the id of the block. A point is added when the value changes.
 
+## Blocks of Minimax
+
+The group Cycles (`pkg/synapse/blocks/cycles`) is the robot Minimax taken apart; the scheme
+of the blocks trades as the robot does.
+
+- `cycles.Samples`: `Tick` in, `Window` out: the window of samples. A sample is taken every
+  `Conf.Ticks` ticks (0: the close of a bar of the robot), by the clock (`Clock` `clock`) or
+  by number; the window keeps `Conf.Length` of time and at most `Conf.Samples` samples, it is
+  whole when `Conf.Least` percent of the length is covered. `Conf.History` ticks of the past
+  fill it before the robot trades (a historian). The robot shades the window on the chart.
+- `cycles.Dip`: `Window` in, `Period` (`Double`) and `Spectrum` out. Every `Conf.Refit`
+  samples the spectrum of the window (`Method` `fourier` or `wavelets`, `Conf.Waves`,
+  `Cycles` of a wavelet) is averaged over `Conf.Memory` windows, the first dip
+  (`Conf.Depth` dB) gives the period; a new period is taken when it moved more than
+  `Conf.Change` percent; `Conf.Period` sets it by hand. Draws the spectrum pane.
+- `cycles.Lowpass`: `Window` and `Period` in, `Line` and `Price` out: the low-pass filter
+  (`Conf.Family` `bessel`, `butterworth`, `chebyshev` or `none`, `Conf.Order`) at the period;
+  the filter glides to a new period by `Conf.Glide` percent of the period per sample at most
+  (0: at once). `Line` has the filtered price, its turn
+  (+1, -1) and the period; the line is drawn as "Filtered price".
+- `cycles.Noise`: `Window`, `Spectrum` and `Line` in, `Band` out: on every fit the restored
+  price is the inverse Fourier transform, the noise is the window less it, the band is the
+  largest noise up and down times `Conf.Band` around the line (0: no band). Draws the
+  restored curve and the levels with a fill between them.
+- `trade.Swing`: `Tick`, `Line` and `Band` in, `Position` out: the Schmitt trigger of the
+  band (`Conf.Entry` `breakout` or `return`), stops and take profit by the noise (`Stops`,
+  `Guard`, `Takes`, `Take`, `Back`, `Again`) or `Conf.Stop` points without a band; without a
+  band it trades the turns of the line. Journal and status say what Minimax says.
+
+The deals, the balance, the positions, the trade journal and the lines are the same as of the
+robot: `TestScheme_Minimax` runs both on the same ticks for the defaults and five variants
+(short window, wavelets on bars and on ticks, turns without a band, a manual period with
+Butterworth). Not the same: the journal of the period is written by the block `Dip` in its own
+words, the comment of a deal is `synapse ...`.
+
 ## Schemes as robots
 
 `pkg/robots/scheme` runs a scheme as a robot (`mt5.Handler`): the engine is built when the
 robot is created, `OnInit` gives the blocks the terminal and the settings, `OnTick` converts
-the `MqlTick` (microseconds from `TimeMsc`) and runs the scheme. `robots.Catalog()` lists every
+the `MqlTick` (microseconds from `TimeMsc`) and runs the scheme. When the scheme wants history
+(`Engine.History()`), `OnInit` copies the ticks (`CopyTicks`) and replays them; when the
+terminal has none yet, the next ticks ask again, 3 times, as Minimax does. `robots.Catalog()`
+lists every
 saved scheme as `scheme:<name>` (the server tells the folder with `robots.SetSchemeFolder`)
 and every standard scheme as `standard:<key>`; such a robot has no inputs, its values are in
 the scheme.
@@ -195,7 +239,7 @@ The standard schemes are embedded in the program (`pkg/synapse/standard`, `schem
 `GET /api/synapse/standard` lists `{name, key, robot, description, blocks}`,
 `GET /api/synapse/standard/{name}` reads one. `MA Cross` repeats the robot MA Cross: the test
 `TestScheme_MaCross` runs both on the same ticks and gets the same deals, balance, journal and
-lines.
+lines. `Minimax` (6 blocks, 10 links) repeats the robot Minimax with its default inputs.
 
 ## Restored curve
 
@@ -239,10 +283,13 @@ The editor in the web UI (`pkg/gui/web/synapse.js`, AntV X6 and dagre in `vendor
 - A block head is one line: the type in bold, the id next to it in the mono font (cut with
   "…" when it does not fit).
 - Links use the router `scheme`: a link goes right, turns once in the gap between the
-  columns and goes right again, so both ends are the same length. Links of different outputs
-  that would lie on each other get their own lanes 12 px apart (the order with the fewest
-  crossings); links of one output share a lane. A link that would cross a block or goes
-  backwards is routed around the blocks (manhattan). The link under the mouse turns amber
+  columns and goes right again, so both ends are the same length. A long link that would
+  cross a block, or a link that goes backwards, takes a detour: it turns in a gap after its
+  output, runs along a channel free of blocks (between them, above or below them) and turns
+  in a gap before its input; the shortest of the nearest gaps and all channels wins.
+  Trunks and channels of different outputs that would lie on each other get their own lanes
+  12 px apart (the order with the fewest crossings); links of one output share a lane. Only
+  a link with no free detour goes by manhattan. The link under the mouse turns amber
   (`--warning-color`) together with its arrow; the hover never reaches the history or the
   saved scheme.
 - Arrange lays the blocks out from left to right by their links: dagre gives the columns,
@@ -269,7 +316,8 @@ The editor in the web UI (`pkg/gui/web/synapse.js`, AntV X6 and dagre in `vendor
 - `pkg/synapse/blocks` - registry of all blocks (`NewRegistry`).
 - `pkg/synapse/blocks/<group>` - blocks: `market` (`Bid`, `Ask`, `Tick`: sources, they read
   the tick of the run), `generic` (`Accum`), `series` (`Bars`), `average` (`SMA`), `transform`
-  (`Fourier`, `Wavelet`), `logic` (`Cross`), `trade` (`Trade`, `Trail`), `chart` (`Spectrum`,
+  (`Fourier`, `Wavelet`), `logic` (`Cross`), `cycles` (`Samples`, `Dip`, `Lowpass`, `Noise`:
+  the parts of Minimax), `trade` (`Trade`, `Trail`, `Swing`), `chart` (`Spectrum`,
   `Line`: indicators of the chart, sinks without outputs). Blocks import `synapse`; `synapse`
   never imports blocks.
 - `pkg/synapse/standard` - the standard schemes.
@@ -278,6 +326,8 @@ The editor in the web UI (`pkg/gui/web/synapse.js`, AntV X6 and dagre in `vendor
 ## Open questions
 
 - Feedback loops (a value of the previous run as an input).
-- Minimax as a scheme: it needs blocks of its filter and noise band.
+- Inputs of a scheme robot in the Attach Robot dialog (now the values are in the scheme).
+- A detour runs along one straight channel; a channel that jogs in the gaps of the columns
+  would keep long links nearer to the blocks they join.
 - How the chart gets the waves of `chart.Spectrum` (binary, by the version) and which chart
   shows them.

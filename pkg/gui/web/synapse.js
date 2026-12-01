@@ -14,6 +14,7 @@ const SYNAPSE_GROUPS = {
   average: { title: "Average", icon: "graph-scatter", tone: "var(--csv-3)" },
   transform: { title: "Transform", icon: "pulse", tone: "var(--csv-1)" },
   logic: { title: "Logic", icon: "symbol-operator", tone: "var(--csv-5)" },
+  cycles: { title: "Cycles", icon: "sync", tone: "color-mix(in srgb, var(--link) 50%, var(--csv-4))" },
   trade: { title: "Trade", icon: "arrow-swap", tone: "var(--up)" },
   chart: { title: "Chart", icon: "graph", tone: "var(--csv-2)" },
 };
@@ -37,6 +38,7 @@ const SCHEME_MAP_KEY = "metabox.scheme.minimap";
 const SCHEME_STUB = 16;
 const SCHEME_LANE = 12;
 const SCHEME_CLEAR = 6;
+const SCHEME_TURNS = 3;
 const SCHEME_COLUMN_GAP = 96;
 const SCHEME_BLOCK_GAP = 28;
 const SCHEME_DUMMY_GAP = 14;
@@ -707,35 +709,46 @@ function schemeHead(title, name) {
 }
 
 // NOTE: The router of links. A link leaves its output, turns on a trunk and comes into its input, and the trunk
-// stands in the middle of the free gap, so both ends are straight for the same length. Trunks of different
-// outputs that would lie on each other take lanes SCHEME_LANE apart (SchemeView.planRoutes). A link that has
-// no clear way like this (backwards, through blocks) goes by the router manhattan of X6.
+// stands in the middle of the free gap, so both ends are straight for the same length. A link that has no
+// such way (over blocks of other columns, backwards) takes a detour: a trunk in a gap after its output, a
+// channel free of blocks, a trunk in a gap before its input. Trunks and channels of different outputs that
+// would lie on each other take lanes SCHEME_LANE apart (SchemeView.planRoutes). A link with no detour either
+// goes by the router manhattan of X6.
 function schemeRoute(vertices, args, view) {
   const source = view.sourceAnchor;
   const target = view.targetAnchor;
   const owner = schemeViews.get(view.graph);
-  const lane = owner ? owner.lane(view.cell) : undefined;
-  if (lane === null || target.x - source.x < 2 * SCHEME_STUB) {
+  const route = owner ? owner.route(view.cell) : undefined;
+  if (route && typeof route === "object") {
+    return [{ x: route.first, y: source.y }, { x: route.first, y: route.y }, { x: route.last, y: route.y },
+      { x: route.last, y: target.y }];
+  }
+  if (route === null || target.x - source.x < 2 * SCHEME_STUB) {
     return X6.routerRegistry.get("manhattan").call(view, vertices, SCHEME_DETOUR, view);
   }
   if (Math.abs(source.y - target.y) < 1) {
     return [];
   }
-  const x = lane === undefined ? (source.x + target.x) / 2 : lane;
+  const x = route === undefined ? (source.x + target.x) / 2 : route;
   return [{ x, y: source.y }, { x, y: target.y }];
 }
 
+// NOTE: An axis-aligned segment is free when it passes no block nearer than SCHEME_CLEAR; the block of its own
+// end is skipped.
+function schemeFree(boxes, first, second, skip) {
+  const left = Math.min(first.x, second.x);
+  const right = Math.max(first.x, second.x);
+  const top = Math.min(first.y, second.y);
+  const bottom = Math.max(first.y, second.y);
+  return boxes.every((box) => box.id === skip || right <= box.x - SCHEME_CLEAR ||
+    left >= box.x + box.width + SCHEME_CLEAR || bottom <= box.y - SCHEME_CLEAR ||
+    top >= box.y + box.height + SCHEME_CLEAR);
+}
+
 function schemeClear(source, target, x, boxes, ends) {
-  return boxes.every((box) => {
-    const left = box.x - SCHEME_CLEAR;
-    const right = box.x + box.width + SCHEME_CLEAR;
-    const top = box.y - SCHEME_CLEAR;
-    const bottom = box.y + box.height + SCHEME_CLEAR;
-    const across = (y, from, to) => y > top && y < bottom && Math.max(from, to) > left && Math.min(from, to) < right;
-    const along = (from, to) => x > left && x < right && Math.max(from, to) > top && Math.min(from, to) < bottom;
-    return (box.id === ends.source || !across(source.y, source.x, x)) &&
-      (box.id === ends.target || !across(target.y, x, target.x)) && !along(source.y, target.y);
-  });
+  return schemeFree(boxes, source, { x, y: source.y }, ends.source) &&
+    schemeFree(boxes, { x, y: target.y }, target, ends.target) &&
+    schemeFree(boxes, { x, y: source.y }, { x, y: target.y });
 }
 
 // NOTE: The trunk is the middle of the way when it is clear, else the middle of the nearest free stretch
@@ -765,19 +778,92 @@ function schemeTrunk(source, target, boxes, ends) {
   return found === undefined ? null : found;
 }
 
+// NOTE: The free stretches between the spans from low to high, the outer two open to the infinity.
+function schemeStretches(spans) {
+  const result = [];
+  let from = -Infinity;
+  for (const [low, high] of [...spans].sort((first, second) => first[0] - second[0])) {
+    if (low > from) {
+      result.push({ low: from, high: low });
+    }
+    from = Math.max(from, high);
+  }
+  result.push({ low: from, high: Infinity });
+  return result;
+}
+
+// NOTE: The place of a lane in a stretch: its middle, or a lane off its edge when it is open.
+function schemeMiddle(stretch, fallback) {
+  if (Number.isFinite(stretch.low) && Number.isFinite(stretch.high)) {
+    return (stretch.low + stretch.high) / 2;
+  } else if (Number.isFinite(stretch.low)) {
+    return stretch.low + SCHEME_LANE;
+  } else if (Number.isFinite(stretch.high)) {
+    return stretch.high - SCHEME_LANE;
+  }
+  return fallback;
+}
+
+// NOTE: The gaps a detour may turn in: gaps between the columns of blocks first, then the sides of every block,
+// nearest to the end first; the stub of the end must be free.
+function schemeTurns(end, toward, boxes, skip) {
+  const gaps = schemeStretches(boxes.map((box) => [box.x - SCHEME_CLEAR, box.x + box.width + SCHEME_CLEAR]))
+    .map((stretch) => Object.assign({ x: schemeMiddle(stretch, end.x + toward * SCHEME_COLUMN_GAP / 2) },
+      stretch));
+  const sides = boxes.flatMap((box) => [box.x - SCHEME_CLEAR - SCHEME_LANE / 2,
+    box.x + box.width + SCHEME_CLEAR + SCHEME_LANE / 2]).map((x) => ({ x, low: x, high: x }));
+  const distance = (turn) => (turn.x - end.x) * toward;
+  return [...gaps, ...sides].filter((turn) => distance(turn) >= SCHEME_STUB &&
+    schemeFree(boxes, end, { x: turn.x, y: end.y }, skip))
+    .sort((first, second) => (first.low === first.high) - (second.low === second.high) ||
+      distance(first) - distance(second)).slice(0, SCHEME_TURNS)
+    .map((turn) => Object.assign(turn, toward > 0 ? { low: Math.max(turn.low, end.x + SCHEME_STUB) } :
+      { high: Math.min(turn.high, end.x - SCHEME_STUB) }));
+}
+
+// NOTE: The shortest detour over the nearest gaps and every channel between the blocks they pass; null when
+// no detour is free.
+function schemeDetour(source, target, boxes, ends) {
+  let best = null;
+  for (const first of schemeTurns(source, 1, boxes, ends.source)) {
+    for (const last of schemeTurns(target, -1, boxes, ends.target)) {
+      const left = Math.min(first.x, last.x);
+      const right = Math.max(first.x, last.x);
+      const channels = schemeStretches(boxes.filter((box) => box.x - SCHEME_CLEAR < right &&
+        box.x + box.width + SCHEME_CLEAR > left).map((box) => [box.y - SCHEME_CLEAR,
+        box.y + box.height + SCHEME_CLEAR]));
+      for (const channel of channels) {
+        const top = Math.min(source.y, target.y);
+        const bottom = Math.max(source.y, target.y);
+        const margin = Math.min(SCHEME_LANE / 2, (channel.high - channel.low) / 2);
+        const y = Math.min(channel.high - margin, Math.max(channel.low + margin,
+          Math.min(bottom, Math.max(top, schemeMiddle(channel, (top + bottom) / 2)))));
+        const cost = Math.abs(first.x - source.x) + Math.abs(y - source.y) + Math.abs(last.x - first.x) +
+          Math.abs(target.y - y) + Math.abs(target.x - last.x) + (first.low === first.high) * SCHEME_LANE +
+          (last.low === last.high) * SCHEME_LANE;
+        if ((!best || cost < best.cost) && schemeFree(boxes, { x: first.x, y: source.y }, { x: first.x, y }) &&
+          schemeFree(boxes, { x: first.x, y }, { x: last.x, y }) &&
+          schemeFree(boxes, { x: last.x, y }, { x: last.x, y: target.y })) {
+          best = { cost, first, last, y, channel };
+        }
+      }
+    }
+  }
+  return best;
+}
+
+// NOTE: A trunk is a vertical run of one output with stubs: horizontal runs from a fixed end (x, y) to the lane.
+// Channels are trunks too, turned by 90 degrees.
 function schemeLaneCrossings(trunks, lanes) {
   let count = 0;
   trunks.forEach((first, one) => trunks.forEach((second, other) => {
     const x = lanes[other];
-    const inside = (y) => y > second.top && y < second.bottom;
     if (one === other) {
       return;
     }
-    if (x > first.source.x && x < lanes[one] && inside(first.source.y)) {
-      count++;
-    }
-    for (const target of first.targets) {
-      if (x > lanes[one] && x < target.x && inside(target.y)) {
+    for (const stub of first.stubs) {
+      if (x > Math.min(stub.x, lanes[one]) && x < Math.max(stub.x, lanes[one]) && stub.y > second.top &&
+        stub.y < second.bottom) {
         count++;
       }
     }
@@ -791,6 +877,25 @@ function schemePermutations(items) {
   }
   return items.flatMap((item, index) => schemePermutations([...items.slice(0, index), ...items.slice(index + 1)])
     .map((rest) => [item, ...rest]));
+}
+
+// NOTE: A run of an output joins the trunk of the same output that would lie on it, else starts a trunk.
+function schemeJoin(trunks, net, x, low, high, stubs) {
+  let trunk = trunks.find((item) => item.net === net && Math.abs(item.x - x) < SCHEME_LANE);
+  if (!trunk) {
+    trunk = { net, x, low, high, stubs: [], top: Infinity, bottom: -Infinity, lane: x };
+    trunks.push(trunk);
+  }
+  trunk.low = Math.max(trunk.low, low);
+  trunk.high = Math.min(trunk.high, high);
+  for (const stub of stubs) {
+    if (!trunk.stubs.some((item) => item.x === stub.x && item.y === stub.y)) {
+      trunk.stubs.push(stub);
+    }
+    trunk.top = Math.min(trunk.top, stub.y);
+    trunk.bottom = Math.max(trunk.bottom, stub.y);
+  }
+  return trunk;
 }
 
 // NOTE: Trunks that would lie on each other form a cluster; it gets lanes around its middle in the order
@@ -810,10 +915,10 @@ function schemeLanes(trunks) {
     clusters.set(key, [...(clusters.get(key) || []), trunk]);
   });
   for (const cluster of clusters.values()) {
-    cluster.sort((first, second) => first.source.y - second.source.y);
+    cluster.sort((first, second) => first.stubs[0].y - second.stubs[0].y);
     const count = cluster.length;
-    const low = Math.max(...cluster.map((trunk) => trunk.source.x)) + SCHEME_STUB;
-    const high = Math.min(...cluster.flatMap((trunk) => trunk.targets.map((target) => target.x))) - SCHEME_STUB;
+    const low = Math.max(...cluster.map((trunk) => trunk.low));
+    const high = Math.min(...cluster.map((trunk) => trunk.high));
     const step = count > 1 && high > low ? Math.min(SCHEME_LANE, (high - low) / (count - 1)) : SCHEME_LANE;
     const half = step * (count - 1) / 2;
     const middle = cluster.reduce((sum, trunk) => sum + trunk.x, 0) / count;
@@ -1551,8 +1656,9 @@ class SchemeView {
   }
 
   // NOTE: The lanes of all links are planned at once from the model and kept until a block or a link changes;
-  // then every link is drawn again, as a move of one block may move the lanes of links far from it.
-  lane(edge) {
+  // then every link is drawn again, as a move of one block may move the lanes of links far from it. A route is
+  // the x of a trunk, a detour { first, y, last }, or null for the router manhattan.
+  route(edge) {
     if (this.routes.planned !== this.routes.version) {
       this.routes.planned = this.routes.version;
       this.planRoutes();
@@ -1581,10 +1687,14 @@ class SchemeView {
     return { x: position.x + args.x, y: position.y + args.y };
   }
 
+  // NOTE: Trunks get their lanes first; the channels of the detours then get theirs between the lanes of their
+  // trunks.
   planRoutes() {
     const lanes = new Map();
     const boxes = this.graph.getNodes().map((node) => Object.assign(node.getBBox(), { id: node.id }));
     const trunks = [];
+    const detours = [];
+    const plain = [];
     for (const edge of this.graph.getEdges()) {
       const sourceNode = edge.getSourceCell();
       const targetNode = edge.getTargetCell();
@@ -1595,27 +1705,39 @@ class SchemeView {
       }
       const source = this.portPoint(sourceNode, sourcePort);
       const target = this.portPoint(targetNode, targetPort);
-      const x = schemeTrunk(source, target, boxes, { source: sourceNode.id, target: targetNode.id });
-      lanes.set(edge.id, x);
-      if (x === null || Math.abs(source.y - target.y) < 1) {
-        continue;
-      }
+      const ends = { source: sourceNode.id, target: targetNode.id };
       const net = `${sourceNode.id}/${sourcePort}`;
-      let trunk = trunks.find((item) => item.net === net && Math.abs(item.x - x) < SCHEME_LANE);
-      if (!trunk) {
-        trunk = { net, x, source, targets: [], edges: [], top: source.y, bottom: source.y };
-        trunks.push(trunk);
+      const x = schemeTrunk(source, target, boxes, ends);
+      if (x !== null) {
+        lanes.set(edge.id, x);
+        if (Math.abs(source.y - target.y) >= 1) {
+          plain.push({ id: edge.id, trunk: schemeJoin(trunks, net, x, source.x + SCHEME_STUB,
+            target.x - SCHEME_STUB, [source, target]) });
+        }
+      } else {
+        const detour = schemeDetour(source, target, boxes, ends);
+        lanes.set(edge.id, null);
+        if (detour) {
+          detours.push({ id: edge.id, net, source, target, channel: detour.channel, y: detour.y,
+            first: schemeJoin(trunks, net, detour.first.x, detour.first.low, detour.first.high,
+              [source, { x: detour.last.x, y: detour.y }]),
+            last: schemeJoin(trunks, net, detour.last.x, detour.last.low, detour.last.high,
+              [{ x: detour.first.x, y: detour.y }, target]) });
+        }
       }
-      trunk.targets.push(target);
-      trunk.edges.push(edge.id);
-      trunk.top = Math.min(trunk.top, target.y);
-      trunk.bottom = Math.max(trunk.bottom, target.y);
     }
     schemeLanes(trunks);
-    for (const trunk of trunks) {
-      for (const id of trunk.edges) {
-        lanes.set(id, trunk.lane);
-      }
+    for (const link of plain) {
+      lanes.set(link.id, link.trunk.lane);
+    }
+    const channels = [];
+    for (const detour of detours) {
+      detour.run = schemeJoin(channels, detour.net, detour.y, detour.channel.low, detour.channel.high,
+        [{ x: detour.source.y, y: detour.first.lane }, { x: detour.target.y, y: detour.last.lane }]);
+    }
+    schemeLanes(channels);
+    for (const detour of detours) {
+      lanes.set(detour.id, { first: detour.first.lane, y: detour.run.lane, last: detour.last.lane });
     }
     this.routes.lanes = lanes;
   }

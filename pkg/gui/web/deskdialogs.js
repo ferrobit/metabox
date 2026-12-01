@@ -5,6 +5,7 @@
 // terminal emulator through a request to the server (the action then returns a promise).
 
 const TIMEFRAME_LABELS = ["M1", "M5", "M15", "M30", "H1", "H4", "D1"];
+const ROBOT_GROUPS = { server: "Robots of the server", demo: "Demo: sample robots" };
 const RUN_MODELS = [
   { key: "Real ticks", icon: "pulse", title: "Real ticks", text: "Stored ticks, exactly as they came." },
   { key: "Every tick", icon: "graph-scatter", title: "Every tick", text: "Ticks are built from M1 candles." },
@@ -272,8 +273,26 @@ function inputsGrid(program, values) {
   return box;
 }
 
+// NOTE: With the demo on, the list has two groups: the robots of the server, real ones, and the sample
+// robots of the demo.
+function robotOptions(select, selected) {
+  const option = (item) => new Option(`${item.name} · ${item.style}`, item.id);
+  const groups = [[ROBOT_GROUPS.server, desk.robots.filter((item) => item.server)],
+    [ROBOT_GROUPS.demo, desk.robots.filter((item) => !item.server)]].filter(([, items]) => items.length !== 0);
+  select.replaceChildren(...(groups.length < 2 ? desk.robots.map(option) : groups.map(([label, items]) => {
+    const group = document.createElement("optgroup");
+    group.label = label;
+    group.append(...items.map(option));
+    return group;
+  })));
+  if (selected !== undefined && [...select.options].some((item) => item.value === String(selected))) {
+    select.value = selected;
+  }
+  return select;
+}
+
 function robotPicker(context, selected, values) {
-  const program = selectOf(desk.robots.map((item) => [item.id, `${item.name} · ${item.style}`]), selected);
+  const program = robotOptions(selectOf([]), selected);
   const holder = element("div", "inputs-holder");
   const state = { program, grid: null };
   const fill = () => {

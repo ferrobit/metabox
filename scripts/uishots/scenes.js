@@ -120,6 +120,24 @@ const TURNS = Object.assign({}, PAIR, { 'GET /api/desk/terminals/[^/]+/plots$': 
 const NO_DEMO = { 'metabox.demo': 'off' };
 const emulated = (page) => page.waitForFunction(() => desk.model.terminals.some((item) => item.remote) &&
   desk.model.instances.some((item) => item.remote));
+// NOTE: The list of robots of the open dialog must have these groups (none: a plain list); it is then shown
+// open as a list box, as a picture of a native drop-down list cannot be taken.
+const robotGroups = (labels) => async (page) => {
+  const found = await page.evaluate(() => {
+    const select = [...document.querySelectorAll('dialog[open] select')].find((item) =>
+      [...item.options].some((option) => option.value.startsWith('standard:')));
+    const groups = [...select.querySelectorAll('optgroup')];
+    select.size = Math.min(select.options.length + groups.length, 16);
+    Object.assign(select.style, { height: 'auto', backgroundImage: 'none', padding: '4px' });
+    return { groups: groups.map((group) => ({ label: group.label,
+      server: [...group.children].every((option) => desk.robot(option.value).server) })),
+    plain: [...select.children].every((item) => item.tagName === 'OPTION') };
+  });
+  const wanted = labels.map((label, index) => ({ label, server: index === 0 }));
+  if (labels.length === 0 ? !found.plain : JSON.stringify(found.groups) !== JSON.stringify(wanted)) {
+    throw new Error(`the list of robots must have the groups ${JSON.stringify(wanted)}: ${JSON.stringify(found)}`);
+  }
+};
 
 // NOTE: Puts the pointer on a handle of a cursor of the chart (a breakpoint, the start of the replay): its
 // bar with the time and the button shows up. With a shift the handle is dragged that far and held.
@@ -471,6 +489,7 @@ const schemeBlock = (id, button) => async (page) => {
 };
 const minimax = steps(side('blocks'), scheme('Minimax'));
 const maCross = steps(side('blocks'), standard('MA Cross'));
+const minimaxStandard = steps(side('blocks'), standard('Minimax'));
 // NOTE: The list of schemes has the copy once the copy is written.
 const copied = { done: false };
 const COPIED = {
@@ -538,19 +557,33 @@ const schemeScrolled = (key, dx, dy) => async (page) => {
     throw new Error(`${key}+Wheel must move the scheme by ${dx}, ${dy}: ${JSON.stringify([before, after])}`);
   }
 };
-// NOTE: Links of different outputs must not lie on each other, and a link with one trunk has straight ends
-// of the same length (up to the lanes of its gap).
+// NOTE: Links of different outputs must not lie on each other, a link with one trunk between two columns has
+// straight ends of the same length (up to the lanes of its gap), and no link passes a block: a long link
+// takes a detour.
 const schemeRoutes = (spread) => async (page) => {
   const problems = await page.evaluate((spread) => {
     const view = views.get(dock.activePanel.id);
+    const boxes = view.graph.getNodes().map((node) => Object.assign(node.getBBox(), { id: node.id }));
     const links = view.graph.getEdges().map((edge) => {
       const cell = view.graph.findViewByCell(edge);
       const points = [cell.sourceAnchor, ...cell.routePoints, cell.targetAnchor];
       return { name: `${edge.getSourceCell().getData().id}.${edge.getSourcePortId()}->` +
         `${edge.getTargetCell().getData().id}.${edge.getTargetPortId()}`,
-      net: `${edge.getSourceCellId()}/${edge.getSourcePortId()}`, points };
+      net: `${edge.getSourceCellId()}/${edge.getSourcePortId()}`, points,
+      ends: [edge.getSourceCellId(), edge.getTargetCellId()] };
     });
     const result = [];
+    for (const link of links) {
+      for (let i = 1; i < link.points.length; i++) {
+        const [a, b] = [link.points[i - 1], link.points[i]];
+        const box = boxes.find((item) => !link.ends.includes(item.id) &&
+          Math.max(a.x, b.x) > item.x + 1 && Math.min(a.x, b.x) < item.x + item.width - 1 &&
+          Math.max(a.y, b.y) > item.y + 1 && Math.min(a.y, b.y) < item.y + item.height - 1);
+        if (box) {
+          result.push(`${link.name} passes ${view.graph.getCellById(box.id).getData().id}`);
+        }
+      }
+    }
     const overlap = (a1, a2, b1, b2) => Math.min(Math.max(a1, a2), Math.max(b1, b2)) -
       Math.max(Math.min(a1, a2), Math.min(b1, b2)) > 1;
     links.forEach((first, one) => links.slice(one + 1).forEach((second) => {
@@ -568,7 +601,9 @@ const schemeRoutes = (spread) => async (page) => {
         }
       }
     }));
-    for (const link of links.filter((item) => item.points.length === 4)) {
+    const short = (link) => !boxes.some((box) => box.x < link.points[link.points.length - 1].x - 1 &&
+      box.x + box.width > link.points[0].x + 1);
+    for (const link of links.filter((item) => item.points.length === 4 && short(item))) {
       const [source, bend, , target] = link.points;
       const ends = [bend.x - source.x, target.x - link.points[2].x];
       if (Math.abs(ends[0] - ends[1]) > spread) {
@@ -981,6 +1016,14 @@ const scenes = [
     command('terminals.disconnectAll'), command('trade.newOrder')) },
   { group: 'Dialogs', name: 'dialog-attach', title: 'Attach a robot to a symbol', run: (page) =>
     page.evaluate(() => openAttachDialog({ robot: 'grid-master', terminal: 'mt5-main', symbol: 'XAUUSD' })) },
+  { group: 'Dialogs', name: 'dialog-attach-groups', size: TALL,
+    title: 'Attach Robot: the robots of the server and the sample robots of the demo are two groups of the list',
+    run: steps((page) => page.evaluate(() => openAttachDialog({ robot: 'standard:minimax', terminal: 'mt5-main',
+      symbol: 'EURUSD' })), robotGroups(['Robots of the server', 'Demo: sample robots'])) },
+  { group: 'Dialogs', name: 'dialog-attach-no-demo', size: TALL,
+    title: 'Attach Robot with the demo off: only the robots of the server, no groups',
+    storage: NO_DEMO, mock: EMULATOR, run: steps(emulated, (page) => page.evaluate(() =>
+      openAttachDialog({ robot: 'standard:minimax' })), robotGroups([])) },
   { group: 'Dialogs', name: 'dialog-robot-inputs', size: TALL,
     title: 'Inputs of a robot that works already: every number is tuned in the window, the replay starts again',
     mock: PAIR, run: steps(emulated, call('openInputsDialog', 'bot-5002')) },
@@ -1271,6 +1314,16 @@ const scenes = [
     run: side('blocks') },
   { group: 'Scheme', name: 'scheme-blocks-filter', title: 'Blocks filtered by "ac": Accum only',
     run: steps(side('blocks'), (page) => page.locator('.blocks-side input[type=search]').fill('ac')) },
+  { group: 'Scheme', name: 'scheme-blocks-cycles',
+    title: 'Blocks of the group Cycles, the parts of Minimax, beside the standard scheme Minimax',
+    run: steps(minimaxStandard, (page) => page.locator('.blocks-side input[type=search]').fill('cycles'),
+      async (page) => {
+        const names = await page.locator('.blocks-side .block-row').evaluateAll((rows) =>
+          rows.map((row) => row.dataset.block));
+        if (names.join() !== 'cycles.Samples,cycles.Dip,cycles.Lowpass,cycles.Noise') {
+          throw new Error(`the group Cycles must list Samples, Dip, Lowpass and Noise: ${names}`);
+        }
+      }) },
   { group: 'Scheme', name: 'scheme-page', title: 'Scheme Minimax: blocks, typed ports, links and the zoom controls',
     run: minimax },
   { group: 'Scheme', name: 'scheme-page-light', title: 'Scheme Minimax, light theme', theme: 'themeModernLight',
@@ -1372,6 +1425,27 @@ const scenes = [
     run: steps(maCross, schemeArrange, schemeRoutes(12)) },
   { group: 'Scheme', name: 'scheme-arrange-minimax', title: 'Arrange of Minimax: even ends of the links',
     run: steps(minimax, schemeArrange, schemeRoutes(12)) },
+  { group: 'Scheme', name: 'scheme-standard-minimax',
+    title: 'Standard Minimax as saved: long links take detours in lanes, no link passes a block',
+    run: steps(minimaxStandard, schemeRoutes(Infinity)) },
+  { group: 'Scheme', name: 'scheme-standard-minimax-arrange',
+    title: 'Arrange of standard Minimax: long links in lanes, even ends of the short links',
+    run: steps(minimaxStandard, schemeArrange, schemeRoutes(12)) },
+  { group: 'Scheme', name: 'scheme-detour-backward',
+    title: 'A link back to the left goes around the blocks in its own lanes',
+    run: steps(minimax, async (page) => {
+      const from = await schemePoint(page, 'spectrum1');
+      const column = await schemePoint(page, 'accum2');
+      const row = await schemePoint(page, 'tick1');
+      await mouseDrag(page, from, { x: column.x, y: row.y });
+      const route = await page.evaluate(() => {
+        const view = views.get(dock.activePanel.id);
+        return view.route(view.graph.getEdges().find((item) => item.getTargetCell().getData().id === 'spectrum1'));
+      });
+      if (!route || typeof route !== 'object') {
+        throw new Error(`the link back must take a detour: ${JSON.stringify(route)}`);
+      }
+    }, schemeRoutes(Infinity)) },
   { group: 'Scheme', name: 'scheme-link-hover', title: 'The link under the mouse is drawn on top in its own color',
     run: steps(maCross, schemeArrange, async (page) => {
       const box = await page.evaluate(() => {

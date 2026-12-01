@@ -21,6 +21,30 @@ move to the sections below.
 - [x] Stand `scripts/dragcheck.js` (Electron under X11).
 - [ ] Not checked: WebKitGTK window, KWin on the user's desktop.
 
+### Now: Minimax as a scheme, lanes of long links, demo robots apart (2026-12-01)
+
+- [x] Blocks of the group Cycles `cycles.Samples`, `cycles.Dip`,
+      `cycles.Lowpass`, `cycles.Noise` and `trade.Swing`: Minimax taken
+      apart; `Array.Drop` lets the oldest samples go.
+- [x] History of a scheme: `synapse.Historian`, `Engine.History/Replay/
+      Primed`, `Init.Replay`; the scheme robot copies the ticks and asks
+      again 3 times as Minimax does.
+- [x] Standard scheme Minimax (6 blocks, 10 links, laid out by Arrange):
+      the same deals, balance, positions, trade journal and lines as the
+      robot for the defaults and 5 variants (`TestScheme_Minimax`).
+- [x] Long links and links back take a detour: a gap after the output, a
+      channel free of blocks, a gap before the input; channels get lanes as
+      trunks do (stands `scheme-standard-minimax`,
+      `scheme-standard-minimax-arrange`, `scheme-detour-backward`; the
+      route check also fails a link over a block).
+- [x] Attach Robot and New Test Run: the robots of the server and the
+      sample robots of the demo are two groups of the list
+      (`dialog-attach-groups`, `dialog-attach-no-demo`).
+- [x] Palette group Cycles (`scheme-blocks-cycles`).
+- [ ] Not checked: `make` on the device (`pkg/server`, `pkg/desk`).
+- [ ] A detour runs along one straight channel; a channel that jogs in the
+      gaps of the columns would keep long links nearer to their blocks.
+
 ### Now: synapse transform blocks (2026-11-30)
 
 - [x] `quote.Time` holds real Unix microseconds (56 bits, 8 bits of flags).
@@ -70,8 +94,8 @@ move to the sections below.
 - [x] The link under the mouse and its arrow turn amber
       (`scheme-link-hover`).
 - [x] Block head on one line: bold type, id next to it.
-- [ ] Long links that cross a column still go around the blocks the old way
-      (manhattan); no lanes for them yet.
+- [x] Long links that cross a column take a detour with lanes (see the
+      Minimax section above).
 
 ### Now: moving around a scheme (2026-12-01)
 
@@ -94,8 +118,7 @@ move to the sections below.
       balance, journal and lines as the robot MA Cross (`TestScheme_MaCross`).
 - [x] `GET /api/synapse/standard[/{name}]`; section Standard in Blocks, the
       scheme opens read-only, Copy to My Schemes makes an editable copy.
-- [ ] Minimax as a scheme: blocks of its filter (Bessel, Butterworth,
-      Chebyshev), the first dip of the spectrum and the noise band.
+- [x] Minimax as a scheme (see the section above).
 - [ ] Inputs of a scheme robot in the attach dialog (now its values are only
       in the scheme).
 - [ ] `chart.Line` adds a point only when the value changes (MA Cross adds
