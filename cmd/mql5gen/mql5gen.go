@@ -9,6 +9,7 @@ import (
 	"go/token"
 	"hash/fnv"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -145,14 +146,15 @@ var snakePattern = regexp.MustCompile(`([a-z0-9])([A-Z])`)
 
 func main() {
 	root := flag.String("root", ".", "project root")
+	formatter := flag.String("clang-format", "clang-format", "formatter of the MQL5 files")
 	flag.Parse()
-	if err := run(*root); err != nil {
+	if err := run(*root, *formatter); err != nil {
 		fmt.Fprintf(os.Stderr, "mql5gen failed: %v\n", err)
 		os.Exit(1)
 	}
 }
 
-func run(root string) error {
+func run(root, formatter string) error {
 	model := makeModel()
 	if err := model.parseSource(filepath.Join(root, sourcePath),
 		filepath.Join(root, typesPath)); err != nil {
@@ -173,7 +175,10 @@ func run(root string) error {
 		return fmt.Errorf("failed to generate MQL5 files: %w", err)
 	} else {
 		for _, name := range fileOrder {
-			if err = writeFile(filepath.Join(target, name+".mqh"), files[name]); err != nil {
+			path := filepath.Join(target, name+".mqh")
+			if text, err := formatSource(formatter, path, files[name]); err != nil {
+				return err
+			} else if err = writeFile(path, text); err != nil {
 				return err
 			}
 		}
@@ -195,10 +200,25 @@ func run(root string) error {
 }
 
 func writeFile(path, text string) error {
-	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+	// NOTE: An unchanged file keeps its modification time, `make ex5` looks at it.
+	if data, err := os.ReadFile(path); err == nil && string(data) == text {
+		return nil
+	} else if err = os.WriteFile(path, []byte(text), 0o644); err != nil {
 		return fmt.Errorf("failed to write '%v': %w", path, err)
 	}
 	return nil
+}
+
+func formatSource(formatter, path, text string) (string, error) {
+	// NOTE: The text is formatted here, so it equals the file that `make format` leaves.
+	command := exec.Command(formatter, "--style=file", "--assume-filename="+path)
+	command.Stdin = strings.NewReader(text)
+	command.Stderr = os.Stderr
+	if result, err := command.Output(); err != nil {
+		return "", fmt.Errorf("failed to format '%v' with '%v': %w", path, formatter, err)
+	} else {
+		return string(result), nil
+	}
 }
 
 func parseDir(path string, skip string) ([]*ast.File, []string, error) {

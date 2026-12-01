@@ -490,6 +490,19 @@ const schemeBlock = (id, button) => async (page) => {
 const minimax = steps(side('blocks'), scheme('Minimax'));
 const maCross = steps(side('blocks'), standard('MA Cross'));
 const minimaxStandard = steps(side('blocks'), standard('Minimax'));
+const wavesLab = steps(side('blocks'), scheme('Waves lab'));
+// NOTE: The title of a block of the active scheme and the types of its ports, by the id of the block.
+const schemeTyped = (id, title, ports) => async (page) => {
+  const found = await page.evaluate((id) => {
+    const view = views.get(dock.activePanel.id);
+    const node = view.graph.getNodes().find((item) => item.getData().id === id);
+    return node ? { title: node.attr('title/text'), ports: Object.fromEntries(node.getPorts().map((port) =>
+      [port.id, port.data.type])), links: view.graph.getEdges().length } : null;
+  }, id);
+  if (!found || found.title !== title || Object.entries(ports).some(([port, type]) => found.ports[port] !== type)) {
+    throw new Error(`${id} must be ${title} with ports ${JSON.stringify(ports)}: ${JSON.stringify(found)}`);
+  }
+};
 // NOTE: The list of schemes has the copy once the copy is written.
 const copied = { done: false };
 const COPIED = {
@@ -1324,6 +1337,41 @@ const scenes = [
           throw new Error(`the group Cycles must list Samples, Dip, Lowpass and Noise: ${names}`);
         }
       }) },
+  { group: 'Scheme', name: 'scheme-blocks-math',
+    title: 'Blocks of the group Math: Const, the blocks of two operands with three variants, the functions',
+    run: steps(side('blocks'), (page) => page.locator('.blocks-side input[type=search]').fill('math'),
+      async (page) => {
+        const rows = await page.locator('.blocks-side .block-row').evaluateAll((items) =>
+          items.map((row) => [row.dataset.block, row.textContent + row.title]));
+        const names = rows.map(([block]) => block.replace('math.', '')).join();
+        if (names !== 'Const,Add,Sub,Mul,Div,Mod,Pow,Min,Max,Neg,Abs,Sign,Sqrt,Ln,Log,Exp,Floor,Ceil,Round,Trunc,' +
+          'Sin,Cos,Tan,Asin,Acos,Atan') {
+          throw new Error(`the group Math lists ${names}`);
+        } else if (!rows[1][1].includes('T, U → TArray[Point], Double') ||
+          !rows[1][1].includes('(Array[Point], Double), (Double, Double), (Array[Point], Array[Point])')) {
+          throw new Error(`Add must tell its ports and variants: ${rows[1][1]}`);
+        }
+      }) },
+  { group: 'Scheme', name: 'scheme-math-link',
+    title: 'Sub dropped open (Sub[T, U]), linked from a series (Sub[Array, Double]), then from another one ' +
+      '(Sub[Array, Array])',
+    run: steps(minimax, schemeDrop('math.Sub', 1000, 560),
+      schemeTyped('sub1', 'Sub[T, U]', { 'in:A': '*T', 'in:B': '*U', 'out:Out': 'T' }),
+      schemeLink('bid1', 'out:Bid', 'sub1', 'in:A'),
+      schemeTyped('sub1', 'Sub[T, U]', { 'in:A': '*T' }),
+      schemeLink('accum1', 'out:Out', 'sub1', 'in:A'),
+      schemeTyped('sub1', 'Sub[Array, Double]', { 'in:A': '*synapse.Array[quote.Point]', 'in:B': '*quote.Double',
+        'out:Out': 'synapse.Array[quote.Point]' }),
+      schemeLink('accum2', 'out:Out', 'sub1', 'in:B'),
+      schemeTyped('sub1', 'Sub[Array, Array]', { 'in:B': '*synapse.Array[quote.Point]',
+        'out:Out': 'synapse.Array[quote.Point]' }),
+      (page) => page.waitForTimeout(LAYOUT_PAUSE)) },
+  { group: 'Scheme', name: 'scheme-waves-lab',
+    title: 'Scheme Waves lab: Fourier, Filter, Restore, Sub and the chart blocks Pane, Curve and Spectrum',
+    run: steps(wavesLab, schemeTyped('sub1', 'Sub[Array, Array]', {}), schemeTyped('restore1', 'Restore', {}),
+      schemeRoutes(12)) },
+  { group: 'Scheme', name: 'scheme-waves-lab-arrange', title: 'Arrange of Waves lab keeps the links off the blocks',
+    run: steps(wavesLab, schemeArrange, schemeRoutes(12)) },
   { group: 'Scheme', name: 'scheme-page', title: 'Scheme Minimax: blocks, typed ports, links and the zoom controls',
     run: minimax },
   { group: 'Scheme', name: 'scheme-page-light', title: 'Scheme Minimax, light theme', theme: 'themeModernLight',

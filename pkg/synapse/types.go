@@ -24,11 +24,18 @@ type Wave struct {
 	Value  complex128
 }
 
+// NOTE: Pane is a pane of the chart under the prices: the indicators linked to one pane draw in it
+// together, Title names it.
+type Pane struct {
+	Title string
+}
+
 type Array[T any] struct {
 	capacity int
 	offset   int
 	length   int
 	pushed   uint64
+	version  uint64
 	buffer   unsafe.Pointer
 }
 

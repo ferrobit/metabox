@@ -16,6 +16,7 @@ const SYNAPSE_GROUPS = {
   logic: { title: "Logic", icon: "symbol-operator", tone: "var(--csv-5)" },
   cycles: { title: "Cycles", icon: "sync", tone: "color-mix(in srgb, var(--link) 50%, var(--csv-4))" },
   trade: { title: "Trade", icon: "arrow-swap", tone: "var(--up)" },
+  math: { title: "Math", icon: "symbol-numeric", tone: "color-mix(in srgb, var(--csv-3) 50%, var(--csv-5))" },
   chart: { title: "Chart", icon: "graph", tone: "var(--csv-2)" },
 };
 const SYNAPSE_TONES = ["var(--csv-0)", "var(--csv-2)", "var(--csv-3)", "var(--csv-5)", "var(--csv-1)", "var(--csv-4)",
@@ -38,6 +39,7 @@ const SCHEME_MAP_KEY = "metabox.scheme.minimap";
 const SCHEME_STUB = 16;
 const SCHEME_LANE = 12;
 const SCHEME_CLEAR = 6;
+const SYNAPSE_LETTERS = ["T", "U", "V", "W"];
 const SCHEME_TURNS = 3;
 const SCHEME_COLUMN_GAP = 96;
 const SCHEME_BLOCK_GAP = 28;
@@ -131,7 +133,7 @@ function synapseGroup(group) {
 // an output and the input that takes it have the same color.
 function synapseTone(type) {
   const short = synapseShort(type);
-  if (/\bT\b/.test(short)) {
+  if (/\b[TUVW]\b/.test(short)) {
     return "var(--muted)";
   }
   if (!synapse.tones) {
@@ -154,15 +156,56 @@ function synapseGeneric(block) {
   return block.variants.length > 1;
 }
 
-// NOTE: An open generic block shows its ports with the parameter of its type as T: the parameter is the
-// part of the variant type in brackets (quote.Point of generic.Accum[quote.Point]).
-function synapseOpenType(variant, type) {
-  const match = /\[(.+)\]$/.exec(variant.type);
-  return match ? type.split(match[1]).join("T") : type;
+// NOTE: The parameters of a generic type are the parts of the type in brackets, split at the commas outside of
+// inner brackets: quote.Point of generic.Accum[quote.Point], synapse.Array[quote.Point] and quote.Double of
+// math.Add[synapse.Array[quote.Point],quote.Double].
+function synapseParameters(type) {
+  const open = type.indexOf("[");
+  if (open < 0 || !type.endsWith("]")) {
+    return [];
+  }
+  const result = [];
+  let depth = 0;
+  let start = open + 1;
+  for (let index = start; index < type.length - 1; index++) {
+    if (type[index] === "[") {
+      depth++;
+    } else if (type[index] === "]") {
+      depth--;
+    } else if (type[index] === "," && depth === 0) {
+      result.push(type.slice(start, index));
+      start = index + 1;
+    }
+  }
+  result.push(type.slice(start, type.length - 1));
+  return result;
 }
 
+// NOTE: An open generic block shows its ports with the parameters of its type as T, U and so on, in the order
+// of the first variant (its parameters differ, so every port tells which one it takes).
+function synapseOpenType(variant, type) {
+  const letters = synapseParameters(variant.type).map((parameter, index) => [parameter, SYNAPSE_LETTERS[index]])
+    .sort((first, second) => second[0].length - first[0].length);
+  return letters.reduce((result, [parameter, letter]) => result.split(parameter).join(letter), type);
+}
+
+// NOTE: The title of a block with several parameters names each one without its own parameters (Sub[Array,
+// Array] for two series of points): the whole type does not fit the head, the ports tell it by their colors.
 function synapseTitle(block, type) {
-  return type ? synapseShort(type) : synapseGeneric(block) ? `${block.name}[T]` : block.name;
+  const parameters = type ? synapseParameters(type) : [];
+  if (parameters.length > 1) {
+    return `${block.name}[${parameters.map((parameter) => synapseShort(parameter).replace(/\[.*$/, ""))
+      .join(", ")}]`;
+  } else if (type) {
+    return synapseShort(type);
+  }
+  const count = synapseParameters(block.variants[0].type).length;
+  return synapseGeneric(block) ? `${block.name}[${SYNAPSE_LETTERS.slice(0, count).join(", ")}]` : block.name;
+}
+
+function synapseVariantName(variant) {
+  const parameters = synapseParameters(variant.type).map(synapseShort);
+  return parameters.length > 1 ? `(${parameters.join(", ")})` : parameters[0] || synapseShort(variant.type);
 }
 
 function synapsePorts(variant, open) {
@@ -594,18 +637,19 @@ class BlocksSide {
     const generic = synapseGeneric(block);
     const mark = icon(group.icon, "block-mark");
     mark.style.color = group.tone;
-    const types = block.variants.map((variant) => synapseShort(/\[(.+)\]$/.exec(variant.type) ?
-      /\[(.+)\]$/.exec(variant.type)[1] : variant.type));
+    const types = block.variants.map(synapseVariantName);
+    const kinds = [...new Set(block.variants.flatMap((variant) => synapseParameters(variant.type)))]
+      .map(synapseShort);
     const row = listRow({
       mark, title: block.name, pills: generic ? [pill(`${block.variants.length} types`)] : [],
       sub: synapsePorts(block.variants[0], generic) || "No ports",
-      note: generic ? types.join(", ") : "",
+      note: generic ? kinds.join(", ") : "",
       open: () => this.add(block),
       menu: () => [{ label: "Add to Scheme", action: () => this.add(block) }],
     });
     row.classList.add("block-row");
     row.dataset.block = synapseBase(block);
-    row.title = generic ? `${block.name}: the type comes from the first link (${types.join(", ")}). ` +
+    row.title = generic ? `${block.name}: the type comes from the links (${types.join(", ")}). ` +
       "Drag it onto a scheme." : `${block.name}: drag it onto a scheme.`;
     row.addEventListener("mousedown", (event) => {
       const view = activeScheme();
@@ -1541,20 +1585,41 @@ class SchemeView {
       other !== edge && other.getTargetPortId() === targetPort && other.getTargetCell() === targetCell)) {
       return false;
     }
-    return this.variantFor(targetCell, targetPort, sourceCell.getPort(sourcePort).data.type) !== null;
+    return this.variantFor(targetCell, targetPort, sourceCell.getPort(sourcePort).data.type, edge) !== null;
   }
 
-  variantFor(node, portId, type) {
+  // NOTE: A block takes the variant that fits all its links: the one it has when that fits, else the first one
+  // that does. A variant fits when its inputs take the types of the outputs linked to them (the new link to
+  // portId too) and its outputs that are linked keep their types. The link being made (skip) is left out.
+  variantFor(node, portId, type, skip = null) {
     const record = node.getData();
     const block = synapse.block(record.block);
     if (!block) {
       return null;
     }
-    const name = portId.slice(3);
-    const candidates = record.type ? block.variants.filter((variant) => variant.type === record.type) :
-      block.variants;
-    return candidates.find((variant) => variant.in.some((input) => input.name === name &&
-      input.type === `*${type}`)) || null;
+    const wanted = new Map([[portId.slice(3), `*${type}`]]);
+    const kept = new Map();
+    for (const edge of this.graph.getConnectedEdges(node)) {
+      if (edge === skip) {
+        continue;
+      } else if (edge.getTargetCell() === node && edge.getTargetPortId() !== portId) {
+        const source = edge.getSourceCell();
+        const port = source && source.getPort(edge.getSourcePortId());
+        if (port) {
+          wanted.set(edge.getTargetPortId().slice(3), `*${port.data.type}`);
+        }
+      } else if (edge.getSourceCell() === node) {
+        const port = node.getPort(edge.getSourcePortId());
+        if (port) {
+          kept.set(edge.getSourcePortId().slice(4), port.data.type);
+        }
+      }
+    }
+    const fits = (variant) => [...wanted].every(([name, wantedType]) => variant.in.some((input) =>
+      input.name === name && input.type === wantedType)) && [...kept].every(([name, keptType]) =>
+      variant.out.some((output) => output.name === name && output.type === keptType));
+    const current = record.type ? block.variants.find((variant) => variant.type === record.type) : null;
+    return current && fits(current) ? current : block.variants.find(fits) || null;
   }
 
   narrow(edge) {
@@ -1565,8 +1630,8 @@ class SchemeView {
     }
     const type = source.getPort(edge.getSourcePortId()).data.type;
     const record = target.getData();
-    const variant = this.variantFor(target, edge.getTargetPortId(), type);
-    if (variant && !record.type) {
+    const variant = this.variantFor(target, edge.getTargetPortId(), type, edge);
+    if (variant && variant.type !== record.type) {
       this.retype(target, variant.type);
     }
   }

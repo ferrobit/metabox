@@ -12,6 +12,7 @@ import (
 	"orion.io/tools/metabox/pkg/synapse/blocks/generic"
 	"orion.io/tools/metabox/pkg/synapse/blocks/logic"
 	"orion.io/tools/metabox/pkg/synapse/blocks/market"
+	"orion.io/tools/metabox/pkg/synapse/blocks/math"
 	"orion.io/tools/metabox/pkg/synapse/blocks/series"
 	"orion.io/tools/metabox/pkg/synapse/blocks/trade"
 	"orion.io/tools/metabox/pkg/synapse/blocks/transform"
@@ -28,6 +29,12 @@ func NewRegistry() (*synapse.Registry, error) {
 		single(registry),
 		cyclic(registry),
 		trading(registry),
+		add[math.Const](registry),
+		operations[synapse.Array[synapse.Point], synapse.Double](registry),
+		operations[synapse.Double, synapse.Double](registry),
+		operations[synapse.Array[synapse.Point], synapse.Array[synapse.Point]](registry),
+		functions[synapse.Array[synapse.Point]](registry),
+		functions[synapse.Double](registry),
 		sinks(registry),
 	); err != nil {
 		return nil, fmt.Errorf("failed to register blocks: %w", err)
@@ -49,6 +56,43 @@ func plain[T any](registry *synapse.Registry) error {
 	)
 }
 
+// NOTE: The math blocks of two operands come in three variants: a series and a number (the first,
+// shown while the block is open), two numbers and two series.
+func operations[T, U math.Operand](registry *synapse.Registry) error {
+	return errors.Join(
+		add[math.Add[T, U]](registry),
+		add[math.Sub[T, U]](registry),
+		add[math.Mul[T, U]](registry),
+		add[math.Div[T, U]](registry),
+		add[math.Mod[T, U]](registry),
+		add[math.Pow[T, U]](registry),
+		add[math.Min[T, U]](registry),
+		add[math.Max[T, U]](registry),
+	)
+}
+
+func functions[T math.Operand](registry *synapse.Registry) error {
+	return errors.Join(
+		add[math.Neg[T]](registry),
+		add[math.Abs[T]](registry),
+		add[math.Sign[T]](registry),
+		add[math.Sqrt[T]](registry),
+		add[math.Ln[T]](registry),
+		add[math.Log[T]](registry),
+		add[math.Exp[T]](registry),
+		add[math.Floor[T]](registry),
+		add[math.Ceil[T]](registry),
+		add[math.Round[T]](registry),
+		add[math.Trunc[T]](registry),
+		add[math.Sin[T]](registry),
+		add[math.Cos[T]](registry),
+		add[math.Tan[T]](registry),
+		add[math.Asin[T]](registry),
+		add[math.Acos[T]](registry),
+		add[math.Atan[T]](registry),
+	)
+}
+
 func sources(registry *synapse.Registry) error {
 	return errors.Join(
 		add[market.Bid](registry),
@@ -63,6 +107,8 @@ func single(registry *synapse.Registry) error {
 		add[average.SMA](registry),
 		add[transform.Fourier](registry),
 		add[transform.Wavelet](registry),
+		add[transform.Filter](registry),
+		add[transform.Restore](registry),
 		add[logic.Cross](registry),
 	)
 }
@@ -86,7 +132,9 @@ func trading(registry *synapse.Registry) error {
 
 func sinks(registry *synapse.Registry) error {
 	return errors.Join(
-		add[chart.Spectrum](registry),
+		add[chart.Pane](registry),
 		add[chart.Line](registry),
+		add[chart.Curve](registry),
+		add[chart.Spectrum](registry),
 	)
 }

@@ -3,6 +3,8 @@ package blocks
 import (
 	"encoding/json"
 	"math"
+	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -17,6 +19,7 @@ import (
 	"orion.io/tools/metabox/pkg/synapse/blocks/generic"
 	"orion.io/tools/metabox/pkg/synapse/blocks/logic"
 	"orion.io/tools/metabox/pkg/synapse/blocks/market"
+	blockmath "orion.io/tools/metabox/pkg/synapse/blocks/math"
 	"orion.io/tools/metabox/pkg/synapse/blocks/series"
 	"orion.io/tools/metabox/pkg/synapse/blocks/trade"
 	"orion.io/tools/metabox/pkg/synapse/blocks/transform"
@@ -33,10 +36,21 @@ type testChart struct {
 	values []float64
 }
 
+type testPicture struct {
+	robot.NilChart
+	plots    []robot.Plot
+	times    []int64
+	pictures [][]float64
+	shapes   [][]float64
+}
+
 var (
-	_ robot.Journal = &testJournal{}
-	_ robot.Chart   = &testChart{}
-	_ robot.Line    = &testChart{}
+	_ robot.Journal  = &testJournal{}
+	_ robot.Chart    = &testChart{}
+	_ robot.Line     = &testChart{}
+	_ robot.Chart    = &testPicture{}
+	_ robot.Spectrum = &testPicture{}
+	_ robot.Curve    = &testPicture{}
 )
 
 func (self *testJournal) Record(level robot.Level, text string) {
@@ -50,6 +64,52 @@ func (self *testChart) Line(plot robot.Plot) robot.Line {
 
 func (self *testChart) Add(time int64, value float64) {
 	self.times, self.values = append(self.times, time), append(self.values, value)
+}
+
+func (self *testPicture) Spectrum(plot robot.Plot) robot.Spectrum {
+	self.plots = append(self.plots, plot)
+	return self
+}
+
+func (self *testPicture) Curve(plot robot.Plot) robot.Curve {
+	self.plots = append(self.plots, plot)
+	return self
+}
+
+func (self *testPicture) Set(time int64, levels []float64, top, window, picked float64,
+	span int64) {
+	self.times, self.pictures = append(self.times, time), append(self.pictures, slices.Clone(levels))
+	self.shapes = append(self.shapes, []float64{top, window, picked, float64(span)})
+}
+
+func (self *testPicture) Draw(time int64, span int64, values []float64) {
+	self.times, self.pictures = append(self.times, time), append(self.pictures, slices.Clone(values))
+	self.shapes = append(self.shapes, []float64{float64(span)})
+}
+
+func testNumber(t *testing.T, registry *synapse.Registry, name string,
+	inputs ...*synapse.Double) float64 {
+	block, err := registry.Create(name)
+	require.NoError(t, err)
+	value := reflect.ValueOf(block).Elem()
+	for index, input := range inputs {
+		value.FieldByName("In").Field(index).Set(reflect.ValueOf(input))
+	}
+	require.NoError(t, block.Init(&synapse.Init{Arena: synapse.NewArena(1024)}))
+	require.NoError(t, block.Run())
+	return float64(value.FieldByName("Out").Field(0).Interface().(synapse.Double))
+}
+
+func testPoints(series *synapse.Array[synapse.Point]) []float64 {
+	result := make([]float64, series.Length())
+	for index := range result {
+		result[index] = float64(series.Get(index).Price)
+	}
+	return result
+}
+
+func testPoint(seconds uint64, price synapse.Double) synapse.Point {
+	return synapse.Point{Time: quote.NewTime(seconds*1000000, 0), Price: price}
 }
 
 func testTick(seconds uint64, bid synapse.Double) synapse.Tick {
@@ -143,6 +203,43 @@ func TestCross_Run(t *testing.T) {
 	require.Zero(t, cross.Out.Signal)
 }
 
+func TestCurve_Run(t *testing.T) {
+	arena := synapse.NewArena(1024)
+	curve := &chart.Curve{}
+	require.NoError(t, synapse.ResetConf(curve))
+	require.Equal(t, 512, curve.Conf.Points)
+	require.ErrorContains(t, curve.Init(nil), "unexpected <nil> input 'In'")
+	input, err := synapse.NewArray[synapse.Point](arena, 8)
+	require.NoError(t, err)
+	curve.In.In = &input
+	require.ErrorContains(t, curve.Init(nil), "unexpected <nil> init")
+	curve.Conf.Points = 1
+	require.ErrorContains(t, curve.Init(&synapse.Init{}), "invalid number of points (1)")
+	curve.Conf.Points = 5
+	require.NoError(t, curve.Init(&synapse.Init{Name: "curve1"}))
+	input.Push(testPoint(1, 1))
+	require.NoError(t, curve.Run())
+	target, pane := &testPicture{}, synapse.Pane{Title: "Waves"}
+	curve.In.Pane = &pane
+	require.NoError(t, curve.Init(&synapse.Init{Name: "curve1",
+		Settings: robot.Settings{Chart: target}}))
+	require.Equal(t, []robot.Plot{{Key: "curve1", Title: "curve1", Pane: "Waves",
+		Format: robot.FormatPrice}}, target.plots)
+	require.NoError(t, curve.Run())
+	input.Push(testPoint(1, 2))
+	require.NoError(t, curve.Run())
+	require.Empty(t, target.pictures)
+	input.Push(testPoint(3, 3))
+	input.Push(testPoint(5, 5))
+	require.NoError(t, curve.Run())
+	require.NoError(t, curve.Run())
+	require.Equal(t, [][]float64{{2, 2, 3, 3, 5}}, target.pictures)
+	require.Equal(t, [][]float64{{4000}}, target.shapes)
+	require.Equal(t, []int64{5000}, target.times)
+	curve.Free()
+	require.NoError(t, curve.Init(&synapse.Init{Name: "curve2"}))
+}
+
 func TestDip_Init(t *testing.T) {
 	tick := testTick(10, 1.1)
 	init := &synapse.Init{Arena: synapse.NewArena(1 << 16)}
@@ -179,7 +276,8 @@ func TestEngine_Run(t *testing.T) {
 	registry, err := NewRegistry()
 	require.NoError(t, err)
 	text := `{"blocks":[
-			{"id":"line","block":"chart.Line","type":"chart.Line","conf":{"Pane":"Average"}},
+			{"id":"line","block":"chart.Line","type":"chart.Line","conf":{"Pane":"Ignored"}},
+			{"id":"pane","block":"chart.Pane","type":"chart.Pane","conf":{"Title":"Average"}},
 			{"id":"sma","block":"average.SMA","type":"average.SMA","conf":{"Period":2}},
 			{"id":"bars","block":"series.Bars","type":"series.Bars","conf":{"Capacity":4}},
 			{"id":"bid","block":"market.Bid","type":"market.Bid","conf":null},
@@ -187,11 +285,12 @@ func TestEngine_Run(t *testing.T) {
 			{"id":"accum","block":"generic.Accum","type":"generic.Accum[quote.Tick]"},
 			{"id":"ask","block":"market.Ask","type":"market.Ask"}],
 			"links":[{"from":"bid.Out.Bid","to":"bars.In.In"},{"from":"bars.Out.Out","to":"sma.In.In"},
-			{"from":"sma.Out.Out","to":"line.In.In"},{"from":"tick.Out.Tick","to":"accum.In.In"}]}`
+			{"from":"sma.Out.Out","to":"line.In.In"},{"from":"tick.Out.Tick","to":"accum.In.In"},
+			{"from":"pane.Out.Pane","to":"line.In.Pane"}]}`
 	{
 		engine, err := synapse.NewEngine(registry, testScheme(t, text))
 		require.NoError(t, err)
-		require.Equal(t, []string{"bid", "bars", "sma", "line", "tick", "accum", "ask"},
+		require.Equal(t, []string{"pane", "bid", "bars", "sma", "line", "tick", "accum", "ask"},
 			engine.Names())
 		require.ErrorContains(t, engine.Run(testTick(10, 1)),
 			"synapse.Engine.Run failed: engine is not initialized")
@@ -303,6 +402,12 @@ func TestLine_Run(t *testing.T) {
 	}
 	require.Equal(t, []int64{9000, 11000}, target.times)
 	require.Equal(t, []float64{2, 3}, target.values)
+	pane, target := synapse.Pane{Title: "Waves"}, &testChart{}
+	line.In.Pane, line.Conf.Title = &pane, ""
+	require.NoError(t, line.Init(&synapse.Init{Tick: &tick, Name: "line2",
+		Settings: robot.Settings{Chart: target}}))
+	require.Equal(t, []robot.Plot{{Key: "line2", Title: "line2", Pane: "Waves",
+		Format: robot.FormatNumber}}, target.plots)
 }
 
 func TestLowpass_Init(t *testing.T) {
@@ -337,6 +442,133 @@ func TestLowpass_Init(t *testing.T) {
 	require.Equal(t, block.Out.Line.Price, float64(block.Out.Price))
 	block.Free()
 	require.Equal(t, cycles.Line{}, block.Out.Line)
+}
+
+func TestMath_Init(t *testing.T) {
+	init := &synapse.Init{Arena: synapse.NewArena(1024)}
+	{
+		var add blockmath.Add[synapse.Double, synapse.Double]
+		require.ErrorContains(t, add.Init(nil), "unexpected <nil> arena")
+		require.ErrorContains(t, add.Init(init), "unexpected <nil> input 'A'")
+		var abs blockmath.Abs[synapse.Double]
+		require.ErrorContains(t, abs.Init(init), "unexpected <nil> input 'In'")
+	}
+	{
+		var add blockmath.Add[synapse.Double, synapse.Array[synapse.Point]]
+		number, series := synapse.Double(1), synapse.Array[synapse.Point]{}
+		add.In.A, add.In.B = &number, &series
+		require.ErrorContains(t, add.Init(init), "unexpected series 'B' for a number 'A'")
+		var abs blockmath.Abs[synapse.Array[synapse.Point]]
+		abs.In.In = &series
+		require.ErrorContains(t, abs.Init(init), "failed to create result series")
+	}
+	{
+		registry, err := NewRegistry()
+		require.NoError(t, err)
+		block, err := registry.Create("math.Pow[synapse.Array[quote.Point],quote.Double]")
+		require.NoError(t, err)
+		require.Equal(t, synapse.Double(2),
+			block.(*blockmath.Pow[synapse.Array[synapse.Point], synapse.Double]).Conf.B)
+		block, err = registry.Create("math.Const")
+		require.NoError(t, err)
+		constant := block.(*blockmath.Const)
+		constant.Conf.Value = 3
+		require.NoError(t, constant.Init(init))
+		require.NoError(t, constant.Run())
+		require.Equal(t, synapse.Double(3), constant.Out.Out)
+	}
+}
+
+func TestMath_Numbers(t *testing.T) {
+	registry, err := NewRegistry()
+	require.NoError(t, err)
+	{
+		first, second := synapse.Double(7), synapse.Double(2)
+		var linked, literal []float64
+		for _, name := range []string{"Add", "Sub", "Mul", "Div", "Mod", "Pow", "Min", "Max"} {
+			name = "math." + name + "[quote.Double,quote.Double]"
+			linked = append(linked, testNumber(t, registry, name, &first, &second))
+			literal = append(literal, testNumber(t, registry, name, &first))
+		}
+		require.Equal(t, []float64{9, 5, 14, 3.5, 1, 49, 2, 7}, linked)
+		require.Equal(t, []float64{7, 7, 7, 7, 0, 49, 0, 7}, literal)
+	}
+	{
+		value := synapse.Double(0.5)
+		var results []float64
+		for _, name := range []string{"Neg", "Abs", "Sign", "Sqrt", "Ln", "Log", "Exp", "Floor",
+			"Ceil", "Round", "Trunc", "Sin", "Cos", "Tan", "Asin", "Acos", "Atan"} {
+			results = append(results, testNumber(t, registry, "math."+name+"[quote.Double]", &value))
+		}
+		require.InDeltaSlice(t, []float64{-0.5, 0.5, 1, math.Sqrt(0.5), math.Log(0.5),
+			math.Log10(0.5), math.Exp(0.5), 0, 1, 1, 0, math.Sin(0.5), math.Cos(0.5), math.Tan(0.5),
+			math.Asin(0.5), math.Acos(0.5), math.Atan(0.5)}, results, 1e-15)
+		var signs []float64
+		for _, next := range []float64{-3, 0, math.NaN()} {
+			value = synapse.Double(next)
+			signs = append(signs, testNumber(t, registry, "math.Sign[quote.Double]", &value))
+		}
+		require.Equal(t, []float64{-1, 0}, signs[:2])
+		require.True(t, math.IsNaN(signs[2]))
+	}
+}
+
+func TestMath_Series(t *testing.T) {
+	init := &synapse.Init{Arena: synapse.NewArena(4096)}
+	first, err := synapse.NewArray[synapse.Point](init.Arena, 4)
+	require.NoError(t, err)
+	second, err := synapse.NewArray[synapse.Point](init.Arena, 4)
+	require.NoError(t, err)
+	for index := range uint64(4) {
+		first.Push(testPoint(index+1, synapse.Double(10*(index+1))))
+	}
+	{
+		sub := &blockmath.Sub[synapse.Array[synapse.Point], synapse.Array[synapse.Point]]{}
+		sub.In.A, sub.In.B = &first, &second
+		require.NoError(t, sub.Init(init))
+		require.Equal(t, 4, sub.Out.Out.Capacity())
+		require.NoError(t, sub.Run())
+		require.Zero(t, sub.Out.Out.Length())
+		second.Push(testPoint(2, 1))
+		second.Push(testPoint(4, 3))
+		require.NoError(t, sub.Run())
+		require.Equal(t, []float64{9, 19, 29, 37}, testPoints(&sub.Out.Out))
+		require.Equal(t, first.Last().Time, sub.Out.Out.Last().Time)
+		version := sub.Out.Out.Version()
+		require.NoError(t, sub.Run())
+		require.Equal(t, version, sub.Out.Out.Version())
+		sub.Free()
+		require.Zero(t, sub.Out.Out.Capacity())
+	}
+	{
+		mul := &blockmath.Mul[synapse.Array[synapse.Point], synapse.Double]{}
+		factor := synapse.Double(2)
+		mul.In.A, mul.In.B = &first, &factor
+		require.NoError(t, mul.Init(init))
+		require.NoError(t, mul.Run())
+		require.Equal(t, []float64{20, 40, 60, 80}, testPoints(&mul.Out.Out))
+		version := mul.Out.Out.Version()
+		require.NoError(t, mul.Run())
+		require.Equal(t, version, mul.Out.Out.Version())
+		factor = 3
+		require.NoError(t, mul.Run())
+		require.Equal(t, []float64{30, 60, 90, 120}, testPoints(&mul.Out.Out))
+		half := &blockmath.Mul[synapse.Array[synapse.Point], synapse.Double]{}
+		half.In.A, half.Conf.B = &first, 0.5
+		require.NoError(t, half.Init(init))
+		require.NoError(t, half.Run())
+		require.Equal(t, []float64{5, 10, 15, 20}, testPoints(&half.Out.Out))
+	}
+	{
+		neg := &blockmath.Neg[synapse.Array[synapse.Point]]{}
+		neg.In.In = &first
+		require.NoError(t, neg.Init(init))
+		require.NoError(t, neg.Run())
+		require.Equal(t, []float64{-10, -20, -30, -40}, testPoints(&neg.Out.Out))
+		first.Push(testPoint(5, 50))
+		require.NoError(t, neg.Run())
+		require.Equal(t, []float64{-20, -30, -40, -50}, testPoints(&neg.Out.Out))
+	}
 }
 
 func TestNewEngine_Errors(t *testing.T) {
@@ -374,7 +606,7 @@ func TestNewRegistry_Blocks(t *testing.T) {
 	{
 		registry, err := NewRegistry()
 		require.NoError(t, err)
-		require.Len(t, registry.Classes(), 20)
+		require.Len(t, registry.Classes(), 83)
 		block, err := registry.Create("generic.Accum[quote.Point]")
 		require.NoError(t, err)
 		accum, ok := block.(*generic.Accum[synapse.Point])
@@ -391,7 +623,7 @@ func TestNewRegistry_Blocks(t *testing.T) {
 		require.NoError(t, err)
 		catalog, err := registry.Catalog()
 		require.NoError(t, err)
-		require.Len(t, catalog, 18)
+		require.Len(t, catalog, 48)
 		require.Equal(t, "market", catalog[0].Group)
 		require.Equal(t, []string{"Bid", "Ask", "Tick"},
 			[]string{catalog[0].Name, catalog[1].Name, catalog[2].Name})
@@ -422,46 +654,73 @@ func TestNewRegistry_Blocks(t *testing.T) {
 		require.Equal(t, `"1s"`, string(catalog[7].Variants[0].Conf[1].Default))
 		require.Equal(t, []string{"mean", "fit"}, catalog[7].Variants[0].Conf[4].Choices)
 		require.Equal(t, "1024", string(catalog[3].Variants[2].Conf[0].Default))
-		require.Equal(t, []string{"logic", "Cross"}, []string{catalog[8].Group, catalog[8].Name})
-		require.Equal(t, "*"+catalog[5].Variants[0].Out[0].Type, catalog[8].Variants[0].In[1].Type)
+		require.Equal(t, []string{"logic", "Cross"}, []string{catalog[10].Group, catalog[10].Name})
+		require.Equal(t, "*"+catalog[5].Variants[0].Out[0].Type, catalog[10].Variants[0].In[1].Type)
 		require.Equal(t, []string{"cycles", "Samples", "Dip", "Lowpass", "Noise"},
-			[]string{catalog[9].Group, catalog[9].Name, catalog[10].Name, catalog[11].Name,
-				catalog[12].Name})
-		require.Equal(t, "*"+catalog[2].Variants[0].Out[0].Type, catalog[9].Variants[0].In[0].Type)
+			[]string{catalog[11].Group, catalog[11].Name, catalog[12].Name, catalog[13].Name,
+				catalog[14].Name})
+		require.Equal(t, "*"+catalog[2].Variants[0].Out[0].Type, catalog[11].Variants[0].In[0].Type)
 		require.Equal(t, synapse.CatalogField{Name: "Clock", Type: "cycles.Clock", Kind: "int",
 			Default: []byte(`"clock"`), Factory: []byte(`"clock"`),
-			Choices: []string{"clock", "number"}}, catalog[9].Variants[0].Conf[1])
-		require.Equal(t, `"10m"`, string(catalog[9].Variants[0].Conf[2].Default))
-		require.Equal(t, "*"+catalog[9].Variants[0].Out[0].Type, catalog[10].Variants[0].In[0].Type)
-		require.Equal(t, []string{"fourier", "wavelets"}, catalog[10].Variants[0].Conf[0].Choices)
-		require.Equal(t, "*"+catalog[10].Variants[0].Out[0].Type, catalog[11].Variants[0].In[1].Type)
+			Choices: []string{"clock", "number"}}, catalog[11].Variants[0].Conf[1])
+		require.Equal(t, `"10m"`, string(catalog[11].Variants[0].Conf[2].Default))
+		require.Equal(t, "*"+catalog[11].Variants[0].Out[0].Type, catalog[12].Variants[0].In[0].Type)
+		require.Equal(t, []string{"fourier", "wavelets"}, catalog[12].Variants[0].Conf[0].Choices)
+		require.Equal(t, "*"+catalog[12].Variants[0].Out[0].Type, catalog[13].Variants[0].In[1].Type)
 		require.Equal(t, []string{"bessel", "butterworth", "chebyshev", "none"},
-			catalog[11].Variants[0].Conf[0].Choices)
-		require.Equal(t, "*"+catalog[10].Variants[0].Out[1].Type, catalog[12].Variants[0].In[1].Type)
-		require.Equal(t, "*"+catalog[11].Variants[0].Out[0].Type, catalog[12].Variants[0].In[2].Type)
+			catalog[13].Variants[0].Conf[0].Choices)
+		require.Equal(t, "*"+catalog[12].Variants[0].Out[1].Type, catalog[14].Variants[0].In[1].Type)
+		require.Equal(t, "*"+catalog[13].Variants[0].Out[0].Type, catalog[14].Variants[0].In[2].Type)
 		require.Equal(t, synapse.CatalogField{Name: "Restore", Type: "bool", Kind: "bool",
-			Default: []byte(`true`), Factory: []byte(`true`)}, catalog[12].Variants[0].Conf[1])
-		require.Equal(t, []string{"trade", "Trade", "Trail", "Swing"}, []string{catalog[13].Group,
-			catalog[13].Name, catalog[14].Name, catalog[15].Name})
-		require.Equal(t, "*"+catalog[8].Variants[0].Out[0].Type, catalog[13].Variants[0].In[0].Type)
-		require.Equal(t, "*"+catalog[2].Variants[0].Out[0].Type, catalog[13].Variants[0].In[1].Type)
-		require.Equal(t, "*"+catalog[13].Variants[0].Out[0].Type, catalog[14].Variants[0].In[0].Type)
-		require.Equal(t, "0.1", string(catalog[13].Variants[0].Conf[0].Default))
-		require.Equal(t, "*"+catalog[11].Variants[0].Out[0].Type, catalog[15].Variants[0].In[1].Type)
-		require.Equal(t, "*"+catalog[12].Variants[0].Out[0].Type, catalog[15].Variants[0].In[2].Type)
-		require.Equal(t, []string{"breakout", "return"}, catalog[15].Variants[0].Conf[0].Choices)
-		require.Equal(t, []string{"none", "fixed", "trailing"}, catalog[15].Variants[0].Conf[2].Choices)
-		require.Equal(t, `"trailing"`, string(catalog[15].Variants[0].Conf[5].Default))
-		require.Equal(t, []string{"inside", "opposite", "now"}, catalog[15].Variants[0].Conf[8].Choices)
-		require.Equal(t, []string{"chart", "Spectrum"}, []string{catalog[16].Group, catalog[16].Name})
-		require.Equal(t, "*"+catalog[6].Variants[0].Out[0].Type, catalog[16].Variants[0].In[0].Type)
-		require.Equal(t, "*"+catalog[7].Variants[0].Out[0].Type, catalog[16].Variants[0].In[0].Type)
-		require.Empty(t, catalog[16].Variants[0].Out)
-		require.Equal(t, []string{"decibel", "linear"}, catalog[16].Variants[0].Conf[0].Choices)
-		require.Equal(t, "-60", string(catalog[16].Variants[0].Conf[1].Default))
-		require.Equal(t, "Line", catalog[17].Name)
-		require.Equal(t, "*"+catalog[5].Variants[0].Out[0].Type, catalog[17].Variants[0].In[0].Type)
-		require.Equal(t, `""`, string(catalog[17].Variants[0].Conf[0].Factory))
+			Default: []byte(`true`), Factory: []byte(`true`)}, catalog[14].Variants[0].Conf[1])
+		require.Equal(t, []string{"trade", "Trade", "Trail", "Swing"}, []string{catalog[15].Group,
+			catalog[15].Name, catalog[16].Name, catalog[17].Name})
+		require.Equal(t, "*"+catalog[10].Variants[0].Out[0].Type, catalog[15].Variants[0].In[0].Type)
+		require.Equal(t, "*"+catalog[2].Variants[0].Out[0].Type, catalog[15].Variants[0].In[1].Type)
+		require.Equal(t, "*"+catalog[15].Variants[0].Out[0].Type, catalog[16].Variants[0].In[0].Type)
+		require.Equal(t, "0.1", string(catalog[15].Variants[0].Conf[0].Default))
+		require.Equal(t, "*"+catalog[13].Variants[0].Out[0].Type, catalog[17].Variants[0].In[1].Type)
+		require.Equal(t, "*"+catalog[14].Variants[0].Out[0].Type, catalog[17].Variants[0].In[2].Type)
+		require.Equal(t, []string{"breakout", "return"}, catalog[17].Variants[0].Conf[0].Choices)
+		require.Equal(t, []string{"none", "fixed", "trailing"}, catalog[17].Variants[0].Conf[2].Choices)
+		require.Equal(t, `"trailing"`, string(catalog[17].Variants[0].Conf[5].Default))
+		require.Equal(t, []string{"inside", "opposite", "now"}, catalog[17].Variants[0].Conf[8].Choices)
+		require.Equal(t, []string{"chart", "Spectrum"}, []string{catalog[47].Group, catalog[47].Name})
+		require.Equal(t, "*"+catalog[6].Variants[0].Out[0].Type, catalog[47].Variants[0].In[0].Type)
+		require.Equal(t, "*"+catalog[7].Variants[0].Out[0].Type, catalog[47].Variants[0].In[0].Type)
+		require.Empty(t, catalog[47].Variants[0].Out)
+		require.Equal(t, []string{"decibel", "linear"}, catalog[47].Variants[0].Conf[1].Choices)
+		require.Equal(t, "-60", string(catalog[47].Variants[0].Conf[2].Default))
+		require.Equal(t, "*"+catalog[44].Variants[0].Out[0].Type, catalog[47].Variants[0].In[1].Type)
+		require.Equal(t, "*"+catalog[12].Variants[0].Out[0].Type, catalog[47].Variants[0].In[2].Type)
+		require.Equal(t, "Line", catalog[45].Name)
+		require.Equal(t, "*"+catalog[5].Variants[0].Out[0].Type, catalog[45].Variants[0].In[0].Type)
+		require.Equal(t, `""`, string(catalog[45].Variants[0].Conf[0].Factory))
+		require.Equal(t, "*"+catalog[44].Variants[0].Out[0].Type, catalog[45].Variants[0].In[1].Type)
+		require.Equal(t, []string{"chart", "Pane", "Line", "Curve", "Spectrum"},
+			[]string{catalog[44].Group, catalog[44].Name, catalog[45].Name, catalog[46].Name,
+				catalog[47].Name})
+		require.Equal(t, "*"+catalog[9].Variants[0].Out[0].Type, catalog[46].Variants[0].In[0].Type)
+		require.Equal(t, "*"+catalog[44].Variants[0].Out[0].Type, catalog[46].Variants[0].In[1].Type)
+		require.Equal(t, []string{"transform", "Filter", "Restore"}, []string{catalog[8].Group,
+			catalog[8].Name, catalog[9].Name})
+		require.Equal(t, "*"+catalog[6].Variants[0].Out[0].Type, catalog[8].Variants[0].In[0].Type)
+		require.Equal(t, []string{"lowpass", "highpass", "bandpass", "bandstop"},
+			catalog[8].Variants[0].Conf[0].Choices)
+		require.Equal(t, "*"+catalog[8].Variants[0].Out[0].Type, catalog[9].Variants[0].In[0].Type)
+		require.Equal(t, "*"+catalog[3].Variants[1].Out[0].Type, catalog[9].Variants[0].In[1].Type)
+		require.Equal(t, []string{"math", "Const", "Add", "Atan"}, []string{catalog[18].Group,
+			catalog[18].Name, catalog[19].Name, catalog[43].Name})
+		require.Equal(t, []string{"math.Add[synapse.Array[quote.Point],quote.Double]",
+			"math.Add[quote.Double,quote.Double]",
+			"math.Add[synapse.Array[quote.Point],synapse.Array[quote.Point]]"},
+			[]string{catalog[19].Variants[0].Type, catalog[19].Variants[1].Type,
+				catalog[19].Variants[2].Type})
+		require.Equal(t, "*"+catalog[3].Variants[1].Out[0].Type, catalog[19].Variants[0].In[0].Type)
+		require.Equal(t, "*"+catalog[18].Variants[0].Out[0].Type, catalog[19].Variants[0].In[1].Type)
+		require.Equal(t, "1", string(catalog[21].Variants[0].Conf[0].Default))
+		require.Len(t, catalog[43].Variants, 2)
+		require.Empty(t, catalog[43].Variants[0].Conf)
 		block, err := registry.Create("transform.Wavelet")
 		require.NoError(t, err)
 		require.Equal(t, transform.TrendFit, block.(*transform.Wavelet).Conf.Trend)
@@ -501,6 +760,17 @@ func TestNoise_Init(t *testing.T) {
 	require.NoError(t, block.Init(init))
 	require.False(t, block.Out.Band.On)
 	block.Free()
+}
+
+func TestPane_Init(t *testing.T) {
+	pane := &chart.Pane{}
+	require.ErrorContains(t, pane.Init(nil), "unexpected <nil> init")
+	require.NoError(t, pane.Init(&synapse.Init{Name: "pane1"}))
+	require.Equal(t, "pane1", pane.Out.Pane.Title)
+	pane.Conf.Title = "Waves"
+	require.NoError(t, pane.Init(&synapse.Init{Name: "pane1"}))
+	require.Equal(t, "Waves", pane.Out.Pane.Title)
+	require.NoError(t, pane.Run())
 }
 
 func TestSMA_Run(t *testing.T) {
@@ -590,6 +860,45 @@ func TestSamples_Init(t *testing.T) {
 	block.Free()
 }
 
+func TestSpectrum_Run(t *testing.T) {
+	arena, tick := synapse.NewArena(1024), testTick(10, 1)
+	waves, err := synapse.NewArray[synapse.Wave](arena, 4)
+	require.NoError(t, err)
+	spectrum := &chart.Spectrum{}
+	require.NoError(t, synapse.ResetConf(spectrum))
+	spectrum.In.In = &waves
+	require.ErrorContains(t, spectrum.Init(&synapse.Init{Arena: arena}), "unexpected <nil> tick")
+	target, period := &testPicture{}, synapse.Double(20)
+	spectrum.In.Period = &period
+	require.NoError(t, spectrum.Init(&synapse.Init{Arena: arena, Tick: &tick, Name: "spectrum1",
+		Settings: robot.Settings{Chart: target}}))
+	require.Equal(t, []robot.Plot{{Key: "spectrum1", Title: "spectrum1", Pane: "spectrum1",
+		Unit: "seconds"}}, target.plots)
+	waves.Push(synapse.Wave{Period: quote.NewPeriod(10000000), Value: 3 + 4i})
+	require.NoError(t, spectrum.Run())
+	waves.Push(synapse.Wave{Period: quote.NewPeriod(40000000), Value: 1})
+	require.NoError(t, spectrum.Run())
+	require.NoError(t, spectrum.Run())
+	period = 0
+	waves.Reset()
+	waves.Push(synapse.Wave{Period: quote.NewPeriod(40000000), Value: 2})
+	waves.Push(synapse.Wave{Period: quote.NewPeriod(10000000), Value: 1i})
+	require.NoError(t, spectrum.Run())
+	waves.Reset()
+	waves.Push(synapse.Wave{Period: quote.NewPeriod(10000000), Value: 2})
+	waves.Push(synapse.Wave{Period: quote.NewPeriod(10000000), Value: 1})
+	require.NoError(t, spectrum.Run())
+	require.Equal(t, [][]float64{{1, 5}, {2, 1}}, target.pictures)
+	require.Equal(t, [][]float64{{4, 40, 20, 40000}, {4, 40, 0, 40000}}, target.shapes)
+	require.Equal(t, []int64{10000, 10000}, target.times)
+	pane, target := synapse.Pane{Title: "Waves"}, &testPicture{}
+	spectrum.In.Pane, spectrum.Conf.Title = &pane, "Amplitude"
+	require.NoError(t, spectrum.Init(&synapse.Init{Arena: arena, Tick: &tick, Name: "spectrum2",
+		Settings: robot.Settings{Chart: target}}))
+	require.Equal(t, []robot.Plot{{Key: "spectrum2", Title: "Amplitude", Pane: "Waves",
+		Unit: "seconds"}}, target.plots)
+}
+
 func TestSpectrum_Snapshot(t *testing.T) {
 	{
 		registry, err := NewRegistry()
@@ -614,14 +923,15 @@ func TestSpectrum_Snapshot(t *testing.T) {
 		spectrum.Conf.Scale, spectrum.Conf.Floor = chart.ScaleLinear, 0
 		require.ErrorContains(t, spectrum.Init(&synapse.Init{Arena: arena}), "invalid floor (0)")
 		spectrum.Conf.Floor = -40
-		require.NoError(t, spectrum.Init(&synapse.Init{Arena: arena}))
+		tick := testTick(10, 1)
+		require.NoError(t, spectrum.Init(&synapse.Init{Arena: arena, Tick: &tick}))
 		wave := synapse.Wave{Period: quote.NewPeriod(1000000), Value: 1 + 2i}
 		waves.Push(wave)
 		require.NoError(t, spectrum.Run())
 		count, version = spectrum.Snapshot(target)
 		require.Equal(t, []any{1, uint64(1)}, []any{count, version})
 		require.Equal(t, wave, target[0])
-		require.NoError(t, spectrum.Init(&synapse.Init{Arena: arena}))
+		require.NoError(t, spectrum.Init(&synapse.Init{Arena: arena, Tick: &tick}))
 		count, version = spectrum.Snapshot(target)
 		require.Equal(t, []any{1, uint64(0)}, []any{count, version})
 	}

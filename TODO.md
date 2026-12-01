@@ -6,6 +6,52 @@ The running plan of the current work: every request and every remark found
 on the way goes here first. Done items stay until the next commit, then
 move to the sections below.
 
+### Faster make: pushes and MQL5 builds (2026-12-01)
+
+- [x] `make push` skips a remote whose branch in `refs/remotes` already has
+      the HEAD (`✔ Push main to origin, ferrobit · nothing new`).
+- [x] `make ex5` skips MetaEditor when every EX5 is in place and the MD5 of
+      name, size and mtime of the files of `scripts/mql.depends` (globs)
+      and of MetaEditor equals `../metabox-build/mql5/mql.md5`.
+- [x] `mql5gen` and `mql5consts` format their text with clang-format and
+      write only changed files: before, every `make` rewrote 10 files and
+      clang-format 7 of them, so the mtime changed each time.
+- [x] Stands: fake wine (11 cases of `make ex5`), local bare repositories
+      (6 cases of `make push`), generators run twice in the cloud.
+- [ ] Not checked: `make` on the device with the real wine and MetaEditor.
+- [ ] A push to a single URL (a remote with a URL commented out in
+      `scripts/repo.list`) does not move `refs/remotes`, so it is tried on
+      every `make push` (git says "Everything up-to-date").
+- [ ] Old `.ex5` of 2026-11-26 lie in `pkg/ports/mql5/experts/metabox`
+      (ignored by git); `make ex5` copies them into the build copy before
+      it compiles. They can go.
+
+### Now: small blocks of Minimax, panes, math (2026-12-01)
+
+- [x] `transform.Restore`: waves back to points (the trend line plus every
+      wave weighted by its share of the inverse transform).
+- [x] `transform.Filter`: low, high, band pass and stop of waves without a
+      shift of phase (sharp or Butterworth gain), period by hand or linked.
+- [x] Group Math: `Const`, `Add`, `Sub`, `Mul`, `Div`, `Mod`, `Pow`, `Min`,
+      `Max` (number or series, three variants), 17 functions (`Neg` ...
+      `Atan`); `Array.Version()` tells a block whether an input changed.
+- [x] Indicators in one window: `chart.Pane` and an optional input `Pane`
+      of `Line`, `Curve` (new: a series as a whole line) and `Spectrum`
+      (now drawn on the chart of the robot, any waves, marked period).
+- [x] Editor: open blocks of several parameters (`Sub[T, U]`), the variant
+      that fits all links; palette group Math. Stand: `scheme-blocks-math`,
+      `scheme-math-link`, `scheme-waves-lab*` (mock scheme Waves lab).
+- [ ] Not yet blocks: comparisons, `Limit`, resampling by the clock, the
+      average of spectra, the first dip, noise band, Schmitt trigger.
+- [ ] A pane shows one spectrum and no lines beside it; the robot chart
+      ignores `Scale` and `Floor` of `chart.Spectrum`.
+- [ ] Restore loses the frequencies below the longest wave: `PeriodMax` of
+      Fourier is a fixed time (10m), the window is a number of ticks; a
+      grid tied to the window would keep them (asked the user).
+- [ ] `cycles.Dip` gives its period in samples without the clock, Filter
+      and Spectrum take seconds.
+- [ ] Not checked: `make` on the device, a running scheme on a real chart.
+
 ### Keep the editor area when its last tab closes (2026-12-01)
 
 - [x] The last group of editors keeps its place and size when its last tab
@@ -54,7 +100,8 @@ move to the sections below.
 - [x] Fourier and Wavelet remove the slope of the price, not only the mean
       (`Conf.Trend`: Fourier line through the ends or least squares;
       Wavelet fading line). The restored curve adds the line back.
-- [ ] Inverse transform: a block that restores the curve from the waves.
+- [x] Inverse transform: a block that restores the curve from the waves
+      (`transform.Restore`, 2026-12-01).
 - [x] Catalog of blocks for the scheme editor: `Registry.Catalog()`,
       `GET /api/synapse/blocks`; a generic block is one entry with variants.
 - [x] Drawing library for the scheme: AntV X6 3.1.8 (MIT, SVG, palette,

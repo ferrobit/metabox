@@ -10,7 +10,9 @@ Every block is a struct with three groups of fields:
 
 - `Conf` - configuration set by the user (sizes, periods, thresholds).
 - `In` - inputs. An input is a pointer to an output of another block (`In *T`), unless
-  stated otherwise. Inputs own no memory.
+  stated otherwise. Inputs own no memory. An input may be optional: it is `nil` when it is
+  not linked, and a field of `Conf` named like it (`B` of the math blocks, `Period` of
+  `Filter`) stands in for it.
 - `Out` - outputs. Outputs are static: the value lives inside the block (`Out T`), so other
   blocks can point at it. Memory an output needs (for example a ring buffer) is allocated in
   `Init` from the shared arena.
@@ -162,13 +164,68 @@ a wave lasts.
   but the fading memory (`Cycles` periods). Relative bandwidth is `1 / (pi * Cycles)`.
 - About 1.7 us per tick for 64 waves, nothing is allocated.
 
-## Spectrum block
+## Filter and Restore
 
-`chart.Spectrum` is an indicator in a pane below the price (group Chart). It takes
-`Array[Wave]` (`Fourier` or `Wavelet`) and has no outputs. `Conf.Scale` is `decibel` (amplitude
-below the strongest wave, cut at `Conf.Floor`, -60 dB by default) or `linear`. A run only
-counts a version; the chart copies the waves with `Snapshot(target)` between the runs and
-redraws when the version changed.
+- `transform.Filter`: `Array[Wave]` in (any waves: `Fourier`, `Wavelet`, another `Filter`),
+  `Array[Wave]` out. Every wave gets a real gain, so the phase is kept and the restored price
+  does not lag. `Conf.Pass` is `lowpass` (periods longer than `Period`), `highpass` (shorter),
+  `bandpass` (between `Period` and `Upper`) or `bandstop` (the others); `Conf.Order` 0 cuts
+  sharp, more is the gain of a Butterworth filter of that order,
+  `1 / sqrt(1 + (Period / T)^(2 Order))` for a low pass. The optional input `Period`
+  (`Double`, seconds, for example from `cycles.Dip`) replaces `Conf.Period`; a period that is
+  not above zero (NaN, 0) passes every wave. The waves are filtered again when the input
+  array changed (`Array.Version()`) or the period did.
+- `transform.Restore`: `Waves` (`Array[Wave]`) and `In` (`Array[Point]`, the points the waves
+  were computed from) in, `Array[Point]` out: `Conf.Points` values (512) evenly in time from
+  the first point to the last one. The value is the line of the trend of the points
+  (`Conf.Trend` as `Fourier` removed it: `mean`, `ends` or `fit`; none when `Conf.Line` is
+  false) plus the waves, see Restored curve. Recomputed when either input changed: 512 points
+  of 64 waves are 32 768 complex products, the rotation of a wave goes by one product a step.
+
+## Math blocks
+
+The group Math (`pkg/synapse/blocks/math`, names as in IEC 61131-3 where it has them) works on
+an `Operand`: a number (`Double`) or a series (`Array[Point]`).
+
+- Two operands: `Add`, `Sub`, `Mul`, `Div`, `Mod` (remainder with the sign of A), `Pow` (A to
+  the power of B), `Min`, `Max`. Inputs `A` and `B`, output `Out` of the type of `A`. Three
+  variants each: `[Array[Point], Double]` (the first, shown while the block is open),
+  `[Double, Double]` and `[Array[Point], Array[Point]]`. `B` not linked is `Conf.B` (0 for
+  Add, Sub, Min, Max; 1 for Mul, Div, Mod; 2 for Pow). Division by zero gives what the floats
+  give (infinity, NaN).
+- One operand: `Neg`, `Abs`, `Sign`, `Sqrt`, `Ln`, `Log` (decimal), `Exp`, `Floor`, `Ceil`,
+  `Round` (half away from zero), `Trunc`, `Sin`, `Cos`, `Tan`, `Asin`, `Acos`, `Atan`
+  (radians). Input `In`, output `Out`; variants `Array[Point]` and `Double`.
+- `Const`: `Conf.Value` as a `Double` output.
+- A series gives a point for every point of `A`, at its time. A second series gives the
+  value it had at that time (its last point not later; its first point before it starts);
+  an empty second series gives an empty result. A number `B` is taken as it is now. A series
+  is computed again only when an input changed (`Array.Version()`, the value of `B`): a full
+  pass, O(n + m).
+
+## Chart blocks and panes
+
+The group Chart draws on the chart of the robot; its blocks have no outputs except `Pane`.
+
+- `chart.Pane`: `Out.Pane` (`synapse.Pane`) names a pane under the prices: `Conf.Title`, or
+  the id of the block when it is empty. Every chart block has an optional input `Pane`; the
+  blocks linked to one Pane draw in that pane together (panes of one title are one pane).
+  This is how indicators are combined in one window: link them to the same Pane block.
+- `chart.Line`: `Double` in, a line keyed by the id of the block, titled `Conf.Title` (the id
+  when empty). Over the prices, or in the linked pane. A point is added when the value
+  changes, NaN draws nothing.
+- `chart.Curve`: `Array[Point]` in, a whole line of the moment (`robot.Curve`):
+  `Conf.Points` values (512) evenly in time over the series, each the price of the last point
+  not later. Over the prices, or in the linked pane; in a pane with a spectrum it is drawn as
+  the window of the spectrum (fitted to the height of the pane), as Minimax draws its window.
+  Drawn again when the series changed.
+- `chart.Spectrum`: `Array[Wave]` in (`Fourier`, `Wavelet`, `Filter`), optional `Pane` and
+  `Period` (`Double`, seconds: marked with a dashed line, `cycles.Dip` gives one). The
+  amplitudes `|Value|` go to `robot.Spectrum` from the longest period to the shortest one on a
+  log scale; the chart labels the periods in time and shows dB below the strongest wave. Its
+  own pane, named by its title, when no Pane is linked. A run counts a version; the chart can
+  also copy the waves with `Snapshot(target)` between the runs. `Conf.Scale` and `Conf.Floor`
+  are kept for that copy, the robot chart always draws dB down to -60.
 
 ## Blocks of MA Cross
 
@@ -176,7 +233,9 @@ redraws when the version changed.
   price of the next bar comes, the time of the point is the start of the bar. `Conf.Timeframe`
   is `chart` (the timeframe of the robot) or `m1` ... `d1`.
 - `average.SMA`: `Array[Point]` in, `Double` out, NaN until `Conf.Period` values came. It
-  finds the new values by `Array.Pushed()` (all pushes since the array was made or reset) and
+  finds the new values by `Array.Pushed()` (all pushes since the array was made or reset; a
+  block that only needs to know whether an array changed keeps `Array.Version()`, which
+  counts every push, drop and reset and is never reset) and
   keeps a running sum, the same arithmetic as the MA Cross robot.
 - `logic.Cross`: `Fast` and `Slow` `Double` in, `Signal` `Int` out: 1 when the fast line goes
   above the slow one (or touches it), -1 below, 0 between the crosses and while a line is NaN.
@@ -186,7 +245,8 @@ redraws when the version changed.
 - `trade.Trail`: `Position` and `Tick` in. `Conf.Trail` points behind the price, by steps of
   a tenth, only past the open price.
 - `chart.Line`: `Double` in, a line on the chart of the robot (over the prices, or in the pane
-  `Conf.Pane`), keyed by the id of the block. A point is added when the value changes.
+  of a linked `chart.Pane`), keyed by the id of the block. A point is added when the value
+  changes.
 
 ## Blocks of Minimax
 
@@ -243,8 +303,24 @@ lines. `Minimax` (6 blocks, 10 links) repeats the robot Minimax with its default
 
 ## Restored curve
 
-The price is the removed line plus the waves: `p(t) = L(t) + sum Re(Value e^(iw (t - last)))`
-over the chosen waves. A low-pass curve keeps the line; a cycle (band) leaves it out.
+The price is the removed line plus the waves:
+`p(t) = L(t) + sum c Re(Value e^(iw (t - last)))` over the chosen waves. The weight
+`c = span * dw / (2 pi)` is the share of the inverse Fourier transform of the window that a
+wave stands for: `dw` is half the way to each neighbour in frequency (the whole way to the
+only one at the ends). For the harmonics of the window (`dw = 2 pi / span`) `c` is 1, a
+Fourier series. Waves on a log scale restore the band from the shortest period to the
+longest one; they must lie closer than about `pi / span` in frequency there, or the curve
+repeats itself in time. Check of `TestRestore_Run`: 128 waves from 0.25 s to 20 s over a
+window of 10 s of ticks every 10 ms restore the price within 0.00015 inside the window (it
+moves by 0.0002 between two ticks), a low pass at 3 s leaves the slow wave within 0.0003.
+The frequencies below the longest wave are lost: the longest period must be 2-4 times the
+window. Check (600 s of ticks every second, a wave of 300 s plus one of 20 s, low pass at
+60 s): with the longest period equal to the window the slow price is off by 19% of its
+amplitude, at 4 windows by 4%; the number of waves (64 or 256) hardly matters. `ends` keeps
+the edges of the window right, `fit` rings there 2-3 times more.
+The waves of `Wavelet` fade with time (`Cycles` periods), so the curve restored from them is
+right only near the last point. A low-pass curve keeps the line; a cycle (band) leaves it out
+(`Conf.Line` false).
 
 ## Schemes and the editor
 
@@ -305,6 +381,13 @@ The editor in the web UI (`pkg/gui/web/synapse.js`, AntV X6 and dagre in `vendor
   second later. The minimap opens while the mouse is on its button; a click keeps it open
   (remembered in the browser). A scheme loaded while its page is hidden is fitted when the
   page is shown.
+- Generic blocks: a block with several variants (`Accum`, the math blocks) is dropped open,
+  its ports show the parameters of its type as T, U (`Sub[T, U]`: `A *T`, `B *U`, `Out T`).
+  A link takes the variant that fits all the links of the block: the one it has, else the
+  first that fits; the linked outputs keep their types. `Sub` linked from a series becomes
+  `Sub[Array, Double]` (the first variant), a second series on `B` makes it
+  `Sub[Array, Array]`. The title names each parameter without its own parameters; the ports
+  tell the whole type by their colors. A block that lost all its links is open again.
 - The section Standard lists the standard schemes: one opens read-only (no moves, links,
   values or saves; the configuration is shown), Copy to My Schemes writes it as a scheme of
   the user, which opens to be changed. A new or copied scheme shows up among the robots.
@@ -316,10 +399,11 @@ The editor in the web UI (`pkg/gui/web/synapse.js`, AntV X6 and dagre in `vendor
 - `pkg/synapse/blocks` - registry of all blocks (`NewRegistry`).
 - `pkg/synapse/blocks/<group>` - blocks: `market` (`Bid`, `Ask`, `Tick`: sources, they read
   the tick of the run), `generic` (`Accum`), `series` (`Bars`), `average` (`SMA`), `transform`
-  (`Fourier`, `Wavelet`), `logic` (`Cross`), `cycles` (`Samples`, `Dip`, `Lowpass`, `Noise`:
-  the parts of Minimax), `trade` (`Trade`, `Trail`, `Swing`), `chart` (`Spectrum`,
-  `Line`: indicators of the chart, sinks without outputs). Blocks import `synapse`; `synapse`
-  never imports blocks.
+  (`Fourier`, `Wavelet`, `Filter`, `Restore`), `logic` (`Cross`), `cycles` (`Samples`, `Dip`,
+  `Lowpass`, `Noise`: the parts of Minimax), `trade` (`Trade`, `Trail`, `Swing`), `math`
+  (`Const`, the blocks of two operands, the functions), `chart` (`Pane`, `Line`, `Curve`,
+  `Spectrum`: the chart of the robot). Blocks import `synapse`; `synapse` never imports
+  blocks.
 - `pkg/synapse/standard` - the standard schemes.
 - `pkg/robots/scheme` - a scheme as a robot.
 
@@ -329,5 +413,9 @@ The editor in the web UI (`pkg/gui/web/synapse.js`, AntV X6 and dagre in `vendor
 - Inputs of a scheme robot in the Attach Robot dialog (now the values are in the scheme).
 - A detour runs along one straight channel; a channel that jogs in the gaps of the columns
   would keep long links nearer to the blocks they join.
-- How the chart gets the waves of `chart.Spectrum` (binary, by the version) and which chart
-  shows them.
+- A pane holds one spectrum: a second `chart.Spectrum` linked to the same Pane is not drawn,
+  and a `chart.Line` in a pane with a spectrum is not drawn either (curves are, as its window).
+- The robot chart ignores `Scale` and `Floor` of `chart.Spectrum`.
+- Not yet blocks: comparisons (`Gt`, `Lt`, ...), `Limit`, the even resampling of ticks by the
+  clock, the average of spectra, the first dip of a spectrum, the noise band and the Schmitt
+  trigger as separate small blocks (now inside `cycles`).

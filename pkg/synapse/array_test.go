@@ -50,12 +50,15 @@ func TestArray_Drop(t *testing.T) {
 		for index := range 6 {
 			array.Push(index)
 		}
+		require.Equal(t, uint64(6), array.Version())
 		array.Drop(1)
 		require.Equal(t, 3, array.Length())
 		require.Equal(t, 3, array.Get(0))
 		require.Equal(t, uint64(6), array.Pushed())
+		require.Equal(t, uint64(7), array.Version())
 		array.Drop(-1)
 		require.Equal(t, 3, array.Length())
+		require.Equal(t, uint64(7), array.Version())
 		array.Push(6)
 		array.Push(7)
 		require.Equal(t, []int{4, 5, 6, 7}, []int{array.Get(0), array.Get(1), array.Get(2),
@@ -136,6 +139,7 @@ func TestArray_Push(t *testing.T) {
 		array.Reset()
 		require.Equal(t, 0, array.Length())
 		require.Zero(t, array.Pushed())
+		require.Equal(t, uint64(8), array.Version())
 	}
 	{
 		array, err := NewArray[Double](arena, 3)

@@ -25,6 +25,8 @@ METABOX_LOG := $(BUILD_DIR)/metabox.log
 PUSH_PENDING := $(BUILD_DIR)/push.pending
 MQL5_DIR := pkg/ports/mql5
 MQL5_BUILD := $(BUILD_DIR)/mql5
+MQL5_DEPENDS := scripts/mql.depends
+MQL5_STAMP := $(MQL5_BUILD)/mql.md5
 
 PORT := 8800
 URL := http://localhost:$(PORT)/
@@ -116,8 +118,8 @@ serve:
 	@$(SAY) start "Start the metabox server" $(URL) $(METABOX_LOG) $(METABOX) --serve
 
 mql5: prepare
-	@$(SAY) run "Generate the MQL5 API" $(GO) run ./cmd/mql5gen
-	@$(SAY) run "Generate the MQL5 constants" $(GO) run ./cmd/mql5consts
+	@$(SAY) run "Generate the MQL5 API" $(GO) run ./cmd/mql5gen -clang-format $(CLANG_FORMAT)
+	@$(SAY) run "Generate the MQL5 constants" $(GO) run ./cmd/mql5consts -clang-format $(CLANG_FORMAT)
 	@$(MAKE) --no-print-directory format
 
 format:
@@ -125,9 +127,14 @@ format:
 		\( -name '*.mqh' -o -name '*.mql' -o -name '*.mq5' \) -exec $(CLANG_FORMAT) -i --style=file {} +
 
 # NOTE: MetaEditor is optional. It compiles a copy of the MQL5 sources in the build folder, so the
-# EX5 files and the logs stay out of the project.
+# EX5 files and the logs stay out of the project. It is not run when every EX5 is there and the
+# fingerprint of the files of $(MQL5_DEPENDS) and of MetaEditor is the one of the last build.
 ex5: prepare mql5
-	@$(SAY) if ! command -v $(WINE) > /dev/null; then \
+	@$(SAY) stamp=$$(fingerprint $(MQL5_DEPENDS) "$(METAEDITOR)"); \
+	if [ "$$(cat $(MQL5_STAMP) 2> /dev/null)" = "$$stamp" ] && \
+		mql5compiled $(MQL5_DIR) $(MQL5_BUILD); then \
+		skip "Compile the MQL5 programs" "up to date"; \
+	elif ! command -v $(WINE) > /dev/null; then \
 		info "No $(WINE), the MQL5 programs are not compiled"; \
 	elif [ ! -f "$(METAEDITOR)" ]; then \
 		info "No MetaEditor, the MQL5 programs are not compiled"; \
@@ -136,7 +143,7 @@ ex5: prepare mql5
 		for source in $$(find $(MQL5_BUILD) -name '*.mq5' | sort); do \
 			run "Compile $${source#$(MQL5_BUILD)/}" \
 				mql5compile $(WINE) "$(METAEDITOR)" $(MQL5_BUILD) $$source $(MQL5_DIR) || exit 1; \
-		done; \
+		done && echo "$$stamp" > $(MQL5_STAMP); \
 	fi
 
 mt5expert: prepare mql5

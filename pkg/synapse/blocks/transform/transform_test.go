@@ -37,12 +37,121 @@ func makePoint(microsecond uint64, price float64) synapse.Point {
 		Price: synapse.Double(price)}
 }
 
+func makeRestore(t *testing.T, arena *synapse.Arena, waves *synapse.Array[synapse.Wave],
+	source *synapse.Array[synapse.Point], trend Trend, line bool) *Restore {
+	restore := &Restore{}
+	restore.Conf.Points, restore.Conf.Trend, restore.Conf.Line = 512, trend, line
+	restore.In.Waves, restore.In.In = waves, source
+	require.NoError(t, restore.Init(&synapse.Init{Arena: arena}))
+	return restore
+}
+
+func makeWaves(t *testing.T, arena *synapse.Arena, count int) *synapse.Array[synapse.Wave] {
+	waves, err := synapse.NewArray[synapse.Wave](arena, count)
+	require.NoError(t, err)
+	for index := range count {
+		waves.Push(synapse.Wave{Period: quote.NewPeriod(uint64(index+1) * 1000000), Value: 1i})
+	}
+	return &waves
+}
+
+func gains(waves *synapse.Array[synapse.Wave]) []float64 {
+	result := make([]float64, waves.Length())
+	for index := range result {
+		result[index] = math.Round(imag(waves.Get(index).Value)*1000) / 1000
+	}
+	return result
+}
+
+func wobble(microsecond uint64) float64 {
+	return slope(microsecond) + 0.001*math.Sin(2*math.Pi*float64(microsecond)/6e6)
+}
+
 func sine(microsecond uint64) float64 {
 	return 1.1 + 0.002*math.Sin(2*math.Pi*float64(microsecond)/1e6)
 }
 
 func slope(microsecond uint64) float64 {
 	return sine(microsecond) + 0.001*float64(microsecond)/1e6
+}
+
+func TestFilter_Init(t *testing.T) {
+	init := &synapse.Init{Arena: synapse.NewArena(4096)}
+	waves := makeWaves(t, init.Arena, 5)
+	{
+		var filter Filter
+		require.ErrorContains(t, filter.Init(&synapse.Init{}), "unexpected <nil> arena")
+		require.ErrorContains(t, filter.Init(init), "unexpected <nil> input 'In'")
+		filter.In.In = waves
+		filter.Conf.Pass = 4
+		require.ErrorContains(t, filter.Init(init), "invalid pass (4)")
+		filter.Conf.Pass, filter.Conf.Order = PassBandstop, 17
+		require.ErrorContains(t, filter.Init(init), "invalid filter order (17)")
+		filter.Conf.Order = -1
+		require.ErrorContains(t, filter.Init(init), "invalid filter order (-1)")
+		filter.Conf.Order = 0
+		require.NoError(t, filter.Init(init))
+		require.Equal(t, 5, filter.Out.Out.Capacity())
+		filter.Free()
+		require.Equal(t, 0, filter.Out.Out.Capacity())
+	}
+	{
+		filter := &Filter{}
+		require.NoError(t, synapse.ResetConf(filter))
+		require.Equal(t, PassLowpass, filter.Conf.Pass)
+		require.Equal(t, uint64(60000000), filter.Conf.Period.Microsecond())
+		require.Equal(t, uint64(300000000), filter.Conf.Upper.Microsecond())
+		require.Equal(t, 2, filter.Conf.Order)
+	}
+}
+
+func TestFilter_Run(t *testing.T) {
+	arena := synapse.NewArena(synapse.ArenaChunkSize)
+	waves := makeWaves(t, arena, 5)
+	run := func(pass Pass, order int, period, upper uint64) []float64 {
+		filter := &Filter{}
+		filter.Conf.Pass, filter.Conf.Order, filter.In.In = pass, order, waves
+		filter.Conf.Period, filter.Conf.Upper = quote.NewPeriod(period), quote.NewPeriod(upper)
+		require.NoError(t, filter.Init(&synapse.Init{Arena: arena}))
+		require.NoError(t, filter.Run())
+		return gains(&filter.Out.Out)
+	}
+	{
+		require.Equal(t, []float64{0, 0, 1, 1, 1}, run(PassLowpass, 0, 3000000, 0))
+		require.Equal(t, []float64{1, 1, 1, 0, 0}, run(PassHighpass, 0, 3000000, 0))
+		require.Equal(t, []float64{0, 1, 1, 1, 0}, run(PassBandpass, 0, 4000000, 2000000))
+		require.Equal(t, []float64{1, 0, 0, 0, 1}, run(PassBandstop, 0, 2000000, 4000000))
+		require.Equal(t, []float64{1, 1, 1, 1, 1}, run(PassLowpass, 0, 0, 0))
+	}
+	{
+		require.Equal(t, []float64{0.243, 0.707, 0.914, 0.97, 0.987}, run(PassLowpass, 2, 2000000, 0))
+		require.Equal(t, []float64{0.97, 0.707, 0.406, 0.243, 0.158}, run(PassHighpass, 2, 2000000,
+			0))
+		require.Equal(t, []float64{0.242, 0.686, 0.796, 0.686, 0.532}, run(PassBandpass, 2, 2000000,
+			4000000))
+	}
+	{
+		filter := &Filter{}
+		period := synapse.Double(2)
+		filter.Conf.Period, filter.In.In, filter.In.Period = quote.NewPeriod(9000000), waves,
+			&period
+		require.NoError(t, filter.Init(&synapse.Init{Arena: arena}))
+		require.NoError(t, filter.Run())
+		require.Equal(t, []float64{0, 1, 1, 1, 1}, gains(&filter.Out.Out))
+		version := filter.Out.Out.Version()
+		require.NoError(t, filter.Run())
+		require.Equal(t, version, filter.Out.Out.Version())
+		period = synapse.Double(math.NaN())
+		require.NoError(t, filter.Run())
+		require.Equal(t, []float64{1, 1, 1, 1, 1}, gains(&filter.Out.Out))
+		version = filter.Out.Out.Version()
+		require.NoError(t, filter.Run())
+		require.Equal(t, version, filter.Out.Out.Version())
+		waves.Push(synapse.Wave{Period: quote.NewPeriod(1000000), Value: 1i})
+		require.NoError(t, filter.Run())
+		require.Equal(t, []float64{1, 1, 1, 1, 1}, gains(&filter.Out.Out))
+		require.Greater(t, filter.Out.Out.Version(), version)
+	}
 }
 
 func TestFourier_Init(t *testing.T) {
@@ -174,6 +283,136 @@ func TestFourier_Run(t *testing.T) {
 			fourier.Run()
 		})
 		require.Zero(t, allocs)
+	}
+}
+
+func TestPass_MarshalText(t *testing.T) {
+	{
+		data, err := json.Marshal(struct{ Pass Pass }{PassBandstop})
+		require.NoError(t, err)
+		require.Equal(t, `{"Pass":"bandstop"}`, string(data))
+		var value struct{ Pass Pass }
+		require.NoError(t, json.Unmarshal([]byte(`{"Pass":"highpass"}`), &value))
+		require.Equal(t, PassHighpass, value.Pass)
+	}
+	{
+		_, err := Pass(4).MarshalText()
+		require.ErrorContains(t, err, "failed to encode pass: invalid choice (4)")
+		value := PassBandpass
+		require.ErrorContains(t, value.UnmarshalText([]byte("notch")),
+			"failed to decode pass: unknown choice 'notch'")
+		require.Equal(t, PassBandpass, value)
+	}
+}
+
+func TestRestore_Init(t *testing.T) {
+	init := &synapse.Init{Arena: synapse.NewArena(synapse.ArenaChunkSize)}
+	waves := makeWaves(t, init.Arena, 3)
+	var source synapse.Array[synapse.Point]
+	{
+		var restore Restore
+		require.ErrorContains(t, restore.Init(&synapse.Init{}), "unexpected <nil> arena")
+		require.ErrorContains(t, restore.Init(init), "unexpected <nil> input 'Waves'")
+		restore.In.Waves = waves
+		require.ErrorContains(t, restore.Init(init), "unexpected <nil> input 'In'")
+		restore.In.In = &source
+		restore.Conf.Points = 1
+		require.ErrorContains(t, restore.Init(init), "invalid number of points (1)")
+		restore.Conf.Points, restore.Conf.Trend = 4, 3
+		require.ErrorContains(t, restore.Init(init), "invalid trend (3)")
+		restore.Conf.Trend = TrendFit
+		require.NoError(t, restore.Init(init))
+		require.Equal(t, 4, restore.Out.Out.Capacity())
+		require.Equal(t, 3, cap(restore.terms))
+		restore.Free()
+		require.Equal(t, 0, restore.Out.Out.Capacity())
+	}
+	{
+		restore := &Restore{}
+		require.NoError(t, synapse.ResetConf(restore))
+		require.Equal(t, 512, restore.Conf.Points)
+		require.Equal(t, TrendEnds, restore.Conf.Trend)
+		require.True(t, restore.Conf.Line)
+	}
+}
+
+func TestRestore_Run(t *testing.T) {
+	arena := synapse.NewArena(synapse.ArenaChunkSize)
+	worst := func(restore *Restore, truth func(microsecond uint64) float64) float64 {
+		result, output := 0.0, &restore.Out.Out
+		for index := 51; index < output.Length()-51; index++ {
+			point := output.Get(index)
+			microsecond := (point.Time.Microsecond() - 1700000000000000) / 10000 * 10000
+			result = max(result, math.Abs(float64(point.Price)-truth(microsecond)))
+		}
+		return result
+	}
+	{
+		source, err := synapse.NewArray[synapse.Point](arena, 1000)
+		require.NoError(t, err)
+		waves := makeWaves(t, arena, 2)
+		restore := makeRestore(t, arena, waves, &source, TrendEnds, true)
+		require.NoError(t, restore.Run())
+		require.Zero(t, restore.Out.Out.Length())
+		source.Push(makePoint(0, 1))
+		source.Push(makePoint(0, 2))
+		require.NoError(t, restore.Run())
+		require.Zero(t, restore.Out.Out.Length())
+		source.Push(makePoint(1000000, 3))
+		waves.Reset()
+		waves.Push(synapse.Wave{Period: quote.NewPeriod(2000000), Value: 1})
+		require.NoError(t, restore.Run())
+		require.Equal(t, 512, restore.Out.Out.Length())
+		require.InDelta(t, 0, float64(restore.Out.Out.Get(0).Price), 1e-9)
+		require.InDelta(t, 4, float64(restore.Out.Out.Last().Price), 1e-9)
+		require.Equal(t, uint64(1000000), restore.Out.Out.Last().Time.Microsecond()-
+			restore.Out.Out.Get(0).Time.Microsecond())
+		version := restore.Out.Out.Version()
+		require.NoError(t, restore.Run())
+		require.Equal(t, version, restore.Out.Out.Version())
+	}
+	{
+		source, err := synapse.NewArray[synapse.Point](arena, 1000)
+		require.NoError(t, err)
+		for index := range uint64(1000) {
+			source.Push(makePoint(index*10000, wobble(index*10000)))
+		}
+		for _, trend := range []Trend{TrendMean, TrendEnds, TrendFit} {
+			fourier := makeFourier(t, arena, &source, 128, 250000, 20000000, trend)
+			restore := makeRestore(t, arena, &fourier.Out.Out, &source, trend, true)
+			require.NoError(t, fourier.Run())
+			require.NoError(t, restore.Run())
+			if trend == TrendMean {
+				require.Less(t, worst(restore, wobble), 0.0012)
+			} else {
+				require.Less(t, worst(restore, wobble), 0.00015)
+			}
+		}
+		fourier := makeFourier(t, arena, &source, 128, 250000, 20000000, TrendFit)
+		filter := &Filter{}
+		filter.Conf.Period, filter.Conf.Order, filter.In.In = quote.NewPeriod(3000000), 4,
+			&fourier.Out.Out
+		require.NoError(t, filter.Init(&synapse.Init{Arena: arena}))
+		smooth := makeRestore(t, arena, &filter.Out.Out, &source, TrendFit, true)
+		whole := makeRestore(t, arena, &fourier.Out.Out, &source, TrendFit, true)
+		waves := makeRestore(t, arena, &fourier.Out.Out, &source, TrendFit, false)
+		require.NoError(t, fourier.Run())
+		require.NoError(t, filter.Run())
+		require.NoError(t, smooth.Run())
+		require.NoError(t, whole.Run())
+		require.NoError(t, waves.Run())
+		require.Less(t, worst(smooth, func(microsecond uint64) float64 {
+			return wobble(microsecond) - sine(microsecond) + 1.1
+		}), 0.0003)
+		sum, line := 0.0, make([]float64, 512)
+		for index := range line {
+			line[index] = float64(whole.Out.Out.Get(index).Price - waves.Out.Out.Get(index).Price)
+			sum += float64(waves.Out.Out.Get(index).Price)
+		}
+		require.Less(t, math.Abs(sum/512), 0.0002)
+		for index := 1; index < 511; index++ {
+			require.InDelta(t, 0, line[index+1]-2*line[index]+line[index-1], 1e-12)
+		}
 	}
 }
 

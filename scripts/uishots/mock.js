@@ -951,6 +951,59 @@ const SYNAPSE_BLOCKS = [
     ],
   },
   {
+    group: 'transform',
+    name: 'Filter',
+    variants: [
+      {
+        type: 'transform.Filter',
+        conf: [
+          {
+            name: 'Pass',
+            type: 'transform.Pass',
+            kind: 'int',
+            default: 'lowpass',
+            factory: 'lowpass',
+            choices: ['lowpass', 'highpass', 'bandpass', 'bandstop'],
+          },
+          { name: 'Period', type: 'quote.Period', kind: 'struct', default: '1m', factory: '1m' },
+          { name: 'Upper', type: 'quote.Period', kind: 'struct', default: '5m', factory: '5m' },
+          { name: 'Order', type: 'int', kind: 'int', default: 2, factory: 2, min: 0, max: 16 },
+        ],
+        in: [
+          { name: 'In', type: '*synapse.Array[synapse.Wave]', kind: 'ptr' },
+          { name: 'Period', type: '*quote.Double', kind: 'ptr' },
+        ],
+        out: [{ name: 'Out', type: 'synapse.Array[synapse.Wave]', kind: 'struct' }],
+      },
+    ],
+  },
+  {
+    group: 'transform',
+    name: 'Restore',
+    variants: [
+      {
+        type: 'transform.Restore',
+        conf: [
+          { name: 'Points', type: 'int', kind: 'int', default: 512, factory: 512, min: 2, max: 4096 },
+          {
+            name: 'Trend',
+            type: 'transform.Trend',
+            kind: 'int',
+            default: 'ends',
+            factory: 'ends',
+            choices: ['mean', 'ends', 'fit'],
+          },
+          { name: 'Line', type: 'bool', kind: 'bool', default: true, factory: true },
+        ],
+        in: [
+          { name: 'Waves', type: '*synapse.Array[synapse.Wave]', kind: 'ptr' },
+          { name: 'In', type: '*synapse.Array[quote.Point]', kind: 'ptr' },
+        ],
+        out: [{ name: 'Out', type: 'synapse.Array[quote.Point]', kind: 'struct' }],
+      },
+    ],
+  },
+  {
     group: 'logic',
     name: 'Cross',
     variants: [
@@ -1156,12 +1209,613 @@ const SYNAPSE_BLOCKS = [
     ],
   },
   {
+    group: 'math',
+    name: 'Const',
+    variants: [
+      {
+        type: 'math.Const',
+        conf: [{ name: 'Value', type: 'quote.Double', kind: 'float64', default: 0, factory: 0 }],
+        in: [],
+        out: [{ name: 'Out', type: 'quote.Double', kind: 'float64' }],
+      },
+    ],
+  },
+  {
+    group: 'math',
+    name: 'Add',
+    variants: [
+      {
+        type: 'math.Add[synapse.Array[quote.Point],quote.Double]',
+        conf: [{ name: 'B', type: 'quote.Double', kind: 'float64', default: 0, factory: 0 }],
+        in: [
+          { name: 'A', type: '*synapse.Array[quote.Point]', kind: 'ptr' },
+          { name: 'B', type: '*quote.Double', kind: 'ptr' },
+        ],
+        out: [{ name: 'Out', type: 'synapse.Array[quote.Point]', kind: 'struct' }],
+      },
+      {
+        type: 'math.Add[quote.Double,quote.Double]',
+        conf: [{ name: 'B', type: 'quote.Double', kind: 'float64', default: 0, factory: 0 }],
+        in: [{ name: 'A', type: '*quote.Double', kind: 'ptr' }, { name: 'B', type: '*quote.Double', kind: 'ptr' }],
+        out: [{ name: 'Out', type: 'quote.Double', kind: 'float64' }],
+      },
+      {
+        type: 'math.Add[synapse.Array[quote.Point],synapse.Array[quote.Point]]',
+        conf: [{ name: 'B', type: 'quote.Double', kind: 'float64', default: 0, factory: 0 }],
+        in: [
+          { name: 'A', type: '*synapse.Array[quote.Point]', kind: 'ptr' },
+          { name: 'B', type: '*synapse.Array[quote.Point]', kind: 'ptr' },
+        ],
+        out: [{ name: 'Out', type: 'synapse.Array[quote.Point]', kind: 'struct' }],
+      },
+    ],
+  },
+  {
+    group: 'math',
+    name: 'Sub',
+    variants: [
+      {
+        type: 'math.Sub[synapse.Array[quote.Point],quote.Double]',
+        conf: [{ name: 'B', type: 'quote.Double', kind: 'float64', default: 0, factory: 0 }],
+        in: [
+          { name: 'A', type: '*synapse.Array[quote.Point]', kind: 'ptr' },
+          { name: 'B', type: '*quote.Double', kind: 'ptr' },
+        ],
+        out: [{ name: 'Out', type: 'synapse.Array[quote.Point]', kind: 'struct' }],
+      },
+      {
+        type: 'math.Sub[quote.Double,quote.Double]',
+        conf: [{ name: 'B', type: 'quote.Double', kind: 'float64', default: 0, factory: 0 }],
+        in: [{ name: 'A', type: '*quote.Double', kind: 'ptr' }, { name: 'B', type: '*quote.Double', kind: 'ptr' }],
+        out: [{ name: 'Out', type: 'quote.Double', kind: 'float64' }],
+      },
+      {
+        type: 'math.Sub[synapse.Array[quote.Point],synapse.Array[quote.Point]]',
+        conf: [{ name: 'B', type: 'quote.Double', kind: 'float64', default: 0, factory: 0 }],
+        in: [
+          { name: 'A', type: '*synapse.Array[quote.Point]', kind: 'ptr' },
+          { name: 'B', type: '*synapse.Array[quote.Point]', kind: 'ptr' },
+        ],
+        out: [{ name: 'Out', type: 'synapse.Array[quote.Point]', kind: 'struct' }],
+      },
+    ],
+  },
+  {
+    group: 'math',
+    name: 'Mul',
+    variants: [
+      {
+        type: 'math.Mul[synapse.Array[quote.Point],quote.Double]',
+        conf: [{ name: 'B', type: 'quote.Double', kind: 'float64', default: 1, factory: 1 }],
+        in: [
+          { name: 'A', type: '*synapse.Array[quote.Point]', kind: 'ptr' },
+          { name: 'B', type: '*quote.Double', kind: 'ptr' },
+        ],
+        out: [{ name: 'Out', type: 'synapse.Array[quote.Point]', kind: 'struct' }],
+      },
+      {
+        type: 'math.Mul[quote.Double,quote.Double]',
+        conf: [{ name: 'B', type: 'quote.Double', kind: 'float64', default: 1, factory: 1 }],
+        in: [{ name: 'A', type: '*quote.Double', kind: 'ptr' }, { name: 'B', type: '*quote.Double', kind: 'ptr' }],
+        out: [{ name: 'Out', type: 'quote.Double', kind: 'float64' }],
+      },
+      {
+        type: 'math.Mul[synapse.Array[quote.Point],synapse.Array[quote.Point]]',
+        conf: [{ name: 'B', type: 'quote.Double', kind: 'float64', default: 1, factory: 1 }],
+        in: [
+          { name: 'A', type: '*synapse.Array[quote.Point]', kind: 'ptr' },
+          { name: 'B', type: '*synapse.Array[quote.Point]', kind: 'ptr' },
+        ],
+        out: [{ name: 'Out', type: 'synapse.Array[quote.Point]', kind: 'struct' }],
+      },
+    ],
+  },
+  {
+    group: 'math',
+    name: 'Div',
+    variants: [
+      {
+        type: 'math.Div[synapse.Array[quote.Point],quote.Double]',
+        conf: [{ name: 'B', type: 'quote.Double', kind: 'float64', default: 1, factory: 1 }],
+        in: [
+          { name: 'A', type: '*synapse.Array[quote.Point]', kind: 'ptr' },
+          { name: 'B', type: '*quote.Double', kind: 'ptr' },
+        ],
+        out: [{ name: 'Out', type: 'synapse.Array[quote.Point]', kind: 'struct' }],
+      },
+      {
+        type: 'math.Div[quote.Double,quote.Double]',
+        conf: [{ name: 'B', type: 'quote.Double', kind: 'float64', default: 1, factory: 1 }],
+        in: [{ name: 'A', type: '*quote.Double', kind: 'ptr' }, { name: 'B', type: '*quote.Double', kind: 'ptr' }],
+        out: [{ name: 'Out', type: 'quote.Double', kind: 'float64' }],
+      },
+      {
+        type: 'math.Div[synapse.Array[quote.Point],synapse.Array[quote.Point]]',
+        conf: [{ name: 'B', type: 'quote.Double', kind: 'float64', default: 1, factory: 1 }],
+        in: [
+          { name: 'A', type: '*synapse.Array[quote.Point]', kind: 'ptr' },
+          { name: 'B', type: '*synapse.Array[quote.Point]', kind: 'ptr' },
+        ],
+        out: [{ name: 'Out', type: 'synapse.Array[quote.Point]', kind: 'struct' }],
+      },
+    ],
+  },
+  {
+    group: 'math',
+    name: 'Mod',
+    variants: [
+      {
+        type: 'math.Mod[synapse.Array[quote.Point],quote.Double]',
+        conf: [{ name: 'B', type: 'quote.Double', kind: 'float64', default: 1, factory: 1 }],
+        in: [
+          { name: 'A', type: '*synapse.Array[quote.Point]', kind: 'ptr' },
+          { name: 'B', type: '*quote.Double', kind: 'ptr' },
+        ],
+        out: [{ name: 'Out', type: 'synapse.Array[quote.Point]', kind: 'struct' }],
+      },
+      {
+        type: 'math.Mod[quote.Double,quote.Double]',
+        conf: [{ name: 'B', type: 'quote.Double', kind: 'float64', default: 1, factory: 1 }],
+        in: [{ name: 'A', type: '*quote.Double', kind: 'ptr' }, { name: 'B', type: '*quote.Double', kind: 'ptr' }],
+        out: [{ name: 'Out', type: 'quote.Double', kind: 'float64' }],
+      },
+      {
+        type: 'math.Mod[synapse.Array[quote.Point],synapse.Array[quote.Point]]',
+        conf: [{ name: 'B', type: 'quote.Double', kind: 'float64', default: 1, factory: 1 }],
+        in: [
+          { name: 'A', type: '*synapse.Array[quote.Point]', kind: 'ptr' },
+          { name: 'B', type: '*synapse.Array[quote.Point]', kind: 'ptr' },
+        ],
+        out: [{ name: 'Out', type: 'synapse.Array[quote.Point]', kind: 'struct' }],
+      },
+    ],
+  },
+  {
+    group: 'math',
+    name: 'Pow',
+    variants: [
+      {
+        type: 'math.Pow[synapse.Array[quote.Point],quote.Double]',
+        conf: [{ name: 'B', type: 'quote.Double', kind: 'float64', default: 2, factory: 2 }],
+        in: [
+          { name: 'A', type: '*synapse.Array[quote.Point]', kind: 'ptr' },
+          { name: 'B', type: '*quote.Double', kind: 'ptr' },
+        ],
+        out: [{ name: 'Out', type: 'synapse.Array[quote.Point]', kind: 'struct' }],
+      },
+      {
+        type: 'math.Pow[quote.Double,quote.Double]',
+        conf: [{ name: 'B', type: 'quote.Double', kind: 'float64', default: 2, factory: 2 }],
+        in: [{ name: 'A', type: '*quote.Double', kind: 'ptr' }, { name: 'B', type: '*quote.Double', kind: 'ptr' }],
+        out: [{ name: 'Out', type: 'quote.Double', kind: 'float64' }],
+      },
+      {
+        type: 'math.Pow[synapse.Array[quote.Point],synapse.Array[quote.Point]]',
+        conf: [{ name: 'B', type: 'quote.Double', kind: 'float64', default: 2, factory: 2 }],
+        in: [
+          { name: 'A', type: '*synapse.Array[quote.Point]', kind: 'ptr' },
+          { name: 'B', type: '*synapse.Array[quote.Point]', kind: 'ptr' },
+        ],
+        out: [{ name: 'Out', type: 'synapse.Array[quote.Point]', kind: 'struct' }],
+      },
+    ],
+  },
+  {
+    group: 'math',
+    name: 'Min',
+    variants: [
+      {
+        type: 'math.Min[synapse.Array[quote.Point],quote.Double]',
+        conf: [{ name: 'B', type: 'quote.Double', kind: 'float64', default: 0, factory: 0 }],
+        in: [
+          { name: 'A', type: '*synapse.Array[quote.Point]', kind: 'ptr' },
+          { name: 'B', type: '*quote.Double', kind: 'ptr' },
+        ],
+        out: [{ name: 'Out', type: 'synapse.Array[quote.Point]', kind: 'struct' }],
+      },
+      {
+        type: 'math.Min[quote.Double,quote.Double]',
+        conf: [{ name: 'B', type: 'quote.Double', kind: 'float64', default: 0, factory: 0 }],
+        in: [{ name: 'A', type: '*quote.Double', kind: 'ptr' }, { name: 'B', type: '*quote.Double', kind: 'ptr' }],
+        out: [{ name: 'Out', type: 'quote.Double', kind: 'float64' }],
+      },
+      {
+        type: 'math.Min[synapse.Array[quote.Point],synapse.Array[quote.Point]]',
+        conf: [{ name: 'B', type: 'quote.Double', kind: 'float64', default: 0, factory: 0 }],
+        in: [
+          { name: 'A', type: '*synapse.Array[quote.Point]', kind: 'ptr' },
+          { name: 'B', type: '*synapse.Array[quote.Point]', kind: 'ptr' },
+        ],
+        out: [{ name: 'Out', type: 'synapse.Array[quote.Point]', kind: 'struct' }],
+      },
+    ],
+  },
+  {
+    group: 'math',
+    name: 'Max',
+    variants: [
+      {
+        type: 'math.Max[synapse.Array[quote.Point],quote.Double]',
+        conf: [{ name: 'B', type: 'quote.Double', kind: 'float64', default: 0, factory: 0 }],
+        in: [
+          { name: 'A', type: '*synapse.Array[quote.Point]', kind: 'ptr' },
+          { name: 'B', type: '*quote.Double', kind: 'ptr' },
+        ],
+        out: [{ name: 'Out', type: 'synapse.Array[quote.Point]', kind: 'struct' }],
+      },
+      {
+        type: 'math.Max[quote.Double,quote.Double]',
+        conf: [{ name: 'B', type: 'quote.Double', kind: 'float64', default: 0, factory: 0 }],
+        in: [{ name: 'A', type: '*quote.Double', kind: 'ptr' }, { name: 'B', type: '*quote.Double', kind: 'ptr' }],
+        out: [{ name: 'Out', type: 'quote.Double', kind: 'float64' }],
+      },
+      {
+        type: 'math.Max[synapse.Array[quote.Point],synapse.Array[quote.Point]]',
+        conf: [{ name: 'B', type: 'quote.Double', kind: 'float64', default: 0, factory: 0 }],
+        in: [
+          { name: 'A', type: '*synapse.Array[quote.Point]', kind: 'ptr' },
+          { name: 'B', type: '*synapse.Array[quote.Point]', kind: 'ptr' },
+        ],
+        out: [{ name: 'Out', type: 'synapse.Array[quote.Point]', kind: 'struct' }],
+      },
+    ],
+  },
+  {
+    group: 'math',
+    name: 'Neg',
+    variants: [
+      {
+        type: 'math.Neg[synapse.Array[quote.Point]]',
+        conf: [],
+        in: [{ name: 'In', type: '*synapse.Array[quote.Point]', kind: 'ptr' }],
+        out: [{ name: 'Out', type: 'synapse.Array[quote.Point]', kind: 'struct' }],
+      },
+      {
+        type: 'math.Neg[quote.Double]',
+        conf: [],
+        in: [{ name: 'In', type: '*quote.Double', kind: 'ptr' }],
+        out: [{ name: 'Out', type: 'quote.Double', kind: 'float64' }],
+      },
+    ],
+  },
+  {
+    group: 'math',
+    name: 'Abs',
+    variants: [
+      {
+        type: 'math.Abs[synapse.Array[quote.Point]]',
+        conf: [],
+        in: [{ name: 'In', type: '*synapse.Array[quote.Point]', kind: 'ptr' }],
+        out: [{ name: 'Out', type: 'synapse.Array[quote.Point]', kind: 'struct' }],
+      },
+      {
+        type: 'math.Abs[quote.Double]',
+        conf: [],
+        in: [{ name: 'In', type: '*quote.Double', kind: 'ptr' }],
+        out: [{ name: 'Out', type: 'quote.Double', kind: 'float64' }],
+      },
+    ],
+  },
+  {
+    group: 'math',
+    name: 'Sign',
+    variants: [
+      {
+        type: 'math.Sign[synapse.Array[quote.Point]]',
+        conf: [],
+        in: [{ name: 'In', type: '*synapse.Array[quote.Point]', kind: 'ptr' }],
+        out: [{ name: 'Out', type: 'synapse.Array[quote.Point]', kind: 'struct' }],
+      },
+      {
+        type: 'math.Sign[quote.Double]',
+        conf: [],
+        in: [{ name: 'In', type: '*quote.Double', kind: 'ptr' }],
+        out: [{ name: 'Out', type: 'quote.Double', kind: 'float64' }],
+      },
+    ],
+  },
+  {
+    group: 'math',
+    name: 'Sqrt',
+    variants: [
+      {
+        type: 'math.Sqrt[synapse.Array[quote.Point]]',
+        conf: [],
+        in: [{ name: 'In', type: '*synapse.Array[quote.Point]', kind: 'ptr' }],
+        out: [{ name: 'Out', type: 'synapse.Array[quote.Point]', kind: 'struct' }],
+      },
+      {
+        type: 'math.Sqrt[quote.Double]',
+        conf: [],
+        in: [{ name: 'In', type: '*quote.Double', kind: 'ptr' }],
+        out: [{ name: 'Out', type: 'quote.Double', kind: 'float64' }],
+      },
+    ],
+  },
+  {
+    group: 'math',
+    name: 'Ln',
+    variants: [
+      {
+        type: 'math.Ln[synapse.Array[quote.Point]]',
+        conf: [],
+        in: [{ name: 'In', type: '*synapse.Array[quote.Point]', kind: 'ptr' }],
+        out: [{ name: 'Out', type: 'synapse.Array[quote.Point]', kind: 'struct' }],
+      },
+      {
+        type: 'math.Ln[quote.Double]',
+        conf: [],
+        in: [{ name: 'In', type: '*quote.Double', kind: 'ptr' }],
+        out: [{ name: 'Out', type: 'quote.Double', kind: 'float64' }],
+      },
+    ],
+  },
+  {
+    group: 'math',
+    name: 'Log',
+    variants: [
+      {
+        type: 'math.Log[synapse.Array[quote.Point]]',
+        conf: [],
+        in: [{ name: 'In', type: '*synapse.Array[quote.Point]', kind: 'ptr' }],
+        out: [{ name: 'Out', type: 'synapse.Array[quote.Point]', kind: 'struct' }],
+      },
+      {
+        type: 'math.Log[quote.Double]',
+        conf: [],
+        in: [{ name: 'In', type: '*quote.Double', kind: 'ptr' }],
+        out: [{ name: 'Out', type: 'quote.Double', kind: 'float64' }],
+      },
+    ],
+  },
+  {
+    group: 'math',
+    name: 'Exp',
+    variants: [
+      {
+        type: 'math.Exp[synapse.Array[quote.Point]]',
+        conf: [],
+        in: [{ name: 'In', type: '*synapse.Array[quote.Point]', kind: 'ptr' }],
+        out: [{ name: 'Out', type: 'synapse.Array[quote.Point]', kind: 'struct' }],
+      },
+      {
+        type: 'math.Exp[quote.Double]',
+        conf: [],
+        in: [{ name: 'In', type: '*quote.Double', kind: 'ptr' }],
+        out: [{ name: 'Out', type: 'quote.Double', kind: 'float64' }],
+      },
+    ],
+  },
+  {
+    group: 'math',
+    name: 'Floor',
+    variants: [
+      {
+        type: 'math.Floor[synapse.Array[quote.Point]]',
+        conf: [],
+        in: [{ name: 'In', type: '*synapse.Array[quote.Point]', kind: 'ptr' }],
+        out: [{ name: 'Out', type: 'synapse.Array[quote.Point]', kind: 'struct' }],
+      },
+      {
+        type: 'math.Floor[quote.Double]',
+        conf: [],
+        in: [{ name: 'In', type: '*quote.Double', kind: 'ptr' }],
+        out: [{ name: 'Out', type: 'quote.Double', kind: 'float64' }],
+      },
+    ],
+  },
+  {
+    group: 'math',
+    name: 'Ceil',
+    variants: [
+      {
+        type: 'math.Ceil[synapse.Array[quote.Point]]',
+        conf: [],
+        in: [{ name: 'In', type: '*synapse.Array[quote.Point]', kind: 'ptr' }],
+        out: [{ name: 'Out', type: 'synapse.Array[quote.Point]', kind: 'struct' }],
+      },
+      {
+        type: 'math.Ceil[quote.Double]',
+        conf: [],
+        in: [{ name: 'In', type: '*quote.Double', kind: 'ptr' }],
+        out: [{ name: 'Out', type: 'quote.Double', kind: 'float64' }],
+      },
+    ],
+  },
+  {
+    group: 'math',
+    name: 'Round',
+    variants: [
+      {
+        type: 'math.Round[synapse.Array[quote.Point]]',
+        conf: [],
+        in: [{ name: 'In', type: '*synapse.Array[quote.Point]', kind: 'ptr' }],
+        out: [{ name: 'Out', type: 'synapse.Array[quote.Point]', kind: 'struct' }],
+      },
+      {
+        type: 'math.Round[quote.Double]',
+        conf: [],
+        in: [{ name: 'In', type: '*quote.Double', kind: 'ptr' }],
+        out: [{ name: 'Out', type: 'quote.Double', kind: 'float64' }],
+      },
+    ],
+  },
+  {
+    group: 'math',
+    name: 'Trunc',
+    variants: [
+      {
+        type: 'math.Trunc[synapse.Array[quote.Point]]',
+        conf: [],
+        in: [{ name: 'In', type: '*synapse.Array[quote.Point]', kind: 'ptr' }],
+        out: [{ name: 'Out', type: 'synapse.Array[quote.Point]', kind: 'struct' }],
+      },
+      {
+        type: 'math.Trunc[quote.Double]',
+        conf: [],
+        in: [{ name: 'In', type: '*quote.Double', kind: 'ptr' }],
+        out: [{ name: 'Out', type: 'quote.Double', kind: 'float64' }],
+      },
+    ],
+  },
+  {
+    group: 'math',
+    name: 'Sin',
+    variants: [
+      {
+        type: 'math.Sin[synapse.Array[quote.Point]]',
+        conf: [],
+        in: [{ name: 'In', type: '*synapse.Array[quote.Point]', kind: 'ptr' }],
+        out: [{ name: 'Out', type: 'synapse.Array[quote.Point]', kind: 'struct' }],
+      },
+      {
+        type: 'math.Sin[quote.Double]',
+        conf: [],
+        in: [{ name: 'In', type: '*quote.Double', kind: 'ptr' }],
+        out: [{ name: 'Out', type: 'quote.Double', kind: 'float64' }],
+      },
+    ],
+  },
+  {
+    group: 'math',
+    name: 'Cos',
+    variants: [
+      {
+        type: 'math.Cos[synapse.Array[quote.Point]]',
+        conf: [],
+        in: [{ name: 'In', type: '*synapse.Array[quote.Point]', kind: 'ptr' }],
+        out: [{ name: 'Out', type: 'synapse.Array[quote.Point]', kind: 'struct' }],
+      },
+      {
+        type: 'math.Cos[quote.Double]',
+        conf: [],
+        in: [{ name: 'In', type: '*quote.Double', kind: 'ptr' }],
+        out: [{ name: 'Out', type: 'quote.Double', kind: 'float64' }],
+      },
+    ],
+  },
+  {
+    group: 'math',
+    name: 'Tan',
+    variants: [
+      {
+        type: 'math.Tan[synapse.Array[quote.Point]]',
+        conf: [],
+        in: [{ name: 'In', type: '*synapse.Array[quote.Point]', kind: 'ptr' }],
+        out: [{ name: 'Out', type: 'synapse.Array[quote.Point]', kind: 'struct' }],
+      },
+      {
+        type: 'math.Tan[quote.Double]',
+        conf: [],
+        in: [{ name: 'In', type: '*quote.Double', kind: 'ptr' }],
+        out: [{ name: 'Out', type: 'quote.Double', kind: 'float64' }],
+      },
+    ],
+  },
+  {
+    group: 'math',
+    name: 'Asin',
+    variants: [
+      {
+        type: 'math.Asin[synapse.Array[quote.Point]]',
+        conf: [],
+        in: [{ name: 'In', type: '*synapse.Array[quote.Point]', kind: 'ptr' }],
+        out: [{ name: 'Out', type: 'synapse.Array[quote.Point]', kind: 'struct' }],
+      },
+      {
+        type: 'math.Asin[quote.Double]',
+        conf: [],
+        in: [{ name: 'In', type: '*quote.Double', kind: 'ptr' }],
+        out: [{ name: 'Out', type: 'quote.Double', kind: 'float64' }],
+      },
+    ],
+  },
+  {
+    group: 'math',
+    name: 'Acos',
+    variants: [
+      {
+        type: 'math.Acos[synapse.Array[quote.Point]]',
+        conf: [],
+        in: [{ name: 'In', type: '*synapse.Array[quote.Point]', kind: 'ptr' }],
+        out: [{ name: 'Out', type: 'synapse.Array[quote.Point]', kind: 'struct' }],
+      },
+      {
+        type: 'math.Acos[quote.Double]',
+        conf: [],
+        in: [{ name: 'In', type: '*quote.Double', kind: 'ptr' }],
+        out: [{ name: 'Out', type: 'quote.Double', kind: 'float64' }],
+      },
+    ],
+  },
+  {
+    group: 'math',
+    name: 'Atan',
+    variants: [
+      {
+        type: 'math.Atan[synapse.Array[quote.Point]]',
+        conf: [],
+        in: [{ name: 'In', type: '*synapse.Array[quote.Point]', kind: 'ptr' }],
+        out: [{ name: 'Out', type: 'synapse.Array[quote.Point]', kind: 'struct' }],
+      },
+      {
+        type: 'math.Atan[quote.Double]',
+        conf: [],
+        in: [{ name: 'In', type: '*quote.Double', kind: 'ptr' }],
+        out: [{ name: 'Out', type: 'quote.Double', kind: 'float64' }],
+      },
+    ],
+  },
+  {
+    group: 'chart',
+    name: 'Pane',
+    variants: [
+      {
+        type: 'chart.Pane',
+        conf: [{ name: 'Title', type: 'string', kind: 'string', default: '', factory: '' }],
+        in: [],
+        out: [{ name: 'Pane', type: 'synapse.Pane', kind: 'struct' }],
+      },
+    ],
+  },
+  {
+    group: 'chart',
+    name: 'Line',
+    variants: [
+      {
+        type: 'chart.Line',
+        conf: [{ name: 'Title', type: 'string', kind: 'string', default: '', factory: '' }],
+        in: [{ name: 'In', type: '*quote.Double', kind: 'ptr' }, { name: 'Pane', type: '*synapse.Pane', kind: 'ptr' }],
+        out: [],
+      },
+    ],
+  },
+  {
+    group: 'chart',
+    name: 'Curve',
+    variants: [
+      {
+        type: 'chart.Curve',
+        conf: [
+          { name: 'Title', type: 'string', kind: 'string', default: '', factory: '' },
+          { name: 'Points', type: 'int', kind: 'int', default: 512, factory: 512, min: 2, max: 4096 },
+        ],
+        in: [
+          { name: 'In', type: '*synapse.Array[quote.Point]', kind: 'ptr' },
+          { name: 'Pane', type: '*synapse.Pane', kind: 'ptr' },
+        ],
+        out: [],
+      },
+    ],
+  },
+  {
     group: 'chart',
     name: 'Spectrum',
     variants: [
       {
         type: 'chart.Spectrum',
         conf: [
+          { name: 'Title', type: 'string', kind: 'string', default: '', factory: '' },
           {
             name: 'Scale',
             type: 'chart.Scale',
@@ -1172,22 +1826,11 @@ const SYNAPSE_BLOCKS = [
           },
           { name: 'Floor', type: 'quote.Double', kind: 'float64', default: -60, factory: -60, min: -200, max: -1 },
         ],
-        in: [{ name: 'In', type: '*synapse.Array[synapse.Wave]', kind: 'ptr' }],
-        out: [],
-      },
-    ],
-  },
-  {
-    group: 'chart',
-    name: 'Line',
-    variants: [
-      {
-        type: 'chart.Line',
-        conf: [
-          { name: 'Title', type: 'string', kind: 'string', default: '', factory: '' },
-          { name: 'Pane', type: 'string', kind: 'string', default: '', factory: '' },
+        in: [
+          { name: 'In', type: '*synapse.Array[synapse.Wave]', kind: 'ptr' },
+          { name: 'Pane', type: '*synapse.Pane', kind: 'ptr' },
+          { name: 'Period', type: '*quote.Double', kind: 'ptr' },
         ],
-        in: [{ name: 'In', type: '*quote.Double', kind: 'ptr' }],
         out: [],
       },
     ],
@@ -1197,7 +1840,46 @@ const SYNAPSE_BLOCKS = [
 const SYNAPSE_SCHEMES = [
   { name: 'Minimax', modified: Date.UTC(2026, 10, 30, 21, 40), blocks: 8 },
   { name: 'Spectrum lab', modified: Date.UTC(2026, 10, 29, 18, 5), blocks: 3 },
+  { name: 'Waves lab', modified: Date.UTC(2026, 11, 1, 11, 20), blocks: 10 },
 ];
+
+// NOTE: The small parts of Minimax: the spectrum of the bid, its long waves restored to a smooth price over the
+// prices, the rest (the noise) and the spectrum together in the pane "Waves".
+const SYNAPSE_WAVES = {
+  blocks: [
+    { id: 'bid1', block: 'market.Bid', type: 'market.Bid', conf: {}, x: 0, y: 229 },
+    { id: 'accum1', block: 'generic.Accum', type: 'generic.Accum[quote.Point]', conf: { Capacity: 4096 },
+      x: 284, y: 229 },
+    { id: 'fourier1', block: 'transform.Fourier', type: 'transform.Fourier',
+      conf: { Waves: 128, PeriodMin: '1s', PeriodMax: '10m', Trend: 'ends' }, x: 568, y: 157 },
+    { id: 'filter1', block: 'transform.Filter', type: 'transform.Filter',
+      conf: { Pass: 'lowpass', Period: '1m', Upper: '5m', Order: 2 }, x: 852, y: 162 },
+    { id: 'restore1', block: 'transform.Restore', type: 'transform.Restore',
+      conf: { Points: 512, Trend: 'ends', Line: true }, x: 1136, y: 191 },
+    { id: 'sub1', block: 'math.Sub', type: 'math.Sub[synapse.Array[quote.Point],synapse.Array[quote.Point]]',
+      conf: { B: 0 }, x: 1420, y: 276 },
+    { id: 'pane1', block: 'chart.Pane', type: 'chart.Pane', conf: { Title: 'Waves' }, x: 1420, y: 44 },
+    { id: 'spectrum1', block: 'chart.Spectrum', type: 'chart.Spectrum',
+      conf: { Title: 'Amplitude', Scale: 'decibel', Floor: -60 }, x: 1704, y: 0 },
+    { id: 'noise1', block: 'chart.Curve', type: 'chart.Curve', conf: { Title: 'Noise', Points: 512 }, x: 1704, y: 156 },
+    { id: 'smooth1', block: 'chart.Curve', type: 'chart.Curve', conf: { Title: 'Smooth price', Points: 512 },
+      x: 1420, y: 142 },
+  ],
+  links: [
+    { from: 'bid1.Out.Bid', to: 'accum1.In.In' },
+    { from: 'accum1.Out.Out', to: 'fourier1.In.In' },
+    { from: 'fourier1.Out.Out', to: 'filter1.In.In' },
+    { from: 'filter1.Out.Out', to: 'restore1.In.Waves' },
+    { from: 'accum1.Out.Out', to: 'restore1.In.In' },
+    { from: 'accum1.Out.Out', to: 'sub1.In.A' },
+    { from: 'restore1.Out.Out', to: 'sub1.In.B' },
+    { from: 'restore1.Out.Out', to: 'smooth1.In.In' },
+    { from: 'sub1.Out.Out', to: 'noise1.In.In' },
+    { from: 'pane1.Out.Pane', to: 'noise1.In.Pane' },
+    { from: 'fourier1.Out.Out', to: 'spectrum1.In.In' },
+    { from: 'pane1.Out.Pane', to: 'spectrum1.In.Pane' },
+  ],
+};
 
 const SYNAPSE_MINIMAX = {
   blocks: [
@@ -1252,7 +1934,7 @@ const SYNAPSE_MA_CROSS = {
       id: 'fastline',
       block: 'chart.Line',
       type: 'chart.Line',
-      conf: { Title: 'Fast average', Pane: '' },
+      conf: { Title: 'Fast average' },
       x: 780,
       y: 0,
     },
@@ -1260,7 +1942,7 @@ const SYNAPSE_MA_CROSS = {
       id: 'slowline',
       block: 'chart.Line',
       type: 'chart.Line',
-      conf: { Title: 'Slow average', Pane: '' },
+      conf: { Title: 'Slow average' },
       x: 780,
       y: 270,
     },
@@ -1357,7 +2039,8 @@ const ROUTES = [
   ['DELETE', /^\/api\/synapse\/blocks\/[^/]+\/defaults$/, () => SYNAPSE_BLOCKS],
   ['GET', /^\/api\/synapse\/schemes$/, () => SYNAPSE_SCHEMES],
   ['GET', /^\/api\/synapse\/schemes\/([^/]+)$/, (match) =>
-    decodeURIComponent(match[1]) === 'Minimax' ? SYNAPSE_MINIMAX : { blocks: [], links: [] }],
+    ({ Minimax: SYNAPSE_MINIMAX, 'Waves lab': SYNAPSE_WAVES })[decodeURIComponent(match[1])] ||
+    { blocks: [], links: [] }],
   ['PUT', /^\/api\/synapse\/schemes\/[^/]+$/, () => ({ blocks: [], links: [] })],
   ['DELETE', /^\/api\/synapse\/schemes\/[^/]+$/, () => ({})],
   ['GET', /^\/api\/synapse\/standard$/, () => SYNAPSE_STANDARD],

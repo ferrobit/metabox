@@ -58,6 +58,12 @@ func (self *Array[T]) Pushed() uint64 {
 	return self.pushed
 }
 
+// NOTE: Version counts every change of the array (a push, a drop, a reset) and is never reset: a
+// block that keeps it knows whether the array changed since it looked last.
+func (self *Array[T]) Version() uint64 {
+	return self.version
+}
+
 func (self *Array[T]) Get(index int) T {
 	return *self.pointer().Index(self.position(index))
 }
@@ -82,6 +88,7 @@ func (self *Array[T]) First() ArrayIterator[T] {
 
 func (self *Array[T]) Push(value T) {
 	*self.pointer().Index(self.position(self.length)) = value
+	self.version++
 	if self.pushed++; self.length < self.capacity {
 		self.length++
 	} else if self.offset++; self.offset == self.capacity {
@@ -92,7 +99,11 @@ func (self *Array[T]) Push(value T) {
 // NOTE: Drop lets go of the oldest values: the array keeps the newest Length() - count of them.
 func (self *Array[T]) Drop(count int) {
 	count = min(max(count, 0), self.length)
+	if count == 0 {
+		return
+	}
 	self.length -= count
+	self.version++
 	if self.offset += count; self.offset >= self.capacity {
 		self.offset -= self.capacity
 	}
@@ -100,6 +111,7 @@ func (self *Array[T]) Drop(count int) {
 
 func (self *Array[T]) Reset() {
 	self.offset, self.length, self.pushed = 0, 0, 0
+	self.version++
 }
 
 func (self *Array[T]) position(index int) int {

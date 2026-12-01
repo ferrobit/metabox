@@ -8,16 +8,16 @@ import (
 	"orion.io/tools/metabox/pkg/synapse"
 )
 
-// NOTE: Line draws its input on the chart of the robot: over the prices, or in a pane under them
-// when Pane names it. The title is the name of the block when Title is empty. A point is added
-// when the value changes, NaN draws nothing.
+// NOTE: Line draws its input on the chart of the robot: over the prices, or in the pane of the
+// Pane block it is linked to. The title is the name of the block when Title is empty. A point is
+// added when the value changes, NaN draws nothing.
 type Line struct {
 	Conf struct {
 		Title string
-		Pane  string
 	}
 	In struct {
-		In *synapse.Double
+		In   *synapse.Double
+		Pane *synapse.Pane
 	}
 	line  robot.Line
 	tick  *synapse.Tick
@@ -34,13 +34,10 @@ func (self *Line) Init(init *synapse.Init) error {
 	} else if init == nil || init.Tick == nil {
 		return errors.New("unexpected <nil> tick")
 	}
-	plot := robot.Plot{Key: init.Name, Title: self.Conf.Title, Pane: self.Conf.Pane,
+	plot := robot.Plot{Key: init.Name, Title: titleOf(self.Conf.Title, init),
 		Format: robot.FormatPrice}
-	if plot.Title == "" {
-		plot.Title = init.Name
-	}
-	if plot.Pane != "" {
-		plot.Format = robot.FormatNumber
+	if self.In.Pane != nil {
+		plot.Pane, plot.Format = self.In.Pane.Title, robot.FormatNumber
 	}
 	if chart := init.Settings.Chart; chart != nil {
 		self.line = chart.Line(plot)
@@ -61,4 +58,11 @@ func (self *Line) Run() error {
 
 func (self *Line) Free() {
 	self.line, self.tick, self.value, self.drawn = robot.NilLine{}, nil, 0, false
+}
+
+func titleOf(title string, init *synapse.Init) string {
+	if title == "" {
+		return init.Name
+	}
+	return title
 }

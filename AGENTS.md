@@ -52,7 +52,9 @@
   Its wire structs, id and dispatch lines are still generated.
 - MQL5 files (`.mqh`, `.mql`, `.mq5`) use the C++ style of `.clang-format` in the project
   root (4 spaces, braces on the same line, `return x;`). Run `make format` after editing them;
-  `make mql5` formats the generated files itself.
+  `make mql5` formats the generated files itself. `mql5gen` and `mql5consts` run the generated
+  text through clang-format (`-clang-format`) and write a file only when it changed, so an
+  unchanged file keeps its modification time for `make ex5`.
 - Rules and the exchange are described in `docs/architecture.md`.
 
 ## User interface
@@ -105,7 +107,11 @@
   `~/.wine/drive_c/Program Files/MetaTrader 5/MetaEditor64.exe`); otherwise it only says so. It
   compiles a copy in `../metabox-build/mql5` with `/include` set to that copy, reads the UTF-16 log
   and ignores the exit code of MetaEditor (the number of compiled files). Errors fail the step,
-  warnings make it yellow.
+  warnings make it yellow. MetaEditor is not run when every EX5 is in place and the fingerprint
+  (MD5 of the name, size and modification time that find prints for each file of the globs of
+  `scripts/mql.depends`, plus MetaEditor itself) equals `../metabox-build/mql5/mql.md5` of the
+  last successful build. A new kind of file an MQL program reads at compile time (`#resource`,
+  an include outside `pkg/ports/mql5`) goes into `scripts/mql.depends`.
 - `make` prints one line per step. On a terminal it is the same line: a blue `▶ <step> …` while the
   step runs, then `✔ <step> · <N>s · <result>` in the default color in its place: the result (the
   built file and its size, or the one-line summary a generator prints) is gray. A step that wrote to
@@ -221,7 +227,8 @@
   asked and the link to make it is printed. `make push` goes through every library of `lib/`, then
   the project, and pushes to each push URL of a remote (`git remote get-url --push --all`) that
   `scripts/repo.list` allows: one URL a line, a new URL is added and pushed, `#<url>` is not pushed
-  (`push` in `scripts/makefile.sh`; a detached HEAD is not pushed).
+  (`push` in `scripts/makefile.sh`; a detached HEAD is not pushed). A remote whose branch, as git
+  keeps it locally in `refs/remotes`, already has the HEAD is not pushed (`✔ … · nothing new`).
 - After every change, show the commit message in your reply and write the
   same text to `scripts/commit.txt`. Keep a single file: if it already
   exists, overwrite it.

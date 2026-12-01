@@ -1,0 +1,7 @@
+# The files of the MQL programs: `make ex5` runs MetaEditor only when their names, sizes or
+# modification times changed since the last build (MD5 in ../metabox-build/mql5/mql.md5), or an
+# EX5 is missing. One bash glob a line, relative to the project root or to `~/`; `**` goes into
+# subfolders. MetaEditor itself (METAEDITOR) is always added.
+pkg/ports/mql5/**/*.mqh
+pkg/ports/mql5/**/*.mq5
+pkg/ports/mql5/**/*.mq4

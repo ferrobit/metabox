@@ -52,6 +52,11 @@ ok() {
 	printf '%s✔ %s%s\n' "$color_ok" "$*" "$color_off"
 }
 
+# skip <label> <result>: a step that has nothing to do, `✔ <label> · <result>`.
+skip() {
+	finish "$color_ok" ✔ "$1" "" "$2"
+}
+
 info() {
 	printf '%s  %s%s\n' "$color_info" "$*" "$color_off"
 }
@@ -178,11 +183,14 @@ stop() {
 }
 
 # push <folder>: pushes the current branch of the git repository in <folder> to origin first,
-# then to every other remote, to each push URL that `repolisted` allows. Git does not ask for a
-# password on the first try; when it needs one and make runs on a terminal, `signin` sets up
-# libsecret and the push is tried again with prompts.
+# then to every other remote, to each push URL that `repolisted` allows. A remote whose branch
+# already has the HEAD is skipped. Git does not ask for a password on the first try; when it needs
+# one and make runs on a terminal, `signin` sets up libsecret and the push is tried again with
+# prompts.
+# NOTE: The branch of a remote is the one git keeps locally (refs/remotes), so the check needs no
+# network; a push by the remote name moves it, a push to a single URL does not.
 push() {
-	local folder=$1 branch remote remotes failed=0 name="" urls url targets target
+	local folder=$1 branch remote remotes failed=0 name="" urls url targets target pushed=()
 	if [ "$folder" != . ]; then
 		name="$folder "
 	fi
@@ -201,6 +209,9 @@ push() {
 		done
 		if [ "${#targets[@]}" = 0 ]; then
 			continue
+		elif git -C "$folder" merge-base --is-ancestor HEAD "refs/remotes/$remote/$branch" \
+			2> /dev/null; then
+			pushed+=("$remote")
 		elif [ "${#targets[@]}" = "${#urls[@]}" ]; then
 			target=$(printf '%s, ' "${urls[@]}")
 			pushto "$folder" "Push $name$branch to ${target%, }" "$branch" "$remote" "${urls[0]}" ||
@@ -212,6 +223,10 @@ push() {
 			done
 		fi
 	done
+	if [ "${#pushed[@]}" != 0 ]; then
+		target=$(printf '%s, ' "${pushed[@]}")
+		skip "Push $name$branch to ${target%, }" "nothing new"
+	fi
 	return $failed
 }
 
@@ -352,6 +367,43 @@ installlibsecret() {
 		return 1
 	fi
 }
+
+# fingerprint <masks> [<file>...]: prints the MD5 of the names, sizes and modification times (as
+# find prints them) of the files that the bash globs of <masks> find and of the other files.
+# <masks> has one glob a line, relative to the project root or to `~/`; `**` goes into subfolders,
+# a line that starts with `#` is a comment.
+fingerprint() (
+	local masks=$1 mask files=() IFS=$'\n'
+	shift
+	shopt -s globstar nullglob
+	while read -r mask || [ -n "$mask" ]; do
+		mask=${mask#"${mask%%[![:space:]]*}"}
+		mask=${mask%"${mask##*[![:space:]]}"}
+		case $mask in
+		"" | "#"*)
+			continue
+			;;
+		"~/"*)
+			mask=$HOME/${mask:2}
+			;;
+		esac
+		files+=($mask)
+	done < "$masks"
+	files+=("$@")
+	if [ "${#files[@]}" != 0 ]; then
+		find "${files[@]}" -maxdepth 0 -printf '%p %s %T@\n' 2> /dev/null
+	fi | LC_ALL=C sort -u | md5sum | cut -d ' ' -f 1
+)
+
+# mql5compiled <sources> <build>: tells whether every MQL5 program of <sources> has its EX5 in
+# <build>.
+mql5compiled() (
+	local build=$2 source
+	cd "$1" || return 1
+	while IFS= read -r -d '' source; do
+		[ -f "$build/${source%.*}.ex5" ] || return 1
+	done < <(find . -type f -name '*.mq5' -print0)
+)
 
 # mql5compile <wine> <metaeditor> <root> <source> <origin>: compiles one MQL5 program of the copy
 # <root> with MetaEditor. The errors go to the standard output, the warnings to the standard error;
