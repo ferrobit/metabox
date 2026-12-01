@@ -6,6 +6,18 @@ The running plan of the current work: every request and every remark found
 on the way goes here first. Done items stay until the next commit, then
 move to the sections below.
 
+### Now: what a block does, in the palette and the dialog (2026-12-01)
+
+- [x] `synapse.Describer`: every block of `pkg/synapse/blocks` tells in a
+      sentence what it does; `Catalog()` gives it as `description`.
+- [x] Blocks side view: the description under the ports, cut to one line,
+      the whole text in the tooltip; Configure Block: under the title.
+- [x] `TestNewHandler_Synapse` (pkg/server) still counted 13 blocks and
+      `generic.Accum`; now 50 blocks, `series.History`, Fourier `Trend`.
+- [x] Stand: `scheme-blocks-about`.
+- [ ] The filter of the palette does not search the descriptions.
+- [ ] Not checked: `go test ./pkg/server` on the device.
+
 ### Faster make: pushes and MQL5 builds (2026-12-01)
 
 - [x] `make push` skips a remote whose branch in `refs/remotes` already has

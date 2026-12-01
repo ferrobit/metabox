@@ -25,7 +25,10 @@ type Line struct {
 	drawn bool
 }
 
-var _ synapse.Block = &Line{}
+var (
+	_ synapse.Block     = &Line{}
+	_ synapse.Describer = &Line{}
+)
 
 func (self *Line) Init(init *synapse.Init) error {
 	self.Free()
@@ -58,6 +61,10 @@ func (self *Line) Run() error {
 
 func (self *Line) Free() {
 	self.line, self.tick, self.value, self.drawn = robot.NilLine{}, nil, 0, false
+}
+
+func (self *Line) Description() string {
+	return "Draws a number as a line over the prices or in the linked pane."
 }
 
 func titleOf(title string, init *synapse.Init) string {

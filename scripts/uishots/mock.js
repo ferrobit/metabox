@@ -831,21 +831,25 @@ const SYNAPSE_BLOCKS = [
   {
     group: 'market',
     name: 'Bid',
+    description: 'The bid of the tick of the run as a point: its time and price.',
     variants: [{ type: 'market.Bid', conf: [], in: [], out: [{ name: 'Bid', type: 'quote.Point', kind: 'struct' }] }],
   },
   {
     group: 'market',
     name: 'Ask',
+    description: 'The ask of the tick of the run as a point: its time and price.',
     variants: [{ type: 'market.Ask', conf: [], in: [], out: [{ name: 'Ask', type: 'quote.Point', kind: 'struct' }] }],
   },
   {
     group: 'market',
     name: 'Tick',
+    description: 'The tick of the run: its time, bid and ask.',
     variants: [{ type: 'market.Tick', conf: [], in: [], out: [{ name: 'Tick', type: 'quote.Tick', kind: 'struct' }] }],
   },
   {
     group: 'series',
     name: 'Bars',
+    description: 'The closes of the bars of a timeframe: a point at the start of a bar when the next one begins.',
     variants: [
       {
         type: 'series.Bars',
@@ -868,6 +872,8 @@ const SYNAPSE_BLOCKS = [
   {
     group: 'series',
     name: 'History',
+    description: 'The points of the last Span of time; the memory grows when they do not fit (Span 0: the last ' +
+      'Capacity points).',
     variants: [
       {
         type: 'series.History[quote.Point]',
@@ -894,6 +900,7 @@ const SYNAPSE_BLOCKS = [
   {
     group: 'average',
     name: 'SMA',
+    description: 'The simple moving average of the last Period points of a series.',
     variants: [
       {
         type: 'average.SMA',
@@ -906,6 +913,8 @@ const SYNAPSE_BLOCKS = [
   {
     group: 'transform',
     name: 'Fourier',
+    description: 'The spectrum of a series less its trend: amplitudes and phases of the harmonics of the window or ' +
+      'of periods on a log scale.',
     variants: [
       {
         type: 'transform.Fourier',
@@ -938,6 +947,7 @@ const SYNAPSE_BLOCKS = [
   {
     group: 'transform',
     name: 'Wavelet',
+    description: 'The running spectrum of a series: fading wavelets that remember Cycles periods of the past.',
     variants: [
       {
         type: 'transform.Wavelet',
@@ -963,6 +973,8 @@ const SYNAPSE_BLOCKS = [
   {
     group: 'transform',
     name: 'Filter',
+    description: 'Keeps the waves of a pass band (low, high, band pass or stop) without a shift of phase; the period ' +
+      'may be linked.',
     variants: [
       {
         type: 'transform.Filter',
@@ -990,6 +1002,8 @@ const SYNAPSE_BLOCKS = [
   {
     group: 'transform',
     name: 'Restore',
+    description: 'The price built back from waves: the trend line of the points plus the waves, Points values over ' +
+      'the window.',
     variants: [
       {
         type: 'transform.Restore',
@@ -1016,6 +1030,8 @@ const SYNAPSE_BLOCKS = [
   {
     group: 'transform',
     name: 'Hann',
+    description: 'The harmonics of Fourier weighed by the Hann window: a smoother spectrum for the chart and Dip, ' +
+      'not for Restore.',
     variants: [
       {
         type: 'transform.Hann',
@@ -1028,6 +1044,8 @@ const SYNAPSE_BLOCKS = [
   {
     group: 'transform',
     name: 'Dip',
+    description: 'The period of the first dip of the spectrum from the long waves, in seconds (NaN while there is ' +
+      'none).',
     variants: [
       {
         type: 'transform.Dip',
@@ -1040,6 +1058,7 @@ const SYNAPSE_BLOCKS = [
   {
     group: 'logic',
     name: 'Cross',
+    description: 'The cross of the fast line over the slow one: 1 up, -1 down, 0 between the crosses.',
     variants: [
       {
         type: 'logic.Cross',
@@ -1055,6 +1074,7 @@ const SYNAPSE_BLOCKS = [
   {
     group: 'cycles',
     name: 'Samples',
+    description: 'Minimax as it is: the window of samples of the bid, by ticks or by bars, filled from the history.',
     variants: [
       {
         type: 'cycles.Samples',
@@ -1081,6 +1101,7 @@ const SYNAPSE_BLOCKS = [
   {
     group: 'cycles',
     name: 'Dip',
+    description: 'Minimax as it is: the first dip of the averaged spectrum of the window as the period of the filter.',
     variants: [
       {
         type: 'cycles.Dip',
@@ -1112,6 +1133,8 @@ const SYNAPSE_BLOCKS = [
   {
     group: 'cycles',
     name: 'Lowpass',
+    description: 'Minimax as it is: a causal low-pass filter of the samples (Bessel, Butterworth or Chebyshev) at ' +
+      'the period.',
     variants: [
       {
         type: 'cycles.Lowpass',
@@ -1141,6 +1164,7 @@ const SYNAPSE_BLOCKS = [
   {
     group: 'cycles',
     name: 'Noise',
+    description: 'Minimax as it is: the band of the noise around the line, from the window less its long waves.',
     variants: [
       {
         type: 'cycles.Noise',
@@ -1160,6 +1184,8 @@ const SYNAPSE_BLOCKS = [
   {
     group: 'trade',
     name: 'Trade',
+    description: 'Holds one position by the signal: opens it on its side, closes the other side; stop loss and take ' +
+      'profit in points.',
     variants: [
       {
         type: 'trade.Trade',
@@ -1176,6 +1202,7 @@ const SYNAPSE_BLOCKS = [
   {
     group: 'trade',
     name: 'Trail',
+    description: 'Moves the stop loss of the position after the price, Trail points behind it.',
     variants: [
       {
         type: 'trade.Trail',
@@ -1191,6 +1218,8 @@ const SYNAPSE_BLOCKS = [
   {
     group: 'trade',
     name: 'Swing',
+    description: 'Trades the band of the noise around the line by a Schmitt trigger, with stops and targets by the ' +
+      'noise.',
     variants: [
       {
         type: 'trade.Swing',
@@ -1245,6 +1274,7 @@ const SYNAPSE_BLOCKS = [
   {
     group: 'math',
     name: 'Const',
+    description: 'A number of the configuration.',
     variants: [
       {
         type: 'math.Const',
@@ -1257,6 +1287,7 @@ const SYNAPSE_BLOCKS = [
   {
     group: 'math',
     name: 'Add',
+    description: 'A + B of numbers, or of series point by point.',
     variants: [
       {
         type: 'math.Add[synapse.Array[quote.Point],quote.Double]',
@@ -1287,6 +1318,7 @@ const SYNAPSE_BLOCKS = [
   {
     group: 'math',
     name: 'Sub',
+    description: 'A - B of numbers, or of series point by point.',
     variants: [
       {
         type: 'math.Sub[synapse.Array[quote.Point],quote.Double]',
@@ -1317,6 +1349,7 @@ const SYNAPSE_BLOCKS = [
   {
     group: 'math',
     name: 'Mul',
+    description: 'A * B of numbers, or of series point by point.',
     variants: [
       {
         type: 'math.Mul[synapse.Array[quote.Point],quote.Double]',
@@ -1347,6 +1380,7 @@ const SYNAPSE_BLOCKS = [
   {
     group: 'math',
     name: 'Div',
+    description: 'A / B of numbers, or of series point by point; a division by zero gives infinity or NaN.',
     variants: [
       {
         type: 'math.Div[synapse.Array[quote.Point],quote.Double]',
@@ -1377,6 +1411,7 @@ const SYNAPSE_BLOCKS = [
   {
     group: 'math',
     name: 'Mod',
+    description: 'The remainder of A / B with the sign of A.',
     variants: [
       {
         type: 'math.Mod[synapse.Array[quote.Point],quote.Double]',
@@ -1407,6 +1442,7 @@ const SYNAPSE_BLOCKS = [
   {
     group: 'math',
     name: 'Pow',
+    description: 'A to the power of B.',
     variants: [
       {
         type: 'math.Pow[synapse.Array[quote.Point],quote.Double]',
@@ -1437,6 +1473,7 @@ const SYNAPSE_BLOCKS = [
   {
     group: 'math',
     name: 'Min',
+    description: 'The smaller one of A and B.',
     variants: [
       {
         type: 'math.Min[synapse.Array[quote.Point],quote.Double]',
@@ -1467,6 +1504,7 @@ const SYNAPSE_BLOCKS = [
   {
     group: 'math',
     name: 'Max',
+    description: 'The larger one of A and B.',
     variants: [
       {
         type: 'math.Max[synapse.Array[quote.Point],quote.Double]',
@@ -1497,6 +1535,7 @@ const SYNAPSE_BLOCKS = [
   {
     group: 'math',
     name: 'Neg',
+    description: 'In with the other sign.',
     variants: [
       {
         type: 'math.Neg[synapse.Array[quote.Point]]',
@@ -1515,6 +1554,7 @@ const SYNAPSE_BLOCKS = [
   {
     group: 'math',
     name: 'Abs',
+    description: 'The absolute value of In.',
     variants: [
       {
         type: 'math.Abs[synapse.Array[quote.Point]]',
@@ -1533,6 +1573,7 @@ const SYNAPSE_BLOCKS = [
   {
     group: 'math',
     name: 'Sign',
+    description: 'The sign of In: -1, 0 or 1.',
     variants: [
       {
         type: 'math.Sign[synapse.Array[quote.Point]]',
@@ -1551,6 +1592,7 @@ const SYNAPSE_BLOCKS = [
   {
     group: 'math',
     name: 'Sqrt',
+    description: 'The square root of In.',
     variants: [
       {
         type: 'math.Sqrt[synapse.Array[quote.Point]]',
@@ -1569,6 +1611,7 @@ const SYNAPSE_BLOCKS = [
   {
     group: 'math',
     name: 'Ln',
+    description: 'The natural logarithm of In.',
     variants: [
       {
         type: 'math.Ln[synapse.Array[quote.Point]]',
@@ -1587,6 +1630,7 @@ const SYNAPSE_BLOCKS = [
   {
     group: 'math',
     name: 'Log',
+    description: 'The decimal logarithm of In.',
     variants: [
       {
         type: 'math.Log[synapse.Array[quote.Point]]',
@@ -1605,6 +1649,7 @@ const SYNAPSE_BLOCKS = [
   {
     group: 'math',
     name: 'Exp',
+    description: 'e to the power of In.',
     variants: [
       {
         type: 'math.Exp[synapse.Array[quote.Point]]',
@@ -1623,6 +1668,7 @@ const SYNAPSE_BLOCKS = [
   {
     group: 'math',
     name: 'Floor',
+    description: 'In rounded down.',
     variants: [
       {
         type: 'math.Floor[synapse.Array[quote.Point]]',
@@ -1641,6 +1687,7 @@ const SYNAPSE_BLOCKS = [
   {
     group: 'math',
     name: 'Ceil',
+    description: 'In rounded up.',
     variants: [
       {
         type: 'math.Ceil[synapse.Array[quote.Point]]',
@@ -1659,6 +1706,7 @@ const SYNAPSE_BLOCKS = [
   {
     group: 'math',
     name: 'Round',
+    description: 'In rounded to the nearest whole number, a half away from zero.',
     variants: [
       {
         type: 'math.Round[synapse.Array[quote.Point]]',
@@ -1677,6 +1725,7 @@ const SYNAPSE_BLOCKS = [
   {
     group: 'math',
     name: 'Trunc',
+    description: 'In without its fraction.',
     variants: [
       {
         type: 'math.Trunc[synapse.Array[quote.Point]]',
@@ -1695,6 +1744,7 @@ const SYNAPSE_BLOCKS = [
   {
     group: 'math',
     name: 'Sin',
+    description: 'The sine of In, radians.',
     variants: [
       {
         type: 'math.Sin[synapse.Array[quote.Point]]',
@@ -1713,6 +1763,7 @@ const SYNAPSE_BLOCKS = [
   {
     group: 'math',
     name: 'Cos',
+    description: 'The cosine of In, radians.',
     variants: [
       {
         type: 'math.Cos[synapse.Array[quote.Point]]',
@@ -1731,6 +1782,7 @@ const SYNAPSE_BLOCKS = [
   {
     group: 'math',
     name: 'Tan',
+    description: 'The tangent of In, radians.',
     variants: [
       {
         type: 'math.Tan[synapse.Array[quote.Point]]',
@@ -1749,6 +1801,7 @@ const SYNAPSE_BLOCKS = [
   {
     group: 'math',
     name: 'Asin',
+    description: 'The arcsine of In, radians.',
     variants: [
       {
         type: 'math.Asin[synapse.Array[quote.Point]]',
@@ -1767,6 +1820,7 @@ const SYNAPSE_BLOCKS = [
   {
     group: 'math',
     name: 'Acos',
+    description: 'The arccosine of In, radians.',
     variants: [
       {
         type: 'math.Acos[synapse.Array[quote.Point]]',
@@ -1785,6 +1839,7 @@ const SYNAPSE_BLOCKS = [
   {
     group: 'math',
     name: 'Atan',
+    description: 'The arctangent of In, radians.',
     variants: [
       {
         type: 'math.Atan[synapse.Array[quote.Point]]',
@@ -1803,6 +1858,7 @@ const SYNAPSE_BLOCKS = [
   {
     group: 'chart',
     name: 'Pane',
+    description: 'A pane under the prices: Line, Curve and Spectrum linked to it draw in it together.',
     variants: [
       {
         type: 'chart.Pane',
@@ -1815,6 +1871,7 @@ const SYNAPSE_BLOCKS = [
   {
     group: 'chart',
     name: 'Line',
+    description: 'Draws a number as a line over the prices or in the linked pane.',
     variants: [
       {
         type: 'chart.Line',
@@ -1827,6 +1884,7 @@ const SYNAPSE_BLOCKS = [
   {
     group: 'chart',
     name: 'Curve',
+    description: 'Draws a series as a whole line of the moment, over the prices or in the linked pane.',
     variants: [
       {
         type: 'chart.Curve',
@@ -1845,6 +1903,7 @@ const SYNAPSE_BLOCKS = [
   {
     group: 'chart',
     name: 'Spectrum',
+    description: 'Draws the amplitudes of waves in a pane by their periods and marks the linked period.',
     variants: [
       {
         type: 'chart.Spectrum',

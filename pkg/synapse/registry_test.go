@@ -100,6 +100,10 @@ func (self *testSource) Run() error {
 	return nil
 }
 
+func (self *testSource) Description() string {
+	return "A source of tests."
+}
+
 func TestBlockName_Generic(t *testing.T) {
 	require.Equal(t, "synapse.testBlock[quote.Double]",
 		BlockName(reflect.TypeFor[testBlock[Double]]()))
@@ -322,8 +326,9 @@ func TestRegistry_Catalog(t *testing.T) {
 				{Type: "synapse.testBlock[quote.Point]", Conf: []CatalogField{capacity},
 					In:  []CatalogField{{Name: "In", Type: "*quote.Point", Kind: "ptr"}},
 					Out: []CatalogField{{Name: "Out", Type: "quote.Point", Kind: "struct"}}}}},
-			{Group: "synapse", Name: "testSource", Variants: []CatalogVariant{
-				{Type: "synapse.testSource", Conf: []CatalogField{}, In: []CatalogField{},
+			{Group: "synapse", Name: "testSource", Description: "A source of tests.",
+				Variants: []CatalogVariant{{Type: "synapse.testSource", Conf: []CatalogField{},
+					In:  []CatalogField{},
 					Out: []CatalogField{{Name: "Out", Type: "quote.Double", Kind: "float64"}}}}},
 		}, catalog)
 	}

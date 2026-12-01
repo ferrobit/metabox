@@ -13,7 +13,10 @@ type Tick struct {
 	tick *synapse.Tick
 }
 
-var _ synapse.Block = &Tick{}
+var (
+	_ synapse.Block     = &Tick{}
+	_ synapse.Describer = &Tick{}
+)
 
 func (self *Tick) Init(init *synapse.Init) error {
 	if init == nil || init.Tick == nil {
@@ -26,4 +29,8 @@ func (self *Tick) Init(init *synapse.Init) error {
 func (self *Tick) Run() error {
 	self.Out.Tick = *self.tick
 	return nil
+}
+
+func (self *Tick) Description() string {
+	return "The tick of the run: its time, bid and ask."
 }

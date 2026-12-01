@@ -52,6 +52,7 @@ type Samples struct {
 var (
 	_ synapse.Block     = &Samples{}
 	_ synapse.Historian = &Samples{}
+	_ synapse.Describer = &Samples{}
 )
 
 func (self *Samples) Init(init *synapse.Init) error {
@@ -206,4 +207,9 @@ func (self *Samples) reach() int64 {
 		result = min(result, window.Span)
 	}
 	return result
+}
+
+func (self *Samples) Description() string {
+	return "Minimax as it is: the window of samples of the bid, by ticks or by bars, filled from " +
+		"the history."
 }

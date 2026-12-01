@@ -27,7 +27,10 @@ type Bars struct {
 	open   bool
 }
 
-var _ synapse.Block = &Bars{}
+var (
+	_ synapse.Block     = &Bars{}
+	_ synapse.Describer = &Bars{}
+)
 
 func (self *Bars) Init(init *synapse.Init) error {
 	var err error
@@ -60,4 +63,9 @@ func (self *Bars) Run() error {
 func (self *Bars) Free() {
 	self.Out.Out, self.length, self.start, self.close, self.open = synapse.Array[synapse.Point]{},
 		0, 0, 0, false
+}
+
+func (self *Bars) Description() string {
+	return "The closes of the bars of a timeframe: a point at the start of a bar when the next one " +
+		"begins."
 }

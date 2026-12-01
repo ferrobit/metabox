@@ -55,6 +55,12 @@ type Block interface {
 	Run() error
 }
 
+// NOTE: A block tells in a sentence what it does: the palette of the scheme editor and the dialog
+// of its configuration show it (Catalog).
+type Describer interface {
+	Description() string
+}
+
 // NOTE: A block that wants the ticks of the past before the first tick of the trading: the engine
 // asks it for History ticks (0: none) after Init, runs them through the whole scheme with Replay
 // set and tells Primed how many ticks the terminal gave.

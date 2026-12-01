@@ -23,7 +23,10 @@ type Trail struct {
 	broker broker
 }
 
-var _ synapse.Block = &Trail{}
+var (
+	_ synapse.Block     = &Trail{}
+	_ synapse.Describer = &Trail{}
+)
 
 func (self *Trail) Init(init *synapse.Init) error {
 	var err error
@@ -67,4 +70,8 @@ func (self *Trail) Run() error {
 
 func (self *Trail) Free() {
 	self.broker = broker{}
+}
+
+func (self *Trail) Description() string {
+	return "Moves the stop loss of the position after the price, Trail points behind it."
 }

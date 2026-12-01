@@ -1327,6 +1327,21 @@ const scenes = [
     run: side('blocks') },
   { group: 'Scheme', name: 'scheme-blocks-filter', title: 'Blocks filtered by "hist": History only',
     run: steps(side('blocks'), (page) => page.locator('.blocks-side input[type=search]').fill('hist')) },
+  { group: 'Scheme', name: 'scheme-blocks-about',
+    title: 'What a block does: a line under its ports in the palette and under its title in Configure Block',
+    run: steps(minimax, async (page) => {
+      const missing = await page.locator('.blocks-side .block-row').evaluateAll((rows) => rows
+        .filter((row) => !row.querySelector('.block-about') || !row.title.startsWith(
+          row.querySelector('.block-about').textContent)).map((row) => row.dataset.block));
+      if (missing.length !== 0) {
+        throw new Error(`blocks without a description in the palette: ${missing}`);
+      }
+    }, schemeBlock('fourier1', 'double'), async (page) => {
+      const about = await page.locator('dialog[open] .scheme-conf-about').textContent();
+      if (!about.startsWith('The spectrum of a series')) {
+        throw new Error(`Configure Block must tell what Fourier does: ${about}`);
+      }
+    }) },
   { group: 'Scheme', name: 'scheme-blocks-cycles',
     title: 'Blocks of the group Cycles, the parts of Minimax, beside the standard scheme Minimax',
     run: steps(minimaxStandard, (page) => page.locator('.blocks-side input[type=search]').fill('cycles'),

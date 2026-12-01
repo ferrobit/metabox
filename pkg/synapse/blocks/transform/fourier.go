@@ -53,7 +53,10 @@ type fourierBin struct {
 	last   complex128
 }
 
-var _ synapse.Block = &Fourier{}
+var (
+	_ synapse.Block     = &Fourier{}
+	_ synapse.Describer = &Fourier{}
+)
 
 func (self *Fourier) Init(init *synapse.Init) error {
 	var err error
@@ -233,6 +236,11 @@ func (self *Fourier) publish() {
 		output.Push(synapse.Wave{Period: bin.period,
 			Value: sum * complex(real(bin.last)*2/span, -imag(bin.last)*2/span)})
 	}
+}
+
+func (self *Fourier) Description() string {
+	return "The spectrum of a series less its trend: amplitudes and phases of the harmonics of the " +
+		"window or of periods on a log scale."
 }
 
 func rotation(omega, seconds float64) complex128 {

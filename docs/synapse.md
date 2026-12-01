@@ -34,6 +34,10 @@ type Block interface {
   of the block on the scheme). A block alone, in a test, gets only what it needs.
 - `Run()` reads inputs through their pointers and writes outputs. It must not allocate.
 - `Free()` drops what the block points to in the arena; then the arena itself is dropped.
+- `Description()` (optional interface `synapse.Describer`) tells in one sentence what the
+  block does. Every block of `pkg/synapse/blocks` has one: the catalog gives it to the editor,
+  which shows it in the palette and in Configure Block. A generic block has one text for all
+  its types.
 
 ## Life of a scheme (`synapse.Engine`)
 
@@ -92,7 +96,8 @@ instead of a "blocks x types" table:
 
 `Registry.Catalog()` describes the blocks for the scheme editor (`GET /api/synapse/blocks`):
 one entry per block, a generic block is one entry too (`series.History`, the name without
-`[...]`), with the list of its registered variants (`series.History[quote.Point]`, ...). A
+`[...]`), with its `description` (`Describer`, empty when the block has none) and the list of
+its registered variants (`series.History[quote.Point]`, ...). A
 variant lists the fields of `Conf`, `In` and `Out` with their types (package paths cut) and
 kinds. On a scheme a dropped generic block stays open: every link keeps only the variants
 whose port fits (an input fits an output when its type is `"*"` + the type of the output);
@@ -413,6 +418,9 @@ The editor in the web UI (`pkg/gui/web/synapse.js`, AntV X6 and dagre in `vendor
 
 - The side view Blocks (`Ctrl+Alt+6`) lists the saved schemes and the catalog by group; a
   block is dragged from there onto a scheme, a click adds it to the open scheme.
+- A block of the palette shows its ports and, below them, its description cut to one line;
+  the tooltip has the whole text. Configure Block shows the description under the title of
+  the block, then its ports.
 - A link is drawn from an output to an input. It is allowed when the input type is `"*"` +
   the output type of some variant; a generic block takes the variant of its first link
   (`History[T]` becomes `History[Point]`) and is open again when its last link is removed.

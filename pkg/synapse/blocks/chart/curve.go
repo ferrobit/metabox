@@ -26,7 +26,10 @@ type Curve struct {
 	version uint64
 }
 
-var _ synapse.Block = &Curve{}
+var (
+	_ synapse.Block     = &Curve{}
+	_ synapse.Describer = &Curve{}
+)
 
 func (self *Curve) Init(init *synapse.Init) error {
 	self.Free()
@@ -75,4 +78,8 @@ func (self *Curve) Run() error {
 
 func (self *Curve) Free() {
 	self.curve, self.values, self.version = robot.NilCurve{}, nil, 0
+}
+
+func (self *Curve) Description() string {
+	return "Draws a series as a whole line of the moment, over the prices or in the linked pane."
 }

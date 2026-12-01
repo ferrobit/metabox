@@ -30,7 +30,10 @@ type Trade struct {
 	filling types.EnumOrderTypeFilling
 }
 
-var _ synapse.Block = &Trade{}
+var (
+	_ synapse.Block     = &Trade{}
+	_ synapse.Describer = &Trade{}
+)
 
 func (self *Trade) Init(init *synapse.Init) error {
 	var err error
@@ -122,4 +125,9 @@ func (self *Trade) close(current *Position) bool {
 		"position #%v closed at %v by the opposite signal", current.Ticket,
 		broker.format(broker.pick(broker.result.Price, price))))
 	return true
+}
+
+func (self *Trade) Description() string {
+	return "Holds one position by the signal: opens it on its side, closes the other side; stop " +
+		"loss and take profit in points."
 }

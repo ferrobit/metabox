@@ -32,7 +32,10 @@ type Filter struct {
 	period  float64
 }
 
-var _ synapse.Block = &Filter{}
+var (
+	_ synapse.Block     = &Filter{}
+	_ synapse.Describer = &Filter{}
+)
 
 func (self *Filter) Init(init *synapse.Init) error {
 	var err error
@@ -116,4 +119,9 @@ func (self *Filter) shorter(seconds, edge float64) float64 {
 		return 0
 	}
 	return 1 / math.Sqrt(1+math.Pow(seconds/edge, float64(2*self.Conf.Order)))
+}
+
+func (self *Filter) Description() string {
+	return "Keeps the waves of a pass band (low, high, band pass or stop) without a shift of phase; " +
+		"the period may be linked."
 }

@@ -21,7 +21,10 @@ type Cross struct {
 	trend synapse.Int
 }
 
-var _ synapse.Block = &Cross{}
+var (
+	_ synapse.Block     = &Cross{}
+	_ synapse.Describer = &Cross{}
+)
 
 func (self *Cross) Init(init *synapse.Init) error {
 	self.Free()
@@ -51,4 +54,8 @@ func (self *Cross) Run() error {
 
 func (self *Cross) Free() {
 	self.Out.Signal, self.trend = 0, 0
+}
+
+func (self *Cross) Description() string {
+	return "The cross of the fast line over the slow one: 1 up, -1 down, 0 between the crosses."
 }

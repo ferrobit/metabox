@@ -17,7 +17,10 @@ type Pane struct {
 	}
 }
 
-var _ synapse.Block = &Pane{}
+var (
+	_ synapse.Block     = &Pane{}
+	_ synapse.Describer = &Pane{}
+)
 
 func (self *Pane) Init(init *synapse.Init) error {
 	if init == nil {
@@ -30,4 +33,8 @@ func (self *Pane) Init(init *synapse.Init) error {
 
 func (self *Pane) Run() error {
 	return nil
+}
+
+func (self *Pane) Description() string {
+	return "A pane under the prices: Line, Curve and Spectrum linked to it draw in it together."
 }

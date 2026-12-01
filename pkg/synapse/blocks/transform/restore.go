@@ -38,7 +38,10 @@ type restoreTerm struct {
 	turn  complex128
 }
 
-var _ synapse.Block = &Restore{}
+var (
+	_ synapse.Block     = &Restore{}
+	_ synapse.Describer = &Restore{}
+)
 
 func (self *Restore) Init(init *synapse.Init) error {
 	var err error
@@ -152,4 +155,9 @@ func (self *Restore) prepare(span, step float64) {
 			value: wave.Value * complex(span*width/(2*math.Pi), 0) * complex(cos, sin),
 			turn:  complex(turnCos, turnSin)})
 	}
+}
+
+func (self *Restore) Description() string {
+	return "The price built back from waves: the trend line of the points plus the waves, Points " +
+		"values over the window."
 }

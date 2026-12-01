@@ -39,7 +39,10 @@ type Noise struct {
 	restore  bool
 }
 
-var _ synapse.Block = &Noise{}
+var (
+	_ synapse.Block     = &Noise{}
+	_ synapse.Describer = &Noise{}
+)
 
 func (self *Noise) Init(init *synapse.Init) error {
 	self.Free()
@@ -131,4 +134,9 @@ func (self *Noise) gauge() {
 	multiplier := float64(self.Conf.Band)
 	band.Rise, band.Fall = up, down
 	band.Above, band.Below, band.Gated = up*multiplier, down*multiplier, true
+}
+
+func (self *Noise) Description() string {
+	return "Minimax as it is: the band of the noise around the line, from the window less its long " +
+		"waves."
 }

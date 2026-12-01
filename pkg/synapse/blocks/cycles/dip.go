@@ -52,7 +52,10 @@ type Dip struct {
 	silent    bool
 }
 
-var _ synapse.Block = &Dip{}
+var (
+	_ synapse.Block     = &Dip{}
+	_ synapse.Describer = &Dip{}
+)
 
 func (self *Dip) Init(init *synapse.Init) error {
 	self.Free()
@@ -233,4 +236,9 @@ func (self *Dip) thin() []float64 {
 		self.shown[index] = values[place]
 	}
 	return self.shown
+}
+
+func (self *Dip) Description() string {
+	return "Minimax as it is: the first dip of the averaged spectrum of the window as the period of " +
+		"the filter."
 }

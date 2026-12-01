@@ -25,7 +25,10 @@ type SMA struct {
 	pushed uint64
 }
 
-var _ synapse.Block = &SMA{}
+var (
+	_ synapse.Block     = &SMA{}
+	_ synapse.Describer = &SMA{}
+)
 
 func (self *SMA) Init(init *synapse.Init) error {
 	var err error
@@ -74,4 +77,8 @@ func (self *SMA) add(value synapse.Double) {
 	}
 	self.sum += value - old
 	self.values.Push(value)
+}
+
+func (self *SMA) Description() string {
+	return "The simple moving average of the last Period points of a series."
 }

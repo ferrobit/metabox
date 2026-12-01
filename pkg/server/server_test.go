@@ -958,14 +958,15 @@ func TestNewHandler_Synapse(t *testing.T) {
 		status, body := doRequest(t, "GET", api, "")
 		require.Equal(t, http.StatusOK, status)
 		require.NoError(t, json.Unmarshal([]byte(body), &result))
-		require.Len(t, result, 13)
-		require.Equal(t, "Accum", result[3].Name)
-		require.Equal(t, "Spectrum", result[11].Name)
-		require.Equal(t, "*synapse.Array[synapse.Wave]", result[11].Variants[0].In[0].Type)
-		require.Len(t, result[3].Variants, 3)
+		require.Len(t, result, 50)
+		require.Equal(t, "History", result[4].Name)
+		require.Equal(t, "Spectrum", result[49].Name)
+		require.Equal(t, "*synapse.Array[synapse.Wave]", result[49].Variants[0].In[0].Type)
+		require.Len(t, result[4].Variants, 2)
 		require.Equal(t, "Fourier", result[6].Name)
+		require.NotEmpty(t, result[6].Description)
 		require.Equal(t, "*synapse.Array[quote.Point]", result[6].Variants[0].In[0].Type)
-		require.Equal(t, `"ends"`, string(result[6].Variants[0].Conf[3].Default))
+		require.Equal(t, `"ends"`, string(result[6].Variants[0].Conf[4].Default))
 	}
 	{
 		status, body := doRequest(t, "PUT", api+"/transform.Fourier/defaults",
@@ -998,9 +999,9 @@ func TestNewHandler_Synapse(t *testing.T) {
 		require.Equal(t, http.StatusOK, status)
 		require.Equal(t, "[]\n", body)
 		status, body = doRequest(t, "PUT", schemes+"/Minimax%201", `{"blocks":[{"id":"bid1",`+
-			`"block":"market.Bid","type":"market.Bid","x":10,"y":20},{"id":"accum1",`+
-			`"block":"generic.Accum","type":"","conf":{"Capacity":16}}],`+
-			`"links":[{"from":"bid1.Out.Bid","to":"accum1.In.In"}]}`)
+			`"block":"market.Bid","type":"market.Bid","x":10,"y":20},{"id":"history1",`+
+			`"block":"series.History","type":"","conf":{"Capacity":16}}],`+
+			`"links":[{"from":"bid1.Out.Bid","to":"history1.In.In"}]}`)
 		require.Equal(t, http.StatusOK, status, body)
 		_, err := os.Stat(filepath.Join(directory, SynapseFolder, SynapseSchemes, "Minimax 1.json"))
 		require.NoError(t, err)

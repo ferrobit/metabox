@@ -37,7 +37,10 @@ type Spectrum struct {
 
 const spectrumCells = 8
 
-var _ synapse.Block = &Spectrum{}
+var (
+	_ synapse.Block     = &Spectrum{}
+	_ synapse.Describer = &Spectrum{}
+)
 
 func (self *Spectrum) Init(init *synapse.Init) error {
 	self.Free()
@@ -152,4 +155,8 @@ func (self *Spectrum) resample(count int) []float64 {
 		cells[index] = self.levels[place] + (self.levels[place+1]-self.levels[place])*share
 	}
 	return cells
+}
+
+func (self *Spectrum) Description() string {
+	return "Draws the amplitudes of waves in a pane by their periods and marks the linked period."
 }

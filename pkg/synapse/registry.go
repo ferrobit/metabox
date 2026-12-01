@@ -19,9 +19,10 @@ type Registry struct {
 }
 
 type CatalogBlock struct {
-	Group    string           `json:"group"`
-	Name     string           `json:"name"`
-	Variants []CatalogVariant `json:"variants"`
+	Group       string           `json:"group"`
+	Name        string           `json:"name"`
+	Description string           `json:"description"`
+	Variants    []CatalogVariant `json:"variants"`
 }
 
 type CatalogVariant struct {
@@ -60,6 +61,13 @@ func BlockName(class reflect.Type) string {
 func blockBase(class reflect.Type) string {
 	base, _, _ := strings.Cut(BlockName(class), "[")
 	return base
+}
+
+func describe(class reflect.Type) string {
+	if describer, ok := reflect.New(class).Interface().(Describer); ok {
+		return describer.Description()
+	}
+	return ""
 }
 
 func catalogFields(class reflect.Type, port string) ([]CatalogField, error) {
@@ -169,7 +177,7 @@ func (self *Registry) Catalog() ([]CatalogBlock, error) {
 			return block.Group == group && block.Name == name
 		}); index < 0 {
 			result = append(result, CatalogBlock{Group: group, Name: name,
-				Variants: []CatalogVariant{variant}})
+				Description: describe(class), Variants: []CatalogVariant{variant}})
 		} else {
 			result[index].Variants = append(result[index].Variants, variant)
 		}

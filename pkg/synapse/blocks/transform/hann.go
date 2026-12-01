@@ -29,7 +29,10 @@ type Hann struct {
 	warned  bool
 }
 
-var _ synapse.Block = &Hann{}
+var (
+	_ synapse.Block     = &Hann{}
+	_ synapse.Describer = &Hann{}
+)
 
 func (self *Hann) Init(init *synapse.Init) error {
 	var err error
@@ -111,4 +114,9 @@ func (self *Hann) harmonic(position func(int) int, count int) bool {
 		}
 	}
 	return true
+}
+
+func (self *Hann) Description() string {
+	return "The harmonics of Fourier weighed by the Hann window: a smoother spectrum for the chart " +
+		"and Dip, not for Restore."
 }

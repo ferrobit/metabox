@@ -41,7 +41,10 @@ type Lowpass struct {
 	slope  int
 }
 
-var _ synapse.Block = &Lowpass{}
+var (
+	_ synapse.Block     = &Lowpass{}
+	_ synapse.Describer = &Lowpass{}
+)
 
 func (self *Lowpass) Init(init *synapse.Init) error {
 	self.Free()
@@ -159,4 +162,9 @@ func (self *Lowpass) start() {
 		}
 	}
 	self.slope, self.Out.Line.Price = direction(line-previous, self.slope), line
+}
+
+func (self *Lowpass) Description() string {
+	return "Minimax as it is: a causal low-pass filter of the samples (Bessel, Butterworth or " +
+		"Chebyshev) at the period."
 }

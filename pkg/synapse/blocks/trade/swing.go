@@ -64,6 +64,7 @@ type Swing struct {
 var (
 	_ synapse.Block     = &Swing{}
 	_ synapse.Historian = &Swing{}
+	_ synapse.Describer = &Swing{}
 )
 
 func (self *Swing) Init(init *synapse.Init) error {
@@ -354,4 +355,9 @@ func (self *Swing) close(current *Position, reason string) bool {
 	broker.journal.Record(robot.LevelInfo, fmt.Sprintf("position #%v closed at %v by %v",
 		current.Ticket, broker.format(broker.pick(broker.result.Price, price)), reason))
 	return true
+}
+
+func (self *Swing) Description() string {
+	return "Trades the band of the noise around the line by a Schmitt trigger, with stops and " +
+		"targets by the noise."
 }

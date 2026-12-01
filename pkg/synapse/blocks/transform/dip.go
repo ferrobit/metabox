@@ -26,7 +26,10 @@ type Dip struct {
 	version uint64
 }
 
-var _ synapse.Block = &Dip{}
+var (
+	_ synapse.Block     = &Dip{}
+	_ synapse.Describer = &Dip{}
+)
 
 func (self *Dip) Init(init *synapse.Init) error {
 	self.Free()
@@ -79,4 +82,9 @@ func (self *Dip) Run() error {
 
 func (self *Dip) Free() {
 	self.Out.Period, self.version = synapse.Double(math.NaN()), 0
+}
+
+func (self *Dip) Description() string {
+	return "The period of the first dip of the spectrum from the long waves, in seconds (NaN while " +
+		"there is none)."
 }

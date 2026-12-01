@@ -38,8 +38,10 @@ type Stamped interface {
 }
 
 var (
-	_ synapse.Block = &History[synapse.Point]{}
-	_ synapse.Block = &History[synapse.Tick]{}
+	_ synapse.Block     = &History[synapse.Point]{}
+	_ synapse.Block     = &History[synapse.Tick]{}
+	_ synapse.Describer = &History[synapse.Point]{}
+	_ synapse.Describer = &History[synapse.Tick]{}
 )
 
 func (self *History[T]) Init(init *synapse.Init) error {
@@ -98,6 +100,11 @@ func (self *History[T]) Free() {
 
 func (self *History[T]) stamp(history *synapse.Array[T], index int) uint64 {
 	return self.stampFunc(history.Get(index))
+}
+
+func (self *History[T]) Description() string {
+	return "The points of the last Span of time; the memory grows when they do not fit (Span 0: the " +
+		"last Capacity points)."
 }
 
 // NOTE: stampsOf gives the functions that read and move the time of a point or a tick: the reading

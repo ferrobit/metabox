@@ -43,7 +43,10 @@ type waveletBin struct {
 	ramp   float64
 }
 
-var _ synapse.Block = &Wavelet{}
+var (
+	_ synapse.Block     = &Wavelet{}
+	_ synapse.Describer = &Wavelet{}
+)
 
 func (self *Wavelet) Init(init *synapse.Init) error {
 	var err error
@@ -157,4 +160,9 @@ func (self *Wavelet) publish() {
 		wave := bin.wave - (complex(level, 0)-complex(slope, 0)/bin.speed)/bin.speed
 		output.Push(synapse.Wave{Period: bin.period, Value: wave * complex(2*bin.decay, 0)})
 	}
+}
+
+func (self *Wavelet) Description() string {
+	return "The running spectrum of a series: fading wavelets that remember Cycles periods of the " +
+		"past."
 }

@@ -33,6 +33,23 @@ body.scheme-light {
   cursor: grabbing;
 }
 
+.blocks-side .block-about {
+  display: block;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--font-size-caption);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.scheme-conf-dialog .scheme-conf-about:empty {
+  display: none;
+}
+
+.scheme-conf-dialog .scheme-conf-ports {
+  color: var(--muted);
+}
+
 .scheme-view {
   background: var(--mb-content);
 }

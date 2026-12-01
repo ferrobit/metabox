@@ -5,6 +5,7 @@ import (
 	"math"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -719,6 +720,13 @@ func TestNewRegistry_Blocks(t *testing.T) {
 		catalog, err := registry.Catalog()
 		require.NoError(t, err)
 		require.Len(t, catalog, 50)
+		for _, block := range catalog {
+			require.NotEmpty(t, block.Description, block.Name)
+			require.LessOrEqual(t, len(block.Description), 130, block.Name)
+			require.True(t, strings.HasSuffix(block.Description, "."), block.Name)
+		}
+		require.Equal(t, "The period of the first dip of the spectrum from the long waves, in seconds "+
+			"(NaN while there is none).", catalog[11].Description)
 		require.Equal(t, "market", catalog[0].Group)
 		require.Equal(t, []string{"Bid", "Ask", "Tick"},
 			[]string{catalog[0].Name, catalog[1].Name, catalog[2].Name})

@@ -456,7 +456,8 @@ function openConfDialog(view, node) {
     title: editable ? "Configure Block" : "Block", icon: "settings", className: "wide scheme-conf-dialog",
     submit: editable ? "Apply" : "", cancel: editable ? "Cancel" : "Close",
     lead: { icon: family.icon, title: `${record.id} · ${synapseTitle(block, record.type)}`,
-      text: synapsePorts(variant, !record.type) || family.title },
+      text: [element("div", "scheme-conf-about", block.description || ""),
+        element("div", "scheme-conf-ports", synapsePorts(variant, !record.type) || family.title)] },
     build: (context) => {
       const controls = new Map();
       const fill = (values) => {
@@ -648,8 +649,11 @@ class BlocksSide {
     });
     row.classList.add("block-row");
     row.dataset.block = synapseBase(block);
-    row.title = generic ? `${block.name}: the type comes from the links (${types.join(", ")}). ` +
-      "Drag it onto a scheme." : `${block.name}: drag it onto a scheme.`;
+    if (block.description) {
+      row.querySelector(".list-main").append(element("div", "list-line block-about", block.description));
+    }
+    row.title = [block.description, generic ? `The type comes from the links (${types.join(", ")}).` : "",
+      "Drag it onto a scheme."].filter(Boolean).join("\n");
     row.addEventListener("mousedown", (event) => {
       const view = activeScheme();
       if (event.button === 0 && view) {
