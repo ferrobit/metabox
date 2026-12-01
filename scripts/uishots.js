@@ -187,18 +187,22 @@ function serve(options) {
       }
       return;
     }
-    const result = mock.respond(request.method, url, scene.mock, scene.messages || []);
-    request.resume();
-    if (result === null) {
-      return;
-    } else if (result.body) {
-      response.writeHead(result.status, { 'Content-Type': 'application/octet-stream',
-        'X-Record-Fields': result.fields || '', 'X-Source-Records': String(result.records || 0) });
-      response.end(result.body);
-    } else {
-      response.writeHead(result.status, { 'Content-Type': 'application/json' });
-      response.end(JSON.stringify(result.json === undefined ? {} : result.json));
-    }
+    const chunks = [];
+    request.on('data', (chunk) => chunks.push(chunk));
+    request.on('end', () => {
+      const body = Buffer.concat(chunks).toString('utf8');
+      const result = mock.respond(request.method, url, scene.mock, scene.messages || [], body);
+      if (result === null) {
+        return;
+      } else if (result.body) {
+        response.writeHead(result.status, { 'Content-Type': 'application/octet-stream',
+          'X-Record-Fields': result.fields || '', 'X-Source-Records': String(result.records || 0) });
+        response.end(result.body);
+      } else {
+        response.writeHead(result.status, { 'Content-Type': 'application/json' });
+        response.end(JSON.stringify(result.json === undefined ? {} : result.json));
+      }
+    });
   });
   return new Promise((resolve, reject) => {
     server.on('error', reject);

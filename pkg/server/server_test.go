@@ -1037,6 +1037,17 @@ func TestNewHandler_Synapse(t *testing.T) {
 		require.Contains(t, body, "unknown scheme 'Gone'")
 	}
 	{
+		status, body := doRequest(t, "POST", server.URL+"/api/synapse/parse",
+			`{"blocks":[{"id":"abs","block":"math.Abs"}]}`)
+		require.Equal(t, http.StatusOK, status)
+		require.Contains(t, body, `"scheme":{"blocks":[{"id":"abs","block":"math.Abs"`)
+		require.Contains(t, body, `{"place":"block 'abs'","text":"unknown block 'math.Abs'"}`)
+		status, body = doRequest(t, "POST", server.URL+"/api/synapse/parse", `{`)
+		require.Equal(t, http.StatusOK, status)
+		require.Equal(t, `{"scheme":null,"problems":[{"place":"line 1, column 1",`+
+			`"text":"unexpected end of JSON input"}]}`+"\n", body)
+	}
+	{
 		status, _ := doRequest(t, "PUT", schemes+"/broken", `{"blocks":[{"id":"x"}]}`)
 		require.Equal(t, http.StatusBadRequest, status)
 		status, _ = doRequest(t, "PUT", schemes+"/.hidden", `{}`)

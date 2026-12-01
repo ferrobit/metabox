@@ -5,6 +5,7 @@
 // The trading desk (terminals, robots, runs, live quotes) is the in-browser demo model of
 // pkg/gui/web/desk.js with a frozen clock; test data providers and import come from the mock server.
 
+const fs = require('fs');
 const mock = require('./mock');
 
 const EURUSD = { kind: 'test', provider: 'dukascopy', symbol: 'EURUSD' };
@@ -669,6 +670,65 @@ const schemeArrange = async (page) => {
   await page.waitForTimeout(LAYOUT_PAUSE);
 };
 const schemeControl = (title) => (page) => page.locator(`.scheme-view .scheme-controls [title^="${title}"]`).click();
+// NOTE: Scheme files (.msh): a click opens the file chooser of the page and the scene gives it the file. The lab file
+// is the standard MA Cross, the broken one adds a block the program does not know and a link to it, the bad one is
+// not JSON. What the page writes to the server (PUT of a scheme) is kept in puts of the mock of the scene: scenes
+// run in parallel, each has its own.
+const SCHEME_FILE = JSON.stringify(mock.SYNAPSE_MA_CROSS, null, '\t');
+const SCHEME_FILE_BROKEN = JSON.stringify({
+  blocks: [...mock.SYNAPSE_MA_CROSS.blocks, { id: 'abs1', block: 'math.Abs', type: 'math.Abs', x: 40, y: 420 }],
+  links: [...mock.SYNAPSE_MA_CROSS.links, { from: 'abs1.Out.Out', to: 'trade.In.Signal' }] });
+const SCHEME_FILE_BAD = '{\n\t"blocks": [\n\t\t{ "id": "bid1", }\n\t]\n}\n';
+const schemeFiles = () => {
+  const puts = [];
+  return { puts, mock: {
+    'PUT /api/synapse/schemes/[^/]+$': (query, body) => {
+      puts.push(JSON.parse(body));
+      return { blocks: [], links: [] };
+    },
+    'GET /api/synapse/schemes/MA%20Cross%20lab$': mock.SYNAPSE_MA_CROSS,
+  } };
+};
+const FILE_OPEN = schemeFiles();
+const FILE_LOAD = schemeFiles();
+const SCHEME_FILES = schemeFiles().mock;
+const schemeFile = (selector, name, text) => async (page) => {
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.locator(selector).first().click()]);
+  await chooser.setFiles({ name, mimeType: 'application/json', buffer: Buffer.from(text) });
+};
+const openFile = (name, text) => schemeFile('.side-actions button[title^="Open Scheme File"], ' +
+  'button[title^="Open Scheme File"]', name, text);
+const loadFile = (name, text) => schemeFile('.scheme-view .view-toolbar button[title^="Load a scheme file"]', name,
+  text);
+const schemeCount = (blocks, text) => async (page) => {
+  await page.waitForFunction((blocks) => SchemeView.last && SchemeView.last.graph.getNodes().length === blocks, blocks,
+    { timeout: 5000 }).catch(() => null);
+  const count = await page.evaluate(() => SchemeView.last.graph.getNodes().length);
+  if (count !== blocks) {
+    throw new Error(`${text}: ${count} blocks, not ${blocks}`);
+  }
+};
+const problemsDialog = (title, texts) => async (page) => {
+  await page.waitForSelector('dialog.scheme-problems-dialog[open]');
+  const found = await page.evaluate(() => ({
+    title: document.querySelector('dialog.scheme-problems-dialog h2').textContent,
+    items: [...document.querySelectorAll('dialog.scheme-problems-dialog .scheme-problem')].map((item) =>
+      item.textContent) }));
+  if (!found.title.includes(title)) {
+    throw new Error(`the dialog is '${found.title}', not '${title}'`);
+  }
+  for (const text of texts) {
+    if (!found.items.some((item) => item.includes(text))) {
+      throw new Error(`no problem '${text}' in ${JSON.stringify(found.items)}`);
+    }
+  }
+};
+const schemeStatus = (text) => async (page) => {
+  const status = await page.locator('.scheme-view .scheme-status').last().textContent();
+  if (!status.includes(text)) {
+    throw new Error(`the status is '${status}', not '${text}'`);
+  }
+};
 
 const scenes = [
   { group: 'Workbench', name: 'main-home', title: 'First start: home page of the trading desk' },
@@ -1474,6 +1534,76 @@ const scenes = [
   { group: 'Scheme', name: 'scheme-standard-behind',
     title: 'Standard scheme opened behind the home page fits the window once shown',
     run: steps(side('blocks'), standardBehind('MA Cross')) },
+  { group: 'Scheme', name: 'scheme-file-open',
+    title: 'Open Scheme File: the file becomes a scheme of the user named after it and opens',
+    mock: FILE_OPEN.mock, run: steps(side('blocks'), openFile('MA Cross lab.msh', SCHEME_FILE), async (page) => {
+      await page.waitForFunction(() => {
+        const view = views.get('scheme:MA Cross lab');
+        return view && !view.loading && view.graph.getNodes().length === 10;
+      });
+      const puts = FILE_OPEN.puts;
+      if (puts.length !== 1 || puts[0].blocks.length !== 10 || puts[0].links.length !== 11) {
+        throw new Error(`the scheme sent to the server is ${JSON.stringify(puts).slice(0, 200)}`);
+      }
+      await page.waitForTimeout(LAYOUT_PAUSE);
+    }) },
+  { group: 'Scheme', name: 'scheme-file-problems',
+    title: 'A scheme file with a block the program does not know: the dialog lists the problems and asks',
+    mock: SCHEME_FILES, run: steps(side('blocks'), openFile('Broken.msh', SCHEME_FILE_BROKEN),
+      problemsDialog('Problems in the Scheme File', ["Unknown block 'math.Abs'",
+        "Block 'abs1' (math.Abs) is missing: the link is dropped"])) },
+  { group: 'Scheme', name: 'scheme-file-bad',
+    title: 'A file that is not JSON: the scheme is not loaded, the dialog tells where the file is wrong',
+    mock: SCHEME_FILES, run: steps(minimax, loadFile('Bad.msh', SCHEME_FILE_BAD),
+      problemsDialog('Scheme Not Loaded', ['line 1, column 1']), schemeCount(8, 'Minimax must stay as it was')) },
+  { group: 'Scheme', name: 'scheme-file-load',
+    title: 'Load puts the blocks of a file in place of the scheme, saves it, Undo brings the old blocks back',
+    mock: FILE_LOAD.mock, run: steps(minimax, loadFile('MA Cross lab.msh', SCHEME_FILE),
+      schemeCount(10, 'Load must put the 10 blocks of the file'), schemeStatus('Loaded from MA Cross lab.msh'),
+      async (page) => {
+        await page.waitForFunction(() => !SchemeView.last.saveTimer);
+        await page.waitForTimeout(LAYOUT_PAUSE);
+        const last = FILE_LOAD.puts[FILE_LOAD.puts.length - 1];
+        if (!last || last.blocks.length !== 10 || last.links.length !== 11) {
+          throw new Error(`the loaded scheme is not saved: ${JSON.stringify(last).slice(0, 200)}`);
+        }
+        await page.locator('.scheme-view .view-toolbar button[title^="Undo"]').click();
+      }, schemeCount(8, 'Undo must bring the 8 blocks of Minimax back'), async (page) => {
+        await page.locator('.scheme-view .view-toolbar button[title^="Redo"]').click();
+      }, schemeCount(10, 'Redo must put the blocks of the file again'), wait(LAYOUT_PAUSE)) },
+  { group: 'Scheme', name: 'scheme-file-save',
+    title: 'Save in the desktop window: the system dialog asks where, the status tells where the file went',
+    mock: SCHEME_FILES, run: steps(minimax, (page) => page.evaluate(() => {
+      window.metaboxGui = Object.assign(window.metaboxGui || {}, { saveFile: (name, text, folder, kind) => {
+        window.savedScheme = { name, text, folder, kind };
+        return Promise.resolve(`/home/user/Schemes/${name}`);
+      } });
+    }), (page) => page.locator('.scheme-view .view-toolbar button[title^="Save the scheme"]').click(),
+    async (page) => {
+      await page.waitForFunction(() => window.savedScheme);
+      const saved = await page.evaluate(() => window.savedScheme);
+      const scheme = JSON.parse(saved.text);
+      if (saved.name !== 'Minimax.msh' || saved.kind !== 'MetaBox Scheme' || scheme.blocks.length !== 8 ||
+        scheme.links.length !== 5 || !saved.text.endsWith('}\n')) {
+        throw new Error(`the page saved ${JSON.stringify(saved).slice(0, 300)}`);
+      }
+    }, schemeStatus('Saved to /home/user/Schemes/Minimax.msh')) },
+  { group: 'Scheme', name: 'scheme-file-download',
+    title: 'Save in a browser that cannot ask where: the read-only standard scheme is downloaded as a file',
+    mock: SCHEME_FILES, run: steps(maCross, async (page) => {
+      await page.evaluate(() => {
+        delete window.showSaveFilePicker;
+      });
+      if (await page.locator('.scheme-view .view-toolbar button[title^="Load a scheme file"]').isVisible()) {
+        throw new Error('a read-only scheme must not offer Load');
+      }
+      const [download] = await Promise.all([page.waitForEvent('download'),
+        page.locator('.scheme-view .view-toolbar button[title^="Save the scheme"]').click()]);
+      const text = fs.readFileSync(await download.path(), 'utf8');
+      if (download.suggestedFilename() !== 'MA Cross.msh' || JSON.parse(text).blocks.length !== 10) {
+        throw new Error(`the download is ${download.suggestedFilename()}: ${text.slice(0, 200)}`);
+      }
+    }, schemeStatus('Saved to MA Cross.msh')) },
   { group: 'Scheme', name: 'scheme-zoom-buttons', title: 'Zoom In twice: 125% of 100% and more, the scroll bars show',
     run: steps(maCross, schemeControl('Actual Size'), schemeControl('Zoom In'), schemeControl('Zoom In'),
       schemeExpect((state) => Math.abs(state.scale - 1.56) < 0.01, 'Zoom In twice must give 156%'),

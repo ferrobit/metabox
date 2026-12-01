@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"path/filepath"
 	"sync"
@@ -24,6 +25,7 @@ const (
 	SynapseFolder   = "synapse"
 	SynapseDefaults = "defaults.json"
 	SynapseSchemes  = "schemes"
+	SynapseFileSize = 16 << 20
 )
 
 func addSynapseRoutes(mux *http.ServeMux, directory string) {
@@ -40,6 +42,7 @@ func addSynapseRoutes(mux *http.ServeMux, directory string) {
 	mux.HandleFunc("GET /api/synapse/schemes/{name}", api.readScheme)
 	mux.HandleFunc("PUT /api/synapse/schemes/{name}", api.writeScheme)
 	mux.HandleFunc("DELETE /api/synapse/schemes/{name}", api.removeScheme)
+	mux.HandleFunc("POST /api/synapse/parse", api.parseScheme)
 	mux.HandleFunc("GET /api/synapse/standard", api.listStandard)
 	mux.HandleFunc("GET /api/synapse/standard/{name}", api.readStandard)
 }
@@ -160,6 +163,23 @@ func (self *synapseHandler) removeScheme(writer http.ResponseWriter, request *ht
 		writeError(writer, err)
 	} else {
 		writeJSON(writer, http.StatusOK, map[string]string{})
+	}
+}
+
+// NOTE: The page reads a scheme file (.msh) itself and sends its text here: the answer is the
+// scheme the editor can take and what is wrong with the file, or no scheme when it is not one.
+func (self *synapseHandler) parseScheme(writer http.ResponseWriter, request *http.Request) {
+	data, err := io.ReadAll(http.MaxBytesReader(writer, request.Body, SynapseFileSize))
+	if err != nil {
+		writeJSON(writer, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	self.mutex.Lock()
+	defer self.mutex.Unlock()
+	if registry, err := self.registry(); err != nil {
+		writeError(writer, err)
+	} else {
+		writeJSON(writer, http.StatusOK, synapse.ParseScheme(registry, data))
 	}
 }
 

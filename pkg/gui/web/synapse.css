@@ -84,6 +84,42 @@ body.scheme-light {
   min-width: 0;
 }
 
+dialog.scheme-problems-dialog {
+  width: min(var(--dialog-width-wide), calc(100vw - 2 * var(--space-16)));
+}
+
+.scheme-problems {
+  background: var(--mb-input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-inner);
+  display: grid;
+  gap: var(--space-6);
+  font-size: var(--font-size-small);
+  list-style: none;
+  margin: 0;
+  max-height: 40vh;
+  overflow: auto;
+  padding: var(--space-8) var(--space-12);
+  user-select: text;
+}
+
+.scheme-problem {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.scheme-problem-place {
+  color: var(--text-secondary);
+  font-family: var(--mono);
+  overflow-wrap: anywhere;
+}
+
+.scheme-problem-text {
+  color: var(--text-strong);
+  overflow-wrap: anywhere;
+}
+
 .scheme-canvas {
   position: relative;
   flex: 1;

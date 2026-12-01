@@ -35,6 +35,9 @@ window.metaboxGui = {
   chooseFile(start) {
     return ipcRenderer.invoke("metabox:choose", "file", start || "");
   },
+  saveFile(name, text, folder, kind) {
+    return ipcRenderer.invoke("metabox:save", String(name), String(text), folder || "", kind || "");
+  },
 };
 
 ipcRenderer.on("metabox:state", (event, maximized) => window.metaboxGui.onState(maximized));

@@ -981,6 +981,115 @@ func TestPane_Init(t *testing.T) {
 	require.NoError(t, pane.Run())
 }
 
+func TestParseScheme_Broken(t *testing.T) {
+	registry, err := NewRegistry()
+	require.NoError(t, err)
+	for _, item := range [][3]string{
+		{"", "file", "file is empty"},
+		{" \n", "file", "file is empty"},
+		{"{\n  \"blocks\": [,]\n}", "line 2, column 14",
+			"invalid character ',' looking for beginning of value"},
+		{`[1]`, "line 1, column 1", "file holds array, not a scheme"},
+		{`"x"`, "line 1, column 3", "file holds string, not a scheme"},
+		{`{"blocks":{}}`, "line 1, column 11", "'blocks' must be array, not object"},
+		{`{"blocks":[{"id":"a","x":"10"}]}`, "line 1, column 29",
+			"'blocks.x' must be number, not string"},
+		{`{"blocks":`, "line 1, column 10", "unexpected end of JSON input"},
+	} {
+		file := synapse.ParseScheme(registry, []byte(item[0]))
+		require.Nil(t, file.Scheme, item[0])
+		require.Equal(t, []synapse.SchemeProblem{{Place: item[1], Text: item[2]}}, file.Problems)
+	}
+	file := synapse.ParseScheme(nil, []byte(`{}`))
+	require.Nil(t, file.Scheme)
+	require.Equal(t, []synapse.SchemeProblem{{Place: "file", Text: "unexpected <nil> registry"}},
+		file.Problems)
+	data, err := json.Marshal(synapse.ParseScheme(registry, []byte(`null`)))
+	require.NoError(t, err)
+	require.Equal(t, `{"scheme":{"blocks":[],"links":[]},"problems":[]}`, string(data))
+}
+
+func TestParseScheme_Problems(t *testing.T) {
+	registry, err := NewRegistry()
+	require.NoError(t, err)
+	{
+		data := "\xef\xbb\xbf" + `{"blocks":[
+			{"id":"bid","block":"market.Bid","type":"market.Bid","x":10,"y":20},
+			{"id":"bars","block":"series.Bars","type":"series.Bars","conf":{"Capacity":16}}],
+			"links":[{"from":"bid.Out.Bid","to":"bars.In.In"}]}`
+		file := synapse.ParseScheme(registry, []byte(data))
+		require.Empty(t, file.Problems)
+		require.Len(t, file.Scheme.Blocks, 2)
+		require.Equal(t, 20.0, file.Scheme.Blocks[0].Y)
+		require.JSONEq(t, `{"Capacity":16}`, string(file.Scheme.Blocks[1].Conf))
+		require.Equal(t, []synapse.SchemeLink{{From: "bid.Out.Bid", To: "bars.In.In"}},
+			file.Scheme.Links)
+	}
+	{
+		data := `{"name":"x","blocks":[
+			{"id":"","block":"market.Bid"},
+			{"id":"bid","block":"market.Bid","type":"market.Bid"},
+			{"id":"bid","block":"market.Ask","type":"market.Ask"},
+			{"id":"empty"},
+			{"id":"abs","block":"math.Abs","type":"math.Abs"},
+			{"id":"odd","block":"average.SMA","type":"average.EMA"},
+			{"id":"sma","block":"average.SMA","type":"average.SMA","conf":{"Period":0,"Length":3}},
+			{"id":"bad","block":"average.SMA","type":"average.SMA","conf":{"Period":"x"}},
+			{"id":"tick","block":"market.Tick","type":"market.Tick"},
+			{"id":"bars","block":"series.Bars","type":"series.Bars"},
+			{"id":"history","block":"series.History"}],
+			"links":[{"from":"bid.Out.Bid","to":"bars.In.In"},
+			{"from":"tick.Out.Tick","to":"sma.In.In"},
+			{"from":"bid.Out.Bid","to":"bars.In.In"},
+			{"from":"abs.Out.Out","to":"sma.In.In"},
+			{"from":"gone.Out.Out","to":"sma.In.In"},
+			{"from":"bid.Out","to":"bad.In.In"},
+			{"from":"bid.Out.Bid","to":"history.In.In"},
+			{"from":"bars.Out.Out","to":"sma.In.In"}]}`
+		file := synapse.ParseScheme(registry, []byte(data))
+		require.Equal(t, []synapse.SchemeProblem{
+			{Place: "file", Text: "unknown field 'name' is ignored"},
+			{Place: "block 1", Text: "invalid identity '': the block is dropped"},
+			{Place: "block 3", Text: "identity 'bid' is taken: the block is dropped"},
+			{Place: "block 4", Text: "block 'empty' has no name: it is dropped"},
+			{Place: "block 'abs'", Text: "unknown block 'math.Abs'"},
+			{Place: "block 'odd'", Text: "unknown type 'average.EMA' of block 'average.SMA'"},
+			{Place: "block 'sma'", Text: "unknown setting 'Length' is ignored"},
+			{Place: "block 'sma'", Text: "invalid configuration 'Period': value (0) is less than 1"},
+			{Place: "block 'bad'", Text: "invalid configuration: 'Period' must be number, not string"},
+			{Place: "link 'tick.Out.Tick' → 'sma.In.In'", Text: "input " +
+				"'*synapse.Array[quote.Point]' does not take 'quote.Tick': the link is dropped"},
+			{Place: "link 'bid.Out.Bid' → 'bars.In.In'",
+				Text: "input 'bars.In.In' has a link already: the link is dropped"},
+			{Place: "link 'abs.Out.Out' → 'sma.In.In'",
+				Text: "block 'abs' (math.Abs) is missing: the link is dropped"},
+			{Place: "link 'gone.Out.Out' → 'sma.In.In'",
+				Text: "unknown block 'gone': the link is dropped"},
+			{Place: "link 'bid.Out' → 'bad.In.In'",
+				Text: "invalid port 'bid.Out': the link is dropped"},
+		}, file.Problems)
+		identities := []string{}
+		for _, block := range file.Scheme.Blocks {
+			identities = append(identities, block.ID)
+		}
+		require.Equal(t, []string{"bid", "abs", "odd", "sma", "bad", "tick", "bars", "history"},
+			identities)
+		require.Equal(t, []synapse.SchemeLink{{From: "bid.Out.Bid", To: "bars.In.In"},
+			{From: "bid.Out.Bid", To: "history.In.In"}, {From: "bars.Out.Out", To: "sma.In.In"}},
+			file.Scheme.Links)
+		require.NoError(t, file.Scheme.Check())
+	}
+	{
+		function := `"block":"math.Function","type":"math.Function[quote.Double]"`
+		data := `{"blocks":[{"id":"f1",` + function + `},{"id":"f2",` + function + `}],` +
+			`"links":[{"from":"f1.Out.Out","to":"f2.In.In"},{"from":"f2.Out.Out","to":"f1.In.In"}]}`
+		file := synapse.ParseScheme(registry, []byte(data))
+		require.Equal(t, []synapse.SchemeProblem{{Place: "scheme",
+			Text: "scheme has a loop through block 'f1'"}}, file.Problems)
+		require.Len(t, file.Scheme.Links, 2)
+	}
+}
+
 func TestSMA_Run(t *testing.T) {
 	sma := &average.SMA{}
 	require.NoError(t, synapse.ResetConf(sma))

@@ -5,7 +5,8 @@
 // scheme is a page drawn with AntV X6 (vendor/x6.min.js) and arranged with dagre (vendor/dagre.min.js).
 // The server keeps every scheme in ~/.config/metabox/synapse/schemes/<name>.json, a change is saved at once.
 // The standard schemes come with the program (GET /api/synapse/standard): they open read-only and are copied
-// to the user's schemes to be changed. Every scheme is also a robot of the trading desk.
+// to the user's schemes to be changed. Every scheme is also a robot of the trading desk. A scheme file (.msh) is the
+// same JSON: Save writes it, Load and Open read it, the server checks it (POST /api/synapse/parse).
 
 const SYNAPSE_GROUPS = {
   market: { title: "Market", icon: "graph-line", tone: "var(--bid)" },
@@ -41,6 +42,13 @@ const SCHEME_CLEAR = 6;
 const SCHEME_WATCH = 1000;
 const SCHEME_VALUE_LETTERS = 18;
 const SCHEME_TIP_LETTERS = 600;
+const SCHEME_FILE_EXTENSION = ".msh";
+const SCHEME_FILE_ACCEPT = ".msh,.json";
+const SCHEME_FILE_TYPE = "application/json";
+const SCHEME_FOLDER_KEY = "metabox.scheme.folder";
+const SCHEME_LINK_LIFE = 60000;
+const SCHEME_NOTICE = 4000;
+const SCHEME_NAME_TRIES = 1000;
 const SYNAPSE_LETTERS = ["T", "U", "V", "W"];
 const SCHEME_TURNS = 3;
 const SCHEME_COLUMN_GAP = 96;
@@ -257,6 +265,14 @@ function openStandardScheme(name) {
   return openPage(`standard:${name}`, "scheme", `${name} · Standard`, { name, standard: true });
 }
 
+// NOTE: The scheme of the active page, or of the last scheme page used, read-only or not.
+function currentScheme() {
+  const panel = dock && dock.activePanel;
+  const view = panel ? views.get(panel.id) : null;
+  const last = SchemeView.last;
+  return view instanceof SchemeView ? view : last && last.alive ? last : null;
+}
+
 // NOTE: A read-only scheme takes no blocks: the palette adds to the last scheme that can be changed.
 function activeScheme() {
   const panel = dock && dock.activePanel;
@@ -393,6 +409,155 @@ function openDeleteSchemeDialog(name) {
       await synapse.reloadSchemes();
     },
   });
+}
+
+// NOTE: The system asks for the file through an input of type file: the desktop windows (Electron, WebKitGTK,
+// WebView2) and the browsers show their own dialog for it. The answer is the file, or null when the user cancels.
+function pickSchemeFile() {
+  return new Promise((resolve) => {
+    const input = element("input", "scheme-file-input");
+    input.type = "file";
+    input.accept = SCHEME_FILE_ACCEPT;
+    input.hidden = true;
+    const done = (file) => {
+      input.remove();
+      resolve(file);
+    };
+    input.addEventListener("change", () => done(input.files[0] || null));
+    input.addEventListener("cancel", () => done(null));
+    document.body.append(input);
+    input.click();
+  });
+}
+
+// NOTE: The page reads the file, the server checks it: the answer is { scheme, problems }, scheme is null when the
+// file is not a scheme.
+async function readSchemeFile(file) {
+  try {
+    return await api("POST", "/api/synapse/parse", await file.text());
+  } catch (error) {
+    return { scheme: null, problems: [{ place: "file", text: error.message }] };
+  }
+}
+
+// NOTE: An opened file becomes a scheme named after it: letters a name cannot hold become dashes, a name that is
+// taken gets a number.
+function schemeFileName(fileName) {
+  const stem = fileName.replace(/\.(msh|json)$/i, "").replace(/[^A-Za-z0-9 ._-]+/g, "-").replace(/^[. ]+/, "")
+    .slice(0, 60).trim();
+  const base = /[A-Za-z0-9]/.test(stem) ? stem : "Scheme";
+  for (let index = 1; index < SCHEME_NAME_TRIES; index++) {
+    const name = index === 1 ? base : `${base} ${index}`;
+    if (SCHEME_NAME.test(name) && !synapse.schemes.some((scheme) => scheme.name === name)) {
+      return name;
+    }
+  }
+  return nextSchemeName();
+}
+
+function schemeProblemList(problems) {
+  const list = element("ul", "scheme-problems");
+  for (const problem of problems) {
+    const item = element("li", "scheme-problem");
+    item.append(element("span", "scheme-problem-place", problem.place),
+      element("span", "scheme-problem-text", problem.text.charAt(0).toUpperCase() + problem.text.slice(1)));
+    list.append(item);
+  }
+  return list;
+}
+
+// NOTE: A file that is not a scheme only tells why; a scheme with problems asks whether to take it as the list says:
+// what is dropped is lost, the rest stays as the file has it.
+function openSchemeProblems(fileName, parsed, label, action) {
+  const fatal = !parsed.scheme;
+  const tone = fatal ? "error" : "warning";
+  const count = parsed.problems.length;
+  formDialog({
+    title: fatal ? "Scheme Not Loaded" : "Problems in the Scheme File", icon: tone,
+    className: "scheme-problems-dialog", cancel: fatal ? "Close" : "Cancel", submit: fatal ? "" : label,
+    submitIcon: fatal ? "" : "check",
+    build: (context) => {
+      context.dialog.classList.add(`tone-${tone}`);
+      context.body.append(messageBody(tone, fatal ? `"${fileName}" was not loaded.` :
+        `"${fileName}" has ${count === 1 ? "1 problem" : `${count} problems`}.`,
+      element("p", "dialog-text", fatal ? "Nothing has changed." :
+        "Dropped blocks and links are lost, the rest is loaded as the file has it."),
+      schemeProblemList(parsed.problems)));
+    },
+    onSubmit: fatal ? null : action,
+  });
+}
+
+function schemeFileError(title, question, text) {
+  formDialog({ title, icon: "error", cancel: "Close", build: (context) => {
+    context.dialog.classList.add("tone-error");
+    context.body.append(messageBody("error", question, element("p", "dialog-text", text)));
+  } });
+}
+
+// NOTE: An opened file becomes one of the user's schemes, named after the file: the editor keeps every scheme on the
+// server, the file itself is not changed.
+async function openSchemeFile() {
+  const file = await pickSchemeFile();
+  if (!file) {
+    return;
+  }
+  const parsed = await readSchemeFile(file);
+  await (synapse.loaded ? Promise.resolve() : synapse.load());
+  const open = async () => {
+    const name = schemeFileName(file.name);
+    await api("PUT", `/api/synapse/schemes/${encodeURIComponent(name)}`, JSON.stringify(parsed.scheme));
+    await synapse.reloadSchemes();
+    openScheme(name);
+  };
+  if (!parsed.scheme || parsed.problems.length !== 0) {
+    openSchemeProblems(file.name, parsed, "Open Anyway", open);
+    return;
+  }
+  try {
+    await open();
+  } catch (error) {
+    schemeFileError("Scheme Not Opened", `"${file.name}" was not opened.`, error.message);
+  }
+}
+
+// NOTE: The desktop window of Electron asks where with the dialog of the system and writes the file itself
+// (metaboxGui.saveFile); a browser that can ask (showSaveFilePicker: Chrome, Edge, WebView2) asks too; any other one
+// downloads the file. The answer is where the file went, or null when the user cancels.
+async function saveSchemeFile(name, text) {
+  const gui = window.metaboxGui;
+  const kind = `${APP_NAME} Scheme`;
+  if (gui && gui.saveFile) {
+    const path = await gui.saveFile(name, text, storageGet(SCHEME_FOLDER_KEY) || "", kind);
+    if (path) {
+      storageSet(SCHEME_FOLDER_KEY, path.replace(/[\\/][^\\/]*$/, ""));
+    }
+    return path;
+  } else if (window.showSaveFilePicker) {
+    let handle = null;
+    try {
+      handle = await window.showSaveFilePicker({ suggestedName: name,
+        types: [{ description: kind, accept: { [SCHEME_FILE_TYPE]: [SCHEME_FILE_EXTENSION] } }] });
+    } catch (error) {
+      if (error.name === "AbortError") {
+        return null;
+      }
+      throw error;
+    }
+    const writable = await handle.createWritable();
+    await writable.write(text);
+    await writable.close();
+    return handle.name;
+  }
+  const link = element("a", "scheme-file-link");
+  link.href = URL.createObjectURL(new Blob([text], { type: SCHEME_FILE_TYPE }));
+  link.download = name;
+  link.hidden = true;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(link.href), SCHEME_LINK_LIFE);
+  return name;
 }
 
 function standardMenu(name) {
@@ -556,6 +721,7 @@ class BlocksSide {
     this.element.append(filterRow, this.list);
     this.actions = [
       iconButton("add", "New Scheme…", () => runCommand("robots.newScheme")),
+      iconButton("folder-opened", "Open Scheme File… (.msh)", () => runCommand("robots.openScheme")),
       iconButton("refresh", "Reload Blocks and Schemes", () => synapse.load()),
     ];
     this.stop = [synapse.on(() => this.render())];
@@ -589,7 +755,8 @@ class BlocksSide {
     }
     if (synapse.schemes.length === 0) {
       schemes.append(emptyState("No schemes yet. A scheme links blocks: market data in, transforms, signals out.",
-        [["New Scheme…", () => runCommand("robots.newScheme"), true]]));
+        [["New Scheme…", () => runCommand("robots.newScheme"), true],
+          ["Open Scheme File…", () => runCommand("robots.openScheme")]]));
     }
     if (!filter || shown.length !== 0) {
       parts.push(sideSection("Schemes", synapse.schemes.length, "blocks.schemes", schemes), schemes);
@@ -1311,9 +1478,24 @@ class SchemeView {
     this.copyButton.append(icon("copy"), "Copy to My Schemes");
     this.copyButton.hidden = true;
     this.copyButton.addEventListener("click", () => openCopySchemeDialog(this.params.name));
+    this.saveButton = element("button", "text-button");
+    this.saveButton.type = "button";
+    this.saveButton.title = `Save the scheme to a file (${SCHEME_FILE_EXTENSION})`;
+    this.saveButton.append(icon("save"), "Save");
+    this.saveButton.addEventListener("click", () => this.saveFile());
+    this.loadButton = element("button", "text-button");
+    this.loadButton.type = "button";
+    this.loadButton.title = `Load a scheme file (${SCHEME_FILE_EXTENSION}) in place of these blocks: Undo brings ` +
+      "them back";
+    this.loadButton.append(icon("folder-opened"), "Load");
+    this.loadButton.addEventListener("click", () => this.loadFile());
+    this.notice = "";
+    this.noticeTimer = 0;
+    this.replacing = false;
     toolbar.append(blocks, arrange, iconButton("screen-full", "Fit to Window", () => this.fit()), this.copyButton,
-      element("span", "toolbar-separator"), this.undoButton, this.redoButton, this.configButton, this.deleteButton,
-      element("span", "toolbar-spacer"), this.watch, this.status);
+      element("span", "toolbar-separator"), this.saveButton, this.loadButton, element("span", "toolbar-separator"),
+      this.undoButton, this.redoButton, this.configButton, this.deleteButton, element("span", "toolbar-spacer"),
+      this.watch, this.status);
     this.canvas = element("div", "scheme-canvas");
     this.surface = element("div", "scheme-surface");
     this.minimap = element("div", "scheme-minimap");
@@ -1368,7 +1550,7 @@ class SchemeView {
     if (this.readOnly) {
       this.element.classList.add("read-only");
       this.copyButton.hidden = false;
-      for (const button of [this.undoButton, this.redoButton, this.deleteButton]) {
+      for (const button of [this.undoButton, this.redoButton, this.deleteButton, this.loadButton]) {
         button.hidden = true;
       }
       this.configButton.title = "Show the Block…";
@@ -1650,7 +1832,9 @@ class SchemeView {
     }
   }
 
-  build(scheme) {
+  // NOTE: X6 tells no cell:added for resetCells: the history and the saving do not see it. A scheme put in place of
+  // the blocks (replace) removes and adds cells one by one so that both see them.
+  build(scheme, replace = false) {
     const nodes = new Map();
     for (const record of scheme.blocks) {
       const node = this.createNode(record);
@@ -1658,7 +1842,12 @@ class SchemeView {
         nodes.set(record.id, node);
       }
     }
-    this.graph.resetCells([...nodes.values()]);
+    if (replace) {
+      this.graph.removeCells(this.graph.getCells());
+      this.graph.addNodes([...nodes.values()]);
+    } else {
+      this.graph.resetCells([...nodes.values()]);
+    }
     for (const link of scheme.links) {
       const [from, , output] = link.from.split(".");
       const [to, , input] = link.to.split(".");
@@ -1807,7 +1996,7 @@ class SchemeView {
 
   // NOTE: A generic block that lost its last link is open again: any variant may be linked to it.
   widen(edge) {
-    if (this.loading) {
+    if (this.loading || this.replacing) {
       return;
     }
     for (const id of [edge.getSourceCellId(), edge.getTargetCellId()]) {
@@ -2170,9 +2359,72 @@ class SchemeView {
     this.empty.hidden = this.loading || nodes !== 0;
     this.minimap.hidden = nodes === 0;
     this.controls.hidden = nodes === 0;
+    this.saveButton.disabled = this.loading;
+    this.loadButton.disabled = this.loading;
     if (!this.status.classList.contains("error")) {
-      this.status.textContent = this.loading ? "" : `${this.readOnly ? "Read-only · " : ""}` +
+      this.status.textContent = this.loading ? "" : this.notice || `${this.readOnly ? "Read-only · " : ""}` +
         `${nodes === 1 ? "1 block" : `${nodes} blocks`} · ${links === 1 ? "1 link" : `${links} links`}`;
+    }
+  }
+
+  flash(text) {
+    this.notice = text;
+    clearTimeout(this.noticeTimer);
+    this.noticeTimer = setTimeout(() => {
+      this.notice = "";
+      this.sync();
+    }, SCHEME_NOTICE);
+    this.sync();
+  }
+
+  async saveFile() {
+    if (this.loading) {
+      return;
+    }
+    const name = `${this.params.name}${SCHEME_FILE_EXTENSION}`;
+    try {
+      const path = await saveSchemeFile(name, `${JSON.stringify(this.serialize(), null, "\t")}\n`);
+      if (path && this.alive) {
+        this.flash(`Saved to ${path}`);
+      }
+    } catch (error) {
+      schemeFileError("Scheme Not Saved", `"${name}" was not saved.`, error.message);
+    }
+  }
+
+  async loadFile() {
+    if (this.loading || this.readOnly) {
+      return;
+    }
+    const file = await pickSchemeFile();
+    if (!file) {
+      return;
+    }
+    const parsed = await readSchemeFile(file);
+    const load = () => {
+      if (this.alive) {
+        this.replace(parsed.scheme);
+        this.flash(`Loaded from ${file.name}`);
+      }
+    };
+    if (parsed.scheme && parsed.problems.length === 0) {
+      load();
+    } else {
+      openSchemeProblems(file.name, parsed, "Load Anyway", load);
+    }
+  }
+
+  // NOTE: The blocks of a file take the place of the blocks of the scheme in one step of the history: Undo brings
+  // the old ones back. The scheme keeps its name and is saved as after any change.
+  replace(scheme) {
+    this.selection.clean();
+    this.replacing = true;
+    this.graph.startBatch("replace");
+    try {
+      this.build(scheme, true);
+    } finally {
+      this.graph.stopBatch("replace");
+      this.replacing = false;
     }
   }
 
@@ -2242,6 +2494,7 @@ class SchemeView {
     }
     this.alive = false;
     clearInterval(this.watchTimer);
+    clearTimeout(this.noticeTimer);
     this.stop.forEach((stop) => stop());
     if (this.subscription) {
       this.subscription.dispose();

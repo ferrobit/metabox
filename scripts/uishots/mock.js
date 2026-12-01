@@ -786,6 +786,45 @@ function schemeState() {
 }
 
 // NOTE: What GET /api/desk/terminals/{id}/spectra?at= answers for the bench with Minimax.
+// NOTE: What synapse.ParseScheme answers (POST /api/synapse/parse) for the files of the scenes: the JSON, blocks the
+// catalog knows and links between blocks of the file. The server checks much more (types, ports, configurations).
+function parseScheme(text) {
+  let scheme = null;
+  try {
+    scheme = JSON.parse(text);
+  } catch (error) {
+    return { scheme: null, problems: [{ place: 'line 1, column 1', text: error.message.replace(/^JSON\.parse: /, '') }] };
+  }
+  if (!scheme || typeof scheme !== 'object' || Array.isArray(scheme)) {
+    return { scheme: null, problems: [{ place: 'line 1, column 1', text: 'file holds array, not a scheme' }] };
+  }
+  const known = new Set(SYNAPSE_BLOCKS.map((block) => `${block.group}.${block.name}`));
+  const problems = [];
+  const missing = new Map();
+  const blocks = scheme.blocks || [];
+  for (const block of blocks) {
+    if (!known.has(block.block)) {
+      missing.set(block.id, block.block);
+      problems.push({ place: `block '${block.id}'`, text: `unknown block '${block.block}'` });
+    }
+  }
+  const ids = new Set(blocks.map((block) => block.id));
+  const links = [];
+  for (const link of scheme.links || []) {
+    const ends = [link.from, link.to].map((end) => end.split('.')[0]);
+    const gone = ends.find((end) => !ids.has(end));
+    const lost = ends.find((end) => missing.has(end));
+    if (gone || lost) {
+      problems.push({ place: `link '${link.from}' → '${link.to}'`, text: gone ?
+        `unknown block '${gone}': the link is dropped` :
+        `block '${lost}' (${missing.get(lost)}) is missing: the link is dropped` });
+    } else {
+      links.push(link);
+    }
+  }
+  return { scheme: { blocks, links }, problems };
+}
+
 function spectra(query) {
   const moment = Number(query && query.get('at')) || 0;
   return { epoch: PLOT_EPOCH, time: DESK_TIME, robots: [{ robot: 'bot-5002', program: 'minimax', name: 'Minimax',
@@ -1935,6 +1974,7 @@ const ROUTES = [
     { blocks: [], links: [] }],
   ['PUT', /^\/api\/synapse\/schemes\/[^/]+$/, () => ({ blocks: [], links: [] })],
   ['DELETE', /^\/api\/synapse\/schemes\/[^/]+$/, () => ({})],
+  ['POST', /^\/api\/synapse\/parse$/, (match, query, body) => parseScheme(body)],
   ['GET', /^\/api\/synapse\/standard$/, () => SYNAPSE_STANDARD],
   ['GET', /^\/api\/synapse\/standard\/([^/]+)$/, (match) => ({ 'MA Cross': SYNAPSE_MA_CROSS,
     Minimax: SYNAPSE_STANDARD_MINIMAX })[decodeURIComponent(match[1])] ||
@@ -2013,12 +2053,12 @@ const ROUTES = [
 ];
 
 // NOTE: Returns { status, json } or { status, body, fields }, or null when the request must hang
-// (the long poll of /api/messages after its messages are delivered).
-function respond(method, url, overrides, delivered) {
+// (the long poll of /api/messages after its messages are delivered). body is the text the page sent.
+function respond(method, url, overrides, delivered, body) {
   const key = `${method} ${url.pathname}`;
   for (const [pattern, value] of Object.entries(overrides || {})) {
     if (new RegExp(pattern).test(key)) {
-      const result = typeof value === 'function' ? value(url.searchParams) : value;
+      const result = typeof value === 'function' ? value(url.searchParams, body || '') : value;
       return result && (result.status || result.body) ? result : { status: 200, json: result };
     }
   }
@@ -2030,7 +2070,7 @@ function respond(method, url, overrides, delivered) {
   for (const [routeMethod, pattern, handler] of ROUTES) {
     const match = routeMethod === method && pattern.exec(url.pathname);
     if (match) {
-      const result = handler(match, url.searchParams);
+      const result = handler(match, url.searchParams, body || '');
       return result && (result.status || result.body) ? Object.assign({ status: 200 }, result) :
         { status: 200, json: result };
     }
@@ -2039,5 +2079,5 @@ function respond(method, url, overrides, delivered) {
 }
 
 module.exports = { respond, SYNAPSE_MA_CROSS, SYNAPSE_STANDARD_MINIMAX, UNKNOWN_STATUS, benchmarkStatus, jobStatus, webStatus, emulator, bench, broke, stopped, pair, waiting, plots, spectra, planFor,
-  schemeRobot, schemeState,
+  schemeRobot, schemeState, parseScheme,
   MESSAGES, PROVIDERS, PLAN, SETTINGS };

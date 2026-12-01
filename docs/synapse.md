@@ -420,6 +420,37 @@ A scheme is a JSON file `~/.config/metabox/synapse/schemes/<name>.json` (`synaps
 - `GET /api/synapse/schemes` lists `{name, modified, blocks}`, `GET`, `PUT` and `DELETE
   /api/synapse/schemes/{name}` read, write and remove one scheme.
 
+### Scheme files (.msh)
+
+A scheme file of MetaBox has the extension `.msh` and holds the same JSON as the scheme
+folder (`synapse.SchemeFileExtension`); a `.json` of that folder opens too.
+
+- Save on a scheme page writes the scheme to a file. The desktop window of Electron asks
+  where with the dialog of the system and writes the file itself (`metaboxGui.saveFile`,
+  IPC `metabox:save` of `pkg/gui/electron/main.js`; the folder is remembered in the
+  browser). A browser with `showSaveFilePicker` (Chrome, Edge, WebView2) asks too, any other
+  one (WebKitGTK, Firefox) downloads `<name>.msh`. A read-only standard scheme is saved too.
+- Load on a scheme page puts the blocks of a file in place of its blocks in one step of the
+  history (Undo brings them back); the scheme keeps its name and is saved as usual. A
+  standard scheme has no Load.
+- Open Scheme File (Blocks view, menus File and Robots) makes the file a scheme of the user
+  named after the file (letters a name cannot hold become dashes, a taken name gets a
+  number) and opens it.
+- The page reads the file (an input of type file, the dialog of the system) and the server
+  checks it: `POST /api/synapse/parse` with the text of the file answers
+  `synapse.ParseScheme`: `{scheme, problems: [{place, text}]}`.
+  - Not a scheme (empty, not JSON, a wrong type of a field): `scheme` is null, the place is
+    the line and column. The dialog Scheme Not Loaded shows why; nothing changes.
+  - Dropped with a problem: a block without an identity, with a taken identity or without a
+    name; a link with a wrong end, to a port that is not there or of another type, a second
+    link into an input, a link to a block the program does not know.
+  - Kept with a problem: a block the program does not know (shown as a missing block), an
+    unknown type, a wrong or unknown value of a configuration, a loop.
+  - Unknown fields are ignored with a problem. Inputs that are not linked are no problem: a
+    scheme being built has them.
+  - A scheme with problems opens the dialog Problems in the Scheme File: the list, then
+    Open Anyway (Load Anyway) or Cancel.
+
 The editor in the web UI (`pkg/gui/web/synapse.js`, AntV X6 and dagre in `vendor`):
 
 - The side view Blocks (`Ctrl+Alt+6`) lists the saved schemes and the catalog by group; a
@@ -490,7 +521,8 @@ position as side, volume and price; the tooltip has the whole value.
 
 - `pkg/synapse` - types (aliases of `quote` types, `Array`, `Block`, `Init`), array,
   registry and catalog, configuration defaults and checks (`conf.go`), schemes
-  (`scheme.go`), engine (`engine.go`), state of the outputs (`state.go`).
+  (`scheme.go`), scheme files and their problems (`file.go`), engine (`engine.go`), state of
+  the outputs (`state.go`).
 - `pkg/synapse/blocks` - registry of all blocks (`NewRegistry`).
 - `pkg/synapse/blocks/<group>` - blocks: `market` (`Bid`, `Ask`, `Tick`: sources, they read
   the tick of the run), `series` (`Bars`, `History`), `average` (`SMA`), `transform`

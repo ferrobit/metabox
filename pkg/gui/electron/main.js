@@ -265,6 +265,25 @@ ipcMain.handle("metabox:choose", async (event, kind, start) => {
   return result.canceled || result.filePaths.length === 0 ? null : result.filePaths[0];
 });
 
+// NOTE: The page cannot write a file where the user wants it: the save dialog of the system asks,
+// this process writes the text there and answers with the path, or null when the user cancels.
+// A name typed without an extension gets the one of the proposed name.
+ipcMain.handle("metabox:save", async (event, name, text, folder, kind) => {
+  const owner = BrowserWindow.fromWebContents(event.sender) || window;
+  const extension = path.extname(name);
+  const filters = extension ? [{ name: kind || `${extension.slice(1).toUpperCase()} Files`,
+    extensions: [extension.slice(1)] }, { name: "All Files", extensions: ["*"] }] : [];
+  const result = await dialog.showSaveDialog(owner, { title: "Save File", filters,
+    defaultPath: path.join(folder || app.getPath("documents"), name),
+    properties: ["createDirectory", "showOverwriteConfirmation"] });
+  if (result.canceled || !result.filePath) {
+    return null;
+  }
+  const target = path.extname(result.filePath) ? result.filePath : result.filePath + extension;
+  await fs.promises.writeFile(target, text);
+  return target;
+});
+
 function report(text) {
   try {
     fs.writeSync(1, text);

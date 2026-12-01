@@ -6,6 +6,29 @@ The running plan of the current work: every request and every remark found
 on the way goes here first. Done items stay until the next commit, then
 move to the sections below.
 
+### Now: scheme files .msh (2026-12-01)
+
+Asked: a button to open a scheme file (the format of MetaBox, extension
+.msh), Save and Load on the scheme page in the same JSON, a dialog with
+the errors when a file does not load.
+
+- [x] `synapse.ParseScheme` (`pkg/synapse/file.go`): the scheme the editor
+      can take and the list of problems (line and column when it is not
+      JSON); `POST /api/synapse/parse`.
+- [x] Open Scheme File (Blocks view, menus File and Robots): the file
+      becomes a scheme of the user named after it.
+- [x] Save and Load on the scheme page; Load is one step of Undo; a
+      standard scheme has Save only.
+- [x] Dialogs Scheme Not Loaded and Problems in the Scheme File (Open or
+      Load Anyway, Cancel).
+- [x] Electron saves through the dialog of the system (`metaboxGui.saveFile`,
+      IPC `metabox:save`); Chrome, Edge and WebView2 ask with
+      `showSaveFilePicker`; WebKitGTK and Firefox download the file.
+- [x] Stand scenes `scheme-file-*` (6); the stand passes the body of a
+      request to the mock.
+- [ ] Not checked here: the save dialog of Electron and `pkg/server` (no
+      build in the cloud).
+
 ### Now: simpler synapse blocks, values on the scheme (2026-12-01)
 
 Asked: do everything the review of the blocks proposed.
