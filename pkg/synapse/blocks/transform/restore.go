@@ -1,7 +1,6 @@
 package transform
 
 import (
-	"errors"
 	"fmt"
 	"math"
 
@@ -46,19 +45,7 @@ var (
 func (self *Restore) Init(init *synapse.Init) error {
 	var err error
 	self.Free()
-	conf := &self.Conf
-	if init == nil || init.Arena == nil {
-		return errors.New("unexpected <nil> arena")
-	} else if self.In.Waves == nil {
-		return errors.New("unexpected <nil> input 'Waves'")
-	} else if self.In.In == nil {
-		return errors.New("unexpected <nil> input 'In'")
-	} else if conf.Points < 2 {
-		return fmt.Errorf("invalid number of points (%v)", conf.Points)
-	} else if conf.Trend < TrendMean || conf.Trend > TrendFit {
-		return fmt.Errorf("invalid trend (%v)", conf.Trend)
-	} else if self.Out.Out, err = synapse.NewArray[synapse.Point](init.Arena,
-		conf.Points); err != nil {
+	if self.Out.Out, err = synapse.NewArray[synapse.Point](self.Conf.Points); err != nil {
 		return fmt.Errorf("failed to create restored points: %w", err)
 	}
 	self.terms = make([]restoreTerm, 0, self.In.Waves.Capacity())

@@ -112,11 +112,13 @@
   `scripts/mql.depends`, plus MetaEditor itself) equals `../metabox-build/mql5/mql.md5` of the
   last successful build. A new kind of file an MQL program reads at compile time (`#resource`,
   an include outside `pkg/ports/mql5`) goes into `scripts/mql.depends`.
-- `make dist` (not part of `make all`: `--best` is slow) builds like `all` without the commit and
-  fills `../metabox-build/dist` anew: `metabox`, `metabox.exe` and `metabox.dll` packed by UPX
-  (`UPX`, `UPX_FLAGS`, default `--best`), each packed file tested with `upx -t`, and the EX5 files
-  of `../metabox-build/mql5` copied as they are under `dist/mql5`. Some antivirus programs on
-  Windows flag files packed by UPX.
+- `make dist` (not part of `make all`) builds like `all` without the commit and fills
+  `../metabox-build/dist` anew: `metabox`, `metabox.exe` and `metabox.dll` packed by UPX (`UPX`,
+  `UPX_FLAGS`, default `--best --lzma`: NRV `--best` takes minutes and packs worse; UPX 5.2.0 fails
+  its own test with NRV on metabox, a checksum bug fixed in 5.2.1), each packed file tested with
+  `upx -t`, and the EX5 files of `../metabox-build/mql5` copied as they are under `dist/mql5`. UPX
+  packs a file in one thread, so the files are packed at once, `UPX_JOBS` at a time (default
+  `nproc`). Some antivirus programs on Windows flag files packed by UPX.
 - `make` prints one line per step. On a terminal it is the same line: a blue `▶ <step> …` while the
   step runs, then `✔ <step> · <N>s · <result>` in the default color in its place: the result (the
   built file and its size, or the one-line summary a generator prints) is gray. A step that wrote to

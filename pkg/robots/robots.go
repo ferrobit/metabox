@@ -87,6 +87,15 @@ func New(id string, settings Settings) (mt5.Handler, error) {
 	return result, nil
 }
 
+// NOTE: State gives what the outputs of the blocks of a scheme robot hold after its last tick;
+// other robots have no blocks.
+func State(handler mt5.Handler) (SchemeState, bool) {
+	if robot, ok := handler.(*scheme.Robot); ok {
+		return robot.State(), true
+	}
+	return SchemeState{}, false
+}
+
 func internalNew(id string, settings Settings) (mt5.Handler, error) {
 	if settings.Symbol == "" {
 		return nil, fmt.Errorf("robot '%v' has no symbol", id)

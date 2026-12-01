@@ -7,11 +7,12 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+
+	"orion.io/tools/metabox/pkg/robots/robot"
 )
 
 type Engine struct {
 	blocks []engineBlock
-	arena  *Arena
 	tick   Tick
 	replay bool
 	ready  bool
@@ -51,6 +52,11 @@ func internalNewEngine(registry *Registry, scheme Scheme) (*Engine, error) {
 	for _, link := range scheme.Links {
 		if err := connect(blocks, link); err != nil {
 			return nil, fmt.Errorf("failed to link '%v' to '%v': %w", link.From, link.To, err)
+		}
+	}
+	for _, record := range scheme.Blocks {
+		if err := checkBlock(reflect.ValueOf(blocks[record.ID])); err != nil {
+			return nil, fmt.Errorf("failed to check block '%v': %w", record.ID, err)
 		}
 	}
 	order, err := runOrder(scheme)
@@ -149,11 +155,9 @@ func blockOf(end string) string {
 
 func (self *Engine) Init(init Init) error {
 	self.Free()
-	self.arena = NewArena(ArenaChunkSize)
 	for _, entry := range self.blocks {
 		local := init
-		local.Arena, local.Tick, local.Replay, local.Name = self.arena, &self.tick, &self.replay,
-			entry.name
+		local.Tick, local.Replay, local.Name = &self.tick, &self.replay, entry.name
 		if err := entry.block.Init(&local); err != nil {
 			self.Free()
 			return fmt.Errorf("synapse.Engine.Init failed to init block '%v': %w", entry.name, err)
@@ -215,10 +219,7 @@ func (self *Engine) Free() {
 			block.Free()
 		}
 	}
-	if self.arena != nil {
-		self.arena.Free()
-	}
-	self.arena, self.ready = nil, false
+	self.ready = false
 }
 
 func (self *Engine) Find(name string) (Block, bool) {
@@ -236,4 +237,25 @@ func (self *Engine) Names() []string {
 		result = append(result, entry.name)
 	}
 	return result
+}
+
+func (self *Init) Journal() robot.Journal {
+	if self.Settings.Journal == nil {
+		return robot.NilJournal{}
+	}
+	return self.Settings.Journal
+}
+
+func (self *Init) Chart() robot.Chart {
+	if self.Settings.Chart == nil {
+		return robot.NilChart{}
+	}
+	return self.Settings.Chart
+}
+
+func (self *Init) Status() robot.Status {
+	if self.Settings.Status == nil {
+		return robot.NilStatus{}
+	}
+	return self.Settings.Status
 }

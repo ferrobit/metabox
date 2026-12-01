@@ -1,7 +1,6 @@
 package transform
 
 import (
-	"errors"
 	"fmt"
 	"math"
 
@@ -52,21 +51,12 @@ func (self *Wavelet) Init(init *synapse.Init) error {
 	var err error
 	self.Free()
 	conf := &self.Conf
-	if init == nil || init.Arena == nil {
-		return errors.New("unexpected <nil> arena")
-	} else if self.In.In == nil {
-		return errors.New("unexpected <nil> input 'In'")
-	} else if conf.PeriodMin.Microsecond() == 0 || conf.PeriodMax.Microsecond() <
+	if conf.PeriodMin.Microsecond() == 0 || conf.PeriodMax.Microsecond() <
 		conf.PeriodMin.Microsecond() {
 		return fmt.Errorf("invalid periods (%v - %v)", conf.PeriodMin, conf.PeriodMax)
-	} else if !(conf.Cycles > 0) {
-		return fmt.Errorf("invalid cycles (%v)", conf.Cycles)
-	} else if conf.Trend != TrendMean && conf.Trend != TrendFit {
-		return fmt.Errorf("invalid trend (%v)", conf.Trend)
-	} else if self.Out.Out, err = synapse.NewArray[synapse.Wave](init.Arena,
-		conf.Waves); err != nil {
+	} else if self.Out.Out, err = synapse.NewArray[synapse.Wave](conf.Waves); err != nil {
 		return fmt.Errorf("failed to create wavelet output: %w", err)
-	} else if self.bins, err = synapse.NewArray[waveletBin](init.Arena, conf.Waves); err != nil {
+	} else if self.bins, err = synapse.NewArray[waveletBin](conf.Waves); err != nil {
 		return fmt.Errorf("failed to create wavelet bins: %w", err)
 	}
 	ratio := conf.PeriodMax.Seconds() / conf.PeriodMin.Seconds()

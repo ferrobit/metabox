@@ -146,3 +146,7 @@ func (self *Robot) retry() bool {
 func (self *Robot) Engine() *synapse.Engine {
 	return self.engine
 }
+
+func (self *Robot) State() synapse.EngineState {
+	return self.engine.State()
+}

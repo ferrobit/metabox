@@ -1,8 +1,6 @@
 package chart
 
 import (
-	"errors"
-	"fmt"
 	"math"
 	"math/cmplx"
 
@@ -15,23 +13,21 @@ import (
 // (the name of the block when Title is empty). The periods lie on a log scale, the longest on the
 // left: waves on another grid (the harmonics of a window) are drawn through, spectrumCells levels
 // between two of them. Period, when it is linked, is marked (seconds: the Dip block finds one).
+// The chart draws the levels in decibels under the loudest one, down to -60.
 type Spectrum struct {
 	Conf struct {
 		Title string
-		Scale Scale          `default:"decibel"`
-		Floor synapse.Double `default:"-60" min:"-200" max:"-1"`
 	}
 	In struct {
 		In     *synapse.Array[synapse.Wave]
-		Pane   *synapse.Pane
-		Period *synapse.Double
+		Pane   *synapse.Pane   `optional:"true"`
+		Period *synapse.Double `optional:"true"`
 	}
 	picture robot.Spectrum
 	tick    *synapse.Tick
 	levels  []float64
 	logs    []float64
 	cells   []float64
-	version uint64
 	drawn   uint64
 }
 
@@ -44,30 +40,15 @@ var (
 
 func (self *Spectrum) Init(init *synapse.Init) error {
 	self.Free()
-	if init == nil || init.Arena == nil {
-		return errors.New("unexpected <nil> arena")
-	} else if self.In.In == nil {
-		return errors.New("unexpected <nil> input 'In'")
-	} else if self.Conf.Scale < ScaleDecibel || self.Conf.Scale > ScaleLinear {
-		return fmt.Errorf("invalid scale (%v)", self.Conf.Scale)
-	} else if !(self.Conf.Floor < 0) {
-		return fmt.Errorf("invalid floor (%v)", self.Conf.Floor)
-	} else if init.Tick == nil {
-		return errors.New("unexpected <nil> tick")
-	}
 	plot := robot.Plot{Key: init.Name, Title: titleOf(self.Conf.Title, init), Unit: "seconds"}
 	if plot.Pane = plot.Title; self.In.Pane != nil {
 		plot.Pane = self.In.Pane.Title
 	}
-	if chart := init.Settings.Chart; chart != nil {
-		self.picture = chart.Spectrum(plot)
-	}
-	self.tick = init.Tick
+	self.picture, self.tick = init.Chart().Spectrum(plot), init.Tick
 	return nil
 }
 
 func (self *Spectrum) Run() error {
-	self.version++
 	if waves := self.In.In; waves.Version() != self.drawn {
 		self.drawn = waves.Version()
 		self.draw()
@@ -78,16 +59,7 @@ func (self *Spectrum) Run() error {
 func (self *Spectrum) Free() {
 	self.picture, self.tick, self.levels, self.logs, self.cells = robot.NilSpectrum{}, nil, nil,
 		nil, nil
-	self.version, self.drawn = 0, 0
-}
-
-// NOTE: The chart asks for the picture between the runs of the scheme: the engine holds the scheme
-// while it copies, the version tells the chart whether the waves changed since it asked last.
-func (self *Spectrum) Snapshot(target []synapse.Wave) (int, uint64) {
-	if self.In.In == nil {
-		return 0, self.version
-	}
-	return self.In.In.Copy(target), self.version
+	self.drawn = 0
 }
 
 // NOTE: draw gives the chart the levels from the longest wave to the shortest one: the window is

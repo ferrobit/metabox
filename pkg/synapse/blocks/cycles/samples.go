@@ -1,7 +1,6 @@
 package cycles
 
 import (
-	"errors"
 	"fmt"
 
 	"orion.io/tools/metabox/pkg/market/quote"
@@ -11,14 +10,14 @@ import (
 )
 
 // NOTE: Samples takes a sample of the bid every Ticks ticks, or the close of a bar of the chart
-// NOTE: when Ticks is 0 (the first tick of the next bar closes it), and keeps the window of the
-// NOTE: samples: the samples of the last Length, Samples of them at most, or the last Samples
-// NOTE: samples when Length is 0. The oldest sample stays until the next one is as old as the
-// NOTE: window is long, so the window knows the price that stood at its far edge. By the clock a
-// NOTE: sample stands at its time and the periods are seconds, by the number a sample is a step of
-// NOTE: one. The window is whole when it covers Least percent of its Length or has all its samples.
-// NOTE: History is the number of ticks of the past taken at the start, so the window fills before
-// NOTE: the trading. The chart shades the window.
+// when Ticks is 0 (the first tick of the next bar closes it), and keeps the window of the
+// samples: the samples of the last Length, Samples of them at most, or the last Samples
+// samples when Length is 0. The oldest sample stays until the next one is as old as the
+// window is long, so the window knows the price that stood at its far edge. By the clock a
+// sample stands at its time and the periods are seconds, by the number a sample is a step of
+// one. The window is whole when it covers Least percent of its Length or has all its samples.
+// History is the number of ticks of the past taken at the start, so the window fills before
+// the trading. The chart shades the window.
 type Samples struct {
 	Conf struct {
 		Ticks   int            `default:"1" min:"0" max:"1048576"`
@@ -59,43 +58,22 @@ func (self *Samples) Init(init *synapse.Init) error {
 	var err error
 	self.Free()
 	conf, window := &self.Conf, &self.Out.Window
-	if init == nil || init.Arena == nil {
-		return errors.New("unexpected <nil> arena")
-	} else if self.In.Tick == nil {
-		return errors.New("unexpected <nil> input 'Tick'")
-	}
 	span, timeframe := conf.Length.Seconds(), max(init.Settings.Timeframe, 1)
-	if conf.Samples < minimax.MinWindow || conf.Samples > minimax.MaxWindow {
-		return fmt.Errorf("invalid number of samples (%v)", conf.Samples)
-	} else if span > minimax.MaxSpan {
+	if span > minimax.MaxSpan {
 		return fmt.Errorf("invalid window (%v)", conf.Length)
 	} else if conf.Ticks == 0 && span > 0 && span < float64(minimax.MinWindow*timeframe) {
 		return fmt.Errorf("window of %v s holds less than %v bars of %v s", span,
 			minimax.MinWindow, timeframe)
-	} else if !(conf.Least >= 1 && conf.Least <= 100) {
-		return fmt.Errorf("invalid share of the window (%v)", conf.Least)
-	} else if conf.Ticks < 0 || conf.Ticks > minimax.MaxTicks {
-		return fmt.Errorf("invalid number of ticks per sample (%v)", conf.Ticks)
-	} else if conf.Clock != ClockTime && conf.Clock != ClockNumber {
-		return fmt.Errorf("invalid time of a tick (%v)", conf.Clock)
-	} else if conf.History < 0 || conf.History > minimax.MaxHistory {
-		return fmt.Errorf("invalid number of ticks of the history (%v)", conf.History)
-	} else if window.Samples, err = synapse.NewArray[Sample](init.Arena,
-		conf.Samples); err != nil {
+	} else if window.Samples, err = synapse.NewArray[Sample](conf.Samples); err != nil {
 		return fmt.Errorf("failed to create window: %w", err)
 	}
 	window.Span, window.Every = int64(conf.Length.Microsecond()/1000), conf.Ticks
 	window.Clock = conf.Clock == ClockTime && conf.Ticks > 0
 	self.timeframe, self.least = timeframe, float64(conf.Least)/100
-	if self.journal, self.replay = init.Settings.Journal, init.Replay; self.journal == nil {
-		self.journal = robot.NilJournal{}
-	}
-	if self.replay == nil {
+	if self.journal, self.replay = init.Journal(), init.Replay; self.replay == nil {
 		self.replay = &self.idle
 	}
-	if chart := init.Settings.Chart; chart != nil {
-		self.zone = chart.Area(robot.Plot{Key: init.Name, Title: "Window"})
-	}
+	self.zone = init.Chart().Area(robot.Plot{Key: init.Name, Title: "Window"})
 	return nil
 }
 
@@ -131,7 +109,7 @@ func (self *Samples) Free() {
 }
 
 // NOTE: History asks for as many ticks as the window needs, for bars as many as the configuration
-// NOTE: allows, and for none once the window has been whole.
+// allows, and for none once the window has been whole.
 func (self *Samples) History() int {
 	if conf := &self.Conf; self.Out.Window.Begun || conf.History <= 0 {
 		return 0
@@ -172,7 +150,7 @@ func (self *Samples) add(sample float64) {
 }
 
 // NOTE: take lets go of the samples that have left the window. A window that is full of samples
-// NOTE: before its time is shorter than asked for: the journal tells it once.
+// before its time is shorter than asked for: the journal tells it once.
 func (self *Samples) take() {
 	window := &self.Out.Window
 	samples := &window.Samples

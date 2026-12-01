@@ -2,7 +2,6 @@ package cycles
 
 import (
 	"errors"
-	"fmt"
 	"math"
 
 	"orion.io/tools/metabox/pkg/robots/minimax"
@@ -11,12 +10,12 @@ import (
 )
 
 // NOTE: Lowpass is a causal low-pass filter of the samples: Bessel, Butterworth or Chebyshev of
-// NOTE: the order given, or none (the line is the price itself). It is designed at the first
-// NOTE: Period it gets and runs over the whole window then, so that its line starts settled; later
-// NOTE: its period glides to the new one by Glide percent of itself per sample at most (0: at
-// NOTE: once): the line bends, it does not jump. By the clock the price stood at the sample before
-// NOTE: for the whole time since it, so the filter runs over that time with that price. The chart
-// NOTE: shows the line.
+// the order given, or none (the line is the price itself). It is designed at the first
+// Period it gets and runs over the whole window then, so that its line starts settled; later
+// its period glides to the new one by Glide percent of itself per sample at most (0: at
+// once): the line bends, it does not jump. By the clock the price stood at the sample before
+// for the whole time since it, so the filter runs over that time with that price. The chart
+// shows the line.
 type Lowpass struct {
 	Conf struct {
 		Family Family         `default:"bessel"`
@@ -25,7 +24,7 @@ type Lowpass struct {
 	}
 	In struct {
 		Window *Window
-		Period *synapse.Double
+		Period *synapse.Double `optional:"true"`
 	}
 	Out struct {
 		Line  Line
@@ -49,34 +48,22 @@ var (
 func (self *Lowpass) Init(init *synapse.Init) error {
 	self.Free()
 	conf, window := &self.Conf, self.In.Window
-	if init == nil {
-		return errors.New("unexpected <nil> init")
-	} else if window == nil {
-		return errors.New("unexpected <nil> input 'Window'")
-	} else if conf.Family < FamilyBessel || conf.Family > FamilyNone {
-		return fmt.Errorf("invalid filter (%v)", conf.Family)
-	} else if self.In.Period == nil && conf.Family != FamilyNone {
+	if self.In.Period == nil && conf.Family != FamilyNone {
 		return errors.New("unexpected <nil> input 'Period'")
-	} else if conf.Order < 1 || conf.Order > minimax.MaxOrder {
-		return fmt.Errorf("invalid filter order (%v)", conf.Order)
-	} else if !(conf.Glide >= 0 && conf.Glide <= 100) {
-		return fmt.Errorf("invalid period glide (%v)", conf.Glide)
 	}
 	size := window.Samples.Capacity()
 	self.values, self.times = make([]float64, size), make([]float64, size)
 	self.pace, self.Out.Price = float64(conf.Glide)/100, synapse.Double(math.NaN())
 	self.Out.Line.Plain, self.Out.Line.Clock = conf.Family == FamilyNone, window.Clock
-	if chart := init.Settings.Chart; chart != nil {
-		self.traced = chart.Line(robot.Plot{Key: init.Name, Title: "Filtered price",
-			Format: robot.FormatPrice})
-	}
+	self.traced = init.Chart().Line(robot.Plot{Key: init.Name, Title: "Filtered price",
+		Format: robot.FormatPrice})
 	return nil
 }
 
 // NOTE: Run moves the line on every new sample once the window has been whole (at once when the
-// NOTE: line is the price itself) and takes a new period of the Dip block after that: the filter
-// NOTE: is designed at the first one, its period glides to the others from the next sample on.
-// NOTE: Turn is set on the sample the line turns.
+// line is the price itself) and takes a new period of the Dip block after that: the filter
+// is designed at the first one, its period glides to the others from the next sample on.
+// Turn is set on the sample the line turns.
 func (self *Lowpass) Run() error {
 	window, line := self.In.Window, &self.Out.Line
 	line.Turn, line.Begun = 0, window.Begun
@@ -137,7 +124,7 @@ func (self *Lowpass) advance(sample, held, elapsed float64) float64 {
 }
 
 // NOTE: glide moves the period of the filter a step towards the wanted one. The filter keeps its
-// NOTE: state, so the line bends to the new period, it does not jump.
+// state, so the line bends to the new period, it does not jump.
 func (self *Lowpass) glide() {
 	if period := self.filter.Period(); period == self.target || !(self.target > 2) {
 		return
@@ -149,7 +136,7 @@ func (self *Lowpass) glide() {
 }
 
 // NOTE: start runs the new filter over the window: the line begins where a filter that has always
-// NOTE: been there would be.
+// been there would be.
 func (self *Lowpass) start() {
 	values, times := self.In.Window.fill(self.values, self.times)
 	self.filter.Reset(values[0])

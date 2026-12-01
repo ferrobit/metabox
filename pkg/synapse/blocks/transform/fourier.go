@@ -1,7 +1,6 @@
 package transform
 
 import (
-	"errors"
 	"fmt"
 	"math"
 
@@ -35,7 +34,7 @@ type Fourier struct {
 	last    synapse.Point
 	next    uint64
 	length  int
-	pushed  uint64
+	mark    synapse.ArrayMark
 	version uint64
 	origin  uint64
 	start   uint64
@@ -62,21 +61,12 @@ func (self *Fourier) Init(init *synapse.Init) error {
 	var err error
 	self.Free()
 	conf := &self.Conf
-	if init == nil || init.Arena == nil {
-		return errors.New("unexpected <nil> arena")
-	} else if self.In.In == nil {
-		return errors.New("unexpected <nil> input 'In'")
-	} else if conf.Grid != GridLog && conf.Grid != GridWindow {
-		return fmt.Errorf("invalid grid (%v)", conf.Grid)
-	} else if conf.Grid == GridLog && (conf.PeriodMin.Microsecond() == 0 ||
+	if conf.Grid == GridLog && (conf.PeriodMin.Microsecond() == 0 ||
 		conf.PeriodMax.Microsecond() < conf.PeriodMin.Microsecond()) {
 		return fmt.Errorf("invalid periods (%v - %v)", conf.PeriodMin, conf.PeriodMax)
-	} else if conf.Trend < TrendMean || conf.Trend > TrendFit {
-		return fmt.Errorf("invalid trend (%v)", conf.Trend)
-	} else if self.Out.Out, err = synapse.NewArray[synapse.Wave](init.Arena,
-		conf.Waves); err != nil {
+	} else if self.Out.Out, err = synapse.NewArray[synapse.Wave](conf.Waves); err != nil {
 		return fmt.Errorf("failed to create fourier output: %w", err)
-	} else if self.bins, err = synapse.NewArray[fourierBin](init.Arena, conf.Waves); err != nil {
+	} else if self.bins, err = synapse.NewArray[fourierBin](conf.Waves); err != nil {
 		return fmt.Errorf("failed to create fourier bins: %w", err)
 	}
 	ratio := conf.PeriodMax.Seconds() / conf.PeriodMin.Seconds()
@@ -93,7 +83,7 @@ func (self *Fourier) Init(init *synapse.Init) error {
 	return nil
 }
 
-// NOTE: Run counts the new points by Pushed: one new point slides the spectrum, the start of the
+// NOTE: Run counts the new points by Added: one new point slides the spectrum, the start of the
 // window moves to the time of the first point (the price the first point held before it leaves the
 // sums, and the price of a point that left), anything else takes it again.
 func (self *Fourier) Run() error {
@@ -108,9 +98,9 @@ func (self *Fourier) Run() error {
 		self.Out.Out.Reset()
 		return nil
 	}
-	first, last, pushed := input.Get(0), input.Last(), input.Pushed()
-	added := int(pushed - self.pushed)
-	if removed := self.length + added - length; self.length < 2 || pushed < self.pushed ||
+	first, last := input.Get(0), input.Last()
+	added, ok := input.Added(self.mark)
+	if removed := self.length + added - length; !ok || self.length < 2 ||
 		added != 1 || removed < 0 || removed > 1 || self.runs >= input.Capacity() ||
 		first.Time.Microsecond() < self.first.Time.Microsecond() ||
 		last.Time.Microsecond() < self.last.Time.Microsecond() ||
@@ -120,7 +110,7 @@ func (self *Fourier) Run() error {
 	} else {
 		self.slide(first, last, removed == 1)
 	}
-	self.first, self.last, self.length, self.pushed = first, last, length, pushed
+	self.first, self.last, self.length, self.mark = first, last, length, input.Mark()
 	self.next = input.Get(1).Time.Microsecond()
 	self.publish()
 	return nil
@@ -129,7 +119,7 @@ func (self *Fourier) Run() error {
 func (self *Fourier) Free() {
 	self.Out.Out = synapse.Array[synapse.Wave]{}
 	self.bins = synapse.Array[fourierBin]{}
-	self.length, self.pushed, self.version, self.span = 0, 0, 0, 0
+	self.length, self.mark, self.version, self.span = 0, synapse.ArrayMark{}, 0, 0
 }
 
 func (self *Fourier) seconds(microsecond uint64) float64 {

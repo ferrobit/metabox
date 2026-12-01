@@ -38,6 +38,9 @@ const SCHEME_MAP_KEY = "metabox.scheme.minimap";
 const SCHEME_STUB = 16;
 const SCHEME_LANE = 12;
 const SCHEME_CLEAR = 6;
+const SCHEME_WATCH = 1000;
+const SCHEME_VALUE_LETTERS = 18;
+const SCHEME_TIP_LETTERS = 600;
 const SYNAPSE_LETTERS = ["T", "U", "V", "W"];
 const SCHEME_TURNS = 3;
 const SCHEME_COLUMN_GAP = 96;
@@ -709,8 +712,11 @@ function registerSchemeShapes() {
           attrs: { circle: { r: 5, magnet: "passive" } },
           label: { position: { name: "right", args: { x: 10, y: 0 } } } },
         out: { position: "absolute", markup: [{ tagName: "circle", selector: "circle", className: "scheme-port" }],
-          attrs: { circle: { r: 5, magnet: true } },
-          label: { position: { name: "left", args: { x: -10, y: 0 } } } },
+          attrs: { circle: { r: 5, magnet: true }, text: { y: "0.3em" },
+            value: { x: 19, y: -6, textAnchor: "start", text: "" } },
+          label: { markup: { tagName: "g", children: [{ tagName: "text", selector: "text" },
+            { tagName: "text", selector: "value", className: "scheme-port-value" }] },
+          position: { name: "left", args: { x: -10, y: 0 } } } },
       },
     },
   }, true);
@@ -753,6 +759,51 @@ function schemeHead(title, name) {
     text = `${text.slice(0, -2)}…`;
   }
   return { x, text };
+}
+
+function schemeNumber(value) {
+  return Number.isInteger(value) ? String(value) : String(Number(value.toPrecision(6)));
+}
+
+// NOTE: A value on an output of a watched robot is cut to a few letters next to the port: a number as it is,
+// an array as [its length] and its last value, a tick by its bid and ask, a wave by its amplitude and period,
+// a position by its side, volume and price. The tooltip of the value has all of it. null is not a number.
+function schemeValue(value) {
+  if (value === null || value === undefined) {
+    return "—";
+  } else if (typeof value === "number") {
+    return schemeNumber(value);
+  } else if (typeof value === "boolean") {
+    return value ? "yes" : "no";
+  } else if (typeof value === "string") {
+    return value.length > SCHEME_VALUE_LETTERS ? `${value.slice(0, SCHEME_VALUE_LETTERS - 1)}…` : value;
+  } else if ("capacity" in value) {
+    return value.last === null ? `[${value.length}]` : `[${value.length}] ${schemeValue(value.last)}`;
+  } else if ("Ticket" in value && "Side" in value) {
+    return value.Side === 0 ? "flat" : `${value.Side > 0 ? "buy" : "sell"} ${schemeNumber(value.Volume)} @ ` +
+      schemeNumber(value.Open);
+  } else if (value.Price && typeof value.Price === "object") {
+    return `${schemeValue(value.Price.Bid)}/${schemeValue(value.Price.Ask)}`;
+  } else if ("Price" in value) {
+    return schemeValue(value.Price);
+  } else if ("Period" in value && "Value" in value) {
+    return `${schemeValue(value.Value)} · ${schemeValue(value.Period)} s`;
+  } else if ("Above" in value && "Below" in value) {
+    return value.On ? `+${schemeValue(value.Above)} −${schemeValue(value.Below)}` : "off";
+  } else if ("Samples" in value) {
+    return schemeValue(value.Samples);
+  } else if ("Title" in value) {
+    return schemeValue(value.Title);
+  } else if ("length" in value) {
+    return `[${value.length}]`;
+  }
+  const first = Object.entries(value).find(([, item]) => typeof item === "number");
+  return first ? `${first[0]} ${schemeNumber(first[1])}` : "{…}";
+}
+
+function schemeTip(name, value) {
+  const text = JSON.stringify(value);
+  return `${name}: ${text.length > SCHEME_TIP_LETTERS ? `${text.slice(0, SCHEME_TIP_LETTERS - 1)}…` : text}`;
 }
 
 // NOTE: The router of links. A link leaves its output, turns on a trunk and comes into its input, and the trunk
@@ -1242,6 +1293,18 @@ class SchemeView {
     blocks.append(icon("circuit-board"), "Blocks");
     blocks.addEventListener("click", () => showSide("blocks"));
     this.status = element("span", "scheme-status");
+    this.watch = element("select", "scheme-watch");
+    this.watch.title = "Show what the outputs of the blocks of a running robot of this scheme hold";
+    this.watch.hidden = true;
+    this.watch.addEventListener("change", () => {
+      this.watchDeclined = this.watch.value === "";
+      this.setWatch(this.watch.value);
+    });
+    this.watched = "";
+    this.watchDeclined = false;
+    this.watchSignature = null;
+    this.watchTimer = 0;
+    this.watchBusy = false;
     this.copyButton = element("button", "text-button");
     this.copyButton.type = "button";
     this.copyButton.title = "Copy the scheme to your schemes to change it";
@@ -1250,7 +1313,7 @@ class SchemeView {
     this.copyButton.addEventListener("click", () => openCopySchemeDialog(this.params.name));
     toolbar.append(blocks, arrange, iconButton("screen-full", "Fit to Window", () => this.fit()), this.copyButton,
       element("span", "toolbar-separator"), this.undoButton, this.redoButton, this.configButton, this.deleteButton,
-      element("span", "toolbar-spacer"), this.status);
+      element("span", "toolbar-spacer"), this.watch, this.status);
     this.canvas = element("div", "scheme-canvas");
     this.surface = element("div", "scheme-surface");
     this.minimap = element("div", "scheme-minimap");
@@ -1317,10 +1380,113 @@ class SchemeView {
         SchemeView.last = this;
       }
     }) : null;
-    this.stop = [synapse.on(() => this.refreshBlocks())];
+    this.stop = [synapse.on(() => this.refreshBlocks()), desk.on("robots", () => this.updateWatch()),
+      desk.on("terminals", () => this.updateWatch())];
     registerSchemeShapes();
     this.createGraph();
     this.load();
+    this.whenReady(() => this.updateWatch());
+  }
+
+  program() {
+    if (!this.readOnly) {
+      return `scheme:${this.params.name}`;
+    }
+    const entry = synapse.standard.find((item) => item.name === this.params.name);
+    return entry ? `standard:${entry.key}` : "";
+  }
+
+  // NOTE: A running robot of the scheme is watched by itself, unless the user chose Not Watched: once a second
+  // the view reads what the outputs of its blocks hold (GET /api/desk/terminals/{id}/robots/{robot}/state) and
+  // writes it next to the output ports.
+  updateWatch() {
+    if (!this.alive || this.loading) {
+      return;
+    }
+    const program = this.program();
+    const robots = program ? desk.model.instances.filter((item) => item.remote && item.robot === program) : [];
+    const signature = robots.map((item) => `${item.id}/${item.status}/${item.symbol}`).join("|");
+    if (signature !== this.watchSignature) {
+      this.watchSignature = signature;
+      const none = element("option", "", "Not Watched");
+      none.value = "";
+      this.watch.replaceChildren(none, ...robots.map((item) => {
+        const option = element("option", "", `Watch: ${desk.instanceTitle(item)}` +
+          (item.status === "running" ? "" : ` (${item.status})`));
+        option.value = item.id;
+        return option;
+      }));
+    }
+    const running = robots.find((item) => item.status === "running");
+    if (this.watched && !robots.some((item) => item.id === this.watched)) {
+      this.setWatch("");
+    } else if (!this.watched && !this.watchDeclined && running) {
+      this.setWatch(running.id);
+    }
+    this.watch.value = this.watched;
+    this.watch.hidden = robots.length === 0;
+  }
+
+  setWatch(id) {
+    this.watched = id;
+    this.watch.value = id;
+    clearInterval(this.watchTimer);
+    this.watchTimer = 0;
+    this.showValues(null);
+    if (id) {
+      this.watchTimer = setInterval(() => this.readState(), SCHEME_WATCH);
+      this.readState();
+    }
+  }
+
+  async readState() {
+    if (this.watchBusy || document.hidden) {
+      return;
+    }
+    const id = this.watched;
+    this.watchBusy = true;
+    try {
+      const state = await desk.robotState(id);
+      if (this.alive && id === this.watched) {
+        this.showValues(state);
+      }
+    } catch (error) {
+      if (this.alive && id === this.watched) {
+        this.showValues(null, error.message);
+      }
+    } finally {
+      this.watchBusy = false;
+    }
+  }
+
+  showValues(state, failure) {
+    const values = new Map(((state && state.ports) || []).map((item) => [item.port, item.value]));
+    for (const node of this.graph.getNodes()) {
+      const block = node.getData().id;
+      for (const port of node.getPorts()) {
+        if (port.group !== "out") {
+          continue;
+        }
+        const key = `${block}.Out.${port.id.slice(4)}`;
+        const text = values.has(key) ? schemeValue(values.get(key)) : "";
+        const title = values.has(key) ? schemeTip(key, values.get(key)) : "";
+        const attrs = (port.attrs && port.attrs.value) || {};
+        if ((attrs.text || "") !== text || (attrs.title || "") !== title) {
+          node.setPortProp(port.id, "attrs/value", { text, title });
+        }
+      }
+    }
+    const robot = desk.instance(this.watched);
+    if (failure) {
+      this.watch.title = `Not read: ${failure}`;
+    } else if (state && state.ready && robot) {
+      this.watch.title = `${desk.instanceTitle(robot)}: the outputs after the tick at ` +
+        `${new Date(state.time).toISOString().slice(0, 23).replace("T", " ")} UTC`;
+    } else if (state && robot) {
+      this.watch.title = `${desk.instanceTitle(robot)} is not running`;
+    } else {
+      this.watch.title = "Show what the outputs of the blocks of a running robot of this scheme hold";
+    }
   }
 
   createGraph() {
@@ -2075,6 +2241,7 @@ class SchemeView {
       this.save();
     }
     this.alive = false;
+    clearInterval(this.watchTimer);
     this.stop.forEach((stop) => stop());
     if (this.subscription) {
       this.subscription.dispose();

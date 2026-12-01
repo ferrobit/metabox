@@ -2,6 +2,7 @@ package synapse
 
 import (
 	"encoding/json"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -44,6 +45,20 @@ type testKinds struct {
 type testPlain struct {
 }
 
+type testChecked struct {
+	Conf struct {
+		Count  int      `default:"2" min:"1" max:"4"`
+		Ratio  float64  `default:"0.5" min:"0"`
+		Mode   testMode `default:"slow" choices:"slow,fast"`
+		Period Period   `default:"1m" min:"1s"`
+		Title  string
+	}
+	In struct {
+		In    *Double
+		Other *Double `optional:"true"`
+	}
+}
+
 type testSource struct {
 	In  int
 	Out struct {
@@ -62,13 +77,11 @@ func (self testMode) Choices() []string {
 }
 
 func (self testMode) MarshalText() ([]byte, error) {
-	return MarshalChoice(self.Choices(), int(self))
+	return MarshalChoice(self)
 }
 
 func (self *testMode) UnmarshalText(text []byte) error {
-	index, err := UnmarshalChoice(self.Choices(), text)
-	*self = testMode(index)
-	return err
+	return UnmarshalChoice(self, text)
 }
 
 func (self testPlainMode) Choices() []string {
@@ -92,6 +105,14 @@ func (self *testConf[C]) Run() error {
 	return nil
 }
 
+func (self *testChecked) Init(init *Init) error {
+	return nil
+}
+
+func (self *testChecked) Run() error {
+	return nil
+}
+
 func (self *testSource) Init(init *Init) error {
 	return nil
 }
@@ -111,6 +132,52 @@ func TestBlockName_Generic(t *testing.T) {
 	require.Equal(t, "int", BlockName(reflect.TypeFor[int]()))
 }
 
+func TestCheckBlock_Values(t *testing.T) {
+	value := Double(1)
+	block := &testChecked{}
+	require.NoError(t, ResetConf(block))
+	require.ErrorContains(t, CheckBlock(block),
+		"synapse.CheckBlock failed: unexpected <nil> input 'In'")
+	block.In.In = &value
+	require.NoError(t, CheckBlock(block))
+	{
+		block.Conf.Count = 0
+		require.ErrorContains(t, CheckBlock(block),
+			"invalid configuration 'Count': value (0) is less than 1")
+		block.Conf.Count = 5
+		require.ErrorContains(t, CheckBlock(block), "value (5) is more than 4")
+		block.Conf.Count = 4
+	}
+	{
+		block.Conf.Ratio = math.NaN()
+		require.ErrorContains(t, CheckBlock(block),
+			"invalid configuration 'Ratio': value is not a number")
+		block.Conf.Ratio = 0
+	}
+	{
+		block.Conf.Mode = testModeAuto
+		require.ErrorContains(t, CheckBlock(block), "'auto' is not one of 'slow,fast'")
+		block.Conf.Mode = testMode(7)
+		require.ErrorContains(t, CheckBlock(block), "invalid synapse.testMode (7)")
+		block.Conf.Mode = testModeFast
+	}
+	{
+		block.Conf.Period = quote.NewPeriod(999999)
+		require.ErrorContains(t, CheckBlock(block), "invalid configuration 'Period'")
+		require.ErrorContains(t, CheckBlock(block), "is less than 1s")
+		block.Conf.Period = quote.NewPeriod(1000000)
+	}
+	require.NoError(t, CheckBlock(block))
+	require.NoError(t, CheckBlock(&testSource{}))
+	require.NoError(t, CheckBlock(&testConf[int]{}))
+	require.ErrorContains(t, CheckBlock(&testConf[struct {
+		Title string `min:"a"`
+	}]{}), "unexpected bounds of 'string'")
+	require.ErrorContains(t, CheckBlock(&testConf[struct {
+		Count int `max:"lots"`
+	}]{}), "failed to parse max 'lots'")
+}
+
 func TestCheckSchemeName_Values(t *testing.T) {
 	require.NoError(t, CheckSchemeName("Minimax 2.0_fast-1"))
 	require.ErrorContains(t, CheckSchemeName(""), "invalid scheme name ''")
@@ -122,22 +189,22 @@ func TestCheckSchemeName_Values(t *testing.T) {
 }
 
 func TestMarshalChoice_Values(t *testing.T) {
-	choices := testModeAuto.Choices()
 	{
-		data, err := MarshalChoice(choices, 1)
+		data, err := MarshalChoice(testModeFast)
 		require.NoError(t, err)
 		require.Equal(t, "fast", string(data))
-		_, err = MarshalChoice(choices, 3)
-		require.ErrorContains(t, err, "invalid choice (3)")
-		_, err = MarshalChoice(choices, -1)
-		require.ErrorContains(t, err, "invalid choice (-1)")
+		_, err = MarshalChoice(testMode(3))
+		require.ErrorContains(t, err, "invalid synapse.testMode (3)")
+		_, err = MarshalChoice(testMode(-1))
+		require.ErrorContains(t, err, "invalid synapse.testMode (-1)")
 	}
 	{
-		index, err := UnmarshalChoice(choices, []byte("auto"))
-		require.NoError(t, err)
-		require.Equal(t, 2, index)
-		_, err = UnmarshalChoice(choices, []byte("never"))
-		require.ErrorContains(t, err, "unknown choice 'never'")
+		var mode testMode
+		require.NoError(t, UnmarshalChoice(&mode, []byte("auto")))
+		require.Equal(t, testModeAuto, mode)
+		require.ErrorContains(t, UnmarshalChoice(&mode, []byte("never")),
+			"unknown synapse.testMode 'never'")
+		require.Equal(t, testModeAuto, mode)
 	}
 }
 
@@ -402,6 +469,8 @@ func TestRegistry_SetDefaults(t *testing.T) {
 			json.RawMessage(`{"Capacity":"x"}`)), "failed to set defaults of block")
 		require.ErrorContains(t, registry.SetDefaults("synapse.testSource", json.RawMessage(`{}`)),
 			"block has no configuration")
+		require.ErrorContains(t, registry.SetDefaults("synapse.testBlock",
+			json.RawMessage(`{"Capacity":65}`)), "failed to check defaults of block")
 		require.Empty(t, registry.Defaults())
 	}
 	{
@@ -445,7 +514,7 @@ func TestResetConf_Kinds(t *testing.T) {
 		}]{}), `cannot parse "maybe" as bool`)
 		require.ErrorContains(t, ResetConf(&testConf[struct {
 			Mode testMode `default:"never"`
-		}]{}), "unknown choice 'never'")
+		}]{}), "unknown synapse.testMode 'never'")
 	}
 }
 
@@ -493,6 +562,46 @@ func TestScheme_Check(t *testing.T) {
 			{From: "bid1.Out.Bid", To: "history1.In.In"}}
 		require.ErrorContains(t, scheme.Check(), "input 'history1.In.In' has more than one link")
 	}
+}
+
+func TestStateOf_Kinds(t *testing.T) {
+	type deep struct {
+		Deeper struct {
+			Deepest struct {
+				Value int
+			}
+		}
+	}
+	link, mode := Double(2), testMode(1)
+	value := struct {
+		Flag   bool
+		Count  int
+		Size   uint
+		Name   string
+		Span   Period
+		Wave   complex128
+		Mode   testMode
+		Bad    testMode
+		List   []int
+		Link   *Double
+		Empty  *Double
+		Inner  struct{ Deep deep }
+		Func   func()
+		Last   Double
+		hidden int
+	}{Flag: true, Count: -2, Size: 3, Name: "x", Span: quote.NewPeriod(1500000), Wave: 3 + 4i,
+		Mode: mode, Bad: 7, List: []int{1, 2}, Link: &link, Last: Double(math.Inf(1)), hidden: 1}
+	require.Equal(t, map[string]any{"Flag": true, "Count": int64(-2), "Size": uint64(3), "Name": "x",
+		"Span": 1.5, "Wave": 5.0, "Mode": "fast", "Bad": nil, "List": map[string]any{"length": 2},
+		"Link": 2.0, "Empty": nil, "Inner": map[string]any{"Deep": map[string]any{
+			"Deeper": map[string]any{"Deepest": nil}}}, "Func": nil, "Last": nil},
+		stateOf(reflect.ValueOf(value), 0))
+	array, err := NewArray[Wave](2)
+	require.NoError(t, err)
+	array.Push(Wave{Period: quote.NewPeriod(2000000), Value: -1})
+	require.Equal(t, map[string]any{"length": 1, "capacity": 2, "pushed": uint64(1),
+		"last": map[string]any{"Period": 2.0, "Value": 1.0}}, stateOf(reflect.ValueOf(&array).Elem(), 0))
+	require.Nil(t, stateOf(reflect.Value{}, 0))
 }
 
 func TestWriteScheme_Errors(t *testing.T) {

@@ -1,7 +1,6 @@
 package transform
 
 import (
-	"errors"
 	"fmt"
 	"math"
 
@@ -23,7 +22,7 @@ type Filter struct {
 	}
 	In struct {
 		In     *synapse.Array[synapse.Wave]
-		Period *synapse.Double
+		Period *synapse.Double `optional:"true"`
 	}
 	Out struct {
 		Out synapse.Array[synapse.Wave]
@@ -40,17 +39,7 @@ var (
 func (self *Filter) Init(init *synapse.Init) error {
 	var err error
 	self.Free()
-	conf := &self.Conf
-	if init == nil || init.Arena == nil {
-		return errors.New("unexpected <nil> arena")
-	} else if self.In.In == nil {
-		return errors.New("unexpected <nil> input 'In'")
-	} else if conf.Pass < PassLowpass || conf.Pass > PassBandstop {
-		return fmt.Errorf("invalid pass (%v)", conf.Pass)
-	} else if conf.Order < 0 || conf.Order > 16 {
-		return fmt.Errorf("invalid filter order (%v)", conf.Order)
-	} else if self.Out.Out, err = synapse.NewArray[synapse.Wave](init.Arena,
-		self.In.In.Capacity()); err != nil {
+	if self.Out.Out, err = synapse.NewArray[synapse.Wave](self.In.In.Capacity()); err != nil {
 		return fmt.Errorf("failed to create filtered waves: %w", err)
 	}
 	return nil
@@ -66,9 +55,7 @@ func (self *Filter) Run() error {
 		math.IsNaN(period) && math.IsNaN(self.period)) {
 		return nil
 	}
-	if err := output.Reserve(input.Capacity()); err != nil {
-		return fmt.Errorf("failed to grow filtered waves: %w", err)
-	}
+	output.Reserve(input.Capacity())
 	self.version, self.period = input.Version(), period
 	lower, upper := period, self.Conf.Upper.Seconds()
 	if lower > upper {

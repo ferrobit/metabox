@@ -6,34 +6,38 @@ The running plan of the current work: every request and every remark found
 on the way goes here first. Done items stay until the next commit, then
 move to the sections below.
 
-### Now: review of the synapse blocks (2026-12-01)
+### Now: simpler synapse blocks, values on the scheme (2026-12-01)
 
-- [ ] The web UI sees the state of blocks only through the chart blocks
-      (`Line`, `Curve`, `Spectrum`) of an emulator: `GET
-      /api/desk/terminals/{id}/plots` and `/spectra`. The scheme page shows no
-      values, nothing reads the outputs of the engine. Proposal:
-      `Engine.State()` read under the lock of the emulator, `GET
-      .../robots/{robot}/state`, values on the ports of a scheme page that
-      watches a running robot.
-- [ ] The engine checks neither `min`/`max` of `Conf` nor linked inputs: the
-      blocks repeat 29 checks of inputs, 16 of the arena and the tick and
-      their own ranges. Check once in the engine (a tag `optional` for
-      optional inputs).
-- [ ] `chart.Spectrum.Snapshot` and its `version` serve only a test; `Scale`
-      and `Floor` change nothing on the chart.
-- [ ] 11 choice types repeat the same three methods (about 200 lines): a
-      generic helper.
-- [ ] Math: 17 functions could be one block with a choice of the function
-      (catalog 50 to 34); the user decides.
-- [ ] Arena: arrays of values without pointers in `[]T` cost the garbage
-      collector the same, and `Grow` already takes Go memory. Drop `Arena`,
-      `unsafe` and `hasPointers`? The user decides.
-- [ ] Math on series computes the whole series again on every new point (O(N)
-      per tick); count only the new points by `Pushed`.
-- [ ] `cycles` (1000 lines on top of `pkg/robots/minimax`) and `trade.Swing`
-      go once the small blocks do what Minimax should.
-- [ ] `BlockName` compiles its regular expression on every call.
-- [ ] `cycles/types.go` repeats `NOTE:` on every line of a note.
+Asked: do everything the review of the blocks proposed.
+
+- [x] State of the blocks for the web: `Engine.State()` (`pkg/synapse/state.go`),
+      `scheme.Robot.State`, `robots.State`, `Emulator.State` under its mutex,
+      `Manager.State`, `GET /api/desk/terminals/{id}/robots/{robot}/state`.
+      The scheme page watches a running robot of its scheme (list Watch in the
+      toolbar) and writes the values next to the output ports once a second;
+      stand scene `scheme-watch`.
+- [x] The engine checks every block once (`synapse.CheckBlock`): `min`,
+      `max`, `choices`, the names of a choice, linked inputs (tag
+      `optional:"true"` for the optional ones, `optional` in the catalog).
+      The blocks lost their own checks of these, of the arena and of the
+      tick; user defaults are checked too.
+- [x] `chart.Spectrum`: `Snapshot`, `version`, `Scale` and `Floor` removed
+      (the chart draws dB down to -60).
+- [x] Choice types: `synapse.Choice`, `MarshalChoice`, `UnmarshalChoice`.
+- [x] Math: one block `math.Function` with `Conf.Function` instead of 17
+      (catalog 50 to 34, mock catalog of the stand made again).
+- [x] Arena removed: `Array` on a plain `[]T`; `Array.Mark`/`Added` let a
+      reader see a reset (SMA, Fourier and the math of series no longer stay
+      stale after a reset of their source).
+- [x] Math on series computes only the new points and the first one.
+- [x] `BlockName` without a regular expression.
+- [x] One `NOTE:` per note in `cycles` and `trade`.
+- [ ] Later: `cycles` and `trade.Swing` go once the small blocks do what
+      Minimax should.
+- [ ] Not checked here: `pkg/desk` and `pkg/server` do not build in the
+      cloud (no `lib/go-series`); `make` checks them.
+- [ ] Saved schemes with `math.Abs` and the other one-operand blocks show a
+      missing block: replace by `math.Function`.
 
 ### Now: what a block does, in the palette and the dialog (2026-12-01)
 

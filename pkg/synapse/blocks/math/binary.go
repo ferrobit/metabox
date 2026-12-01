@@ -16,7 +16,7 @@ type Add[T, U Operand] struct {
 	}
 	In struct {
 		A *T
-		B *U
+		B *U `optional:"true"`
 	}
 	Out struct {
 		Out T
@@ -29,7 +29,7 @@ type Sub[T, U Operand] struct {
 	}
 	In struct {
 		A *T
-		B *U
+		B *U `optional:"true"`
 	}
 	Out struct {
 		Out T
@@ -42,7 +42,7 @@ type Mul[T, U Operand] struct {
 	}
 	In struct {
 		A *T
-		B *U
+		B *U `optional:"true"`
 	}
 	Out struct {
 		Out T
@@ -55,7 +55,7 @@ type Div[T, U Operand] struct {
 	}
 	In struct {
 		A *T
-		B *U
+		B *U `optional:"true"`
 	}
 	Out struct {
 		Out T
@@ -68,7 +68,7 @@ type Mod[T, U Operand] struct {
 	}
 	In struct {
 		A *T
-		B *U
+		B *U `optional:"true"`
 	}
 	Out struct {
 		Out T
@@ -81,7 +81,7 @@ type Pow[T, U Operand] struct {
 	}
 	In struct {
 		A *T
-		B *U
+		B *U `optional:"true"`
 	}
 	Out struct {
 		Out T
@@ -94,7 +94,7 @@ type Min[T, U Operand] struct {
 	}
 	In struct {
 		A *T
-		B *U
+		B *U `optional:"true"`
 	}
 	Out struct {
 		Out T
@@ -107,7 +107,7 @@ type Max[T, U Operand] struct {
 	}
 	In struct {
 		A *T
-		B *U
+		B *U `optional:"true"`
 	}
 	Out struct {
 		Out T
@@ -135,11 +135,12 @@ var (
 )
 
 func (self *Add[T, U]) Init(init *synapse.Init) error {
-	return bind(&self.operands, init, "A", self.In.A, self.In.B, &self.Out.Out, self.Conf.B, add)
+	return bind(&self.operands, self.In.A, self.In.B, &self.Out.Out, self.Conf.B, add)
 }
 
 func (self *Add[T, U]) Run() error {
-	return self.operands.run()
+	self.operands.run()
+	return nil
 }
 
 func (self *Add[T, U]) Free() {
@@ -151,11 +152,12 @@ func (self *Add[T, U]) Description() string {
 }
 
 func (self *Sub[T, U]) Init(init *synapse.Init) error {
-	return bind(&self.operands, init, "A", self.In.A, self.In.B, &self.Out.Out, self.Conf.B, subtract)
+	return bind(&self.operands, self.In.A, self.In.B, &self.Out.Out, self.Conf.B, subtract)
 }
 
 func (self *Sub[T, U]) Run() error {
-	return self.operands.run()
+	self.operands.run()
+	return nil
 }
 
 func (self *Sub[T, U]) Free() {
@@ -167,11 +169,12 @@ func (self *Sub[T, U]) Description() string {
 }
 
 func (self *Mul[T, U]) Init(init *synapse.Init) error {
-	return bind(&self.operands, init, "A", self.In.A, self.In.B, &self.Out.Out, self.Conf.B, multiply)
+	return bind(&self.operands, self.In.A, self.In.B, &self.Out.Out, self.Conf.B, multiply)
 }
 
 func (self *Mul[T, U]) Run() error {
-	return self.operands.run()
+	self.operands.run()
+	return nil
 }
 
 func (self *Mul[T, U]) Free() {
@@ -183,11 +186,12 @@ func (self *Mul[T, U]) Description() string {
 }
 
 func (self *Div[T, U]) Init(init *synapse.Init) error {
-	return bind(&self.operands, init, "A", self.In.A, self.In.B, &self.Out.Out, self.Conf.B, divide)
+	return bind(&self.operands, self.In.A, self.In.B, &self.Out.Out, self.Conf.B, divide)
 }
 
 func (self *Div[T, U]) Run() error {
-	return self.operands.run()
+	self.operands.run()
+	return nil
 }
 
 func (self *Div[T, U]) Free() {
@@ -200,12 +204,12 @@ func (self *Div[T, U]) Description() string {
 }
 
 func (self *Mod[T, U]) Init(init *synapse.Init) error {
-	return bind(&self.operands, init, "A", self.In.A, self.In.B, &self.Out.Out, self.Conf.B,
-		stdmath.Mod)
+	return bind(&self.operands, self.In.A, self.In.B, &self.Out.Out, self.Conf.B, stdmath.Mod)
 }
 
 func (self *Mod[T, U]) Run() error {
-	return self.operands.run()
+	self.operands.run()
+	return nil
 }
 
 func (self *Mod[T, U]) Free() {
@@ -217,12 +221,12 @@ func (self *Mod[T, U]) Description() string {
 }
 
 func (self *Pow[T, U]) Init(init *synapse.Init) error {
-	return bind(&self.operands, init, "A", self.In.A, self.In.B, &self.Out.Out, self.Conf.B,
-		stdmath.Pow)
+	return bind(&self.operands, self.In.A, self.In.B, &self.Out.Out, self.Conf.B, stdmath.Pow)
 }
 
 func (self *Pow[T, U]) Run() error {
-	return self.operands.run()
+	self.operands.run()
+	return nil
 }
 
 func (self *Pow[T, U]) Free() {
@@ -234,12 +238,12 @@ func (self *Pow[T, U]) Description() string {
 }
 
 func (self *Min[T, U]) Init(init *synapse.Init) error {
-	return bind(&self.operands, init, "A", self.In.A, self.In.B, &self.Out.Out, self.Conf.B,
-		stdmath.Min)
+	return bind(&self.operands, self.In.A, self.In.B, &self.Out.Out, self.Conf.B, stdmath.Min)
 }
 
 func (self *Min[T, U]) Run() error {
-	return self.operands.run()
+	self.operands.run()
+	return nil
 }
 
 func (self *Min[T, U]) Free() {
@@ -251,12 +255,12 @@ func (self *Min[T, U]) Description() string {
 }
 
 func (self *Max[T, U]) Init(init *synapse.Init) error {
-	return bind(&self.operands, init, "A", self.In.A, self.In.B, &self.Out.Out, self.Conf.B,
-		stdmath.Max)
+	return bind(&self.operands, self.In.A, self.In.B, &self.Out.Out, self.Conf.B, stdmath.Max)
 }
 
 func (self *Max[T, U]) Run() error {
-	return self.operands.run()
+	self.operands.run()
+	return nil
 }
 
 func (self *Max[T, U]) Free() {

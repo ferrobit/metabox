@@ -10,12 +10,12 @@ Every block is a struct with three groups of fields:
 
 - `Conf` - configuration set by the user (sizes, periods, thresholds).
 - `In` - inputs. An input is a pointer to an output of another block (`In *T`), unless
-  stated otherwise. Inputs own no memory. An input may be optional: it is `nil` when it is
-  not linked, and a field of `Conf` named like it (`B` of the math blocks, `Period` of
-  `Filter`) stands in for it.
+  stated otherwise. Inputs own no memory. An input may be optional (tag `optional:"true"`):
+  it is `nil` when it is not linked, and a field of `Conf` named like it (`B` of the math
+  blocks, `Period` of `Filter`) stands in for it, or the block works without it (`Pane`).
 - `Out` - outputs. Outputs are static: the value lives inside the block (`Out T`), so other
-  blocks can point at it. Memory an output needs (for example a ring buffer) is allocated in
-  `Init` from the shared arena.
+  blocks can point at it. Memory an output needs (for example a ring buffer) is made in
+  `Init`.
 
 Fields of a group are named after the port: `Bid.Out.Bid`, `Tick.Out.Tick`, `History.In.In`,
 `History.Out.Out`.
@@ -27,13 +27,15 @@ type Block interface {
 }
 ```
 
-- `Init(init *Init)` checks `Conf` and the wiring, then allocates output memory from
-  `init.Arena`. Everything `Init` needs is a field of `synapse.Init`: `Arena`, `API` (the
-  terminal of the robot, `mt5.API`), `Settings` (symbol, timeframe, magic, journal, chart of
-  the robot), `Tick` (the tick of the current run, written by the engine) and `Name` (the id
-  of the block on the scheme). A block alone, in a test, gets only what it needs.
+- `Init(init *Init)` makes the output memory and checks only what the tags cannot tell
+  (a capacity over the limit, periods in the wrong order, a missing terminal). Everything
+  `Init` needs is a field of `synapse.Init`: `API` (the terminal of the robot, `mt5.API`),
+  `Settings` (symbol, timeframe, magic, journal, chart of the robot), `Tick` (the tick of the
+  current run, written by the engine), `Replay` and `Name` (the id of the block on the
+  scheme). `init.Journal()`, `Chart()` and `Status()` give the ones of the robot or quiet
+  ones when it has none. A block alone, in a test, gets only what it needs.
 - `Run()` reads inputs through their pointers and writes outputs. It must not allocate.
-- `Free()` drops what the block points to in the arena; then the arena itself is dropped.
+- `Free()` drops the memory of the outputs.
 - `Description()` (optional interface `synapse.Describer`) tells in one sentence what the
   block does. Every block of `pkg/synapse/blocks` has one: the catalog gives it to the editor,
   which shows it in the palette and in Configure Block. A generic block has one text for all
@@ -43,14 +45,19 @@ type Block interface {
 
 1. `NewEngine(registry, scheme)` creates every block of the scheme by its `type`, decodes its
    `conf` over the defaults and wires the links: the input field (`*T`) gets the address of
-   the output field (`T`), checked by reflection. A block that runs after the blocks it reads:
+   the output field (`T`), checked by reflection. Then every block is checked once
+   (`synapse.CheckBlock`): every value of `Conf` within its tags `min`, `max` and `choices`, a
+   choice one of its names, every input linked unless it is `optional:"true"`. The blocks do
+   not repeat these checks. A block that runs after the blocks it reads:
    the run order is a stable topological sort of the links (blocks that do not depend on each
    other keep the order of the scheme); a loop is refused.
-2. `Engine.Init(init)` creates one `Arena` and calls `Init` of every block in run order, with
-   `Arena`, `Tick` and `Name` of its own. A failed `Init` frees what was made.
+2. `Engine.Init(init)` calls `Init` of every block in run order, with `Tick`, `Replay` and
+   `Name` of its own. A failed `Init` frees what was made.
 3. `Engine.Run(tick)` writes the tick and runs every block in order. No reflection, no
    allocation.
-4. `Engine.Free()` calls `Free` of every block backwards, then drops the arena.
+4. `Engine.Free()` calls `Free` of every block backwards.
+5. `Engine.State()` reads the outputs of every block as plain values (see State of the blocks);
+   the caller reads it between two runs.
 
 History: a block that wants past ticks before it trades implements `synapse.Historian`
 (`History() int`: how many ticks, `Primed(copied int)`: they were given). `Engine.History()`
@@ -60,23 +67,18 @@ historian how many came.
 
 ## Memory
 
-- One `synapse.Arena` serves the whole scheme: it is created before `Init`, passed to every
-  block in `synapse.Init`, and dropped as a whole after `Free` of every block.
-- The arena only allocates: it takes big chunks (1 MiB by default) from Go and hands out
-  8-byte aligned pieces one after another. There is no free of a single piece.
-  `Arena.Free()` forgets all chunks at once. Requests bigger than a chunk get a chunk of
-  their own. Memory is zeroed.
-- Arena memory is not scanned by the garbage collector for pointers, so only types without
-  Go pointers live there; `NewArray` refuses others. A block that still points into a
-  dropped arena keeps that chunk alive (Go memory), it never reads freed memory.
-- `synapse.Array[T]` is a ring buffer of `capacity` items in arena memory: `Push` overwrites
-  the oldest item when full; `Get`, `Last`, `Copy` and `First` (an `ArrayIterator`) read it.
-  Access goes through `utils.Pointer[T]` without bounds checks, on purpose.
-- `Array.Grow(capacity)` moves the values into a new room in Go memory (not the arena): the
-  room before is let go, the garbage collector frees it (the first room stays in the arena
-  until the scheme stops). The blocks that point at the array see the new room, `Pushed` stays,
-  `Version` counts the move. `Array.Reserve(capacity)` grows only when the room is smaller: a
-  block whose output is sized by its input (math, `Filter`, `Hann`) calls it on every change.
+- The outputs live in Go memory: `synapse.Array[T]` is a ring buffer on a plain `[]T` of
+  `capacity` items, made in `Init` (`NewArray`) and dropped in `Free`. `Push` overwrites the
+  oldest item when full; `Get`, `Last`, `Copy` and `First` (an `ArrayIterator`) read it. A run
+  allocates nothing.
+- `Array.Grow(capacity)` moves the values into a new room: the blocks that point at the array
+  see the new room, `Pushed` stays, `Version` counts the move. `Array.Reserve(capacity)` grows
+  only when the room is smaller: a block whose output is sized by its input (math, `Filter`,
+  `Hann`) calls it on every change.
+- A reader of an array keeps `Array.Mark()` and asks `Array.Added(mark)` how many values came
+  since: false after a `Reset` (or when the count went back), then it takes all values again.
+  `SMA`, `Fourier` and the math of series read their inputs so, a `Reset` of the source (a
+  replay started again) does not leave them stale.
 
 ## Registry
 
@@ -92,7 +94,7 @@ instead of a "blocks x types" table:
 - group functions list every block of the group once; a generic block is added once per
   supported type (`add[series.History[synapse.Point]]`, `add[series.History[synapse.Tick]]`);
 - a group of generic blocks is a function of the type parameters (`operations[T, U]`,
-  `functions[T]` of the math blocks), `NewRegistry` calls it once per supported type.
+  of the math blocks), `NewRegistry` calls it once per supported type.
 
 `Registry.Catalog()` describes the blocks for the scheme editor (`GET /api/synapse/blocks`):
 one entry per block, a generic block is one entry too (`series.History`, the name without
@@ -125,7 +127,10 @@ names in the catalog; the index of a name is the value of the constant, and the 
 marshals as text through `synapse.MarshalChoice` / `UnmarshalChoice` (`"fit"`, not `2`).
 A tag `choices:"mean,fit"` narrows the list for one field. A catalog field carries
 `default` (factory + user), `factory`, `min`, `max` and `choices`, values in JSON as the
-`Conf` encodes them.
+`Conf` encodes them; an input of the catalog carries `optional`. A choice type is
+`synapse.Choice` (`~int` and `Chooser`): its `MarshalText` and `UnmarshalText` are one line
+each, `synapse.MarshalChoice(self)` and `synapse.UnmarshalChoice(self, text)`. User defaults
+are checked against the tags when they are set.
 
 `add[B, P interface{ *B; Block }]` checks at compile time that `*B` implements `Block`, so a
 block that misses a method of an extended `Block` does not build. Ports (`Conf`, `In`,
@@ -251,15 +256,18 @@ an `Operand`: a number (`Double`) or a series (`Array[Point]`).
   `[Double, Double]` and `[Array[Point], Array[Point]]`. `B` not linked is `Conf.B` (0 for
   Add, Sub, Min, Max; 1 for Mul, Div, Mod; 2 for Pow). Division by zero gives what the floats
   give (infinity, NaN).
-- One operand: `Neg`, `Abs`, `Sign`, `Sqrt`, `Ln`, `Log` (decimal), `Exp`, `Floor`, `Ceil`,
-  `Round` (half away from zero), `Trunc`, `Sin`, `Cos`, `Tan`, `Asin`, `Acos`, `Atan`
-  (radians). Input `In`, output `Out`; variants `Array[Point]` and `Double`.
+- One operand: `Function`, the formula chosen by `Conf.Function`: `neg`, `abs`, `sign`,
+  `sqrt`, `ln`, `log` (decimal), `exp`, `floor`, `ceil`, `round` (half away from zero),
+  `trunc`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan` (radians). Input `In`, output `Out`;
+  variants `Array[Point]` and `Double`.
 - `Const`: `Conf.Value` as a `Double` output.
 - A series gives a point for every point of `A`, at its time. A second series gives the
   value it had at that time (its last point not later; its first point before it starts);
   an empty second series gives an empty result. A number `B` is taken as it is now. A series
-  is computed again only when an input changed (`Array.Version()`, the value of `B`): a full
-  pass, O(n + m).
+  is computed again only when an input changed (`Array.Version()`, the value of `B`). With a
+  number `B` that stayed the same, only the new points of `A` are computed and the first one
+  again (a `History` moves the time of its oldest point): O(new points) per run. A reset
+  of `A`, a new `B` or a second series compute the whole series, O(n + m).
 
 ## Chart blocks and panes
 
@@ -282,10 +290,8 @@ The group Chart draws on the chart of the robot; its blocks have no outputs exce
   amplitudes `|Value|` go to `robot.Spectrum` from the longest period to the shortest one on a
   log scale; waves on another grid (the harmonics) are drawn through, 8 levels between two
   waves on a straight line in the log of the period. The chart labels the periods in time and
-  shows dB below the strongest wave. Its
-  own pane, named by its title, when no Pane is linked. A run counts a version; the chart can
-  also copy the waves with `Snapshot(target)` between the runs. `Conf.Scale` and `Conf.Floor`
-  are kept for that copy, the robot chart always draws dB down to -60.
+  shows dB below the strongest wave, down to -60. Its own pane, named by its title, when no
+  Pane is linked.
 
 ## Blocks of MA Cross
 
@@ -462,16 +468,35 @@ The editor in the web UI (`pkg/gui/web/synapse.js`, AntV X6 and dagre in `vendor
   values or saves; the configuration is shown), Copy to My Schemes writes it as a scheme of
   the user, which opens to be changed. A new or copied scheme shows up among the robots.
 
+## State of the blocks
+
+The web reads what the outputs of a running scheme robot hold:
+`GET /api/desk/terminals/{id}/robots/{robot}/state` (emulators only) answers
+`{"ready": true, "time": 1704164398500, "ports": [{"port": "sma.Out.Out", "value": 1.0843}]}`.
+`Engine.State()` makes it by reflection over the `Out` group of every block in run order: a
+number (null when it is NaN or infinite), a time in milliseconds, a period in seconds, a wave
+by its amplitude, an array by `length`, `capacity`, `pushed` and `last`, a structure by its
+exported fields (three levels deep). The emulator runs its robots under its mutex, so the
+state is read between two ticks (`Emulator.State`, `Manager.State`, `robots.State`). A robot
+that is not a scheme answers 400, an unknown one 404.
+
+The scheme page watches a running robot of its scheme (`scheme:<name>`, or `standard:<key>`
+for a standard scheme) by itself: the list Watch in the toolbar names the robots of the
+scheme, Not Watched stops it. Once a second it writes the values next to the output ports,
+over their links: a number as it is, an array as `[length] last`, a tick as bid/ask, a
+position as side, volume and price; the tooltip has the whole value.
+
 ## Packages
 
-- `pkg/synapse` - types (aliases of `quote` types, `Array`, `Block`, `Init`), arena, array,
-  registry and catalog, configuration defaults, schemes (`scheme.go`), engine (`engine.go`).
+- `pkg/synapse` - types (aliases of `quote` types, `Array`, `Block`, `Init`), array,
+  registry and catalog, configuration defaults and checks (`conf.go`), schemes
+  (`scheme.go`), engine (`engine.go`), state of the outputs (`state.go`).
 - `pkg/synapse/blocks` - registry of all blocks (`NewRegistry`).
 - `pkg/synapse/blocks/<group>` - blocks: `market` (`Bid`, `Ask`, `Tick`: sources, they read
   the tick of the run), `series` (`Bars`, `History`), `average` (`SMA`), `transform`
   (`Fourier`, `Wavelet`, `Filter`, `Restore`, `Hann`, `Dip`), `logic` (`Cross`), `cycles`
   (`Samples`, `Dip`, `Lowpass`, `Noise`: the parts of Minimax), `trade` (`Trade`, `Trail`,
-  `Swing`), `math` (`Const`, the blocks of two operands, the functions), `chart` (`Pane`,
+  `Swing`), `math` (`Const`, the blocks of two operands, `Function`), `chart` (`Pane`,
   `Line`, `Curve`, `Spectrum`: the chart of the robot). Blocks import `synapse`; `synapse`
   never imports blocks.
 - `pkg/synapse/standard` - the standard schemes.
@@ -485,7 +510,9 @@ The editor in the web UI (`pkg/gui/web/synapse.js`, AntV X6 and dagre in `vendor
   would keep long links nearer to the blocks they join.
 - A pane holds one spectrum: a second `chart.Spectrum` linked to the same Pane is not drawn,
   and a `chart.Line` in a pane with a spectrum is not drawn either (curves are, as its window).
-- The robot chart ignores `Scale` and `Floor` of `chart.Spectrum`.
+- Saved schemes with the old one-operand math blocks (`math.Abs`, `math.Sqrt`, ...) show a
+  missing block: replace it by `math.Function` with that formula.
+- `cycles` and `trade.Swing` copy Minimax as it is; they go once the small blocks do its work.
 - Not yet blocks: comparisons (`Gt`, `Lt`, ...), `Limit`, the even resampling of ticks by the
   clock, the average of spectra, the noise band and the Schmitt trigger as separate small
   blocks (now inside `cycles`).

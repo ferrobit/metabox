@@ -1,7 +1,6 @@
 package logic
 
 import (
-	"errors"
 	"math"
 
 	"orion.io/tools/metabox/pkg/synapse"
@@ -28,11 +27,6 @@ var (
 
 func (self *Cross) Init(init *synapse.Init) error {
 	self.Free()
-	if self.In.Fast == nil {
-		return errors.New("unexpected <nil> input 'Fast'")
-	} else if self.In.Slow == nil {
-		return errors.New("unexpected <nil> input 'Slow'")
-	}
 	return nil
 }
 

@@ -2,7 +2,6 @@ package transform
 
 import (
 	"encoding"
-	"fmt"
 
 	"orion.io/tools/metabox/pkg/synapse"
 )
@@ -46,20 +45,11 @@ func (self Trend) Choices() []string {
 }
 
 func (self Trend) MarshalText() ([]byte, error) {
-	if data, err := synapse.MarshalChoice(self.Choices(), int(self)); err != nil {
-		return nil, fmt.Errorf("failed to encode trend: %w", err)
-	} else {
-		return data, nil
-	}
+	return synapse.MarshalChoice(self)
 }
 
 func (self *Trend) UnmarshalText(text []byte) error {
-	if index, err := synapse.UnmarshalChoice(self.Choices(), text); err != nil {
-		return fmt.Errorf("failed to decode trend: %w", err)
-	} else {
-		*self = Trend(index)
-		return nil
-	}
+	return synapse.UnmarshalChoice(self, text)
 }
 
 func (self Pass) Choices() []string {
@@ -67,20 +57,11 @@ func (self Pass) Choices() []string {
 }
 
 func (self Pass) MarshalText() ([]byte, error) {
-	if data, err := synapse.MarshalChoice(self.Choices(), int(self)); err != nil {
-		return nil, fmt.Errorf("failed to encode pass: %w", err)
-	} else {
-		return data, nil
-	}
+	return synapse.MarshalChoice(self)
 }
 
 func (self *Pass) UnmarshalText(text []byte) error {
-	if index, err := synapse.UnmarshalChoice(self.Choices(), text); err != nil {
-		return fmt.Errorf("failed to decode pass: %w", err)
-	} else {
-		*self = Pass(index)
-		return nil
-	}
+	return synapse.UnmarshalChoice(self, text)
 }
 
 func (self Grid) Choices() []string {
@@ -88,18 +69,9 @@ func (self Grid) Choices() []string {
 }
 
 func (self Grid) MarshalText() ([]byte, error) {
-	if data, err := synapse.MarshalChoice(self.Choices(), int(self)); err != nil {
-		return nil, fmt.Errorf("failed to encode grid: %w", err)
-	} else {
-		return data, nil
-	}
+	return synapse.MarshalChoice(self)
 }
 
 func (self *Grid) UnmarshalText(text []byte) error {
-	if index, err := synapse.UnmarshalChoice(self.Choices(), text); err != nil {
-		return fmt.Errorf("failed to decode grid: %w", err)
-	} else {
-		*self = Grid(index)
-		return nil
-	}
+	return synapse.UnmarshalChoice(self, text)
 }

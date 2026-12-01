@@ -40,6 +40,7 @@ func addDeskRoutes(mux *http.ServeMux, terminals *desk.Manager) {
 	mux.HandleFunc("DELETE /api/desk/terminals/{id}/robots/{robot}", api.removeRobot)
 	mux.HandleFunc("POST /api/desk/terminals/{id}/robots/{robot}/start", api.startRobot)
 	mux.HandleFunc("POST /api/desk/terminals/{id}/robots/{robot}/stop", api.stopRobot)
+	mux.HandleFunc("GET /api/desk/terminals/{id}/robots/{robot}/state", api.readState)
 }
 
 func readBody(writer http.ResponseWriter, request *http.Request, target any) bool {
@@ -179,6 +180,15 @@ func (self *deskHandler) readSpectra(writer http.ResponseWriter, request *http.R
 		writeError(writer, err)
 	} else {
 		writeJSON(writer, http.StatusOK, plots)
+	}
+}
+
+func (self *deskHandler) readState(writer http.ResponseWriter, request *http.Request) {
+	if state, err := self.terminals.State(request.PathValue("id"),
+		request.PathValue("robot")); err != nil {
+		writeError(writer, err)
+	} else {
+		writeJSON(writer, http.StatusOK, state)
 	}
 }
 

@@ -29,8 +29,8 @@ func NewRegistry() (*synapse.Registry, error) {
 		operations[synapse.Array[synapse.Point], synapse.Double](registry),
 		operations[synapse.Double, synapse.Double](registry),
 		operations[synapse.Array[synapse.Point], synapse.Array[synapse.Point]](registry),
-		functions[synapse.Array[synapse.Point]](registry),
-		functions[synapse.Double](registry),
+		add[math.Function[synapse.Array[synapse.Point]]](registry),
+		add[math.Function[synapse.Double]](registry),
 		sinks(registry),
 	); err != nil {
 		return nil, fmt.Errorf("failed to register blocks: %w", err)
@@ -58,28 +58,6 @@ func operations[T, U math.Operand](registry *synapse.Registry) error {
 		add[math.Pow[T, U]](registry),
 		add[math.Min[T, U]](registry),
 		add[math.Max[T, U]](registry),
-	)
-}
-
-func functions[T math.Operand](registry *synapse.Registry) error {
-	return errors.Join(
-		add[math.Neg[T]](registry),
-		add[math.Abs[T]](registry),
-		add[math.Sign[T]](registry),
-		add[math.Sqrt[T]](registry),
-		add[math.Ln[T]](registry),
-		add[math.Log[T]](registry),
-		add[math.Exp[T]](registry),
-		add[math.Floor[T]](registry),
-		add[math.Ceil[T]](registry),
-		add[math.Round[T]](registry),
-		add[math.Trunc[T]](registry),
-		add[math.Sin[T]](registry),
-		add[math.Cos[T]](registry),
-		add[math.Tan[T]](registry),
-		add[math.Asin[T]](registry),
-		add[math.Acos[T]](registry),
-		add[math.Atan[T]](registry),
 	)
 }
 

@@ -1,7 +1,6 @@
 package trade
 
 import (
-	"errors"
 	"fmt"
 
 	"orion.io/tools/metabox/pkg/market/providers/mt5/types"
@@ -38,18 +37,9 @@ var (
 func (self *Trade) Init(init *synapse.Init) error {
 	var err error
 	self.Free()
-	conf := &self.Conf
-	if self.In.Signal == nil {
-		return errors.New("unexpected <nil> input 'Signal'")
-	} else if self.In.Tick == nil {
-		return errors.New("unexpected <nil> input 'Tick'")
-	} else if !(conf.Lots > 0) {
-		return fmt.Errorf("invalid volume (%v)", conf.Lots)
-	} else if conf.Stop < 0 || conf.Take < 0 {
-		return fmt.Errorf("invalid stops (%v, %v)", conf.Stop, conf.Take)
-	} else if self.broker, err = makeBroker(init); err != nil {
+	if self.broker, err = makeBroker(init); err != nil {
 		return err
-	} else if self.volume, self.filling, err = self.broker.sizing(conf.Lots); err != nil {
+	} else if self.volume, self.filling, err = self.broker.sizing(self.Conf.Lots); err != nil {
 		self.Free()
 		return err
 	}

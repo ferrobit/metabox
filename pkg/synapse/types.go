@@ -1,12 +1,9 @@
 package synapse
 
 import (
-	"unsafe"
-
 	"orion.io/tools/metabox/pkg/market/providers/mt5"
 	"orion.io/tools/metabox/pkg/market/quote"
 	"orion.io/tools/metabox/pkg/robots/robot"
-	"orion.io/tools/metabox/pkg/utils"
 )
 
 type Datetime = quote.Datetime
@@ -31,23 +28,36 @@ type Pane struct {
 }
 
 type Array[T any] struct {
-	capacity int
-	offset   int
-	length   int
-	pushed   uint64
-	version  uint64
-	buffer   unsafe.Pointer
+	buffer  []T
+	offset  int
+	length  int
+	pushed  uint64
+	resets  uint64
+	version uint64
+}
+
+// NOTE: ArrayMark is where a reader of an array stands: the values pushed and the resets it has
+// seen (Array.Mark, Array.Added).
+type ArrayMark struct {
+	pushed uint64
+	resets uint64
 }
 
 type ArrayIterator[T any] struct {
-	pointer  utils.Pointer[T]
-	index    int
-	capacity int
-	count    int
+	buffer []T
+	index  int
+	count  int
 }
 
 type Chooser interface {
 	Choices() []string
+}
+
+// NOTE: Choice is a type of the configuration with a list of named values: its MarshalText and
+// UnmarshalText call MarshalChoice and UnmarshalChoice.
+type Choice interface {
+	~int
+	Chooser
 }
 
 type Block interface {
@@ -74,7 +84,6 @@ type Historian interface {
 // on the scheme. Replay is true while the engine runs the ticks of the history: a block does not
 // trade then. A block alone (in a test) may get only what it needs.
 type Init struct {
-	Arena    *Arena
 	API      mt5.API
 	Settings robot.Settings
 	Tick     *Tick

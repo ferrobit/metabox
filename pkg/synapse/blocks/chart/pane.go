@@ -1,8 +1,6 @@
 package chart
 
 import (
-	"errors"
-
 	"orion.io/tools/metabox/pkg/synapse"
 )
 
@@ -23,9 +21,7 @@ var (
 )
 
 func (self *Pane) Init(init *synapse.Init) error {
-	if init == nil {
-		return errors.New("unexpected <nil> init")
-	} else if self.Out.Pane.Title = self.Conf.Title; self.Out.Pane.Title == "" {
+	if self.Out.Pane.Title = self.Conf.Title; self.Out.Pane.Title == "" {
 		self.Out.Pane.Title = init.Name
 	}
 	return nil

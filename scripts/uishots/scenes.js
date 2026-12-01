@@ -107,6 +107,7 @@ const EMULATOR = { 'GET /api/desk/terminals$': [mock.emulator()] };
 const BENCH = { 'GET /api/desk/terminals$': [mock.bench()] };
 const BROKE = { 'GET /api/desk/terminals$': [mock.broke()] };
 const STOPPED = { 'GET /api/desk/terminals$': [mock.stopped()] };
+const SCHEME_ROBOT = { 'GET /api/desk/terminals$': [mock.schemeRobot()] };
 const PAIR = { 'GET /api/desk/terminals$': [mock.pair()],
   'GET /api/desk/terminals/[^/]+/plots$': (query) => mock.plots(query, ['ma-cross', 'minimax']),
   'GET /api/desk/terminals/[^/]+/spectra$': (query) => mock.spectra(query) };
@@ -428,6 +429,40 @@ const scheme = (name) => async (page) => {
     return view && !view.loading;
   }, name);
   await page.waitForTimeout(LAYOUT_PAUSE);
+};
+// NOTE: A watched robot writes the values of the outputs next to the ports; each must be there as given
+// ('block:port': text) and the list of robots must name the robot.
+const watchValues = (expected) => async (page) => {
+  await page.waitForFunction((count) => document.querySelectorAll('.scheme-view .scheme-port-value')
+    .length >= count && [...document.querySelectorAll('.scheme-view .scheme-port-value')]
+    .filter((item) => item.textContent).length >= count, Object.keys(expected).length);
+  const found = await page.evaluate(() => {
+    const view = SchemeView.last;
+    const result = {};
+    const tips = {};
+    for (const node of view.graph.getNodes()) {
+      for (const port of node.getPorts().filter((item) => item.group === 'out')) {
+        const cache = view.graph.findViewByCell(node).portsCache[port.id];
+        const element = cache && cache.portLabelElement && cache.portLabelElement.querySelector('.scheme-port-value');
+        result[`${node.getData().id}:${port.id.slice(4)}`] = element ? [...element.childNodes]
+          .filter((item) => item.nodeName.toLowerCase() !== 'title').map((item) => item.textContent).join('').replace(/\u00a0/g, ' ') : '';
+        const tip = element && element.querySelector('title');
+        tips[`${node.getData().id}:${port.id.slice(4)}`] = tip ? tip.textContent : '';
+      }
+    }
+    return { result, tips,
+      watch: document.querySelector('.scheme-view .scheme-watch').selectedOptions[0].textContent };
+  });
+  for (const [key, text] of Object.entries(expected)) {
+    if (found.result[key] !== text) {
+      throw new Error(`the output ${key} shows '${found.result[key]}', not '${text}'`);
+    }
+  }
+  if (!found.tips['trade:Position'].startsWith('trade.Out.Position: {"Ticket":9,')) {
+    throw new Error(`the tooltip of the position is '${found.tips['trade:Position']}'`);
+  } else if (!found.watch.includes('MA Cross Scheme')) {
+    throw new Error(`the list of robots shows '${found.watch}'`);
+  }
 };
 // NOTE: The standard scheme MA Cross opens read-only from the section Standard of the Blocks view.
 const standard = (name) => async (page) => {
@@ -1353,14 +1388,13 @@ const scenes = [
         }
       }) },
   { group: 'Scheme', name: 'scheme-blocks-math',
-    title: 'Blocks of the group Math: Const, the blocks of two operands with three variants, the functions',
+    title: 'Blocks of the group Math: Const, the blocks of two operands with three variants, Function',
     run: steps(side('blocks'), (page) => page.locator('.blocks-side input[type=search]').fill('math'),
       async (page) => {
         const rows = await page.locator('.blocks-side .block-row').evaluateAll((items) =>
           items.map((row) => [row.dataset.block, row.textContent + row.title]));
         const names = rows.map(([block]) => block.replace('math.', '')).join();
-        if (names !== 'Const,Add,Sub,Mul,Div,Mod,Pow,Min,Max,Neg,Abs,Sign,Sqrt,Ln,Log,Exp,Floor,Ceil,Round,Trunc,' +
-          'Sin,Cos,Tan,Asin,Acos,Atan') {
+        if (names !== 'Const,Add,Sub,Mul,Div,Mod,Pow,Min,Max,Function') {
           throw new Error(`the group Math lists ${names}`);
         } else if (!rows[1][1].includes('T, U → TArray[Point], Double') ||
           !rows[1][1].includes('(Array[Point], Double), (Double, Double), (Array[Point], Array[Point])')) {
@@ -1432,6 +1466,11 @@ const scenes = [
   { group: 'Scheme', name: 'scheme-small', title: '1000×640: scheme Minimax', size: [1000, 640], run: minimax },
   { group: 'Scheme', name: 'scheme-standard',
     title: 'Standard scheme MA Cross: read-only, Copy to My Schemes in the toolbar', run: maCross },
+  { group: 'Scheme', name: 'scheme-watch',
+    title: 'Standard scheme MA Cross watches its running robot: the values of the outputs next to the ports',
+    mock: SCHEME_ROBOT, run: steps(emulated, maCross, watchValues({ 'bid:Bid': '1.08436',
+      'tick:Tick': '1.08436/1.08441', 'bars:Out': '[1024] 1.08429', 'fast:Out': '1.08431', 'slow:Out': '—',
+      'cross:Signal': '0', 'trade:Position': 'buy 0.1 @ 1.08342' })) },
   { group: 'Scheme', name: 'scheme-standard-behind',
     title: 'Standard scheme opened behind the home page fits the window once shown',
     run: steps(side('blocks'), standardBehind('MA Cross')) },

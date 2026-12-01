@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"maps"
 	"reflect"
-	"regexp"
 	"slices"
 	"strings"
 )
@@ -33,14 +32,15 @@ type CatalogVariant struct {
 }
 
 type CatalogField struct {
-	Name    string          `json:"name"`
-	Type    string          `json:"type"`
-	Kind    string          `json:"kind"`
-	Default json.RawMessage `json:"default,omitempty"`
-	Factory json.RawMessage `json:"factory,omitempty"`
-	Min     json.RawMessage `json:"min,omitempty"`
-	Max     json.RawMessage `json:"max,omitempty"`
-	Choices []string        `json:"choices,omitempty"`
+	Name     string          `json:"name"`
+	Type     string          `json:"type"`
+	Kind     string          `json:"kind"`
+	Default  json.RawMessage `json:"default,omitempty"`
+	Factory  json.RawMessage `json:"factory,omitempty"`
+	Min      json.RawMessage `json:"min,omitempty"`
+	Max      json.RawMessage `json:"max,omitempty"`
+	Choices  []string        `json:"choices,omitempty"`
+	Optional bool            `json:"optional,omitempty"`
 }
 
 func NewRegistry(classes ...reflect.Type) (*Registry, error) {
@@ -54,8 +54,24 @@ func NewRegistry(classes ...reflect.Type) (*Registry, error) {
 	return result, nil
 }
 
+// NOTE: BlockName is the name of a type without the paths of its packages:
+// "series.History[quote.Point]".
 func BlockName(class reflect.Type) string {
-	return regexp.MustCompile(`[\w.-]+/`).ReplaceAllString(class.String(), "")
+	text := class.String()
+	result, start := make([]byte, 0, len(text)), 0
+	for index := range len(text) {
+		if letter := text[index]; letter == '/' {
+			result = result[:start]
+		} else if result = append(result, letter); !nameLetter(letter) {
+			start = len(result)
+		}
+	}
+	return string(result)
+}
+
+func nameLetter(letter byte) bool {
+	return letter == '.' || letter == '-' || letter == '_' || letter >= '0' && letter <= '9' ||
+		letter >= 'a' && letter <= 'z' || letter >= 'A' && letter <= 'Z'
 }
 
 func blockBase(class reflect.Type) string {
@@ -82,7 +98,7 @@ func catalogFields(class reflect.Type, port string) ([]CatalogField, error) {
 			continue
 		}
 		entry := CatalogField{Name: field.Name, Type: BlockName(field.Type),
-			Kind: field.Type.Kind().String()}
+			Kind: field.Type.Kind().String(), Optional: optional(field)}
 		var err error
 		if entry.Min, err = tagValue(field, "min"); err != nil {
 			return nil, err
@@ -231,6 +247,8 @@ func (self *Registry) SetDefaults(name string, data json.RawMessage) error {
 			return fmt.Errorf("failed to reset block '%v': %w", BlockName(class), err)
 		} else if err = decodeConf(block, data); err != nil {
 			return fmt.Errorf("failed to set defaults of block '%v': %w", BlockName(class), err)
+		} else if err = checkConf(block); err != nil {
+			return fmt.Errorf("failed to check defaults of block '%v': %w", BlockName(class), err)
 		}
 	}
 	self.defaults[name] = slices.Clone(data)

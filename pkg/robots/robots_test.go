@@ -575,3 +575,27 @@ func TestScheme_Minimax(t *testing.T) {
 		compareMinimax(t, SchemePrefix+variant.name, variant.inputs, variant.history, TestTicks, 50)
 	}
 }
+
+func TestState_Scheme(t *testing.T) {
+	robot, err := New("standard:ma-cross", Settings{Symbol: TestSymbol})
+	require.NoError(t, err)
+	state, ok := State(robot)
+	require.True(t, ok)
+	require.False(t, state.Ready)
+	robot.(expert.Binder).Bind(makeServer(t, virtual.DefaultSymbol(TestSymbol)))
+	require.Equal(t, types.Int(types.InitSucceeded), robot.OnInit())
+	state, ok = State(robot)
+	require.True(t, ok)
+	require.True(t, state.Ready)
+	ports := []string{}
+	for _, port := range state.Ports {
+		ports = append(ports, port.Port)
+	}
+	require.Contains(t, ports, "trade.Out.Position")
+	native, err := New(MaCrossID, Settings{Symbol: TestSymbol})
+	require.NoError(t, err)
+	_, ok = State(native)
+	require.False(t, ok)
+	_, ok = State(nil)
+	require.False(t, ok)
+}

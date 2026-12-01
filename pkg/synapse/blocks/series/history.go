@@ -1,7 +1,6 @@
 package series
 
 import (
-	"errors"
 	"fmt"
 
 	"orion.io/tools/metabox/pkg/robots/robot"
@@ -48,20 +47,13 @@ func (self *History[T]) Init(init *synapse.Init) error {
 	var err error
 	self.Free()
 	conf := &self.Conf
-	if init == nil || init.Arena == nil {
-		return errors.New("unexpected <nil> arena")
-	} else if self.In.In == nil {
-		return errors.New("unexpected <nil> input 'In'")
-	} else if conf.Capacity < 2 || conf.Capacity > conf.Limit {
+	if conf.Capacity > conf.Limit {
 		return fmt.Errorf("invalid capacity (%v) of the limit (%v)", conf.Capacity, conf.Limit)
-	} else if self.Out.Out, err = synapse.NewArray[T](init.Arena, conf.Capacity); err != nil {
+	} else if self.Out.Out, err = synapse.NewArray[T](conf.Capacity); err != nil {
 		return fmt.Errorf("failed to create history array: %w", err)
 	}
-	if self.journal = init.Settings.Journal; self.journal == nil {
-		self.journal = robot.NilJournal{}
-	}
+	self.journal, self.span = init.Journal(), conf.Span.Microsecond()
 	self.stampFunc, self.moveFunc = stampsOf[T]()
-	self.span = conf.Span.Microsecond()
 	return nil
 }
 

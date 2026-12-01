@@ -1,16 +1,23 @@
 package synapse
 
 import (
+	"cmp"
 	"encoding"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"strconv"
+	"strings"
 )
+
+type timeSpan interface {
+	Microsecond() uint64
+}
 
 func ResetConf(block Block) error {
 	if err := resetConf(reflect.ValueOf(block)); err != nil {
@@ -19,18 +26,29 @@ func ResetConf(block Block) error {
 	return nil
 }
 
-func MarshalChoice(choices []string, index int) ([]byte, error) {
-	if index < 0 || index >= len(choices) {
-		return nil, fmt.Errorf("invalid choice (%v)", index)
+func MarshalChoice[T Choice](value T) ([]byte, error) {
+	if choices := value.Choices(); value >= 0 && int(value) < len(choices) {
+		return []byte(choices[value]), nil
 	}
-	return []byte(choices[index]), nil
+	return nil, fmt.Errorf("invalid %v (%v)", BlockName(reflect.TypeFor[T]()), int(value))
 }
 
-func UnmarshalChoice(choices []string, text []byte) (int, error) {
-	if index := slices.Index(choices, string(text)); index >= 0 {
-		return index, nil
+func UnmarshalChoice[T Choice](target *T, text []byte) error {
+	if index := slices.Index((*target).Choices(), string(text)); index >= 0 {
+		*target = T(index)
+		return nil
 	}
-	return 0, fmt.Errorf("unknown choice '%v'", string(text))
+	return fmt.Errorf("unknown %v '%v'", BlockName(reflect.TypeFor[T]()), string(text))
+}
+
+// NOTE: CheckBlock checks a block before its Init: the values of Conf against the tags min, max
+// and choices of their fields, and the inputs, which must be linked unless their tag optional is
+// "true". The engine checks every block of a scheme so.
+func CheckBlock(block Block) error {
+	if err := checkBlock(reflect.ValueOf(block)); err != nil {
+		return fmt.Errorf("synapse.CheckBlock failed: %w", err)
+	}
+	return nil
 }
 
 func ReadDefaults(path string) (map[string]json.RawMessage, error) {
@@ -77,6 +95,96 @@ func resetConf(block reflect.Value) error {
 		}
 	}
 	return nil
+}
+
+func checkBlock(block reflect.Value) error {
+	if err := checkConf(block); err != nil {
+		return err
+	}
+	inputs := block.Elem().FieldByName("In")
+	if !inputs.IsValid() || inputs.Kind() != reflect.Struct {
+		return nil
+	}
+	for index := range inputs.NumField() {
+		if field := inputs.Type().Field(index); field.IsExported() &&
+			field.Type.Kind() == reflect.Pointer && inputs.Field(index).IsNil() && !optional(field) {
+			return fmt.Errorf("unexpected <nil> input '%v'", field.Name)
+		}
+	}
+	return nil
+}
+
+func optional(field reflect.StructField) bool {
+	return field.Tag.Get("optional") == "true"
+}
+
+func checkConf(block reflect.Value) error {
+	conf := block.Elem().FieldByName("Conf")
+	if !conf.IsValid() || conf.Kind() != reflect.Struct {
+		return nil
+	}
+	for index := range conf.NumField() {
+		if field := conf.Type().Field(index); !field.IsExported() {
+			continue
+		} else if err := checkField(conf.Field(index), field); err != nil {
+			return fmt.Errorf("invalid configuration '%v': %w", field.Name, err)
+		}
+	}
+	return nil
+}
+
+func checkField(value reflect.Value, field reflect.StructField) error {
+	if err := checkChoice(value, field); err != nil {
+		return err
+	}
+	for _, bound := range []string{"min", "max"} {
+		text, ok := field.Tag.Lookup(bound)
+		if !ok {
+			continue
+		}
+		limit := reflect.New(field.Type).Elem()
+		if err := parseText(limit, text); err != nil {
+			return fmt.Errorf("failed to parse %v '%v': %w", bound, text, err)
+		} else if order, err := compareValues(value, limit); err != nil {
+			return err
+		} else if bound == "min" && order < 0 {
+			return fmt.Errorf("value (%v) is less than %v", value.Interface(), text)
+		} else if bound == "max" && order > 0 {
+			return fmt.Errorf("value (%v) is more than %v", value.Interface(), text)
+		}
+	}
+	return nil
+}
+
+func checkChoice(value reflect.Value, field reflect.StructField) error {
+	marshaler, ok := value.Interface().(encoding.TextMarshaler)
+	if _, chooser := value.Interface().(Chooser); !ok || !chooser {
+		return nil
+	} else if data, err := marshaler.MarshalText(); err != nil {
+		return err
+	} else if text, ok := field.Tag.Lookup("choices"); ok &&
+		!slices.Contains(strings.Split(text, ","), string(data)) {
+		return fmt.Errorf("'%v' is not one of '%v'", string(data), text)
+	}
+	return nil
+}
+
+func compareValues(value reflect.Value, limit reflect.Value) (int, error) {
+	if span, ok := value.Interface().(timeSpan); ok {
+		return cmp.Compare(span.Microsecond(), limit.Interface().(timeSpan).Microsecond()), nil
+	}
+	switch {
+	case value.CanInt():
+		return cmp.Compare(value.Int(), limit.Int()), nil
+	case value.CanUint():
+		return cmp.Compare(value.Uint(), limit.Uint()), nil
+	case value.CanFloat() && math.IsNaN(value.Float()):
+		return 0, errors.New("value is not a number")
+	case value.CanFloat():
+		return cmp.Compare(value.Float(), limit.Float()), nil
+	default:
+		return 0, fmt.Errorf("unexpected bounds of '%v'", BlockName(value.Type()))
+	}
 }
 
 func decodeConf(block reflect.Value, data json.RawMessage) error {

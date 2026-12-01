@@ -1,8 +1,6 @@
 package market
 
 import (
-	"errors"
-
 	"orion.io/tools/metabox/pkg/synapse"
 )
 
@@ -19,9 +17,6 @@ var (
 )
 
 func (self *Bid) Init(init *synapse.Init) error {
-	if init == nil || init.Tick == nil {
-		return errors.New("unexpected <nil> tick")
-	}
 	self.tick = init.Tick
 	return nil
 }

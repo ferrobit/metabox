@@ -1,7 +1,6 @@
 package trade
 
 import (
-	"errors"
 	"fmt"
 
 	"orion.io/tools/metabox/pkg/market/providers/mt5/types"
@@ -31,16 +30,8 @@ var (
 func (self *Trail) Init(init *synapse.Init) error {
 	var err error
 	self.Free()
-	if self.In.Position == nil {
-		return errors.New("unexpected <nil> input 'Position'")
-	} else if self.In.Tick == nil {
-		return errors.New("unexpected <nil> input 'Tick'")
-	} else if self.Conf.Trail < 0 {
-		return fmt.Errorf("invalid trail (%v)", self.Conf.Trail)
-	} else if self.broker, err = makeBroker(init); err != nil {
-		return err
-	}
-	return nil
+	self.broker, err = makeBroker(init)
+	return err
 }
 
 func (self *Trail) Run() error {

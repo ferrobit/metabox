@@ -2,6 +2,7 @@ package robots
 
 import (
 	"orion.io/tools/metabox/pkg/robots/robot"
+	"orion.io/tools/metabox/pkg/synapse"
 )
 
 type Level = robot.Level
@@ -23,6 +24,7 @@ type Area = robot.Area
 type NilArea = robot.NilArea
 type Status = robot.Status
 type NilStatus = robot.NilStatus
+type SchemeState = synapse.EngineState
 
 const (
 	LevelInfo    = robot.LevelInfo

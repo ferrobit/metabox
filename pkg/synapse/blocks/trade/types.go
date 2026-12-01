@@ -46,14 +46,14 @@ const (
 )
 
 // NOTE: What Swing does when the price leaves the band of the noise: goes with the price or against
-// NOTE: it.
+// it.
 const (
 	EntryBreakout Entry = iota
 	EntryReturn
 )
 
 // NOTE: A stop loss or a take profit of Swing: there is none, it stays where it was put, or it
-// NOTE: follows the price.
+// follows the price.
 const (
 	ExitNone Exit = iota
 	ExitFixed
@@ -61,7 +61,7 @@ const (
 )
 
 // NOTE: When Swing trades again after its position was closed by a stop: after the price has come
-// NOTE: back inside the band, only on the other side of the band, or at once.
+// back inside the band, only on the other side of the band, or at once.
 const (
 	AgainInside Again = iota
 	AgainOpposite
@@ -81,14 +81,11 @@ var (
 )
 
 func makeBroker(init *synapse.Init) (broker, error) {
-	if init == nil || init.API == nil {
+	if init.API == nil {
 		return broker{}, errors.New("unexpected <nil> terminal")
 	}
-	result := broker{api: init.API, journal: init.Settings.Journal, symbol: init.Settings.Symbol,
+	result := broker{api: init.API, journal: init.Journal(), symbol: init.Settings.Symbol,
 		magic: init.Settings.Magic}
-	if result.journal == nil {
-		result.journal = robot.NilJournal{}
-	}
 	result.point = result.api.SymbolInfoDouble(result.symbol, types.SymbolPoint)
 	result.digits = int(result.api.SymbolInfoInteger(result.symbol, types.SymbolDigits))
 	result.scale = math.Pow10(result.digits)
@@ -101,7 +98,7 @@ func makeBroker(init *synapse.Init) (broker, error) {
 }
 
 // NOTE: sizing rounds the lots to the volume step of the symbol within its limits and picks the
-// NOTE: filling of the orders that the symbol allows.
+// filling of the orders that the symbol allows.
 func (self *broker) sizing(lots types.Double) (types.Double, types.EnumOrderTypeFilling, error) {
 	api, symbol := self.api, self.symbol
 	minimum := api.SymbolInfoDouble(symbol, types.SymbolVolumeMin)
@@ -176,20 +173,11 @@ func (self Entry) Choices() []string {
 }
 
 func (self Entry) MarshalText() ([]byte, error) {
-	if data, err := synapse.MarshalChoice(self.Choices(), int(self)); err != nil {
-		return nil, fmt.Errorf("failed to encode entry: %w", err)
-	} else {
-		return data, nil
-	}
+	return synapse.MarshalChoice(self)
 }
 
 func (self *Entry) UnmarshalText(text []byte) error {
-	if index, err := synapse.UnmarshalChoice(self.Choices(), text); err != nil {
-		return fmt.Errorf("failed to decode entry: %w", err)
-	} else {
-		*self = Entry(index)
-		return nil
-	}
+	return synapse.UnmarshalChoice(self, text)
 }
 
 func (self Exit) Choices() []string {
@@ -197,20 +185,11 @@ func (self Exit) Choices() []string {
 }
 
 func (self Exit) MarshalText() ([]byte, error) {
-	if data, err := synapse.MarshalChoice(self.Choices(), int(self)); err != nil {
-		return nil, fmt.Errorf("failed to encode exit: %w", err)
-	} else {
-		return data, nil
-	}
+	return synapse.MarshalChoice(self)
 }
 
 func (self *Exit) UnmarshalText(text []byte) error {
-	if index, err := synapse.UnmarshalChoice(self.Choices(), text); err != nil {
-		return fmt.Errorf("failed to decode exit: %w", err)
-	} else {
-		*self = Exit(index)
-		return nil
-	}
+	return synapse.UnmarshalChoice(self, text)
 }
 
 func (self Again) Choices() []string {
@@ -218,18 +197,9 @@ func (self Again) Choices() []string {
 }
 
 func (self Again) MarshalText() ([]byte, error) {
-	if data, err := synapse.MarshalChoice(self.Choices(), int(self)); err != nil {
-		return nil, fmt.Errorf("failed to encode entry after a stop: %w", err)
-	} else {
-		return data, nil
-	}
+	return synapse.MarshalChoice(self)
 }
 
 func (self *Again) UnmarshalText(text []byte) error {
-	if index, err := synapse.UnmarshalChoice(self.Choices(), text); err != nil {
-		return fmt.Errorf("failed to decode entry after a stop: %w", err)
-	} else {
-		*self = Again(index)
-		return nil
-	}
+	return synapse.UnmarshalChoice(self, text)
 }

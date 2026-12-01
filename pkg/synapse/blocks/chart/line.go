@@ -1,7 +1,6 @@
 package chart
 
 import (
-	"errors"
 	"math"
 
 	"orion.io/tools/metabox/pkg/robots/robot"
@@ -17,7 +16,7 @@ type Line struct {
 	}
 	In struct {
 		In   *synapse.Double
-		Pane *synapse.Pane
+		Pane *synapse.Pane `optional:"true"`
 	}
 	line  robot.Line
 	tick  *synapse.Tick
@@ -32,20 +31,12 @@ var (
 
 func (self *Line) Init(init *synapse.Init) error {
 	self.Free()
-	if self.In.In == nil {
-		return errors.New("unexpected <nil> input 'In'")
-	} else if init == nil || init.Tick == nil {
-		return errors.New("unexpected <nil> tick")
-	}
 	plot := robot.Plot{Key: init.Name, Title: titleOf(self.Conf.Title, init),
 		Format: robot.FormatPrice}
 	if self.In.Pane != nil {
 		plot.Pane, plot.Format = self.In.Pane.Title, robot.FormatNumber
 	}
-	if chart := init.Settings.Chart; chart != nil {
-		self.line = chart.Line(plot)
-	}
-	self.tick = init.Tick
+	self.line, self.tick = init.Chart().Line(plot), init.Tick
 	return nil
 }
 

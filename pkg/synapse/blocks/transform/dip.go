@@ -1,8 +1,6 @@
 package transform
 
 import (
-	"errors"
-	"fmt"
 	"math"
 	"math/cmplx"
 
@@ -33,13 +31,6 @@ var (
 
 func (self *Dip) Init(init *synapse.Init) error {
 	self.Free()
-	if init == nil {
-		return errors.New("unexpected <nil> init")
-	} else if self.In.In == nil {
-		return errors.New("unexpected <nil> input 'In'")
-	} else if !(self.Conf.Depth >= 0 && self.Conf.Depth <= 60) {
-		return fmt.Errorf("invalid depth (%v)", self.Conf.Depth)
-	}
 	return nil
 }
 

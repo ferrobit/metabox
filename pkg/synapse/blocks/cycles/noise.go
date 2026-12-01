@@ -1,20 +1,17 @@
 package cycles
 
 import (
-	"errors"
-	"fmt"
-
 	"orion.io/tools/metabox/pkg/robots/minimax"
 	"orion.io/tools/metabox/pkg/robots/robot"
 	"orion.io/tools/metabox/pkg/synapse"
 )
 
 // NOTE: Noise measures the noise of the window at every look of the Dip block: the window without
-// NOTE: its waves shorter than the period of the filter is the restored price (hindsight: every
-// NOTE: point of it knows the prices on both sides of it), what is left of the prices is the
-// NOTE: noise. Its largest rise over the restored price and its largest fall under it, times Band,
-// NOTE: are the levels over and under the line that the price has to pass (0: no band, nor with a
-// NOTE: line that is the price itself). The chart shows the restored price (Restore) and the band.
+// its waves shorter than the period of the filter is the restored price (hindsight: every
+// point of it knows the prices on both sides of it), what is left of the prices is the
+// noise. Its largest rise over the restored price and its largest fall under it, times Band,
+// are the levels over and under the line that the price has to pass (0: no band, nor with a
+// line that is the price itself). The chart shows the restored price (Restore) and the band.
 type Noise struct {
 	Conf struct {
 		Band    synapse.Double `default:"1.2" min:"0" max:"100"`
@@ -47,25 +44,11 @@ var (
 func (self *Noise) Init(init *synapse.Init) error {
 	self.Free()
 	conf := &self.Conf
-	if init == nil {
-		return errors.New("unexpected <nil> init")
-	} else if self.In.Window == nil {
-		return errors.New("unexpected <nil> input 'Window'")
-	} else if self.In.Spectrum == nil {
-		return errors.New("unexpected <nil> input 'Spectrum'")
-	} else if self.In.Line == nil {
-		return errors.New("unexpected <nil> input 'Line'")
-	} else if !(conf.Band >= 0 && conf.Band <= minimax.MaxBand) {
-		return fmt.Errorf("invalid noise multiplier (%v)", conf.Band)
-	}
 	size, plain := self.In.Window.Samples.Capacity(), self.In.Line.Plain
 	self.values, self.times = make([]float64, size), make([]float64, size)
 	self.restored = make([]float64, minimax.CurvePoints)
 	self.Out.Band.On, self.restore = conf.Band > 0 && !plain, conf.Restore && !plain
-	chart := init.Settings.Chart
-	if chart == nil {
-		return nil
-	}
+	chart := init.Chart()
 	if self.restore {
 		self.curve = chart.Curve(robot.Plot{Key: init.Name + "-restored", Title: "Restored price",
 			Format: robot.FormatPrice})
@@ -112,8 +95,8 @@ func (self *Noise) Free() {
 }
 
 // NOTE: gauge takes the noise of the window: what is left of its prices without the restored
-// NOTE: price. The largest rise over the restored price and the largest fall under it, times the
-// NOTE: multiplier, are the levels over and under the line.
+// price. The largest rise over the restored price and the largest fall under it, times the
+// multiplier, are the levels over and under the line.
 func (self *Noise) gauge() {
 	values, times := self.In.Window.fill(self.values, self.times)
 	restored, band := self.restored, &self.Out.Band

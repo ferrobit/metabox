@@ -79,6 +79,11 @@ body.scheme-light {
   color: var(--error-color);
 }
 
+.scheme-view .view-toolbar .scheme-watch {
+  max-width: 260px;
+  min-width: 0;
+}
+
 .scheme-canvas {
   position: relative;
   flex: 1;
@@ -337,6 +342,19 @@ body.scheme-light {
 .scheme-view .x6-port-label {
   fill: var(--text);
   font-size: var(--font-size-caption);
+}
+
+/* What an output of a watched robot holds: over its link, with a halo of the canvas so links under it do not
+   cross the letters. */
+.scheme-port-value {
+  fill: var(--mb-accent);
+  font-size: var(--font-size-caption);
+  font-variant-numeric: tabular-nums;
+  paint-order: stroke;
+  stroke: var(--mb-content);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+  cursor: default;
 }
 
 .scheme-link-line {

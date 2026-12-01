@@ -1,9 +1,6 @@
 package chart
 
 import (
-	"errors"
-	"fmt"
-
 	"orion.io/tools/metabox/pkg/robots/robot"
 	"orion.io/tools/metabox/pkg/synapse"
 )
@@ -19,7 +16,7 @@ type Curve struct {
 	}
 	In struct {
 		In   *synapse.Array[synapse.Point]
-		Pane *synapse.Pane
+		Pane *synapse.Pane `optional:"true"`
 	}
 	curve   robot.Curve
 	values  []float64
@@ -33,22 +30,12 @@ var (
 
 func (self *Curve) Init(init *synapse.Init) error {
 	self.Free()
-	if self.In.In == nil {
-		return errors.New("unexpected <nil> input 'In'")
-	} else if init == nil {
-		return errors.New("unexpected <nil> init")
-	} else if self.Conf.Points < 2 {
-		return fmt.Errorf("invalid number of points (%v)", self.Conf.Points)
-	}
 	plot := robot.Plot{Key: init.Name, Title: titleOf(self.Conf.Title, init),
 		Format: robot.FormatPrice}
 	if self.In.Pane != nil {
 		plot.Pane = self.In.Pane.Title
 	}
-	if chart := init.Settings.Chart; chart != nil {
-		self.curve = chart.Curve(plot)
-	}
-	self.values = make([]float64, self.Conf.Points)
+	self.curve, self.values = init.Chart().Curve(plot), make([]float64, self.Conf.Points)
 	return nil
 }
 

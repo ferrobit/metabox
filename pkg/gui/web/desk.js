@@ -1573,6 +1573,16 @@ const desk = (() => {
   // every moment it ends at. A line with `fill` (the key of another line) makes a band with that line.
   // The chart shows what the robot has at its last tick, not at a moment of the screen: the earlier
   // pictures stay with the terminal (GET .../spectra?at=).
+  // NOTE: What the outputs of the blocks of a scheme robot of the server hold after its last tick; a demo robot
+  // has no blocks.
+  async function robotState(id) {
+    const item = instance(id);
+    if (!item || !item.remote) {
+      throw new Error(`robot '${id}' has no blocks`);
+    }
+    return call("GET", `/terminals/${encodeURIComponent(item.terminal)}/robots/${encodeURIComponent(id)}/state`);
+  }
+
   function chartPlots(params) {
     const stand = bench(params);
     const holder = stand || (params && params.kind === "live" ? terminal(params.provider) : null);
@@ -2202,7 +2212,7 @@ const desk = (() => {
     setRobotInputs, reloadPrograms: loadPrograms,
     removeRobot, bench, openBench, setReplayStart, setTerminalSpeed, toggleBreak, moveBreak, setBreaks, stepTerminal,
     startRun, stopRun, removeRun, runTrades, saveProvider, removeProvider, handles, request, series, tick,
-    pinJournal, flag, setFlag, chartMarks, chartPlots, refresh, setDemo,
+    pinJournal, flag, setFlag, chartMarks, chartPlots, robotState, refresh, setDemo,
     get demo() {
       return demo;
     },

@@ -1,7 +1,6 @@
 package transform
 
 import (
-	"errors"
 	"fmt"
 	"math"
 
@@ -37,17 +36,10 @@ var (
 func (self *Hann) Init(init *synapse.Init) error {
 	var err error
 	self.Free()
-	if init == nil || init.Arena == nil {
-		return errors.New("unexpected <nil> arena")
-	} else if self.In.In == nil {
-		return errors.New("unexpected <nil> input 'In'")
-	} else if self.Out.Out, err = synapse.NewArray[synapse.Wave](init.Arena,
-		self.In.In.Capacity()); err != nil {
+	if self.Out.Out, err = synapse.NewArray[synapse.Wave](self.In.In.Capacity()); err != nil {
 		return fmt.Errorf("failed to create hann output: %w", err)
 	}
-	if self.journal = init.Settings.Journal; self.journal == nil {
-		self.journal = robot.NilJournal{}
-	}
+	self.journal = init.Journal()
 	return nil
 }
 
@@ -61,9 +53,8 @@ func (self *Hann) Run() error {
 	count := input.Length()
 	if count < 2 {
 		return nil
-	} else if err := output.Reserve(input.Capacity()); err != nil {
-		return fmt.Errorf("failed to grow hann output: %w", err)
 	}
+	output.Reserve(input.Capacity())
 	// NOTE: position turns the order of a wave (0: the longest) into its index and back.
 	position := func(order int) int {
 		return order

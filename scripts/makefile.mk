@@ -13,7 +13,8 @@ WINDRES := x86_64-w64-mingw32-windres
 CLANG_FORMAT := clang-format
 GOLANGCI_LINT := golangci-lint
 UPX := upx
-UPX_FLAGS := --best
+UPX_FLAGS := --best --lzma
+UPX_JOBS := $(shell nproc 2> /dev/null || echo 1)
 WINE := wine
 METAEDITOR := $(HOME)/.wine/drive_c/Program Files/MetaTrader 5/MetaEditor64.exe
 
@@ -156,18 +157,18 @@ mt5expert: prepare mql5
 		$(GO) build -buildmode=c-shared -ldflags "$(LDFLAGS)" -o $(METABOX_DLL) ./cmd/mt5expert
 
 # NOTE: The Linux and Windows binaries go to $(DIST_DIR) packed by UPX, each packed file is tested.
-# UPX does not know EX5, so the MQL5 programs are copied as they are. `--best` takes about a minute
-# for 10 MB. Some antivirus programs on Windows flag files packed by UPX.
+# UPX packs a file in one thread, so the files are packed at once, $(UPX_JOBS) at a time. UPX does
+# not know EX5, so the MQL5 programs are copied as they are. LZMA packs 22 MB in about 10 seconds
+# and tighter than NRV, the default method, which takes minutes with `--best`. Some antivirus
+# programs on Windows flag files packed by UPX.
 dist: metabox metabox.exe mt5expert ex5
 	@$(SAY) if ! command -v $(UPX) > /dev/null; then \
 		fail "No $(UPX), install the package upx (upx-ucl on Debian and Ubuntu)"; \
 		exit 1; \
 	fi; \
 	rm -rf $(DIST_DIR) && mkdir -p $(DIST_DIR) && \
-	for binary in $(METABOX) $(METABOX_EXE) $(METABOX_DLL); do \
-		run "Pack $$(basename $$binary) with UPX" \
-			upxpack $(UPX) "$(UPX_FLAGS)" $$binary $(DIST_DIR) || exit 1; \
-	done && \
+	upxparallel $(UPX_JOBS) $(UPX) "$(UPX_FLAGS)" $(DIST_DIR) \
+		$(METABOX) $(METABOX_EXE) $(METABOX_DLL) && \
 	if mql5compiled $(MQL5_DIR) $(MQL5_BUILD); then \
 		run "Copy the MQL5 programs to $(BUILD_NAME)/dist/mql5" \
 			ex5copy $(MQL5_BUILD) $(DIST_DIR)/mql5; \

@@ -398,14 +398,49 @@ fingerprint() (
 
 # upxpack <upx> <flags> <binary> <folder>: packs <binary> into <folder> with UPX, tests the packed
 # file and prints its path, its size and how much of the original it takes.
+# NOTE: UPX takes its default options from the variable UPX, and make puts `make UPX=...` there.
 upxpack() {
 	local upx=$1 flags=$2 source=$3 folder=$4 target percent
 	target=$folder/$(basename "$source")
-	"$upx" -q $flags --no-progress -o "$target" "$source" > /dev/null &&
-		"$upx" -q -t "$target" > /dev/null || return 1
+	env -u UPX "$upx" -q $flags --no-progress -o "$target" "$source" > /dev/null || return 1
+	if ! env -u UPX "$upx" -q -t "$target" > /dev/null; then
+		echo "The packed file fails the test of $(env -u UPX "$upx" --version | head -n 1)." \
+			"UPX 5.2.0 has a checksum bug with NRV on big Go binaries, 5.2.1 fixed it."
+		return 1
+	fi
 	percent=$(($(stat -c %s "$target") * 100 / $(stat -c %s "$source")))
 	echo "${MAKE_BUILD_NAME:-.}/$(basename "$folder")/$(basename "$target"), $(size "$target")," \
 		"$percent% of $(size "$source")"
+}
+
+# upxparallel <jobs> <upx> <flags> <folder> <binary>...: packs every binary into <folder> with
+# `upxpack`, at most <jobs> at a time; each one is a step. Steps that run together print two lines
+# each, since they end in any order.
+upxparallel() {
+	local jobs=$1 upx=$2 flags=$3 folder=$4 binary status index=0 failed=0 live=${MAKE_LIVE:-}
+	shift 4
+	if [ "$jobs" -gt 1 ] && [ "$#" -gt 1 ]; then
+		live=""
+	fi
+	status=$(mktemp -d)
+	for binary in "$@"; do
+		while [ "$(jobs -rp | wc -l)" -ge "$jobs" ]; do
+			wait -n
+		done
+		{
+			MAKE_LIVE=$live run "Pack $(basename "$binary") with UPX" \
+				upxpack "$upx" "$flags" "$binary" "$folder"
+			echo $? > "$status/$index"
+		} &
+		index=$((index + 1))
+	done
+	wait
+	for index in $(seq 0 $(($# - 1))); do
+		[ "$(cat "$status/$index" 2> /dev/null)" = 0 ] || failed=1
+	done
+	rm -f "$status"/*
+	rmdir "$status"
+	return $failed
 }
 
 # ex5copy <build> <folder>: copies the EX5 programs of <build> into <folder> with their subfolders

@@ -74,6 +74,7 @@ type worker struct {
 	stream   int
 	terminal *terminal.Terminal
 	api      *proxy.Proxy
+	robot    mt5.Handler
 	state    State
 	failure  string
 	started  int64
@@ -478,6 +479,20 @@ func (self *Emulator) Plots(epoch uint64, after int64) Plots {
 // NOTE: Spectra gives the spectra the robots had at the moment (milliseconds), without the lines.
 func (self *Emulator) Spectra(moment int64) Plots {
 	return self.read(0, 0, moment, false)
+}
+
+// NOTE: State gives what the outputs of the blocks of a scheme robot hold after its last tick.
+// The robots run under the mutex, so the blocks are read between two ticks.
+func (self *Emulator) State(id string) (robots.SchemeState, error) {
+	self.mutex.Lock()
+	defer self.mutex.Unlock()
+	if index := self.findWorker(id); index < 0 {
+		return robots.SchemeState{}, fmt.Errorf("robot '%v' %w", id, ErrNotFound)
+	} else if state, ok := robots.State(self.workers[index].robot); !ok {
+		return robots.SchemeState{}, fmt.Errorf("%w: robot '%v' has no blocks", ErrInvalid, id)
+	} else {
+		return state, nil
+	}
 }
 
 func (self *Emulator) read(epoch uint64, after, moment int64, lines bool) Plots {
@@ -1456,7 +1471,7 @@ func (self *worker) prepare() error {
 		return fmt.Errorf("failed to attach expert: %w", err)
 	}
 	emulator.SetLink(link)
-	self.terminal, self.api = emulator, api
+	self.terminal, self.api, self.robot = emulator, api, handler
 	return nil
 }
 

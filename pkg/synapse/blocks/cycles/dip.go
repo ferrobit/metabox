@@ -1,7 +1,6 @@
 package cycles
 
 import (
-	"errors"
 	"fmt"
 	"math"
 
@@ -11,13 +10,13 @@ import (
 )
 
 // NOTE: Dip looks at the spectrum of the window every Refit samples: the Fourier spectrum of the
-// NOTE: window, or the running wavelets that take every sample (Cycles periods long). It blends
-// NOTE: the spectrum into the average of the recent ones (about Memory windows, 0: none) and finds
-// NOTE: the first dip of the average from the long waves: Period is its period, seconds by the
-// NOTE: clock or samples, or the Period of the configuration when it is given by hand. A dip of
-// NOTE: Depth dB counts, a dip that moved less than Change percent keeps the period. Spectrum is
-// NOTE: the Fourier spectrum of the last look. The chart shows the spectrum and the window it was
-// NOTE: computed from in a pane.
+// window, or the running wavelets that take every sample (Cycles periods long). It blends
+// the spectrum into the average of the recent ones (about Memory windows, 0: none) and finds
+// the first dip of the average from the long waves: Period is its period, seconds by the
+// clock or samples, or the Period of the configuration when it is given by hand. A dip of
+// Depth dB counts, a dip that moved less than Change percent keeps the period. Spectrum is
+// the Fourier spectrum of the last look. The chart shows the spectrum and the window it was
+// computed from in a pane.
 type Dip struct {
 	Conf struct {
 		Method Method         `default:"fourier"`
@@ -60,26 +59,9 @@ var (
 func (self *Dip) Init(init *synapse.Init) error {
 	self.Free()
 	conf, window := &self.Conf, self.In.Window
-	if init == nil {
-		return errors.New("unexpected <nil> init")
-	} else if window == nil {
-		return errors.New("unexpected <nil> input 'Window'")
-	}
 	size := window.Samples.Capacity()
-	if conf.Waves < 2 || conf.Waves > size/2 {
+	if conf.Waves > size/2 {
 		return fmt.Errorf("invalid number of waves (%v)", conf.Waves)
-	} else if conf.Method != MethodFourier && conf.Method != MethodWavelets {
-		return fmt.Errorf("invalid spectrum (%v)", conf.Method)
-	} else if !(conf.Cycles >= minimax.MinCycles && conf.Cycles <= minimax.MaxCycles) {
-		return fmt.Errorf("invalid wavelet length (%v)", conf.Cycles)
-	} else if !(conf.Memory >= 0 && conf.Memory <= minimax.MaxMemory) {
-		return fmt.Errorf("invalid spectrum averaging (%v)", conf.Memory)
-	} else if conf.Refit < 1 {
-		return fmt.Errorf("invalid refit (%v)", conf.Refit)
-	} else if !(conf.Depth >= 0 && conf.Depth <= minimax.MaxDepth) {
-		return fmt.Errorf("invalid dip depth (%v)", conf.Depth)
-	} else if !(conf.Change >= 0 && conf.Change <= 100) {
-		return fmt.Errorf("invalid period dead band (%v)", conf.Change)
 	} else if conf.Period != 0 && !(conf.Period > 2 && conf.Period <= minimax.MaxPeriod) {
 		return fmt.Errorf("invalid filter period (%v)", conf.Period)
 	}
@@ -91,15 +73,12 @@ func (self *Dip) Init(init *synapse.Init) error {
 	self.values, self.times = make([]float64, size), make([]float64, size)
 	self.shown = make([]float64, min(size, minimax.WindowPoints))
 	self.Out.Spectrum = Spectrum{analysis: &self.spectrum}
-	if self.journal = init.Settings.Journal; self.journal == nil {
-		self.journal = robot.NilJournal{}
-	}
-	if chart := init.Settings.Chart; chart != nil {
-		self.picture = chart.Spectrum(robot.Plot{Key: init.Name, Title: "Amplitude",
-			Pane: paneNames[conf.Method], Unit: unit(window.Every)})
-		self.curve = chart.Curve(robot.Plot{Key: init.Name + "-window", Title: "Price in the window",
-			Pane: paneNames[conf.Method], Format: robot.FormatPrice})
-	}
+	chart := init.Chart()
+	self.journal = init.Journal()
+	self.picture = chart.Spectrum(robot.Plot{Key: init.Name, Title: "Amplitude",
+		Pane: paneNames[conf.Method], Unit: unit(window.Every)})
+	self.curve = chart.Curve(robot.Plot{Key: init.Name + "-window", Title: "Price in the window",
+		Pane: paneNames[conf.Method], Format: robot.FormatPrice})
 	return nil
 }
 
@@ -131,8 +110,8 @@ func (self *Dip) Free() {
 }
 
 // NOTE: fit looks at the spectrum again and shows it with the period that was found (0 while there
-// NOTE: is none) and the time the window of the spectrum covers, and the prices of the window in
-// NOTE: the same pane: the chart shows what the spectrum was computed from.
+// is none) and the time the window of the spectrum covers, and the prices of the window in
+// the same pane: the chart shows what the spectrum was computed from.
 func (self *Dip) fit() {
 	window := self.In.Window
 	shown := self.choose()
@@ -150,7 +129,7 @@ func (self *Dip) fit() {
 }
 
 // NOTE: choose finds the period at the first dip of the averaged spectrum, or the period given by
-// NOTE: hand. The result is the spectrum that was looked at.
+// hand. The result is the spectrum that was looked at.
 func (self *Dip) choose() *minimax.Spectrum {
 	conf := &self.Conf
 	self.values, self.moments = self.In.Window.fill(self.values, self.times)
@@ -194,8 +173,8 @@ func (self *Dip) choose() *minimax.Spectrum {
 }
 
 // NOTE: warm starts the wavelets from the window: their longest wave is as long as the window was
-// NOTE: asked for (as long as it is now when it is counted in samples or cut by their number), and
-// NOTE: they take its samples one by one as if they had been there.
+// asked for (as long as it is now when it is counted in samples or cut by their number), and
+// they take its samples one by one as if they had been there.
 func (self *Dip) warm() {
 	window, values, times := self.In.Window, self.values, self.moments
 	span := float64(len(values) - 1)
@@ -218,7 +197,7 @@ func (self *Dip) warm() {
 }
 
 // NOTE: thin lays the window over the points of its picture: evenly over its time by the clock (a
-// NOTE: price stands until the next sample), evenly over its samples otherwise.
+// price stands until the next sample), evenly over its samples otherwise.
 func (self *Dip) thin() []float64 {
 	values, times := self.values, self.moments
 	last, place := len(values)-1, 0

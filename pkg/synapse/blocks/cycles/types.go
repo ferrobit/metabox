@@ -2,7 +2,6 @@ package cycles
 
 import (
 	"encoding"
-	"fmt"
 
 	"orion.io/tools/metabox/pkg/robots/minimax"
 	"orion.io/tools/metabox/pkg/synapse"
@@ -13,7 +12,7 @@ type Method int
 type Family int
 
 // NOTE: Sample is a price of the window: Stamp is the time of its tick (milliseconds), Moment the
-// NOTE: seconds since the first sample by the clock (0 without the clock).
+// seconds since the first sample by the clock (0 without the clock).
 type Sample struct {
 	Stamp  int64
 	Moment float64
@@ -21,11 +20,11 @@ type Sample struct {
 }
 
 // NOTE: Window is the window of samples of the Samples block. Taken counts the samples (a new
-// NOTE: sample came when it grows), Stamp is the time of the last tick, Held and Elapsed are the
-// NOTE: sample before the last one and the time between them (1 without the clock). Span is the
-// NOTE: time the window was asked for and Reach the time it covers now (milliseconds). Begun is
-// NOTE: set once the window was whole, Whole when it holds enough for a spectrum now, Short when
-// NOTE: its samples cover less than its span. Every is the number of ticks per sample (0: bars).
+// sample came when it grows), Stamp is the time of the last tick, Held and Elapsed are the
+// sample before the last one and the time between them (1 without the clock). Span is the
+// time the window was asked for and Reach the time it covers now (milliseconds). Begun is
+// set once the window was whole, Whole when it holds enough for a spectrum now, Short when
+// its samples cover less than its span. Every is the number of ticks per sample (0: bars).
 type Window struct {
 	Samples synapse.Array[Sample]
 	Taken   uint64
@@ -42,16 +41,16 @@ type Window struct {
 }
 
 // NOTE: Spectrum is the Fourier spectrum of the window the Dip block looked at last: Fits counts
-// NOTE: its looks. The price of the window is restored from it without its short waves.
+// its looks. The price of the window is restored from it without its short waves.
 type Spectrum struct {
 	Fits     uint64
 	analysis *minimax.Spectrum
 }
 
 // NOTE: Line is the filtered price of the Lowpass block: Price and the period of the filter (0
-// NOTE: while there is none), Turn is +1 or -1 on the sample the line turns up or down. Ready is
-// NOTE: set when the line is drawn, Plain when it is the price itself (no filter), Begun when the
-// NOTE: window was whole once, Clock when the periods are seconds (else samples).
+// while there is none), Turn is +1 or -1 on the sample the line turns up or down. Ready is
+// set when the line is drawn, Plain when it is the price itself (no filter), Begun when the
+// window was whole once, Clock when the periods are seconds (else samples).
 type Line struct {
 	Price  float64
 	Period float64
@@ -63,9 +62,9 @@ type Line struct {
 }
 
 // NOTE: Band is the band of the noise around the line of the Noise block: the levels are the line
-// NOTE: plus Above and the line minus Below, Rise and Fall are the largest moves of the noise up
-// NOTE: and down (without the multiplier). Gated is set once the band was measured, On when the
-// NOTE: block has a band at all.
+// plus Above and the line minus Below, Rise and Fall are the largest moves of the noise up
+// and down (without the multiplier). Gated is set once the band was measured, On when the
+// block has a band at all.
 type Band struct {
 	Above float64
 	Below float64
@@ -137,20 +136,11 @@ func (self Clock) Choices() []string {
 }
 
 func (self Clock) MarshalText() ([]byte, error) {
-	if data, err := synapse.MarshalChoice(self.Choices(), int(self)); err != nil {
-		return nil, fmt.Errorf("failed to encode time of a tick: %w", err)
-	} else {
-		return data, nil
-	}
+	return synapse.MarshalChoice(self)
 }
 
 func (self *Clock) UnmarshalText(text []byte) error {
-	if index, err := synapse.UnmarshalChoice(self.Choices(), text); err != nil {
-		return fmt.Errorf("failed to decode time of a tick: %w", err)
-	} else {
-		*self = Clock(index)
-		return nil
-	}
+	return synapse.UnmarshalChoice(self, text)
 }
 
 func (self Method) Choices() []string {
@@ -158,20 +148,11 @@ func (self Method) Choices() []string {
 }
 
 func (self Method) MarshalText() ([]byte, error) {
-	if data, err := synapse.MarshalChoice(self.Choices(), int(self)); err != nil {
-		return nil, fmt.Errorf("failed to encode spectrum: %w", err)
-	} else {
-		return data, nil
-	}
+	return synapse.MarshalChoice(self)
 }
 
 func (self *Method) UnmarshalText(text []byte) error {
-	if index, err := synapse.UnmarshalChoice(self.Choices(), text); err != nil {
-		return fmt.Errorf("failed to decode spectrum: %w", err)
-	} else {
-		*self = Method(index)
-		return nil
-	}
+	return synapse.UnmarshalChoice(self, text)
 }
 
 func (self Family) Choices() []string {
@@ -179,25 +160,16 @@ func (self Family) Choices() []string {
 }
 
 func (self Family) MarshalText() ([]byte, error) {
-	if data, err := synapse.MarshalChoice(self.Choices(), int(self)); err != nil {
-		return nil, fmt.Errorf("failed to encode filter: %w", err)
-	} else {
-		return data, nil
-	}
+	return synapse.MarshalChoice(self)
 }
 
 func (self *Family) UnmarshalText(text []byte) error {
-	if index, err := synapse.UnmarshalChoice(self.Choices(), text); err != nil {
-		return fmt.Errorf("failed to decode filter: %w", err)
-	} else {
-		*self = Family(index)
-		return nil
-	}
+	return synapse.UnmarshalChoice(self, text)
 }
 
 // NOTE: fill lays the window out oldest first into values and, by the clock, its moments into
-// NOTE: times (nil without the clock). The first moment is not older than the span of the window:
-// NOTE: the oldest sample stands from the far edge of the window on.
+// times (nil without the clock). The first moment is not older than the span of the window:
+// the oldest sample stands from the far edge of the window on.
 func (self *Window) fill(values, times []float64) ([]float64, []float64) {
 	length := self.Samples.Length()
 	values = values[:length]

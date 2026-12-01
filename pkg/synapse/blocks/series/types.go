@@ -2,7 +2,6 @@ package series
 
 import (
 	"encoding"
-	"fmt"
 
 	"orion.io/tools/metabox/pkg/synapse"
 )
@@ -41,18 +40,9 @@ func (self Timeframe) Seconds(chart int64) int64 {
 }
 
 func (self Timeframe) MarshalText() ([]byte, error) {
-	if data, err := synapse.MarshalChoice(self.Choices(), int(self)); err != nil {
-		return nil, fmt.Errorf("failed to encode timeframe: %w", err)
-	} else {
-		return data, nil
-	}
+	return synapse.MarshalChoice(self)
 }
 
 func (self *Timeframe) UnmarshalText(text []byte) error {
-	if index, err := synapse.UnmarshalChoice(self.Choices(), text); err != nil {
-		return fmt.Errorf("failed to decode timeframe: %w", err)
-	} else {
-		*self = Timeframe(index)
-		return nil
-	}
+	return synapse.UnmarshalChoice(self, text)
 }

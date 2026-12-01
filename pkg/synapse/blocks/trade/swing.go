@@ -1,7 +1,6 @@
 package trade
 
 import (
-	"errors"
 	"fmt"
 
 	"orion.io/tools/metabox/pkg/market/providers/mt5/types"
@@ -12,15 +11,15 @@ import (
 )
 
 // NOTE: Swing trades the band of the noise around the line, one position at a time: a Schmitt
-// NOTE: trigger switches up when the price has risen over the upper level, down when it has fallen
-// NOTE: under the lower one, and stays as it is in between. A switch is a trade: with the breakout
-// NOTE: up is a buy, with the return up is a sell; the price held against a level is the one of the
-// NOTE: trade (the ask for a buy, the bid for a sell). Without a band (no input Band, or a band of
-// NOTE: 0) it trades the turns of the line. The stop loss is the noise against the position times
-// NOTE: Guard (Stop points without a band), fixed or trailing. The target is the noise with the
-// NOTE: position times Take from the open price: a fixed take profit closes the position there, a
-// NOTE: trailing one lets the stop follow the price at the noise times Back. After a stop it trades
-// NOTE: again when the price has come back inside the band, only on the other side, or at once.
+// trigger switches up when the price has risen over the upper level, down when it has fallen
+// under the lower one, and stays as it is in between. A switch is a trade: with the breakout
+// up is a buy, with the return up is a sell; the price held against a level is the one of the
+// trade (the ask for a buy, the bid for a sell). Without a band (no input Band, or a band of
+// 0) it trades the turns of the line. The stop loss is the noise against the position times
+// Guard (Stop points without a band), fixed or trailing. The target is the noise with the
+// position times Take from the open price: a fixed take profit closes the position there, a
+// trailing one lets the stop follow the price at the noise times Back. After a stop it trades
+// again when the price has come back inside the band, only on the other side, or at once.
 type Swing struct {
 	Conf struct {
 		Entry Entry          `default:"breakout"`
@@ -36,7 +35,7 @@ type Swing struct {
 	In struct {
 		Tick *synapse.Tick
 		Line *cycles.Line
-		Band *cycles.Band
+		Band *cycles.Band `optional:"true"`
 	}
 	Out struct {
 		Position Position
@@ -71,29 +70,7 @@ func (self *Swing) Init(init *synapse.Init) error {
 	var err error
 	self.Free()
 	conf := &self.Conf
-	if self.In.Tick == nil {
-		return errors.New("unexpected <nil> input 'Tick'")
-	} else if self.In.Line == nil {
-		return errors.New("unexpected <nil> input 'Line'")
-	} else if !(conf.Lots > 0) {
-		return fmt.Errorf("invalid volume (%v)", conf.Lots)
-	} else if conf.Stop < 0 {
-		return fmt.Errorf("invalid stop loss (%v)", conf.Stop)
-	} else if conf.Entry != EntryBreakout && conf.Entry != EntryReturn {
-		return fmt.Errorf("invalid entry beyond the band (%v)", conf.Entry)
-	} else if conf.Stops < ExitNone || conf.Stops > ExitTrailing {
-		return fmt.Errorf("invalid kind of the stop loss (%v)", conf.Stops)
-	} else if conf.Takes < ExitNone || conf.Takes > ExitTrailing {
-		return fmt.Errorf("invalid kind of the take profit (%v)", conf.Takes)
-	} else if conf.Again < AgainInside || conf.Again > AgainNow {
-		return fmt.Errorf("invalid entry after a stop (%v)", conf.Again)
-	} else if !(conf.Guard >= 0 && conf.Guard <= minimax.MaxBand) {
-		return fmt.Errorf("invalid stop multiplier (%v)", conf.Guard)
-	} else if !(conf.Take >= 0 && conf.Take <= minimax.MaxBand) {
-		return fmt.Errorf("invalid target multiplier (%v)", conf.Take)
-	} else if !(conf.Back >= 0 && conf.Back <= minimax.MaxBand) {
-		return fmt.Errorf("invalid pullback multiplier (%v)", conf.Back)
-	} else if self.broker, err = makeBroker(init); err != nil {
+	if self.broker, err = makeBroker(init); err != nil {
 		return err
 	} else if self.volume, self.filling, err = self.broker.sizing(conf.Lots); err != nil {
 		self.Free()
@@ -108,11 +85,8 @@ func (self *Swing) Init(init *synapse.Init) error {
 			self.profit = float64(conf.Take)
 		}
 	}
-	if self.replay, self.status = init.Replay, init.Settings.Status; self.replay == nil {
+	if self.replay, self.status = init.Replay, init.Status(); self.replay == nil {
 		self.replay = &self.idle
-	}
-	if self.status == nil {
-		self.status = robot.NilStatus{}
 	}
 	self.waits = self.waiting()
 	self.status.Wait(self.waits)
@@ -120,7 +94,7 @@ func (self *Swing) Init(init *synapse.Init) error {
 }
 
 // NOTE: Run looks after the position on every tick and trades the band, or the turns of the line
-// NOTE: without a band. The ticks of the history are not traded.
+// without a band. The ticks of the history are not traded.
 func (self *Swing) Run() error {
 	if *self.replay {
 		return nil
@@ -166,9 +140,9 @@ func (self *Swing) Primed(copied int) {
 }
 
 // NOTE: trigger is the Schmitt trigger over the band: a switch to a side is a trade, a robot whose
-// NOTE: position was closed by its stop or at its target trades again as Again tells: after the
-// NOTE: price has come back inside the band (it is switched off there), only on the other side, or
-// NOTE: at once.
+// position was closed by its stop or at its target trades again as Again tells: after the
+// price has come back inside the band (it is switched off there), only on the other side, or
+// at once.
 func (self *Swing) trigger(current *Position, found bool) {
 	line, band, tick := self.In.Line, self.In.Band, self.In.Tick
 	upper, lower := line.Price+band.Above, line.Price-band.Below
@@ -203,7 +177,7 @@ func (self *Swing) trigger(current *Position, found bool) {
 }
 
 // NOTE: enter turns to a side: a position of the other side is closed, a new one is opened unless
-// NOTE: there is one of that side already.
+// there is one of that side already.
 func (self *Swing) enter(current *Position, found bool, buy bool, reason string) {
 	if found && (current.Side > 0) != buy {
 		found = !self.close(current, reason)
@@ -214,7 +188,7 @@ func (self *Swing) enter(current *Position, found bool, buy bool, reason string)
 }
 
 // NOTE: noise is the largest move of the window against a position of that side (the fall for a
-// NOTE: buy) or with it, times a multiplier: 0 while the band has not been measured.
+// buy) or with it, times a multiplier: 0 while the band has not been measured.
 func (self *Swing) noise(buy bool, against bool, factor float64) types.Double {
 	if buy == against {
 		return types.Double(self.In.Band.Fall * factor)
@@ -223,8 +197,8 @@ func (self *Swing) noise(buy bool, against bool, factor float64) types.Double {
 }
 
 // NOTE: reserve is the distance of the stop loss of a position: the noise against it times Guard,
-// NOTE: or Stop points without a band. Never closer than the terminal lets a stop stand, 0 without
-// NOTE: a stop.
+// or Stop points without a band. Never closer than the terminal lets a stop stand, 0 without
+// a stop.
 func (self *Swing) reserve(buy bool) types.Double {
 	broker, conf := &self.broker, &self.Conf
 	if conf.Stops == ExitNone {
@@ -238,8 +212,8 @@ func (self *Swing) reserve(buy bool) types.Double {
 }
 
 // NOTE: protect moves the trailing stop after the price, only towards the profit, and watches the
-// NOTE: target: once the price has reached it the stop follows the price at the pullback, a fixed
-// NOTE: take profit closes the position there. It is false when the position is closed here.
+// target: once the price has reached it the stop follows the price at the pullback, a fixed
+// take profit closes the position there. It is false when the position is closed here.
 func (self *Swing) protect(current *Position) bool {
 	broker, tick := &self.broker, self.In.Tick
 	buy := current.Side > 0
@@ -278,7 +252,7 @@ func (self *Swing) protect(current *Position) bool {
 }
 
 // NOTE: waiting names what Swing waits for before its first trade: the window, then a period of
-// NOTE: the filter, then the price beyond the band or, without a band, the first turn of the line.
+// the filter, then the price beyond the band or, without a band, the first turn of the line.
 func (self *Swing) waiting() string {
 	line, on := self.In.Line, self.In.Band.On
 	if !line.Begun && !line.Plain {

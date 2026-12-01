@@ -1,7 +1,6 @@
 package series
 
 import (
-	"errors"
 	"fmt"
 
 	"orion.io/tools/metabox/pkg/market/quote"
@@ -35,14 +34,9 @@ var (
 func (self *Bars) Init(init *synapse.Init) error {
 	var err error
 	self.Free()
-	if init == nil || init.Arena == nil {
-		return errors.New("unexpected <nil> arena")
-	} else if self.In.In == nil {
-		return errors.New("unexpected <nil> input 'In'")
-	} else if seconds := self.Conf.Timeframe.Seconds(init.Settings.Timeframe); seconds <= 0 {
+	if seconds := self.Conf.Timeframe.Seconds(init.Settings.Timeframe); seconds <= 0 {
 		return fmt.Errorf("invalid timeframe (%v)", seconds)
-	} else if self.Out.Out, err = synapse.NewArray[synapse.Point](init.Arena,
-		self.Conf.Capacity); err != nil {
+	} else if self.Out.Out, err = synapse.NewArray[synapse.Point](self.Conf.Capacity); err != nil {
 		return fmt.Errorf("failed to create bar array: %w", err)
 	} else {
 		self.length = uint64(seconds) * quote.MaxMicrosecond

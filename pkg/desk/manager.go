@@ -12,6 +12,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 	"orion.io/tools/metabox/pkg/log"
+	"orion.io/tools/metabox/pkg/robots"
 )
 
 // NOTE: Manager owns the emulated terminals of the trading desk and keeps their settings
@@ -374,6 +375,23 @@ func (self *Manager) Spectra(id string, moment int64) (Plots, error) {
 		return Plots{Robots: []RobotPlots{}}, nil
 	}
 	return item.emulator.Spectra(moment), nil
+}
+
+// NOTE: State gives what the outputs of the blocks of a scheme robot of an emulator hold now.
+func (self *Manager) State(id, robot string) (robots.SchemeState, error) {
+	self.mutex.Lock()
+	item, err := self.find(id)
+	self.mutex.Unlock()
+	if err != nil {
+		return robots.SchemeState{}, fmt.Errorf("desk.State failed: %w", err)
+	} else if item.emulator == nil {
+		return robots.SchemeState{}, fmt.Errorf("desk.State failed: robot '%v' %w", robot,
+			ErrNotFound)
+	} else if state, err := item.emulator.State(robot); err != nil {
+		return robots.SchemeState{}, fmt.Errorf("desk.State failed: %w", err)
+	} else {
+		return state, nil
+	}
 }
 
 func (self *Manager) Trade(id string, request TradeRequest) (TradeResult, error) {

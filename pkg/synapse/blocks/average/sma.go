@@ -1,7 +1,6 @@
 package average
 
 import (
-	"errors"
 	"fmt"
 	"math"
 
@@ -9,7 +8,8 @@ import (
 )
 
 // NOTE: SMA is the simple moving average of the last Period values of its input: NaN until it has
-// them all. It takes every value pushed to the input since its last run.
+// them all. It takes every value pushed to the input since its last run, all of them again when the
+// input was reset.
 type SMA struct {
 	Conf struct {
 		Period int `default:"12" min:"1" max:"65536"`
@@ -22,7 +22,7 @@ type SMA struct {
 	}
 	values synapse.Array[synapse.Double]
 	sum    synapse.Double
-	pushed uint64
+	mark   synapse.ArrayMark
 }
 
 var (
@@ -33,30 +33,23 @@ var (
 func (self *SMA) Init(init *synapse.Init) error {
 	var err error
 	self.Free()
-	if init == nil || init.Arena == nil {
-		return errors.New("unexpected <nil> arena")
-	} else if self.In.In == nil {
-		return errors.New("unexpected <nil> input 'In'")
-	} else if self.Conf.Period < 1 {
-		return fmt.Errorf("invalid period (%v)", self.Conf.Period)
-	} else if self.values, err = synapse.NewArray[synapse.Double](init.Arena,
-		self.Conf.Period); err != nil {
+	if self.values, err = synapse.NewArray[synapse.Double](self.Conf.Period); err != nil {
 		return fmt.Errorf("failed to create average values: %w", err)
 	}
 	return nil
 }
 
 func (self *SMA) Run() error {
-	input := self.In.In
-	if pushed := input.Pushed(); pushed < self.pushed {
+	input, length := self.In.In, self.In.In.Length()
+	added, ok := input.Added(self.mark)
+	if !ok {
 		self.values.Reset()
-		self.sum, self.pushed = 0, 0
+		self.sum, added = 0, length
 	}
-	length := input.Length()
-	for index := length - min(int(input.Pushed()-self.pushed), length); index < length; index++ {
+	for index := length - min(added, length); index < length; index++ {
 		self.add(input.Get(index).Price)
 	}
-	self.pushed = input.Pushed()
+	self.mark = input.Mark()
 	if self.values.Length() < self.Conf.Period {
 		self.Out.Out = synapse.Double(math.NaN())
 	} else {
@@ -66,7 +59,7 @@ func (self *SMA) Run() error {
 }
 
 func (self *SMA) Free() {
-	self.values, self.sum, self.pushed = synapse.Array[synapse.Double]{}, 0, 0
+	self.values, self.sum, self.mark = synapse.Array[synapse.Double]{}, 0, synapse.ArrayMark{}
 	self.Out.Out = synapse.Double(math.NaN())
 }
 
