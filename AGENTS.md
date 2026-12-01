@@ -158,6 +158,23 @@
   its click is swallowed (`watchHold` in `workbench.js`, region `hold`). Electron moves the window
   in `main.js` (`drag:start:<dx>,<dy>` ... `drag:end`), `gui.c` calls `gtk_window_begin_move_drag`.
   Stand: `scripts/dragcheck.js` (X11, xdotool, Electron).
+- Windows of dock groups (`popouts.js`, `popout.html`): a tab or a tab strip dropped outside the
+  window opens a dockview popout group; Electron makes it a frameless child of the main window
+  (`popoutOptions` in `main.js`, preload set explicitly). The page of the popout runs nothing:
+  views stay in the main page, their DOM moves there. The empty part of its tab strip is the
+  title bar (`drag:start` / `drag:end`); while it moves, `main.js` sends `metabox:dock`
+  (`move`, `drop`, `cancel`) with the window under the cursor, the main page marks the drop
+  place and moves all panels there on release. Ctrl keeps the window floating.
+- A tab dropped into another window: X11 never delivers that HTML5 `drop`, so `dragend` places
+  it itself (the last dockview overlay, else `workbench.dropPlace`); `metaboxGui.cursor()` gives
+  the screen point and the window under it.
+- Popouts are saved in the layout (`popoutGroups`) and reopened at start; the layout is saved on
+  `beforeunload` and then frozen, because dockview closes popouts on unload. Where windows are
+  not supported (WebKitGTK, WebView2) `popouts.adapt` turns them into floating groups. In a
+  browser the menu item "Move to New Window" works, tear-off by drag may hit the popup blocker.
+- Menus of `menu.js` open in the document of their target (`menus.watch(window)` per window);
+  new code that builds DOM for a panel uses `element.ownerDocument`, not `document`.
+  Stand: `scripts/windowcheck.js` (X11, xdotool, Electron).
 
 ## Database versions
 
@@ -271,7 +288,9 @@
 - The stands: `scripts/uishots.js` (every screen of the UI with a mocked API, scenes in
   `scripts/uishots/scenes.js`, `make shots`), `scripts/deskcheck.js` (robots, replay, chart on
   the real server, `make deskcheck`, see "Check stand of the robots"), `scripts/uiaudit.js` (the
-  design rules of the UI), the Go tests and benchmarks (`make test`, `stress`, `profile`).
+  design rules of the UI), `scripts/dragcheck.js` (title bar drag), `scripts/windowcheck.js`
+  (windows of dock groups: tear-off, docking, restore), the Go tests and benchmarks
+  (`make test`, `stress`, `profile`).
 - A question of the user that came twice ("why does the robot not trade at once", "the pane
   jumps when I zoom") gets a line or a check of a stand, so the next answer is one run.
 - A stand writes its output outside the source tree (`/tmp`, `../metabox-build`), prints `ok` /

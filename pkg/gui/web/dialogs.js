@@ -219,9 +219,10 @@ const dialogs = (() => {
     return gui ? gui.engine === "electron" : Boolean(window.chrome && window.chrome.webview);
   }
 
+  // NOTE: The windows of dock groups (popouts.js) are searched too: their views live in this page.
   function portalDocuments() {
     return [...portals.values()].filter((portal) => portal.attached && !portal.child.closed)
-      .map((portal) => portal.child.document);
+      .map((portal) => portal.child.document).concat(popouts.documents());
   }
 
   function patchLookups() {
@@ -303,6 +304,7 @@ const dialogs = (() => {
   function updateShades() {
     const list = [...portals.values()];
     shade(document, list.length > 0);
+    popouts.documents().forEach((target) => shade(target, list.length > 0));
     list.forEach((portal, index) => {
       if (portal.attached && !portal.child.closed) {
         shade(portal.child.document, index < list.length - 1);
@@ -470,7 +472,7 @@ const dialogs = (() => {
     }
   }
 
-  if (separateWindows()) {
+  if (separateWindows() || popouts.supported()) {
     patchLookups();
   }
   window.dialogWindows = { attach };

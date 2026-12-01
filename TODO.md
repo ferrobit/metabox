@@ -6,6 +6,33 @@ The running plan of the current work: every request and every remark found
 on the way goes here first. Done items stay until the next commit, then
 move to the sections below.
 
+### Now: windows of dock panels (2026-12-01)
+
+Asked: a tab or panel dragged outside the window opens in a new window; a
+window dragged onto the main window or onto another window docks there;
+all windows are saved on close and come back with their content at start.
+
+- [x] Tab or tab strip dropped outside: a window of its own (dockview
+      popout, frameless child of the main window in Electron).
+- [x] The tab strip of the window is its title bar; over another window
+      the drop place is marked, release docks all its panels there; Ctrl
+      keeps it floating.
+- [x] A tab dragged from a window into another window or back to the
+      main window; an empty window closes.
+- [x] Menu items "Move to New Window" and "Move to Main Window".
+- [x] Theme, title, window buttons, shortcuts and menus in the windows.
+- [x] Windows saved in the layout and restored at start with content;
+      without window support they become floating groups.
+- [x] Stand: scripts/windowcheck.js.
+- [ ] Windows (WebView2): popout.html in NewWindowRequested of
+      gui_windows.c and docking on WM_EXITSIZEMOVE.
+- [ ] Check on the real KDE desktop of the user (X11 and XWayland).
+- [ ] Remark (user, KDE Wayland): windows do not snap to the screen
+      edges. Only a move by the window manager snaps (empty title bar of
+      the main window, frames of dialogs); our own move (tab strip of a
+      dock window, press on a title bar button) does not. Options: own
+      magnet and tiling in startDrag, or a native move for dock windows.
+
 ### Now: keys of the debug toolbar (2026-12-01)
 
 Asked: keys for the debug toolbar of the test data chart: F5 Start and
@@ -453,9 +480,17 @@ Asked: do everything the review of the blocks proposed.
 
 ### Remarks found on the way
 
-- [ ] Keys: menus of menu.js are drawn in the main page, so a context
-      menu in a dialog that is its own window (Electron, WebView2) would
-      open behind it. The keyboard editor uses buttons on the rows.
+- [ ] Keys: menus of menu.js open in the document of their target now,
+      but a modal dialog (its own window or not) stays in the top layer
+      above them. The keyboard editor uses buttons on the rows.
+- [ ] Dock windows: WebKitGTK has no window.open, so no windows there; a
+      browser may block a window opened by a drag (no user activation).
+- [ ] Dock windows: they are children of the main window (always above
+      it, minimized with it); independent windows are an option.
+- [ ] Dock windows: the drop zones of a window moved over another one are
+      25% of the group (workbench.dropPlace), not the dockview overlay.
+- [ ] Dock windows: charts in a window while the main window is
+      minimized (requestAnimationFrame of the main page) not checked.
 - [ ] Keys: the commands of the scheme (Undo, Redo, Delete Selected,
       Select All) are in the palette too and act on the last scheme.
 - [ ] Keys: no export or import of the rules of the user (the JSON view

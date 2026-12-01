@@ -16,6 +16,7 @@ window.metaboxGui = {
     node: process.versions.node, v8: process.versions.v8 },
   maximized: false,
   listeners: [],
+  dockListeners: [],
   post(message) {
     const text = String(message);
     if (text.startsWith("region:")) {
@@ -29,6 +30,15 @@ window.metaboxGui = {
       listener(this.maximized);
     }
   },
+  // NOTE: Only the main window gets these: where a dragged window of a dock group is (main.js).
+  onDock(info) {
+    for (const listener of this.dockListeners) {
+      listener(info);
+    }
+  },
+  cursor() {
+    return ipcRenderer.invoke("metabox:cursor");
+  },
   chooseFolder(start) {
     return ipcRenderer.invoke("metabox:choose", "folder", start || "");
   },
@@ -41,6 +51,7 @@ window.metaboxGui = {
 };
 
 ipcRenderer.on("metabox:state", (event, maximized) => window.metaboxGui.onState(maximized));
+ipcRenderer.on("metabox:dock", (event, info) => window.metaboxGui.onDock(info));
 
 window.addEventListener("DOMContentLoaded", () => {
   const style = document.createElement("style");

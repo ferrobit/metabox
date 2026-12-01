@@ -92,10 +92,10 @@ const workbench = (() => {
 
   // NOTE: Where a dragged button of a side view would land in the dock: the group under the pointer and
   // the part of it (an edge puts the view next to the group, the middle and the tab strip put it among
-  // the tabs), or an edge of the whole dock. Returns null outside of the dock.
-  function dropPlace(frame, event) {
+  // the tabs), or with edges an edge of the whole dock. Returns null outside of the dock. The frame may
+  // lie in a window of a dock group (popouts.js), which drops the tabs of a dragged window this way.
+  function dropPlace(frame, x, y, edges) {
     const outer = frame.getBoundingClientRect();
-    const [x, y] = [event.clientX, event.clientY];
     if (x < outer.left || x > outer.right || y < outer.top || y > outer.bottom) {
       return null;
     }
@@ -104,7 +104,7 @@ const workbench = (() => {
       top: zone === "bottom" ? rect.top + rect.height / 2 : rect.top,
       width: zone === "left" || zone === "right" ? rect.width / 2 : rect.width,
       height: zone === "top" || zone === "bottom" ? rect.height / 2 : rect.height });
-    const edge = x - outer.left < DOCK_EDGE ? "left" : outer.right - x < DOCK_EDGE ? "right" :
+    const edge = !edges ? "" : x - outer.left < DOCK_EDGE ? "left" : outer.right - x < DOCK_EDGE ? "right" :
       y - outer.top < DOCK_EDGE ? "top" : outer.bottom - y < DOCK_EDGE ? "bottom" : "";
     if (edge) {
       const strip = part(outer, edge);
@@ -113,7 +113,7 @@ const workbench = (() => {
       left: edge === "right" ? outer.right - outer.width * DOCK_SHARE : strip.left,
       top: edge === "bottom" ? outer.bottom - outer.height * DOCK_SHARE : strip.top };
     }
-    const node = document.elementFromPoint(x, y);
+    const node = frame.ownerDocument.elementFromPoint(x, y);
     const group = node ? dock.groups.find((item) => item.element.contains(node)) : null;
     if (!group) {
       return null;
@@ -150,7 +150,7 @@ const workbench = (() => {
       if (!side()) {
         return;
       }
-      show(dropPlace(frame, event));
+      show(dropPlace(frame, event.clientX, event.clientY, true));
       if (place) {
         event.preventDefault();
         event.stopPropagation();
@@ -158,7 +158,7 @@ const workbench = (() => {
       }
     }, true);
     frame.addEventListener("dragleave", (event) => {
-      if (place && !dropPlace(frame, event)) {
+      if (place && !dropPlace(frame, event.clientX, event.clientY, true)) {
         show(null);
       }
     }, true);
@@ -426,5 +426,5 @@ const workbench = (() => {
 
   document.addEventListener("DOMContentLoaded", create);
   document.addEventListener("DOMContentLoaded", createWindowControls);
-  return { refresh, watchEdges };
+  return { refresh, watchEdges, dropPlace };
 })();

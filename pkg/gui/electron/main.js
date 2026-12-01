@@ -6,7 +6,10 @@ const path = require("node:path");
 
 const GEOMETRY_MARKER = "metabox-geometry";
 const MINIMUM_SIZE = 320;
+const POPOUT_MINIMUM_WIDTH = 240;
+const POPOUT_MINIMUM_HEIGHT = 120;
 const DRAG_PERIOD = 8;
+const MAIN_NAME = "main";
 
 function option(name, fallback) {
   const prefix = `--metabox-${name}=`;
@@ -36,8 +39,13 @@ const profile = option("profile", "");
 const geometry = parseGeometry(option("geometry", ""));
 let window = null;
 let closed = null;
-let dragTimer = null;
-let dragSize = null;
+let drag = null;
+const dragSizes = new WeakMap();
+// NOTE: The windows of the program that take part in docking: the main window and the windows of
+// dock groups (pkg/gui/web/popout.html), by name: "main" or the frame name the page opened it with.
+// Dialog windows are not among them. The order of focus stands for the order on the screen.
+const named = new Map();
+const focusOrder = [];
 
 if (profile) {
   app.setPath("userData", profile);
@@ -61,18 +69,69 @@ function openOutside(target) {
   }
 }
 
-function sendState() {
-  if (window && !window.isDestroyed()) {
-    window.webContents.send("metabox:state", window.isMaximized());
+function sendState(target) {
+  if (target && !target.isDestroyed()) {
+    target.webContents.send("metabox:state", target.isMaximized());
   }
 }
 
-function toggleMaximize() {
-  if (window.isMaximized()) {
-    window.unmaximize();
+function toggleMaximize(target) {
+  if (target.isMaximized()) {
+    target.unmaximize();
   } else {
-    window.maximize();
+    target.maximize();
   }
+}
+
+function track(target, name) {
+  named.set(target, name);
+  focusOrder.unshift(target);
+  target.on("focus", () => {
+    const index = focusOrder.indexOf(target);
+    if (index > 0) {
+      focusOrder.splice(index, 1);
+      focusOrder.unshift(target);
+    }
+  });
+  target.on("blur", () => {
+    if (drag && drag.window === target) {
+      stopDrag(false);
+    }
+  });
+  for (const event of ["maximize", "unmaximize", "restore", "enter-full-screen", "leave-full-screen"]) {
+    target.on(event, () => sendState(target));
+  }
+  target.on("closed", () => {
+    named.delete(target);
+    focusOrder.splice(focusOrder.indexOf(target), 1);
+  });
+}
+
+// NOTE: The window of the program under a point of the screen, the one in front when windows
+// overlap, and the point inside it. The dragged window itself is skipped.
+function windowAt(point, skip) {
+  for (const target of focusOrder) {
+    if (target === skip || target.isDestroyed() || !target.isVisible() || target.isMinimized()) {
+      continue;
+    }
+    const bounds = target.getContentBounds();
+    if (point.x >= bounds.x && point.x < bounds.x + bounds.width && point.y >= bounds.y &&
+      point.y < bounds.y + bounds.height) {
+      return { name: named.get(target), x: point.x - bounds.x, y: point.y - bounds.y };
+    }
+  }
+  return { name: "", x: 0, y: 0 };
+}
+
+// NOTE: All the logic of the dock lives in the page of the main window: it gets where a dragged
+// window of a dock group is and decides where its tabs go when it is dropped.
+function sendDock(phase, point) {
+  if (!window || window.isDestroyed() || !drag || drag.window === window) {
+    return;
+  }
+  const place = windowAt(point, drag.window);
+  window.webContents.send("metabox:dock", { phase, source: named.get(drag.window) || "", target: place.name,
+    x: place.x, y: place.y });
 }
 
 // NOTE: A press on a button of the title bar that starts to move drags the window by hand: the
@@ -84,30 +143,36 @@ function toggleMaximize() {
 // factor (Chromium converts the size to pixels and back), so every step sets the size it had.
 // The size read back may still differ by a pixel, so a size that close to the last drag is
 // taken as that size: many drags do not add up.
-function startDrag(moved) {
-  stopDrag();
+// NOTE: A window of a dock group is dragged the same way; on every step the page of the main window
+// learns which window of the program is under the cursor ("metabox:dock" move), and on "drag:end"
+// where the window was dropped (drop). A drag that ends without the page (blur) is cancelled.
+function startDrag(target, moved) {
+  stopDrag(false);
   const [movedX, movedY] = moved.split(",").map((item) => Number.parseInt(item, 10) || 0);
   const now = screen.getCursorScreenPoint();
   const cursor = { x: now.x - movedX, y: now.y - movedY };
-  let [x, y] = window.getPosition();
-  const maximized = window.isMaximized();
-  const size = maximized ? window.getNormalBounds() : window.getBounds();
+  let [x, y] = target.getPosition();
+  const maximized = target.isMaximized();
+  const size = maximized ? target.getNormalBounds() : target.getBounds();
+  let dragSize = dragSizes.get(target);
   if (!dragSize || Math.abs(size.width - dragSize.width) > 2 || Math.abs(size.height - dragSize.height) > 2) {
     dragSize = { width: size.width, height: size.height };
+    dragSizes.set(target, dragSize);
   }
   if (maximized) {
-    const bounds = window.getBounds();
-    const normal = window.getNormalBounds();
+    const bounds = target.getBounds();
+    const normal = target.getNormalBounds();
     const share = bounds.width > 0 ? (cursor.x - bounds.x) / bounds.width : 0.5;
     x = Math.round(cursor.x - share * normal.width);
     y = cursor.y - Math.min(cursor.y - bounds.y, normal.height - 1);
-    window.unmaximize();
+    target.unmaximize();
   }
   const offset = { x: cursor.x - x, y: cursor.y - y };
   let last = null;
-  dragTimer = setInterval(() => {
-    if (!window || window.isDestroyed()) {
-      stopDrag();
+  drag = { window: target, timer: null };
+  drag.timer = setInterval(() => {
+    if (target.isDestroyed()) {
+      stopDrag(false);
       return;
     }
     const point = screen.getCursorScreenPoint();
@@ -115,15 +180,20 @@ function startDrag(moved) {
       return;
     }
     last = point;
-    window.setBounds({ x: point.x - offset.x, y: point.y - offset.y, ...dragSize });
+    target.setBounds({ x: point.x - offset.x, y: point.y - offset.y, ...dragSize });
+    sendDock("move", point);
   }, DRAG_PERIOD);
 }
 
-function stopDrag() {
-  if (dragTimer) {
-    clearInterval(dragTimer);
-    dragTimer = null;
+function stopDrag(drop) {
+  if (!drag) {
+    return;
   }
+  clearInterval(drag.timer);
+  if (!drag.window.isDestroyed()) {
+    sendDock(drop ? "drop" : "cancel", screen.getCursorScreenPoint());
+  }
+  drag = null;
 }
 
 // NOTE: A dialog of the page gets a window of its own (pkg/gui/web/dialog.html): a modal child of
@@ -134,6 +204,43 @@ function dialogWindow(target) {
   } catch {
     return false;
   }
+}
+
+function popoutWindow(target) {
+  try {
+    return sameOrigin(target) && new URL(target).pathname === "/popout.html";
+  } catch {
+    return false;
+  }
+}
+
+// NOTE: A dock group dragged out of the window gets a window of its own (pkg/gui/web/popout.html):
+// frameless like the main window, its tab strip is the title bar. It belongs to the main window, so
+// it stays above it like a tool window of an IDE and goes away with it. The page gives its place.
+function popoutOptions() {
+  const options = { parent: window, frame: false, show: true, minWidth: POPOUT_MINIMUM_WIDTH,
+    minHeight: POPOUT_MINIMUM_HEIGHT, fullscreenable: false, autoHideMenuBar: true,
+    backgroundColor: nativeTheme.shouldUseDarkColors ? "#181818" : "#f8f8f8",
+    webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: false, nodeIntegration: false,
+      sandbox: false, spellcheck: false } };
+  if (icon) {
+    options.icon = icon;
+  }
+  return options;
+}
+
+function watchPopout(child, name) {
+  track(child, name);
+  child.webContents.setWindowOpenHandler(({ url: target }) => {
+    openOutside(target);
+    return { action: "deny" };
+  });
+  child.webContents.on("will-navigate", (event, target) => {
+    if (!popoutWindow(target)) {
+      event.preventDefault();
+      openOutside(target);
+    }
+  });
 }
 
 function dialogOptions() {
@@ -167,12 +274,9 @@ function createWindow() {
     window.maximize();
   }
   window.once("ready-to-show", () => window.show());
-  for (const name of ["maximize", "unmaximize", "restore", "enter-full-screen", "leave-full-screen"]) {
-    window.on(name, sendState);
-  }
-  window.on("blur", stopDrag);
+  track(window, MAIN_NAME);
   window.on("close", () => {
-    stopDrag();
+    stopDrag(false);
     const bounds = window.getNormalBounds();
     closed = { ...bounds, maximized: window.isMaximized() };
   });
@@ -180,11 +284,18 @@ function createWindow() {
     if (dialogWindow(target)) {
       return { action: "allow", overrideBrowserWindowOptions: dialogOptions() };
     }
+    if (popoutWindow(target)) {
+      return { action: "allow", overrideBrowserWindowOptions: popoutOptions() };
+    }
     openOutside(target);
     return { action: "deny" };
   });
-  window.webContents.on("did-create-window", (child) => {
+  window.webContents.on("did-create-window", (child, details) => {
     child.removeMenu();
+    if (popoutWindow(details.url)) {
+      watchPopout(child, details.frameName);
+      return;
+    }
     // NOTE: modal alone does not block the parent under every window manager (Wayland).
     // NOTE: KWin may still raise the parent above the dialog when it is clicked, so a parent that
     // gets the focus hands it to its dialog at once.
@@ -227,28 +338,29 @@ function createWindow() {
 }
 
 ipcMain.on("metabox:command", (event, name) => {
-  if (!window || event.sender !== window.webContents) {
+  const target = BrowserWindow.fromWebContents(event.sender);
+  if (!target || !named.has(target)) {
     return;
   }
   if (name.startsWith("drag:start:")) {
-    startDrag(name.slice(11));
+    startDrag(target, name.slice(11));
     return;
   }
   switch (name) {
     case "minimize":
-      window.minimize();
+      target.minimize();
       break;
     case "maximize":
-      toggleMaximize();
+      toggleMaximize(target);
       break;
     case "close":
-      window.close();
+      target.close();
       break;
     case "state":
-      sendState();
+      sendState(target);
       break;
     case "drag:end":
-      stopDrag();
+      stopDrag(true);
       break;
     case "theme:system":
     case "theme:dark":
@@ -256,6 +368,15 @@ ipcMain.on("metabox:command", (event, name) => {
       nativeTheme.themeSource = name.slice(6);
       break;
   }
+});
+
+// NOTE: Where a tab dragged out of the dock was dropped: the point of the screen, the window of the
+// program there ("" outside of them all: the page gives the tab a window of its own) and the point
+// inside that window.
+ipcMain.handle("metabox:cursor", () => {
+  const point = screen.getCursorScreenPoint();
+  const place = windowAt(point, null);
+  return { x: point.x, y: point.y, window: place.name, clientX: place.x, clientY: place.y };
 });
 
 ipcMain.handle("metabox:choose", async (event, kind, start) => {

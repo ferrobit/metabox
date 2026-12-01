@@ -95,6 +95,7 @@ const systemDark = window.matchMedia ? window.matchMedia("(prefers-color-scheme:
 const themeListeners = new Set();
 let dock = null;
 let saveTimer = 0;
+let layoutFrozen = false;
 let centerGroup = null;
 let sweeping = false;
 
@@ -1649,14 +1650,33 @@ class HeaderActions {
     this.maximize = iconButton("maximize", "Maximize group", () => toggleMaximize(this.group.activePanel));
     this.extra = element("span", "view-actions");
     this.owner = null;
+    this.windowButtons = element("span", "popout-controls");
+    this.windowButtons.hidden = true;
+    for (const [name, title] of [["minimize", "Minimize"], ["maximize", "Maximize"], ["close", "Close Window"]]) {
+      const button = element("button", `window-control window-${name}`);
+      button.type = "button";
+      button.title = title;
+      button.setAttribute("aria-label", title);
+      button.dataset.window = name;
+      button.append(element("span", `codicon codicon-chrome-${name}`));
+      button.addEventListener("click", (event) => {
+        event.stopPropagation();
+        const controls = popouts.controls(this.group);
+        if (controls) {
+          controls.post(name);
+        }
+      });
+      this.windowButtons.append(button);
+    }
     this.element.append(this.extra,
       iconButton("split", "Split Right (Ctrl+\\)", () => splitPanel(this.group.activePanel, "right")),
       this.maximize,
       iconButton("more", "More actions…", (event) => {
         const rect = event.currentTarget.getBoundingClientRect();
-        menus.context({ preventDefault() {}, stopPropagation() {}, clientX: rect.left, clientY: rect.bottom },
-          () => tabMenu(this.group.activePanel));
-      }));
+        menus.context({ preventDefault() {}, stopPropagation() {}, target: event.currentTarget, clientX: rect.left,
+          clientY: rect.bottom }, () => tabMenu(this.group.activePanel));
+      }),
+      this.windowButtons);
     this.refresh();
     this.subscription = dock.onDidMaximizedGroupChange ? dock.onDidMaximizedGroupChange(() => this.refresh()) : null;
   }
@@ -1666,6 +1686,14 @@ class HeaderActions {
     const maximized = this.group.api.isMaximized();
     setIcon(this.maximize, maximized ? "restore" : "maximize");
     this.maximize.title = maximized ? "Restore group" : "Maximize group";
+    this.maximize.hidden = this.group.api.location.type === "popout";
+    const controls = popouts.controls(this.group);
+    this.windowButtons.hidden = !controls;
+    if (controls) {
+      const button = this.windowButtons.querySelector("[data-window=maximize]");
+      button.firstChild.className = `codicon codicon-chrome-${controls.maximized ? "restore" : "maximize"}`;
+      button.title = controls.maximized ? "Restore" : "Maximize";
+    }
     const panel = this.group.activePanel;
     const owner = panel && isSidePanel(panel) ? views.get(panel.id) || null : null;
     if (owner !== this.owner) {
@@ -1741,6 +1769,7 @@ function panelLayoutItems(panel) {
   const canSplit = isSymbolPanel(panel) || panel.group.panels.length > 1;
   const maximized = panel.api.isMaximized();
   const floating = panel.api.location && panel.api.location.type === "floating";
+  const popout = panel.api.location && panel.api.location.type === "popout";
   return [
     ...Object.keys(SIDES).map((side) => ({ label: SIDES[side].label, disabled: !canSplit,
       shortcut: side === "right" ? keybindings.label("window.splitRight") :
@@ -1751,6 +1780,8 @@ function panelLayoutItems(panel) {
       action: () => toggleMaximize(panel) },
     { label: floating ? "Dock Floating Window" : "Move to Floating Window",
       action: () => floating ? dockPanel(panel) : floatPanel(panel) },
+    { label: popout ? "Move to Main Window" : "Move to New Window", hidden: !popouts.supported(),
+      action: () => popout ? popouts.dockBack(panel) : popouts.detach(panel) },
     "-",
     { label: "Color", submenu: ACCENTS.map(([label, color]) => ({ label, checked: accent === color,
       swatch: color || "currentColor", action: () => setAccent(panel, color) })) },
@@ -2256,7 +2287,7 @@ function restoreLayout() {
   const saved = storageGet(LAYOUT_KEY);
   if (saved) {
     try {
-      dock.fromJSON(migrateLayout(JSON.parse(saved)));
+      dock.fromJSON(popouts.adapt(migrateLayout(JSON.parse(saved))));
       if (dock.panels.length !== 0) {
         syncGroups();
         return;
@@ -2268,15 +2299,20 @@ function restoreLayout() {
   defaultLayout();
 }
 
+function saveLayout() {
+  clearTimeout(saveTimer);
+  try {
+    storageSet(LAYOUT_KEY, JSON.stringify(dock.toJSON()));
+  } catch (error) {
+    console.warn("metabox: layout not saved", error);
+  }
+}
+
 function scheduleSave() {
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => {
-    try {
-      storageSet(LAYOUT_KEY, JSON.stringify(dock.toJSON()));
-    } catch (error) {
-      console.warn("metabox: layout not saved", error);
-    }
-  }, 300);
+  if (!layoutFrozen) {
+    saveTimer = setTimeout(saveLayout, 300);
+  }
 }
 
 function resetLayout() {
@@ -4291,6 +4327,7 @@ function createDock() {
     },
     createWatermarkComponent: () => new Watermark(),
     closeEmptyGroups: false,
+    popoutUrl: popouts.POPOUT_URL,
   });
   dock = component.api;
   dock.onDidMutateLayout(sweepGroups);
@@ -4298,8 +4335,24 @@ function createDock() {
     scheduleSave();
     refreshHeaders();
     syncGroups();
+    popouts.refresh();
   });
-  dock.onDidActivePanelChange(() => refreshHeaders());
+  dock.onDidActivePanelChange(() => {
+    refreshHeaders();
+    popouts.refresh();
+  });
+  dock.onDidPopoutGroupPositionChange(scheduleSave);
+  dock.onDidPopoutGroupSizeChange(() => {
+    scheduleSave();
+    refreshHeaders();
+  });
+  popouts.attach();
+  // NOTE: The windows of dock groups close with the page and hand their tabs back to the main
+  // window; the layout saved just before keeps them for the next start.
+  window.addEventListener("beforeunload", () => {
+    saveLayout();
+    layoutFrozen = true;
+  });
 }
 
 // NOTE: Without the demo its terminals, robots and test runs are gone: the panels that showed them are

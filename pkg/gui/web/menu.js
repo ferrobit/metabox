@@ -26,13 +26,14 @@ const menus = (() => {
   function place(element, x, y, anchor) {
     const width = element.offsetWidth;
     const height = element.offsetHeight;
+    const view = element.ownerDocument.defaultView || window;
     let left = x;
     let top = y;
-    if (left + width > window.innerWidth - 4) {
-      left = anchor ? anchor.left - width : window.innerWidth - width - 4;
+    if (left + width > view.innerWidth - 4) {
+      left = anchor ? anchor.left - width : view.innerWidth - width - 4;
     }
-    if (top + height > window.innerHeight - 4) {
-      top = Math.max(4, window.innerHeight - height - 4);
+    if (top + height > view.innerHeight - 4) {
+      top = Math.max(4, view.innerHeight - height - 4);
     }
     element.style.left = `${Math.max(4, left)}px`;
     element.style.top = `${Math.max(4, top)}px`;
@@ -63,36 +64,38 @@ const menus = (() => {
       return;
     }
     const rect = row.getBoundingClientRect();
-    show(item.submenu, rect.right - 2, rect.top - 4, level + 1, rect);
+    show(item.submenu, rect.right - 2, rect.top - 4, level + 1, rect, row.ownerDocument);
   }
 
-  function show(items, x, y, level, anchor) {
+  // NOTE: A menu opens in the document of what opened it: the main window or a window of a dock group.
+  function show(items, x, y, level, anchor, host) {
     closeFrom(level);
     const list = resolve(items);
-    const element = document.createElement("div");
+    const target = host || document;
+    const element = target.createElement("div");
     element.className = "menu";
     element.setAttribute("role", "menu");
     const entry = { element, rows: [], items: [], active: -1 };
     for (const item of list) {
       if (item === "-") {
-        const line = document.createElement("div");
+        const line = target.createElement("div");
         line.className = "menu-separator";
         element.append(line);
         continue;
       }
-      const row = document.createElement("div");
+      const row = target.createElement("div");
       row.className = "menu-item";
       row.setAttribute("role", "menuitem");
       if (item.disabled) {
         row.classList.add("disabled");
       }
-      const check = document.createElement("span");
+      const check = target.createElement("span");
       check.className = "menu-check";
       check.textContent = item.checked ? "✓" : "";
-      const label = document.createElement("span");
+      const label = target.createElement("span");
       label.className = "menu-label";
       label.textContent = item.label;
-      const hint = document.createElement("span");
+      const hint = target.createElement("span");
       hint.className = "menu-hint";
       hint.textContent = item.submenu ? "›" : item.shortcut || "";
       if (item.swatch) {
@@ -119,7 +122,7 @@ const menus = (() => {
     }
     element.addEventListener("contextmenu", (event) => event.preventDefault());
     element.addEventListener("pointerdown", (event) => event.stopPropagation());
-    document.body.append(element);
+    target.body.append(element);
     open.push(entry);
     place(element, x, y, anchor);
     return element;
@@ -137,14 +140,18 @@ const menus = (() => {
     return entry.active;
   }
 
-  document.addEventListener("pointerdown", () => {
-    if (open.length !== 0) {
-      closeAll();
-    }
-  });
-  window.addEventListener("blur", () => closeAll());
-  window.addEventListener("resize", () => closeAll());
-  document.addEventListener("keydown", (event) => {
+  function watch(view) {
+    view.document.addEventListener("pointerdown", () => {
+      if (open.length !== 0) {
+        closeAll();
+      }
+    });
+    view.addEventListener("blur", () => closeAll());
+    view.addEventListener("resize", () => closeAll());
+    view.document.addEventListener("keydown", navigate, true);
+  }
+
+  function navigate(event) {
     if (open.length === 0) {
       return;
     }
@@ -178,19 +185,19 @@ const menus = (() => {
     }
     event.preventDefault();
     event.stopPropagation();
-  }, true);
+  }
 
   function context(event, items) {
     event.preventDefault();
     event.stopPropagation();
     closeAll();
-    show(items, event.clientX, event.clientY, 0);
+    show(items, event.clientX, event.clientY, 0, undefined, event.target && event.target.ownerDocument);
   }
 
   function dropdown(button, items, onClose) {
     closeAll();
     const rect = button.getBoundingClientRect();
-    show(items, rect.left, rect.bottom, 0);
+    show(items, rect.left, rect.bottom, 0, undefined, button.ownerDocument);
     onCloseAll = onClose;
   }
 
@@ -198,7 +205,8 @@ const menus = (() => {
     return open.length !== 0;
   }
 
-  return { context, dropdown, closeAll, isOpen };
+  watch(window);
+  return { context, dropdown, closeAll, isOpen, watch };
 })();
 
 function createMenubar(element, entries) {
