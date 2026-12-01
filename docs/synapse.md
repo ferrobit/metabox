@@ -392,8 +392,11 @@ at the seam of the window (`ends` makes the ends meet, not their slopes), and a 
 cuts the short harmonics that draw the kink: the restored price bends near both ends, at the
 last point too, which is the one a trade looks at.
 The waves of `Wavelet` fade with time (`Cycles` periods), so the curve restored from them is
-right only near the last point. A low-pass curve keeps the line; a cycle (band) leaves it out
-(`Conf.Line` false).
+right only near the last point. Check (`wavelet-filter.msh`, a tick a second, a slow wave of
+170, 300 or 450 s plus one of 20 s, the error of the low pass in % of the slow amplitude, the
+last point / the median of the curve): a History of 1 min gives 21/11, 7/4 and 5/3, of 10 min
+26/65, 53/66 and 35/73; `Cycles` (4, 8, 16) and `Trend` of the wavelet hardly matter. A
+low-pass curve keeps the line; a cycle (band) leaves it out (`Conf.Line` false).
 
 ## Schemes and the editor
 
@@ -450,6 +453,10 @@ folder (`synapse.SchemeFileExtension`); a `.json` of that folder opens too.
     scheme being built has them.
   - A scheme with problems opens the dialog Problems in the Scheme File: the list, then
     Open Anyway (Load Anyway) or Cancel.
+- Sample files lie in `docs/scheme_samples/`; `TestParseScheme_Samples` opens and runs each
+  of them. `wavelet-filter.msh`: Bid, History (1 min), Wavelet (`Cycles` 8), a low pass at
+  1 min, Restore; the restored price is a curve in the pane Restored price, the spectra of the
+  wavelet and of the filter lie in panes of their own (a pane draws one spectrum).
 
 The editor in the web UI (`pkg/gui/web/synapse.js`, AntV X6 and dagre in `vendor`):
 
@@ -553,3 +560,5 @@ position as side, volume and price; the tooltip has the whole value.
 - The restored price bends at the ends of the window (Restored curve): the last point, the
   one a trade uses, is off by 10-20% of a slow wave that is not a harmonic.
 - Saved schemes with `generic.Accum` show a block that is missing: replace it by `History`.
+- No block takes the last point of a series (`Array[Point]` to `Double`): a restored price is
+  only a curve of the moment (`Curve`), not a line over time (`Line`).

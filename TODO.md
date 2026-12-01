@@ -6,6 +6,23 @@ The running plan of the current work: every request and every remark found
 on the way goes here first. Done items stay until the next commit, then
 move to the sections below.
 
+### Now: sample scheme wavelet, filter, restore (2026-12-01)
+
+Asked: a scheme file that takes the bid, its wavelet, filters the waves,
+restores the price into a pane under the prices and shows the spectrum of
+the wavelet and the filtered one on the same chart.
+
+- [x] `docs/scheme_samples/wavelet-filter.msh`: 9 blocks, 9 links, places
+      of Arrange; History 1 min, Wavelet Cycles 8, low pass 1 min.
+- [x] `TestParseScheme_Samples`: every sample opens without problems and
+      runs; the restored last point of the sample stays within 15% of a
+      slow wave of 300 s.
+- [ ] A pane draws one spectrum: the two spectra take two panes.
+- [ ] The curve restored from wavelets is right near the last point only:
+      over 10 min it is off by 50-70% of the slow wave (docs, Restored
+      curve). A block `Last` (`Array[Point]` to `Double`) would draw the
+      right point as a line over time.
+
 ### Now: scheme files .msh (2026-12-01)
 
 Asked: a button to open a scheme file (the format of MetaBox, extension

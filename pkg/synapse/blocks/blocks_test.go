@@ -3,6 +3,8 @@ package blocks
 import (
 	"encoding/json"
 	"math"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -1087,6 +1089,58 @@ func TestParseScheme_Problems(t *testing.T) {
 		require.Equal(t, []synapse.SchemeProblem{{Place: "scheme",
 			Text: "scheme has a loop through block 'f1'"}}, file.Problems)
 		require.Len(t, file.Scheme.Links, 2)
+	}
+}
+
+func TestParseScheme_Samples(t *testing.T) {
+	registry, err := NewRegistry()
+	require.NoError(t, err)
+	paths, err := filepath.Glob("../../../docs/scheme_samples/*" + synapse.SchemeFileExtension)
+	require.NoError(t, err)
+	require.NotEmpty(t, paths)
+	for _, path := range paths {
+		data, err := os.ReadFile(path)
+		require.NoError(t, err)
+		file := synapse.ParseScheme(registry, data)
+		require.NotNil(t, file.Scheme, path)
+		require.Empty(t, file.Problems, path)
+		engine, err := synapse.NewEngine(registry, *file.Scheme)
+		require.NoError(t, err, path)
+		require.NoError(t, engine.Init(synapse.Init{Settings: robot.Settings{Timeframe: 5,
+			Chart: &testPicture{}}}), path)
+		for second := range uint64(120) {
+			require.NoError(t, engine.Run(testTick(second, 1+synapse.Double(second%7)/1000)), path)
+		}
+		engine.Free()
+	}
+	{
+		data, err := os.ReadFile("../../../docs/scheme_samples/wavelet-filter.msh")
+		require.NoError(t, err)
+		engine, err := synapse.NewEngine(registry, *synapse.ParseScheme(registry, data).Scheme)
+		require.NoError(t, err)
+		picture := &testPicture{}
+		require.NoError(t, engine.Init(synapse.Init{Settings: robot.Settings{Timeframe: 5,
+			Chart: picture}}))
+		defer engine.Free()
+		panes := make([]string, 0, len(picture.plots))
+		for _, plot := range picture.plots {
+			panes = append(panes, plot.Pane)
+		}
+		require.Equal(t, []string{"Wavelet spectrum", "Filtered spectrum", "Restored price"}, panes)
+		block, _ := engine.Find("restore")
+		restored := &block.(*transform.Restore).Out.Out
+		slow := func(seconds float64) float64 {
+			return 1.1 + 0.0002*seconds/600 + 0.001*math.Sin(2*math.Pi*seconds/300+0.7)
+		}
+		for second := range uint64(3600) {
+			price := slow(float64(second)) + 0.0003*math.Sin(2*math.Pi*float64(second)/20+1.3)
+			require.NoError(t, engine.Run(testTick(second, synapse.Double(price))))
+			if second%60 == 59 && second >= 1800 {
+				last := restored.Last()
+				require.InDelta(t, slow(float64(last.Time.Microsecond())/1e6), float64(last.Price),
+					0.00015)
+			}
+		}
 	}
 }
 
