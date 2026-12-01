@@ -6,6 +6,7 @@ import (
 	"reflect"
 
 	"orion.io/tools/metabox/pkg/synapse"
+	"orion.io/tools/metabox/pkg/synapse/blocks/chart"
 	"orion.io/tools/metabox/pkg/synapse/blocks/generic"
 	"orion.io/tools/metabox/pkg/synapse/blocks/market"
 	"orion.io/tools/metabox/pkg/synapse/blocks/transform"
@@ -20,6 +21,7 @@ func NewRegistry() (*synapse.Registry, error) {
 		plain[synapse.Point](registry),
 		plain[synapse.Tick](registry),
 		single(registry),
+		sinks(registry),
 	); err != nil {
 		return nil, fmt.Errorf("failed to register blocks: %w", err)
 	} else {
@@ -52,5 +54,11 @@ func single(registry *synapse.Registry) error {
 	return errors.Join(
 		add[transform.Fourier](registry),
 		add[transform.Wavelet](registry),
+	)
+}
+
+func sinks(registry *synapse.Registry) error {
+	return errors.Join(
+		add[chart.Spectrum](registry),
 	)
 }

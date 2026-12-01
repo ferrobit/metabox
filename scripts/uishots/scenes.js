@@ -354,7 +354,7 @@ const USER_THEME = { name: 'Night Owl', type: 'dark', colors: { 'editor.backgrou
   'list.activeSelectionBackground': '#234d70', 'list.hoverBackground': '#011d32', 'input.background': '#0b253a',
   'editorWidget.background': '#021320', 'charts.green': '#22da6e', 'charts.red': '#ef5350' } };
 
-// NOTE: Schemes of synapse come from the mock: Minimax has 7 blocks and 4 links, any other name is empty.
+// NOTE: Schemes of synapse come from the mock: Minimax has 8 blocks and 5 links, any other name is empty.
 // A block is found by its name on the scheme (bid1, accum2), a port by its id (out:Bid, in:In).
 const scheme = (name) => async (page) => {
   await page.evaluate((name) => openScheme(name), name);
@@ -1075,6 +1075,12 @@ const scenes = [
   { group: 'Scheme', name: 'scheme-drop-link',
     title: 'Accum dropped from the palette, linked from Tick (it becomes Accum[Tick]) and arranged',
     run: steps(minimax, schemeDrop('generic.Accum', 1000, 560), schemeLink('tick1', 'out:Tick', 'accum3', 'in:In'),
+      (page) => page.locator('.scheme-view .text-button', { hasText: 'Arrange' }).click(),
+      (page) => page.waitForTimeout(LAYOUT_PAUSE)) },
+  { group: 'Scheme', name: 'scheme-spectrum',
+    title: 'Spectrum dropped from the group Chart and linked from Wavelet, then arranged',
+    run: steps(minimax, schemeDrop('chart.Spectrum', 1000, 540),
+      schemeLink('wavelet1', 'out:Out', 'spectrum2', 'in:In'),
       (page) => page.locator('.scheme-view .text-button', { hasText: 'Arrange' }).click(),
       (page) => page.waitForTimeout(LAYOUT_PAUSE)) },
   { group: 'Scheme', name: 'scheme-select', title: 'Two blocks selected: Configure is off, Delete is on',

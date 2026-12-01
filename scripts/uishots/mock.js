@@ -844,8 +844,6 @@ const SYNAPSE_BLOCKS = [
         type: 'generic.Accum[quote.Double]',
         conf: [
           { name: 'Capacity', type: 'int', kind: 'int', default: 1024, factory: 1024, min: 1 },
-          { name: 'CapacityMin', type: 'int', kind: 'int', default: 0, factory: 0 },
-          { name: 'CapacityMax', type: 'int', kind: 'int', default: 0, factory: 0 },
         ],
         in: [{ name: 'In', type: '*quote.Double', kind: 'ptr' }],
         out: [{ name: 'Out', type: 'synapse.Array[quote.Double]', kind: 'struct' }],
@@ -854,8 +852,6 @@ const SYNAPSE_BLOCKS = [
         type: 'generic.Accum[quote.Point]',
         conf: [
           { name: 'Capacity', type: 'int', kind: 'int', default: 1024, factory: 1024, min: 1 },
-          { name: 'CapacityMin', type: 'int', kind: 'int', default: 0, factory: 0 },
-          { name: 'CapacityMax', type: 'int', kind: 'int', default: 0, factory: 0 },
         ],
         in: [{ name: 'In', type: '*quote.Point', kind: 'ptr' }],
         out: [{ name: 'Out', type: 'synapse.Array[quote.Point]', kind: 'struct' }],
@@ -864,8 +860,6 @@ const SYNAPSE_BLOCKS = [
         type: 'generic.Accum[quote.Tick]',
         conf: [
           { name: 'Capacity', type: 'int', kind: 'int', default: 1024, factory: 1024, min: 1 },
-          { name: 'CapacityMin', type: 'int', kind: 'int', default: 0, factory: 0 },
-          { name: 'CapacityMax', type: 'int', kind: 'int', default: 0, factory: 0 },
         ],
         in: [{ name: 'In', type: '*quote.Tick', kind: 'ptr' }],
         out: [{ name: 'Out', type: 'synapse.Array[quote.Tick]', kind: 'struct' }],
@@ -929,10 +923,26 @@ const SYNAPSE_BLOCKS = [
       },
     ],
   },
+  {
+    group: 'chart',
+    name: 'Spectrum',
+    variants: [
+      {
+        type: 'chart.Spectrum',
+        conf: [
+          { name: 'Scale', type: 'chart.Scale', kind: 'int', default: 'decibel', factory: 'decibel',
+            choices: ['decibel', 'linear'] },
+          { name: 'Floor', type: 'quote.Double', kind: 'float64', default: -60, factory: -60, min: -200, max: -1 },
+        ],
+        in: [{ name: 'In', type: '*synapse.Array[synapse.Wave]', kind: 'ptr' }],
+        out: [],
+      },
+    ],
+  },
 ];
 
 const SYNAPSE_SCHEMES = [
-  { name: 'Minimax', modified: Date.UTC(2026, 10, 30, 21, 40), blocks: 7 },
+  { name: 'Minimax', modified: Date.UTC(2026, 10, 30, 21, 40), blocks: 8 },
   { name: 'Spectrum lab', modified: Date.UTC(2026, 10, 29, 18, 5), blocks: 3 },
 ];
 
@@ -942,19 +952,22 @@ const SYNAPSE_MINIMAX = {
     { id: 'ask1', block: 'market.Ask', type: 'market.Ask', conf: {}, x: 40, y: 170 },
     { id: 'tick1', block: 'market.Tick', type: 'market.Tick', conf: {}, x: 40, y: 300 },
     { id: 'accum1', block: 'generic.Accum', type: 'generic.Accum[quote.Point]',
-      conf: { Capacity: 4096, CapacityMin: 0, CapacityMax: 0 }, x: 300, y: 40 },
+      conf: { Capacity: 4096 }, x: 300, y: 40 },
     { id: 'accum2', block: 'generic.Accum', type: 'generic.Accum[quote.Point]',
-      conf: { Capacity: 4096, CapacityMin: 0, CapacityMax: 0 }, x: 300, y: 190 },
+      conf: { Capacity: 4096 }, x: 300, y: 190 },
     { id: 'fourier1', block: 'transform.Fourier', type: 'transform.Fourier',
       conf: { Waves: 64, PeriodMin: '1s', PeriodMax: '10m', Trend: 'ends' }, x: 560, y: 0 },
     { id: 'wavelet1', block: 'transform.Wavelet', type: 'transform.Wavelet',
       conf: { Waves: 64, PeriodMin: '1s', PeriodMax: '10m', Cycles: 4, Trend: 'fit' }, x: 560, y: 150 },
+    { id: 'spectrum1', block: 'chart.Spectrum', type: 'chart.Spectrum', conf: { Scale: 'decibel', Floor: -60 },
+      x: 820, y: 0 },
   ],
   links: [
     { from: 'bid1.Out.Bid', to: 'accum1.In.In' },
     { from: 'ask1.Out.Ask', to: 'accum2.In.In' },
     { from: 'accum1.Out.Out', to: 'fourier1.In.In' },
     { from: 'accum1.Out.Out', to: 'wavelet1.In.In' },
+    { from: 'fourier1.Out.Out', to: 'spectrum1.In.In' },
   ],
 };
 

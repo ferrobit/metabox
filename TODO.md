@@ -31,7 +31,14 @@ move to the sections below.
       choices from `synapse.Chooser`; user defaults in
       `~/.config/metabox/synapse/defaults.json` (`PUT`/`DELETE
       /api/synapse/blocks/{name}/defaults`); `Period` and `Trend` as text.
-- [ ] Meaning of `Accum.Conf.CapacityMin` and `CapacityMax` (no defaults yet).
+- [x] `Accum.Conf.CapacityMin` and `CapacityMax` removed: limits of a value
+      are the tags `min` and `max` of its field.
+- [x] Block `chart.Spectrum` (group Chart, palette "Chart"): indicator in a
+      pane below the price, input `Array[Wave]` from Fourier or Wavelet,
+      `Conf.Scale` decibel or linear, `Conf.Floor` -60 dB; `Snapshot` copies
+      the waves for the chart.
+- [ ] Draw `chart.Spectrum` in a pane of the chart: needs a running scheme,
+      waves sent to the web in binary.
 
 ### Now: chart of test data, replay debugging, Minimax (2026-11-29)
 

@@ -148,6 +148,14 @@ a wave lasts.
   but the fading memory (`Cycles` periods). Relative bandwidth is `1 / (pi * Cycles)`.
 - About 1.7 us per tick for 64 waves, nothing is allocated.
 
+## Spectrum block
+
+`chart.Spectrum` is an indicator in a pane below the price (group Chart). It takes
+`Array[Wave]` (`Fourier` or `Wavelet`) and has no outputs. `Conf.Scale` is `decibel` (amplitude
+below the strongest wave, cut at `Conf.Floor`, -60 dB by default) or `linear`. A run only
+counts a version; the chart copies the waves with `Snapshot(target)` between the runs and
+redraws when the version changed.
+
 ## Restored curve
 
 The price is the removed line plus the waves: `p(t) = L(t) + sum Re(Value e^(iw (t - last)))`
@@ -162,7 +170,7 @@ A scheme is a JSON file `~/.config/metabox/synapse/schemes/<name>.json` (`synaps
 	"blocks": [
 		{"id": "bid1", "block": "market.Bid", "type": "market.Bid", "conf": {}, "x": 40, "y": 40},
 		{"id": "accum1", "block": "generic.Accum", "type": "generic.Accum[quote.Point]",
-			"conf": {"Capacity": 4096, "CapacityMin": 0, "CapacityMax": 0}, "x": 300, "y": 40}
+			"conf": {"Capacity": 4096}, "x": 300, "y": 40}
 	],
 	"links": [{"from": "bid1.Out.Bid", "to": "accum1.In.In"}]
 }
@@ -197,12 +205,13 @@ The editor in the web UI (`pkg/gui/web/synapse.js`, AntV X6 and dagre in `vendor
 - `pkg/synapse/blocks` - registry of all blocks (`NewRegistry`).
 - `pkg/synapse/blocks/<group>` - blocks: `market` (`Bid`, `Ask`, `Tick`: sources, the engine
   writes their `Out` before a run), `generic`
-  (`Accum`), `transform` (`Fourier`, `Wavelet`). Blocks import `synapse`; `synapse` never
-  imports blocks.
+  (`Accum`), `transform` (`Fourier`, `Wavelet`), `chart` (`Spectrum`: indicators of the chart,
+  sinks without outputs). Blocks import `synapse`; `synapse` never imports blocks.
 
 ## Open questions
 
 - How a saved scheme is built and wired at run time (blocks from the registry, ports by
   reflection).
 - The run order and feedback loops.
-- Meaning of `Accum.Conf.CapacityMin` and `CapacityMax`.
+- How the chart gets the waves of `chart.Spectrum` (binary, by the version) and which chart
+  shows them.

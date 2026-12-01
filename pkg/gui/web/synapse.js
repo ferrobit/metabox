@@ -9,6 +9,7 @@ const SYNAPSE_GROUPS = {
   market: { title: "Market", icon: "graph-line", tone: "var(--bid)" },
   generic: { title: "Generic", icon: "symbol-misc", tone: "var(--csv-4)" },
   transform: { title: "Transform", icon: "pulse", tone: "var(--csv-1)" },
+  chart: { title: "Chart", icon: "graph", tone: "var(--csv-2)" },
 };
 const SYNAPSE_TONES = ["var(--csv-0)", "var(--csv-2)", "var(--csv-3)", "var(--csv-5)", "var(--csv-1)", "var(--csv-4)",
   "var(--up)", "var(--ask)", "var(--link)", "var(--warning-color)"];
@@ -151,7 +152,7 @@ function synapseDefaults(variant) {
 }
 
 // NOTE: The configuration is written under the ports of a block, a few values a line; a value left at zero
-// is not shown (CapacityMin of Accum means "not set").
+// is not shown (zero by default means "not set").
 function synapseSummary(variant, conf) {
   const result = [];
   for (const field of variant.conf) {
