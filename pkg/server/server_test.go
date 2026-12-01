@@ -958,21 +958,22 @@ func TestNewHandler_Synapse(t *testing.T) {
 		status, body := doRequest(t, "GET", api, "")
 		require.Equal(t, http.StatusOK, status)
 		require.NoError(t, json.Unmarshal([]byte(body), &result))
-		require.Len(t, result, 7)
+		require.Len(t, result, 13)
 		require.Equal(t, "Accum", result[3].Name)
-		require.Equal(t, "Spectrum", result[6].Name)
-		require.Equal(t, "*synapse.Array[synapse.Wave]", result[6].Variants[0].In[0].Type)
+		require.Equal(t, "Spectrum", result[11].Name)
+		require.Equal(t, "*synapse.Array[synapse.Wave]", result[11].Variants[0].In[0].Type)
 		require.Len(t, result[3].Variants, 3)
-		require.Equal(t, "*synapse.Array[quote.Point]", result[4].Variants[0].In[0].Type)
-		require.Equal(t, `"ends"`, string(result[4].Variants[0].Conf[3].Default))
+		require.Equal(t, "Fourier", result[6].Name)
+		require.Equal(t, "*synapse.Array[quote.Point]", result[6].Variants[0].In[0].Type)
+		require.Equal(t, `"ends"`, string(result[6].Variants[0].Conf[3].Default))
 	}
 	{
 		status, body := doRequest(t, "PUT", api+"/transform.Fourier/defaults",
 			`{"Waves":128,"Trend":"fit"}`)
 		require.Equal(t, http.StatusOK, status)
 		require.NoError(t, json.Unmarshal([]byte(body), &result))
-		require.Equal(t, "128", string(result[4].Variants[0].Conf[0].Default))
-		require.Equal(t, "64", string(result[4].Variants[0].Conf[0].Factory))
+		require.Equal(t, "128", string(result[6].Variants[0].Conf[0].Default))
+		require.Equal(t, "64", string(result[6].Variants[0].Conf[0].Factory))
 		data, err := os.ReadFile(filepath.Join(directory, SynapseFolder, SynapseDefaults))
 		require.NoError(t, err)
 		require.Contains(t, string(data), `"Waves": 128`)
@@ -989,7 +990,7 @@ func TestNewHandler_Synapse(t *testing.T) {
 		status, body := doRequest(t, "DELETE", api+"/transform.Fourier/defaults", "")
 		require.Equal(t, http.StatusOK, status)
 		require.NoError(t, json.Unmarshal([]byte(body), &result))
-		require.Equal(t, "64", string(result[4].Variants[0].Conf[0].Default))
+		require.Equal(t, "64", string(result[6].Variants[0].Conf[0].Default))
 	}
 	schemes := server.URL + "/api/synapse/schemes"
 	{
@@ -1010,6 +1011,21 @@ func TestNewHandler_Synapse(t *testing.T) {
 		status, body = doRequest(t, "GET", schemes+"/Minimax%201", "")
 		require.Equal(t, http.StatusOK, status)
 		require.Contains(t, body, `"conf":{"Capacity":16}`)
+		status, body = doRequest(t, "GET", server.URL+"/api/desk/robots", "")
+		require.Equal(t, http.StatusOK, status)
+		require.Contains(t, body, `"id":"scheme:Minimax 1"`)
+		require.Contains(t, body, `"id":"standard:ma-cross"`)
+	}
+	{
+		status, body := doRequest(t, "GET", server.URL+"/api/synapse/standard", "")
+		require.Equal(t, http.StatusOK, status)
+		require.Contains(t, body, `"name":"MA Cross","key":"ma-cross","robot":"ma-cross"`)
+		status, body = doRequest(t, "GET", server.URL+"/api/synapse/standard/MA%20Cross", "")
+		require.Equal(t, http.StatusOK, status)
+		require.Contains(t, body, `"id":"trail"`)
+		status, body = doRequest(t, "GET", server.URL+"/api/synapse/standard/Gone", "")
+		require.Equal(t, http.StatusNotFound, status)
+		require.Contains(t, body, "unknown scheme 'Gone'")
 	}
 	{
 		status, _ := doRequest(t, "PUT", schemes+"/broken", `{"blocks":[{"id":"x"}]}`)

@@ -117,7 +117,7 @@ serve:
 
 mql5: prepare
 	@$(SAY) run "Generate the MQL5 API" $(GO) run ./cmd/mql5gen
-	@$(SAY) run "Generate the MQL5 constants" $(GO) run ./cmd/mql5constants
+	@$(SAY) run "Generate the MQL5 constants" $(GO) run ./cmd/mql5consts
 	@$(MAKE) --no-print-directory format
 
 format:

@@ -1657,14 +1657,31 @@ const desk = (() => {
     }
   }
 
+  // NOTE: The schemes of the scheme editor are robots of the server too: a scheme that is gone leaves the list
+  // unless a robot still runs it, a new one goes after the robots of the server before it.
   async function loadPrograms() {
     try {
-      for (const program of await call("GET", "/robots")) {
+      const programs = await call("GET", "/robots");
+      const known = new Set(programs.map((program) => program.id));
+      for (let index = ROBOTS.length - 1; index >= 0; index--) {
+        const id = ROBOTS[index].id;
+        if (ROBOTS[index].server && !known.has(id) && !model.instances.some((worker) => worker.robot === id)) {
+          ROBOTS.splice(index, 1);
+        }
+      }
+      let place = 0;
+      for (const program of programs) {
         const record = { id: program.id, name: program.name, version: program.version, style: program.style,
           description: program.description, server: true,
           inputs: program.inputs.map((input) => [input.key, input.title, input.value, input.group || ""]) };
         const index = ROBOTS.findIndex((item) => item.id === program.id);
-        ROBOTS.splice(index < 0 ? 0 : index, index < 0 ? 0 : 1, record);
+        if (index < 0) {
+          ROBOTS.splice(place, 0, record);
+          place++;
+        } else {
+          ROBOTS.splice(index, 1, record);
+          place = index + 1;
+        }
       }
       emit("robots");
     } catch (error) {
@@ -2182,7 +2199,7 @@ const desk = (() => {
     TIMEFRAMES, PROVIDER_KINDS, SPEEDS, SPEED_MAX, model, on, now, spec, quote, terminal, robot, instance,
     instanceTitle, provider, providerName, account, summary, positionProfit, placeOrder, closePosition, closeAll,
     cancelOrder, setTerminalStatus, saveTerminal, removeTerminal, restartTerminal, setRobotStatus, setAllRobots, attachRobot,
-    setRobotInputs,
+    setRobotInputs, reloadPrograms: loadPrograms,
     removeRobot, bench, openBench, setReplayStart, setTerminalSpeed, toggleBreak, moveBreak, setBreaks, stepTerminal,
     startRun, stopRun, removeRun, runTrades, saveProvider, removeProvider, handles, request, series, tick,
     pinJournal, flag, setFlag, chartMarks, chartPlots, refresh, setDemo,

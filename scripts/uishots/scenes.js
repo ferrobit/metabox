@@ -364,8 +364,17 @@ const scheme = (name) => async (page) => {
   }, name);
   await page.waitForTimeout(LAYOUT_PAUSE);
 };
+// NOTE: The standard scheme MA Cross opens read-only from the section Standard of the Blocks view.
+const standard = (name) => async (page) => {
+  await page.evaluate((name) => openStandardScheme(name), name);
+  await page.waitForFunction((name) => {
+    const view = views.get(`standard:${name}`);
+    return view && !view.loading;
+  }, name);
+  await page.waitForTimeout(LAYOUT_PAUSE);
+};
 const schemePoint = (page, id, port) => page.evaluate(([id, port]) => {
-  const view = activeScheme();
+  const view = views.get(dock.activePanel.id) || activeScheme();
   const node = view.graph.getNodes().find((item) => item.getData().id === id);
   const cell = view.graph.findViewByCell(node);
   const box = (port ? cell.findPortElem(port, 'circle') : cell.container).getBoundingClientRect();
@@ -382,6 +391,7 @@ const mouseDrag = async (page, from, to) => {
 const schemeLink = (from, output, to, input) => async (page) =>
   mouseDrag(page, await schemePoint(page, from, output), await schemePoint(page, to, input));
 const schemeDrop = (block, x, y) => async (page) => {
+  await page.locator(`.block-row[data-block="${block}"]`).scrollIntoViewIfNeeded();
   const box = await page.locator(`.block-row[data-block="${block}"]`).boundingBox();
   await mouseDrag(page, { x: box.x + 40, y: box.y + 12 }, { x, y });
 };
@@ -395,6 +405,18 @@ const schemeBlock = (id, button) => async (page) => {
   await page.waitForTimeout(LAYOUT_PAUSE);
 };
 const minimax = steps(side('blocks'), scheme('Minimax'));
+const maCross = steps(side('blocks'), standard('MA Cross'));
+// NOTE: The list of schemes has the copy once the copy is written.
+const copied = { done: false };
+const COPIED = {
+  'PUT /api/synapse/schemes/My%20Cross$': () => {
+    copied.done = true;
+    return mock.SYNAPSE_MA_CROSS;
+  },
+  'GET /api/synapse/schemes$': () => [{ name: 'Minimax', modified: Date.UTC(2026, 10, 30, 21, 40), blocks: 8 },
+    ...(copied.done ? [{ name: 'My Cross', modified: Date.UTC(2026, 11, 1, 9, 30), blocks: 10 }] : [])],
+  'GET /api/synapse/schemes/My%20Cross$': mock.SYNAPSE_MA_CROSS,
+};
 // NOTE: Drags a rubberband from the top left corner of the scheme over a block and holds the mouse:
 // the blocks under the band must stay visible.
 const schemeBand = (id) => async (page) => {
@@ -1107,6 +1129,25 @@ const scenes = [
   { group: 'Scheme', name: 'scheme-delete', title: 'Delete Scheme asks first',
     run: steps(side('blocks'), (page) => page.evaluate(() => openDeleteSchemeDialog('Minimax'))) },
   { group: 'Scheme', name: 'scheme-small', title: '1000×640: scheme Minimax', size: [1000, 640], run: minimax },
+  { group: 'Scheme', name: 'scheme-standard',
+    title: 'Standard scheme MA Cross: read-only, Copy to My Schemes in the toolbar', run: maCross },
+  { group: 'Scheme', name: 'scheme-standard-light', title: 'Standard scheme MA Cross, light theme',
+    theme: 'themeModernLight', run: maCross },
+  { group: 'Scheme', name: 'scheme-standard-conf', title: 'Standard scheme: the values of Trade are shown, not changed',
+    run: steps(maCross, schemeBlock('trade', 'double')) },
+  { group: 'Scheme', name: 'scheme-standard-menu', title: 'Standard scheme: Delete is off in the menu of a block',
+    run: steps(maCross, schemeBlock('trade', 'right')) },
+  { group: 'Scheme', name: 'scheme-standard-copy', title: 'Copy Scheme: the standard MA Cross becomes "MA Cross copy"',
+    run: steps(maCross, (page) => page.locator('.scheme-view .text-button', { hasText: 'Copy to My Schemes' })
+      .click()) },
+  { group: 'Scheme', name: 'scheme-standard-copied', title: 'The copy of MA Cross (My Cross) is open and can be changed',
+    mock: COPIED, run: steps(maCross, (page) => page.locator('.scheme-view .text-button', { hasText: 'Copy' })
+      .click(), (page) => page.locator('dialog[open] input').fill('My Cross'),
+    (page) => page.locator('dialog[open] button.primary').click(), (page) =>
+      page.waitForFunction(() => views.get('scheme:My Cross') && !views.get('scheme:My Cross').loading),
+    (page) => page.waitForTimeout(LAYOUT_PAUSE)) },
+  { group: 'Scheme', name: 'scheme-standard-robot', title: 'Attach Robot: the standard scheme is a robot too',
+    run: steps(side('blocks'), (page) => page.evaluate(() => openAttachDialog({ robot: 'standard:ma-cross' }))) },
 
   { group: 'Sizes', name: 'size-small-workbench', title: '1000×640: workbench', size: [1000, 640], run: workspace },
   { group: 'Sizes', name: 'size-small-home', title: '1000×640: home page', size: [1000, 640] },

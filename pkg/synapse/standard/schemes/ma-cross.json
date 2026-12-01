@@ -1,0 +1,149 @@
+{
+	"blocks": [
+		{
+			"id": "bid",
+			"block": "market.Bid",
+			"type": "market.Bid",
+			"conf": {},
+			"x": 0,
+			"y": 120
+		},
+		{
+			"id": "tick",
+			"block": "market.Tick",
+			"type": "market.Tick",
+			"conf": {},
+			"x": 0,
+			"y": 380
+		},
+		{
+			"id": "bars",
+			"block": "series.Bars",
+			"type": "series.Bars",
+			"conf": {
+				"Timeframe": "chart",
+				"Capacity": 1024
+			},
+			"x": 260,
+			"y": 120
+		},
+		{
+			"id": "fast",
+			"block": "average.SMA",
+			"type": "average.SMA",
+			"conf": {
+				"Period": 12
+			},
+			"x": 520,
+			"y": 120
+		},
+		{
+			"id": "slow",
+			"block": "average.SMA",
+			"type": "average.SMA",
+			"conf": {
+				"Period": 48
+			},
+			"x": 520,
+			"y": 232
+		},
+		{
+			"id": "cross",
+			"block": "logic.Cross",
+			"type": "logic.Cross",
+			"conf": {},
+			"x": 780,
+			"y": 150
+		},
+		{
+			"id": "fastline",
+			"block": "chart.Line",
+			"type": "chart.Line",
+			"conf": {
+				"Title": "Fast average",
+				"Pane": ""
+			},
+			"x": 780,
+			"y": 0
+		},
+		{
+			"id": "slowline",
+			"block": "chart.Line",
+			"type": "chart.Line",
+			"conf": {
+				"Title": "Slow average",
+				"Pane": ""
+			},
+			"x": 780,
+			"y": 270
+		},
+		{
+			"id": "trade",
+			"block": "trade.Trade",
+			"type": "trade.Trade",
+			"conf": {
+				"Lots": 0.1,
+				"Stop": 350,
+				"Take": 700
+			},
+			"x": 1040,
+			"y": 150
+		},
+		{
+			"id": "trail",
+			"block": "trade.Trail",
+			"type": "trade.Trail",
+			"conf": {
+				"Trail": 200
+			},
+			"x": 1300,
+			"y": 250
+		}
+	],
+	"links": [
+		{
+			"from": "bid.Out.Bid",
+			"to": "bars.In.In"
+		},
+		{
+			"from": "bars.Out.Out",
+			"to": "fast.In.In"
+		},
+		{
+			"from": "bars.Out.Out",
+			"to": "slow.In.In"
+		},
+		{
+			"from": "fast.Out.Out",
+			"to": "cross.In.Fast"
+		},
+		{
+			"from": "slow.Out.Out",
+			"to": "cross.In.Slow"
+		},
+		{
+			"from": "fast.Out.Out",
+			"to": "fastline.In.In"
+		},
+		{
+			"from": "slow.Out.Out",
+			"to": "slowline.In.In"
+		},
+		{
+			"from": "cross.Out.Signal",
+			"to": "trade.In.Signal"
+		},
+		{
+			"from": "tick.Out.Tick",
+			"to": "trade.In.Tick"
+		},
+		{
+			"from": "trade.Out.Position",
+			"to": "trail.In.Position"
+		},
+		{
+			"from": "tick.Out.Tick",
+			"to": "trail.In.Tick"
+		}
+	]
+}

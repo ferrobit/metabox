@@ -25,8 +25,10 @@ move to the sections below.
 - [x] Schemes saved by the server: `synapse.Scheme`, `GET/PUT/DELETE
       /api/synapse/schemes[/{name}]`, files in `~/.config/metabox/synapse/schemes`;
       market blocks `Bid`, `Ask`, `Tick` registered as sources.
-- [ ] Build a saved scheme with the registry and reflection, run order by
-      the links.
+- [x] Build a saved scheme with the registry and reflection, run order by
+      the links: `synapse.Engine` (`NewEngine`, `Init`, `Run`, `Free`);
+      `synapse.Init` carries the terminal, the robot settings, the tick and
+      the block name.
 - [x] Defaults of `Conf`: tags `default`, `min`, `max`, `choices`; names of
       choices from `synapse.Chooser`; user defaults in
       `~/.config/metabox/synapse/defaults.json` (`PUT`/`DELETE
@@ -39,6 +41,24 @@ move to the sections below.
       the waves for the chart.
 - [ ] Draw `chart.Spectrum` in a pane of the chart: needs a running scheme,
       waves sent to the web in binary.
+
+### Now: MA Cross as a scheme, standard schemes (2026-12-01)
+
+- [x] Blocks `series.Bars`, `average.SMA`, `logic.Cross`, `trade.Trade`,
+      `trade.Trail`, `chart.Line`; `Array.Pushed()` counts all pushes.
+- [x] A scheme is a robot (`pkg/robots/scheme`): `scheme:<name>` for the
+      user's schemes, `standard:<key>` for the standard ones.
+- [x] Standard scheme MA Cross (`pkg/synapse/standard`), same deals,
+      balance, journal and lines as the robot MA Cross (`TestScheme_MaCross`).
+- [x] `GET /api/synapse/standard[/{name}]`; section Standard in Blocks, the
+      scheme opens read-only, Copy to My Schemes makes an editable copy.
+- [ ] Minimax as a scheme: blocks of its filter (Bessel, Butterworth,
+      Chebyshev), the first dip of the spectrum and the noise band.
+- [ ] Inputs of a scheme robot in the attach dialog (now its values are only
+      in the scheme).
+- [ ] `chart.Line` adds a point only when the value changes (MA Cross adds
+      one every bar): same picture, fewer points.
+- [ ] Check `pkg/desk` and `pkg/server` with `make` on the device.
 
 ### Now: chart of test data, replay debugging, Minimax (2026-11-29)
 

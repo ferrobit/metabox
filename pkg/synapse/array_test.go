@@ -107,8 +107,10 @@ func TestArray_Push(t *testing.T) {
 		require.Equal(t, 3, array.Copy(values))
 		require.Equal(t, []int{4, 5, 6}, values[:3])
 		require.Equal(t, 6, array.Last())
+		require.Equal(t, uint64(7), array.Pushed())
 		array.Reset()
 		require.Equal(t, 0, array.Length())
+		require.Zero(t, array.Pushed())
 	}
 	{
 		array, err := NewArray[Double](arena, 3)

@@ -26,17 +26,25 @@ type Block interface {
 ```
 
 - `Init(init *Init)` checks `Conf` and the wiring, then allocates output memory from
-  `init.Arena`. Everything `Init` needs is a field of `synapse.Init`.
+  `init.Arena`. Everything `Init` needs is a field of `synapse.Init`: `Arena`, `API` (the
+  terminal of the robot, `mt5.API`), `Settings` (symbol, timeframe, magic, journal, chart of
+  the robot), `Tick` (the tick of the current run, written by the engine) and `Name` (the id
+  of the block on the scheme). A block alone, in a test, gets only what it needs.
 - `Run()` reads inputs through their pointers and writes outputs. It must not allocate.
 - `Free()` drops what the block points to in the arena; then the arena itself is dropped.
 
-## Life of a scheme
+## Life of a scheme (`synapse.Engine`)
 
-1. Create one `synapse.Arena`, create blocks and fill `Conf`.
-2. Wire: set every input pointer to an output of another block.
-3. `Init` every block (inputs are checked here).
-4. `Run` blocks in order of the data flow on every event (tick).
-5. `Free` every block, then `Arena.Free()` drops all memory at once.
+1. `NewEngine(registry, scheme)` creates every block of the scheme by its `type`, decodes its
+   `conf` over the defaults and wires the links: the input field (`*T`) gets the address of
+   the output field (`T`), checked by reflection. A block that runs after the blocks it reads:
+   the run order is a stable topological sort of the links (blocks that do not depend on each
+   other keep the order of the scheme); a loop is refused.
+2. `Engine.Init(init)` creates one `Arena` and calls `Init` of every block in run order, with
+   `Arena`, `Tick` and `Name` of its own. A failed `Init` frees what was made.
+3. `Engine.Run(tick)` writes the tick and runs every block in order. No reflection, no
+   allocation.
+4. `Engine.Free()` calls `Free` of every block backwards, then drops the arena.
 
 ## Memory
 
@@ -156,6 +164,39 @@ below the strongest wave, cut at `Conf.Floor`, -60 dB by default) or `linear`. A
 counts a version; the chart copies the waves with `Snapshot(target)` between the runs and
 redraws when the version changed.
 
+## Blocks of MA Cross
+
+- `series.Bars`: `Point` in, `Array[Point]` out: the close of a bar is pushed when the first
+  price of the next bar comes, the time of the point is the start of the bar. `Conf.Timeframe`
+  is `chart` (the timeframe of the robot) or `m1` ... `d1`.
+- `average.SMA`: `Array[Point]` in, `Double` out, NaN until `Conf.Period` values came. It
+  finds the new values by `Array.Pushed()` (all pushes since the array was made or reset) and
+  keeps a running sum, the same arithmetic as the MA Cross robot.
+- `logic.Cross`: `Fast` and `Slow` `Double` in, `Signal` `Int` out: 1 when the fast line goes
+  above the slow one (or touches it), -1 below, 0 between the crosses and while a line is NaN.
+- `trade.Trade`: `Signal` and `Tick` in, `Position` out. One position marked with the magic of
+  the robot: a signal opens on its side, a position on the other side is closed first.
+  `Conf.Lots`, `Stop` and `Take` in points (0: none). The journal says what MA Cross says.
+- `trade.Trail`: `Position` and `Tick` in. `Conf.Trail` points behind the price, by steps of
+  a tenth, only past the open price.
+- `chart.Line`: `Double` in, a line on the chart of the robot (over the prices, or in the pane
+  `Conf.Pane`), keyed by the id of the block. A point is added when the value changes.
+
+## Schemes as robots
+
+`pkg/robots/scheme` runs a scheme as a robot (`mt5.Handler`): the engine is built when the
+robot is created, `OnInit` gives the blocks the terminal and the settings, `OnTick` converts
+the `MqlTick` (microseconds from `TimeMsc`) and runs the scheme. `robots.Catalog()` lists every
+saved scheme as `scheme:<name>` (the server tells the folder with `robots.SetSchemeFolder`)
+and every standard scheme as `standard:<key>`; such a robot has no inputs, its values are in
+the scheme.
+
+The standard schemes are embedded in the program (`pkg/synapse/standard`, `schemes/*.json`):
+`GET /api/synapse/standard` lists `{name, key, robot, description, blocks}`,
+`GET /api/synapse/standard/{name}` reads one. `MA Cross` repeats the robot MA Cross: the test
+`TestScheme_MaCross` runs both on the same ticks and gets the same deals, balance, journal and
+lines.
+
 ## Restored curve
 
 The price is the removed line plus the waves: `p(t) = L(t) + sum Re(Value e^(iw (t - last)))`
@@ -197,21 +238,26 @@ The editor in the web UI (`pkg/gui/web/synapse.js`, AntV X6 and dagre in `vendor
   Factory Values, Save as Defaults (the user layer above).
 - Arrange lays the blocks out from left to right by their links (dagre); every change is
   saved at once, Undo and Redo work on the page.
+- The section Standard lists the standard schemes: one opens read-only (no moves, links,
+  values or saves; the configuration is shown), Copy to My Schemes writes it as a scheme of
+  the user, which opens to be changed. A new or copied scheme shows up among the robots.
 
 ## Packages
 
 - `pkg/synapse` - types (aliases of `quote` types, `Array`, `Block`, `Init`), arena, array,
-  registry and catalog, configuration defaults, schemes (`scheme.go`).
+  registry and catalog, configuration defaults, schemes (`scheme.go`), engine (`engine.go`).
 - `pkg/synapse/blocks` - registry of all blocks (`NewRegistry`).
-- `pkg/synapse/blocks/<group>` - blocks: `market` (`Bid`, `Ask`, `Tick`: sources, the engine
-  writes their `Out` before a run), `generic`
-  (`Accum`), `transform` (`Fourier`, `Wavelet`), `chart` (`Spectrum`: indicators of the chart,
-  sinks without outputs). Blocks import `synapse`; `synapse` never imports blocks.
+- `pkg/synapse/blocks/<group>` - blocks: `market` (`Bid`, `Ask`, `Tick`: sources, they read
+  the tick of the run), `generic` (`Accum`), `series` (`Bars`), `average` (`SMA`), `transform`
+  (`Fourier`, `Wavelet`), `logic` (`Cross`), `trade` (`Trade`, `Trail`), `chart` (`Spectrum`,
+  `Line`: indicators of the chart, sinks without outputs). Blocks import `synapse`; `synapse`
+  never imports blocks.
+- `pkg/synapse/standard` - the standard schemes.
+- `pkg/robots/scheme` - a scheme as a robot.
 
 ## Open questions
 
-- How a saved scheme is built and wired at run time (blocks from the registry, ports by
-  reflection).
-- The run order and feedback loops.
+- Feedback loops (a value of the previous run as an input).
+- Minimax as a scheme: it needs blocks of its filter and noise band.
 - How the chart gets the waves of `chart.Spectrum` (binary, by the version) and which chart
   shows them.

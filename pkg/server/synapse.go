@@ -7,8 +7,10 @@ import (
 	"path/filepath"
 	"sync"
 
+	"orion.io/tools/metabox/pkg/robots"
 	"orion.io/tools/metabox/pkg/synapse"
 	"orion.io/tools/metabox/pkg/synapse/blocks"
+	"orion.io/tools/metabox/pkg/synapse/standard"
 )
 
 type synapseHandler struct {
@@ -30,6 +32,7 @@ func addSynapseRoutes(mux *http.ServeMux, directory string) {
 		api.path = filepath.Join(directory, SynapseFolder, SynapseDefaults)
 		api.schemes = filepath.Join(directory, SynapseFolder, SynapseSchemes)
 	}
+	robots.SetSchemeFolder(api.schemes)
 	mux.HandleFunc("GET /api/synapse/blocks", api.listBlocks)
 	mux.HandleFunc("PUT /api/synapse/blocks/{name}/defaults", api.setDefaults)
 	mux.HandleFunc("DELETE /api/synapse/blocks/{name}/defaults", api.resetDefaults)
@@ -37,6 +40,8 @@ func addSynapseRoutes(mux *http.ServeMux, directory string) {
 	mux.HandleFunc("GET /api/synapse/schemes/{name}", api.readScheme)
 	mux.HandleFunc("PUT /api/synapse/schemes/{name}", api.writeScheme)
 	mux.HandleFunc("DELETE /api/synapse/schemes/{name}", api.removeScheme)
+	mux.HandleFunc("GET /api/synapse/standard", api.listStandard)
+	mux.HandleFunc("GET /api/synapse/standard/{name}", api.readStandard)
 }
 
 func writeCatalog(writer http.ResponseWriter, registry *synapse.Registry) {
@@ -155,5 +160,23 @@ func (self *synapseHandler) removeScheme(writer http.ResponseWriter, request *ht
 		writeError(writer, err)
 	} else {
 		writeJSON(writer, http.StatusOK, map[string]string{})
+	}
+}
+
+func (self *synapseHandler) listStandard(writer http.ResponseWriter, request *http.Request) {
+	if list, err := standard.List(); err != nil {
+		writeError(writer, err)
+	} else {
+		writeJSON(writer, http.StatusOK, list)
+	}
+}
+
+// NOTE: The standard schemes are built into the program: the only scheme it cannot read is one it
+// does not have.
+func (self *synapseHandler) readStandard(writer http.ResponseWriter, request *http.Request) {
+	if scheme, err := standard.Read(request.PathValue("name")); err != nil {
+		writeJSON(writer, http.StatusNotFound, map[string]string{"error": err.Error()})
+	} else {
+		writeJSON(writer, http.StatusOK, scheme)
 	}
 }

@@ -3,7 +3,9 @@ package synapse
 import (
 	"unsafe"
 
+	"orion.io/tools/metabox/pkg/market/providers/mt5"
 	"orion.io/tools/metabox/pkg/market/quote"
+	"orion.io/tools/metabox/pkg/robots/robot"
 	"orion.io/tools/metabox/pkg/utils"
 )
 
@@ -26,6 +28,7 @@ type Array[T any] struct {
 	capacity int
 	offset   int
 	length   int
+	pushed   uint64
 	buffer   unsafe.Pointer
 }
 
@@ -45,6 +48,13 @@ type Block interface {
 	Run() error
 }
 
+// NOTE: The engine gives every block the terminal of its robot (API), the settings of the robot
+// (symbol, timeframe, magic, journal, chart), the tick of the current run and the name of the block
+// on the scheme. A block alone (in a test) may get only what it needs.
 type Init struct {
-	Arena *Arena
+	Arena    *Arena
+	API      mt5.API
+	Settings robot.Settings
+	Tick     *Tick
+	Name     string
 }

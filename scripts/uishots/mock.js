@@ -530,7 +530,10 @@ const DESK_ROBOTS = [{ id: 'ma-cross', name: 'MA Cross', version: '1.5.0', style
     { key: 'take', title: 'Target, noise multiplier', value: 2, group: 'Protection' },
     { key: 'back', title: 'Pullback, noise multiplier', value: 0.25, group: 'Protection' },
     { key: 'again', title: 'After a stop (0: back inside the band, 1: the other side only, 2: at once)', value: 0,
-      group: 'Protection' }] }];
+      group: 'Protection' }] },
+{ id: 'standard:ma-cross', name: 'MA Cross Scheme', version: '1.0.0', style: 'Scheme',
+  description: 'MA Cross robot built of blocks: bars of the bid, two simple moving averages, their cross, a trade ' +
+    'with a stop loss and a take profit and a trailing stop.', inputs: [] }];
 const DESK_SYMBOLS = [['dukascopy', 'EURUSD', 100000], ['dukascopy', 'GBPUSD', 100000], ['dukascopy', 'USDJPY', 100000],
   ['dukascopy', 'XAUUSD', 100], ['binance', 'BTCUSDT', 1]];
 const PLOT_EPOCH = 7;
@@ -842,27 +845,55 @@ const SYNAPSE_BLOCKS = [
     variants: [
       {
         type: 'generic.Accum[quote.Double]',
-        conf: [
-          { name: 'Capacity', type: 'int', kind: 'int', default: 1024, factory: 1024, min: 1 },
-        ],
+        conf: [{ name: 'Capacity', type: 'int', kind: 'int', default: 1024, factory: 1024, min: 1 }],
         in: [{ name: 'In', type: '*quote.Double', kind: 'ptr' }],
         out: [{ name: 'Out', type: 'synapse.Array[quote.Double]', kind: 'struct' }],
       },
       {
         type: 'generic.Accum[quote.Point]',
-        conf: [
-          { name: 'Capacity', type: 'int', kind: 'int', default: 1024, factory: 1024, min: 1 },
-        ],
+        conf: [{ name: 'Capacity', type: 'int', kind: 'int', default: 1024, factory: 1024, min: 1 }],
         in: [{ name: 'In', type: '*quote.Point', kind: 'ptr' }],
         out: [{ name: 'Out', type: 'synapse.Array[quote.Point]', kind: 'struct' }],
       },
       {
         type: 'generic.Accum[quote.Tick]',
-        conf: [
-          { name: 'Capacity', type: 'int', kind: 'int', default: 1024, factory: 1024, min: 1 },
-        ],
+        conf: [{ name: 'Capacity', type: 'int', kind: 'int', default: 1024, factory: 1024, min: 1 }],
         in: [{ name: 'In', type: '*quote.Tick', kind: 'ptr' }],
         out: [{ name: 'Out', type: 'synapse.Array[quote.Tick]', kind: 'struct' }],
+      },
+    ],
+  },
+  {
+    group: 'series',
+    name: 'Bars',
+    variants: [
+      {
+        type: 'series.Bars',
+        conf: [
+          {
+            name: 'Timeframe',
+            type: 'series.Timeframe',
+            kind: 'int',
+            default: 'chart',
+            factory: 'chart',
+            choices: ['chart', 'm1', 'm5', 'm15', 'm30', 'h1', 'h4', 'd1'],
+          },
+          { name: 'Capacity', type: 'int', kind: 'int', default: 1024, factory: 1024, min: 1 },
+        ],
+        in: [{ name: 'In', type: '*quote.Point', kind: 'ptr' }],
+        out: [{ name: 'Out', type: 'synapse.Array[quote.Point]', kind: 'struct' }],
+      },
+    ],
+  },
+  {
+    group: 'average',
+    name: 'SMA',
+    variants: [
+      {
+        type: 'average.SMA',
+        conf: [{ name: 'Period', type: 'int', kind: 'int', default: 12, factory: 12, min: 1, max: 65536 }],
+        in: [{ name: 'In', type: '*synapse.Array[quote.Point]', kind: 'ptr' }],
+        out: [{ name: 'Out', type: 'quote.Double', kind: 'float64' }],
       },
     ],
   },
@@ -900,15 +931,7 @@ const SYNAPSE_BLOCKS = [
           { name: 'Waves', type: 'int', kind: 'int', default: 64, factory: 64, min: 1, max: 1024 },
           { name: 'PeriodMin', type: 'quote.Period', kind: 'struct', default: '1s', factory: '1s' },
           { name: 'PeriodMax', type: 'quote.Period', kind: 'struct', default: '10m', factory: '10m' },
-          {
-            name: 'Cycles',
-            type: 'quote.Double',
-            kind: 'float64',
-            default: 4,
-            factory: 4,
-            min: 0.5,
-            max: 64,
-          },
+          { name: 'Cycles', type: 'quote.Double', kind: 'float64', default: 4, factory: 4, min: 0.5, max: 64 },
           {
             name: 'Trend',
             type: 'transform.Trend',
@@ -924,17 +947,84 @@ const SYNAPSE_BLOCKS = [
     ],
   },
   {
+    group: 'logic',
+    name: 'Cross',
+    variants: [
+      {
+        type: 'logic.Cross',
+        conf: [],
+        in: [
+          { name: 'Fast', type: '*quote.Double', kind: 'ptr' },
+          { name: 'Slow', type: '*quote.Double', kind: 'ptr' },
+        ],
+        out: [{ name: 'Signal', type: 'quote.Int', kind: 'int32' }],
+      },
+    ],
+  },
+  {
+    group: 'trade',
+    name: 'Trade',
+    variants: [
+      {
+        type: 'trade.Trade',
+        conf: [
+          { name: 'Lots', type: 'quote.Double', kind: 'float64', default: 0.1, factory: 0.1, min: 0.01 },
+          { name: 'Stop', type: 'quote.Double', kind: 'float64', default: 350, factory: 350, min: 0 },
+          { name: 'Take', type: 'quote.Double', kind: 'float64', default: 700, factory: 700, min: 0 },
+        ],
+        in: [{ name: 'Signal', type: '*quote.Int', kind: 'ptr' }, { name: 'Tick', type: '*quote.Tick', kind: 'ptr' }],
+        out: [{ name: 'Position', type: 'trade.Position', kind: 'struct' }],
+      },
+    ],
+  },
+  {
+    group: 'trade',
+    name: 'Trail',
+    variants: [
+      {
+        type: 'trade.Trail',
+        conf: [{ name: 'Trail', type: 'quote.Double', kind: 'float64', default: 200, factory: 200, min: 0 }],
+        in: [
+          { name: 'Position', type: '*trade.Position', kind: 'ptr' },
+          { name: 'Tick', type: '*quote.Tick', kind: 'ptr' },
+        ],
+        out: [],
+      },
+    ],
+  },
+  {
     group: 'chart',
     name: 'Spectrum',
     variants: [
       {
         type: 'chart.Spectrum',
         conf: [
-          { name: 'Scale', type: 'chart.Scale', kind: 'int', default: 'decibel', factory: 'decibel',
-            choices: ['decibel', 'linear'] },
+          {
+            name: 'Scale',
+            type: 'chart.Scale',
+            kind: 'int',
+            default: 'decibel',
+            factory: 'decibel',
+            choices: ['decibel', 'linear'],
+          },
           { name: 'Floor', type: 'quote.Double', kind: 'float64', default: -60, factory: -60, min: -200, max: -1 },
         ],
         in: [{ name: 'In', type: '*synapse.Array[synapse.Wave]', kind: 'ptr' }],
+        out: [],
+      },
+    ],
+  },
+  {
+    group: 'chart',
+    name: 'Line',
+    variants: [
+      {
+        type: 'chart.Line',
+        conf: [
+          { name: 'Title', type: 'string', kind: 'string', default: '', factory: '' },
+          { name: 'Pane', type: 'string', kind: 'string', default: '', factory: '' },
+        ],
+        in: [{ name: 'In', type: '*quote.Double', kind: 'ptr' }],
         out: [],
       },
     ],
@@ -971,6 +1061,67 @@ const SYNAPSE_MINIMAX = {
   ],
 };
 
+// NOTE: The standard schemes come with the program (pkg/synapse/standard): MA Cross as blocks.
+const SYNAPSE_STANDARD = [{ name: 'MA Cross', key: 'ma-cross', robot: 'ma-cross',
+  description: 'MA Cross robot built of blocks: bars of the bid, two simple moving averages, their cross, a trade ' +
+    'with a stop loss and a take profit and a trailing stop.', blocks: 10 }];
+
+const SYNAPSE_MA_CROSS = {
+  blocks: [
+    { id: 'bid', block: 'market.Bid', type: 'market.Bid', conf: {}, x: 0, y: 120 },
+    { id: 'tick', block: 'market.Tick', type: 'market.Tick', conf: {}, x: 0, y: 380 },
+    {
+      id: 'bars',
+      block: 'series.Bars',
+      type: 'series.Bars',
+      conf: { Timeframe: 'chart', Capacity: 1024 },
+      x: 260,
+      y: 120,
+    },
+    { id: 'fast', block: 'average.SMA', type: 'average.SMA', conf: { Period: 12 }, x: 520, y: 120 },
+    { id: 'slow', block: 'average.SMA', type: 'average.SMA', conf: { Period: 48 }, x: 520, y: 232 },
+    { id: 'cross', block: 'logic.Cross', type: 'logic.Cross', conf: {}, x: 780, y: 150 },
+    {
+      id: 'fastline',
+      block: 'chart.Line',
+      type: 'chart.Line',
+      conf: { Title: 'Fast average', Pane: '' },
+      x: 780,
+      y: 0,
+    },
+    {
+      id: 'slowline',
+      block: 'chart.Line',
+      type: 'chart.Line',
+      conf: { Title: 'Slow average', Pane: '' },
+      x: 780,
+      y: 270,
+    },
+    {
+      id: 'trade',
+      block: 'trade.Trade',
+      type: 'trade.Trade',
+      conf: { Lots: 0.1, Stop: 350, Take: 700 },
+      x: 1040,
+      y: 150,
+    },
+    { id: 'trail', block: 'trade.Trail', type: 'trade.Trail', conf: { Trail: 200 }, x: 1300, y: 250 },
+  ],
+  links: [
+    { from: 'bid.Out.Bid', to: 'bars.In.In' },
+    { from: 'bars.Out.Out', to: 'fast.In.In' },
+    { from: 'bars.Out.Out', to: 'slow.In.In' },
+    { from: 'fast.Out.Out', to: 'cross.In.Fast' },
+    { from: 'slow.Out.Out', to: 'cross.In.Slow' },
+    { from: 'fast.Out.Out', to: 'fastline.In.In' },
+    { from: 'slow.Out.Out', to: 'slowline.In.In' },
+    { from: 'cross.Out.Signal', to: 'trade.In.Signal' },
+    { from: 'tick.Out.Tick', to: 'trade.In.Tick' },
+    { from: 'trade.Out.Position', to: 'trail.In.Position' },
+    { from: 'tick.Out.Tick', to: 'trail.In.Tick' },
+  ],
+};
+
 const ROUTES = [
   ['GET', /^\/api\/synapse\/blocks$/, () => SYNAPSE_BLOCKS],
   ['PUT', /^\/api\/synapse\/blocks\/[^/]+\/defaults$/, () => SYNAPSE_BLOCKS],
@@ -980,6 +1131,9 @@ const ROUTES = [
     decodeURIComponent(match[1]) === 'Minimax' ? SYNAPSE_MINIMAX : { blocks: [], links: [] }],
   ['PUT', /^\/api\/synapse\/schemes\/[^/]+$/, () => ({ blocks: [], links: [] })],
   ['DELETE', /^\/api\/synapse\/schemes\/[^/]+$/, () => ({})],
+  ['GET', /^\/api\/synapse\/standard$/, () => SYNAPSE_STANDARD],
+  ['GET', /^\/api\/synapse\/standard\/([^/]+)$/, (match) => decodeURIComponent(match[1]) === 'MA Cross' ?
+    SYNAPSE_MA_CROSS : { status: 404, json: { error: `standard.Read failed: unknown scheme '${match[1]}'` } }],
   ['GET', /^\/api\/desk\/terminals\/[^/]+\/plots$/, (match, query) => plots(query)],
   ['GET', /^\/api\/desk\/terminals\/[^/]+\/spectra$/, () => ({ epoch: PLOT_EPOCH, time: DESK_TIME, robots: [] })],
   ['POST', /^\/api\/ping$/, () => ({})],
@@ -1078,5 +1232,5 @@ function respond(method, url, overrides, delivered) {
   return { status: UNKNOWN_STATUS, json: { error: `no mock for ${key}` } };
 }
 
-module.exports = { respond, UNKNOWN_STATUS, benchmarkStatus, jobStatus, webStatus, emulator, bench, broke, stopped, pair, waiting, plots, spectra, planFor,
+module.exports = { respond, SYNAPSE_MA_CROSS, UNKNOWN_STATUS, benchmarkStatus, jobStatus, webStatus, emulator, bench, broke, stopped, pair, waiting, plots, spectra, planFor,
   MESSAGES, PROVIDERS, PLAN, SETTINGS };

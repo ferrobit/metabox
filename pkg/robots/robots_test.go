@@ -1,7 +1,12 @@
 package robots
 
 import (
+	"encoding/json"
+	"fmt"
 	"math"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -11,6 +16,9 @@ import (
 	"orion.io/tools/metabox/pkg/market/providers/mt5/types"
 	"orion.io/tools/metabox/pkg/market/providers/mt5/virtual"
 	"orion.io/tools/metabox/pkg/robots/minimax"
+	"orion.io/tools/metabox/pkg/robots/scheme"
+	"orion.io/tools/metabox/pkg/synapse"
+	"orion.io/tools/metabox/pkg/synapse/standard"
 )
 
 type testJournal struct {
@@ -89,6 +97,65 @@ func makeRobot(t *testing.T, server *virtual.Virtual, journal Journal,
 	return result
 }
 
+func runRobot(t *testing.T, id string, inputs map[string]float64,
+	count int) (*virtual.Virtual, *testJournal, *testChart) {
+	server := makeServer(t, virtual.DefaultSymbol(TestSymbol))
+	journal, chart := &testJournal{}, &testChart{}
+	robot, err := New(id, Settings{Symbol: TestSymbol, Timeframe: 5, Magic: 9, Inputs: inputs,
+		Journal: journal, Chart: chart})
+	require.NoError(t, err)
+	robot.(expert.Binder).Bind(server)
+	require.Equal(t, types.Int(types.InitSucceeded), robot.OnInit())
+	play(t, server, robot, count)
+	robot.OnDeinit(1)
+	return server, journal, chart
+}
+
+func serverDeals(t *testing.T, server *virtual.Virtual) []string {
+	result := []string{}
+	require.True(t, server.HistorySelect(0, TestStart+TestTicks*4))
+	for index := range server.HistoryDealsTotal() {
+		ticket := server.HistoryDealGetTicket(index)
+		result = append(result, fmt.Sprintf("%v %v %v %v %v %v %v %v %v", ticket,
+			server.HistoryDealGetInteger(ticket, types.DealTimeMsc),
+			server.HistoryDealGetInteger(ticket, types.DealType),
+			server.HistoryDealGetInteger(ticket, types.DealEntry),
+			server.HistoryDealGetDouble(ticket, types.DealPrice),
+			server.HistoryDealGetDouble(ticket, types.DealVolume),
+			server.HistoryDealGetDouble(ticket, types.DealProfit),
+			server.HistoryDealGetDouble(ticket, types.DealSl),
+			server.HistoryDealGetDouble(ticket, types.DealTp)))
+	}
+	return result
+}
+
+func compareRobots(t *testing.T, native, other string, inputs map[string]float64,
+	count int) *testJournal {
+	nativeServer, nativeJournal, nativeChart := runRobot(t, native, inputs, count)
+	otherServer, otherJournal, otherChart := runRobot(t, other, nil, count)
+	deals := serverDeals(t, nativeServer)
+	require.Greater(t, len(deals), 6)
+	require.Equal(t, deals, serverDeals(t, otherServer))
+	require.Equal(t, nativeServer.AccountInfoDouble(types.AccountBalance),
+		otherServer.AccountInfoDouble(types.AccountBalance))
+	require.Equal(t, nativeServer.PositionsTotal(), otherServer.PositionsTotal())
+	trades := func(journal *testJournal) []string {
+		return slices.DeleteFunc(slices.Clone(journal.lines), func(line string) bool {
+			return strings.Contains(line, "started on")
+		})
+	}
+	require.Equal(t, trades(nativeJournal), trades(otherJournal))
+	require.True(t, otherJournal.has("info: trailing stop of #"))
+	require.Len(t, otherChart.lines, 2)
+	for index, line := range otherChart.lines {
+		require.Equal(t, nativeChart.lines[index].times, line.times)
+		require.Equal(t, nativeChart.lines[index].values, line.values)
+	}
+	require.Equal(t, Plot{Key: "fastline", Title: "Fast average", Format: FormatPrice},
+		otherChart.lines[0].plot)
+	return otherJournal
+}
+
 func play(t *testing.T, server *virtual.Virtual, robot mt5.Handler, count int) {
 	for index := range count {
 		bid := 1.1 + 0.004*math.Sin(float64(index)/40) + 0.001*math.Sin(float64(index)/7)
@@ -102,9 +169,10 @@ func play(t *testing.T, server *virtual.Virtual, robot mt5.Handler, count int) {
 
 func TestCatalog_Programs(t *testing.T) {
 	programs := Catalog()
-	require.Len(t, programs, 2)
+	require.Len(t, programs, 3)
 	require.Equal(t, MaCrossID, programs[0].ID)
 	require.Equal(t, minimax.ID, programs[1].ID)
+	require.Equal(t, StandardPrefix+MaCrossID, programs[2].ID)
 	require.Equal(t, "MA Cross", programs[0].Name)
 	require.Len(t, programs[0].Inputs, 6)
 	programs[0].Inputs[0].Value = 99
@@ -116,6 +184,40 @@ func TestCatalog_Programs(t *testing.T) {
 	_, ok = Find("missing")
 	require.False(t, ok)
 	NilJournal{}.Record(LevelInfo, "ignored")
+}
+
+func TestCatalog_Schemes(t *testing.T) {
+	folder := t.TempDir()
+	SetSchemeFolder(folder)
+	defer SetSchemeFolder("")
+	source, err := standard.Read("MA Cross")
+	require.NoError(t, err)
+	require.NoError(t, synapse.WriteScheme(folder, "My Cross", source))
+	_, err = standard.Read("Missing")
+	require.ErrorContains(t, err, "standard.Read failed: unknown scheme 'Missing'")
+	programs := Catalog()
+	require.Len(t, programs, 4)
+	require.Equal(t, Program{ID: "standard:ma-cross", Name: "MA Cross Scheme",
+		Version: SchemeVersion, Style: SchemeStyle, Description: programs[2].Description,
+		Inputs: []Input{}}, programs[2])
+	require.Equal(t, Program{ID: "scheme:My Cross", Name: "My Cross", Version: SchemeVersion,
+		Style: SchemeStyle, Description: "Scheme of 10 blocks; the blocks are set in the scheme " +
+			"editor.", Inputs: []Input{}}, programs[3])
+	program, ok := Find("scheme:My Cross")
+	require.True(t, ok)
+	require.Equal(t, programs[3], program)
+	program, ok = Find("standard:ma-cross")
+	require.True(t, ok)
+	require.Equal(t, programs[2], program)
+	for _, id := range []string{"scheme:Missing", "standard:missing", "scheme:../x", "other:x"} {
+		_, ok = Find(id)
+		require.False(t, ok, id)
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(folder, "Bad.json"), []byte("{"), 0o644))
+	require.Len(t, Catalog(), 3)
+	SetSchemeFolder("")
+	_, ok = Find("scheme:My Cross")
+	require.False(t, ok)
 }
 
 func TestMaCross_Init(t *testing.T) {
@@ -213,7 +315,7 @@ func TestMaCross_Trading(t *testing.T) {
 		play(t, server, robot, TestTicks)
 		require.True(t, journal.has("info: buy 0.10 EURUSD at"))
 		require.True(t, journal.has("info: sell 0.10 EURUSD at"))
-		require.True(t, journal.has("info: trailing stop of #"))
+		require.True(t, journal.has("by the opposite signal"))
 		require.True(t, journal.has("closed at"))
 		require.False(t, journal.has("error:"))
 		require.LessOrEqual(t, server.PositionsTotal(), types.Int(1))
@@ -277,4 +379,86 @@ func TestNew_Errors(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, int64(DefaultTimeframe), robot.(*maCross).timeframe)
 	require.Equal(t, NilJournal{}, robot.(*maCross).journal)
+}
+
+func TestScheme_Errors(t *testing.T) {
+	folder := t.TempDir()
+	{
+		_, err := New("scheme:Missing", Settings{Symbol: TestSymbol})
+		require.ErrorContains(t, err, "unknown robot 'scheme:Missing'")
+		_, err = New("standard:missing", Settings{Symbol: TestSymbol})
+		require.ErrorContains(t, err, "unknown robot 'standard:missing'")
+		_, err = New("standard:ma-cross", Settings{Symbol: TestSymbol,
+			Inputs: map[string]float64{"fast": 3}})
+		require.ErrorContains(t, err, "robot 'standard:ma-cross' has no input 'fast'")
+	}
+	{
+		SetSchemeFolder(folder)
+		defer SetSchemeFolder("")
+		_, err := New("scheme:Missing", Settings{Symbol: TestSymbol})
+		require.ErrorContains(t, err, "failed to read robot 'scheme:Missing'")
+		require.NoError(t, synapse.WriteScheme(folder, "Empty", synapse.Scheme{}))
+		_, err = New("scheme:Empty", Settings{Symbol: TestSymbol})
+		require.ErrorContains(t, err, "scheme 'Empty' has no blocks")
+		require.NoError(t, synapse.WriteScheme(folder, "Open", synapse.Scheme{
+			Blocks: []synapse.SchemeBlock{{ID: "accum1", Block: "generic.Accum"}}}))
+		_, err = New("scheme:Open", Settings{Symbol: TestSymbol})
+		require.ErrorContains(t, err, "block has no type: link it first")
+	}
+	{
+		journal := &testJournal{}
+		robot, err := New("standard:ma-cross", Settings{Symbol: TestSymbol, Journal: journal})
+		require.NoError(t, err)
+		require.Equal(t, types.Int(types.InitFailed), robot.OnInit())
+		require.True(t, journal.has("error: scheme 'MA Cross Scheme' has no terminal"))
+		robot.(expert.Binder).Bind(makeServer(t, virtual.DefaultSymbol("GBPUSD")))
+		require.Equal(t, types.Int(types.InitFailed), robot.OnInit())
+		require.True(t, journal.has("error: failed to start scheme 'MA Cross Scheme': "+
+			"synapse.Engine.Init failed to init block 'trade': symbol EURUSD is not available"))
+		robot.OnTick()
+		robot.OnDeinit(2)
+		require.True(t, journal.has("info: stopped (reason 2)"))
+	}
+	{
+		journal := &testJournal{}
+		server := makeServer(t, virtual.DefaultSymbol(TestSymbol))
+		robot, err := New("standard:ma-cross", Settings{Symbol: TestSymbol, Journal: journal})
+		require.NoError(t, err)
+		robot.(expert.Binder).Bind(server)
+		require.Equal(t, types.Int(types.InitSucceeded), robot.OnInit())
+		require.True(t, journal.has("info: started on EURUSD: scheme 'MA Cross Scheme', 10 blocks"))
+		require.Len(t, robot.(*scheme.Robot).Engine().Names(), 10)
+		robot.OnTick()
+	}
+	{
+		tick := scheme.Convert(&types.MqlTick{Time: 5, Bid: 1.1, Ask: 1.2})
+		require.Equal(t, uint64(5000000), tick.Time.Microsecond())
+		tick = scheme.Convert(&types.MqlTick{Time: 5, TimeMsc: 5123, Bid: 1.1, Ask: 1.2})
+		require.Equal(t, uint64(5123000), tick.Time.Microsecond())
+		require.Equal(t, synapse.Price{Ask: 1.2, Bid: 1.1}, tick.Price)
+	}
+}
+
+func TestScheme_MaCross(t *testing.T) {
+	{
+		compareRobots(t, MaCrossID, StandardPrefix+MaCrossID, nil, TestTicks*2)
+	}
+	{
+		folder := t.TempDir()
+		SetSchemeFolder(folder)
+		defer SetSchemeFolder("")
+		source, err := standard.Read("MA Cross")
+		require.NoError(t, err)
+		values := map[string]string{"fast": `{"Period":3}`, "slow": `{"Period":8}`,
+			"trade": `{"Lots":0.1,"Stop":150,"Take":300}`, "trail": `{"Trail":60}`}
+		for index, block := range source.Blocks {
+			if value, ok := values[block.ID]; ok {
+				source.Blocks[index].Conf = json.RawMessage(value)
+			}
+		}
+		require.NoError(t, synapse.WriteScheme(folder, "Fast Cross", source))
+		journal := compareRobots(t, MaCrossID, SchemePrefix+"Fast Cross", map[string]float64{
+			"fast": 3, "slow": 8, "stop": 150, "take": 300, "trail": 60}, TestTicks)
+		require.True(t, journal.has("by the opposite signal"))
+	}
 }

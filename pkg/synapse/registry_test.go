@@ -443,6 +443,21 @@ func TestResetConf_Kinds(t *testing.T) {
 	}
 }
 
+func TestRunOrder_Loop(t *testing.T) {
+	blocks := []SchemeBlock{{ID: "c", Block: "x.C"}, {ID: "b", Block: "x.B"}, {ID: "a", Block: "x.A"}}
+	{
+		order, err := runOrder(Scheme{Blocks: blocks, Links: []SchemeLink{
+			{From: "a.Out.Out", To: "c.In.In"}, {From: "b.Out.Out", To: "c.In.Other"}}})
+		require.NoError(t, err)
+		require.Equal(t, []string{"b", "a", "c"}, order)
+	}
+	{
+		_, err := runOrder(Scheme{Blocks: blocks, Links: []SchemeLink{
+			{From: "a.Out.Out", To: "b.In.In"}, {From: "b.Out.Out", To: "a.In.In"}}})
+		require.ErrorContains(t, err, "scheme has a loop through block 'b'")
+	}
+}
+
 func TestScheme_Check(t *testing.T) {
 	blocks := []SchemeBlock{{ID: "bid1", Block: "market.Bid"}, {ID: "accum1", Block: "generic.Accum"}}
 	{

@@ -4,16 +4,23 @@
 // Blocks shows the catalog of the server (GET /api/synapse/blocks) as a palette and the saved schemes; a
 // scheme is a page drawn with AntV X6 (vendor/x6.min.js) and arranged with dagre (vendor/dagre.min.js).
 // The server keeps every scheme in ~/.config/metabox/synapse/schemes/<name>.json, a change is saved at once.
+// The standard schemes come with the program (GET /api/synapse/standard): they open read-only and are copied
+// to the user's schemes to be changed. Every scheme is also a robot of the trading desk.
 
 const SYNAPSE_GROUPS = {
   market: { title: "Market", icon: "graph-line", tone: "var(--bid)" },
   generic: { title: "Generic", icon: "symbol-misc", tone: "var(--csv-4)" },
+  series: { title: "Series", icon: "symbol-array", tone: "var(--csv-0)" },
+  average: { title: "Average", icon: "graph-scatter", tone: "var(--csv-3)" },
   transform: { title: "Transform", icon: "pulse", tone: "var(--csv-1)" },
+  logic: { title: "Logic", icon: "symbol-operator", tone: "var(--csv-5)" },
+  trade: { title: "Trade", icon: "arrow-swap", tone: "var(--up)" },
   chart: { title: "Chart", icon: "graph", tone: "var(--csv-2)" },
 };
 const SYNAPSE_TONES = ["var(--csv-0)", "var(--csv-2)", "var(--csv-3)", "var(--csv-5)", "var(--csv-1)", "var(--csv-4)",
   "var(--up)", "var(--ask)", "var(--link)", "var(--warning-color)"];
 const SCHEME_ICON = "type-hierarchy-sub";
+const STANDARD_ICON = "library";
 const SCHEME_WIDTH = 188;
 const SCHEME_HEAD = 38;
 const SCHEME_ROW = 22;
@@ -22,6 +29,8 @@ const SCHEME_LETTERS = 30;
 const SCHEME_GAP = 8;
 const SCHEME_SAVE_DELAY = 400;
 const SCHEME_FIT = { padding: 48, maxScale: 1 };
+const SCHEME_LOCKED = { nodeMovable: false, magnetConnectable: false, edgeMovable: false, edgeLabelMovable: false,
+  arrowheadMovable: false, vertexMovable: false, vertexAddable: false, vertexDeletable: false };
 const SCHEME_NAME = /^(?![. ])[A-Za-z0-9 ._-]{0,63}[A-Za-z0-9._-]$/;
 const SCHEME_PERIOD = /^(\d+(\.\d+)?(ns|us|µs|ms|s|m|h))+$/;
 const SCHEME_INTEGER = /^(int|int8|int16|int32|int64|uint|uint8|uint16|uint32|uint64|uintptr)$/;
@@ -29,6 +38,7 @@ const SCHEME_INTEGER = /^(int|int8|int16|int32|int64|uint|uint8|uint16|uint32|ui
 const synapse = {
   catalog: [],
   schemes: [],
+  standard: [],
   tones: null,
   error: "",
   loaded: false,
@@ -49,10 +59,11 @@ const synapse = {
 
   load() {
     if (!this.loading) {
-      this.loading = Promise.all([api("GET", "/api/synapse/blocks"), api("GET", "/api/synapse/schemes")])
-        .then(([catalog, schemes]) => {
+      this.loading = Promise.all([api("GET", "/api/synapse/blocks"), api("GET", "/api/synapse/schemes"),
+        api("GET", "/api/synapse/standard")]).then(([catalog, schemes, standard]) => {
           this.catalog = catalog;
           this.schemes = schemes;
+          this.standard = standard;
           this.error = "";
         }, (error) => {
           this.error = error.message;
@@ -65,9 +76,11 @@ const synapse = {
     return this.loading;
   },
 
+  // NOTE: A scheme is a robot of the trading desk too: the desk takes the new list of robots.
   async reloadSchemes() {
     this.schemes = await api("GET", "/api/synapse/schemes");
     this.emit();
+    desk.reloadPrograms();
   },
 
   setCatalog(catalog) {
@@ -152,12 +165,12 @@ function synapseDefaults(variant) {
 }
 
 // NOTE: The configuration is written under the ports of a block, a few values a line; a value left at zero
-// is not shown (zero by default means "not set").
+// and an empty text are not shown (zero by default means "not set").
 function synapseSummary(variant, conf) {
   const result = [];
   for (const field of variant.conf) {
     const value = conf[field.name] !== undefined ? conf[field.name] : field.default;
-    if (value === 0 && field.default === 0) {
+    if (value === "" || value === 0 && field.default === 0) {
       continue;
     }
     const part = `${field.name} ${value}`;
@@ -178,10 +191,16 @@ function openScheme(name) {
   return openPage(schemeId(name), "scheme", name, { name });
 }
 
+function openStandardScheme(name) {
+  return openPage(`standard:${name}`, "scheme", `${name} · Standard`, { name, standard: true });
+}
+
+// NOTE: A read-only scheme takes no blocks: the palette adds to the last scheme that can be changed.
 function activeScheme() {
   const panel = dock && dock.activePanel;
   const view = panel ? views.get(panel.id) : null;
-  return view instanceof SchemeView ? view : SchemeView.last && SchemeView.last.alive ? SchemeView.last : null;
+  const last = SchemeView.last;
+  return view instanceof SchemeView && !view.readOnly ? view : last && last.alive && !last.readOnly ? last : null;
 }
 
 function checkSchemeName(name) {
@@ -229,6 +248,39 @@ function nextSchemeName() {
       return name;
     }
   }
+}
+
+function copySchemeName(name) {
+  for (let index = 1; ; index++) {
+    const result = index === 1 ? `${name} copy` : `${name} copy ${index}`;
+    if (!synapse.schemes.some((scheme) => scheme.name === result)) {
+      return result;
+    }
+  }
+}
+
+function openCopySchemeDialog(name) {
+  formDialog({
+    title: "Copy Scheme", icon: "copy", submit: "Copy", submitIcon: "copy",
+    lead: { icon: STANDARD_ICON, title: `Standard scheme "${name}"`,
+      text: "The copy is your own scheme: its blocks are moved, linked and configured, and it runs as a robot." },
+    build: (context) => {
+      const input = inputOf("text", copySchemeName(name));
+      context.body.append(field("Name", input, "Letters, digits, spaces, dots, dashes and underscores."));
+      context.read = () => checkSchemeName(input.value.trim());
+      requestAnimationFrame(() => input.select());
+    },
+    onSubmit: async (context) => {
+      const target = context.read();
+      if (synapse.schemes.some((scheme) => scheme.name === target)) {
+        throw new Error(`Name: the scheme "${target}" exists already.`);
+      }
+      const scheme = await api("GET", `/api/synapse/standard/${encodeURIComponent(name)}`);
+      await api("PUT", `/api/synapse/schemes/${encodeURIComponent(target)}`, JSON.stringify(scheme));
+      await synapse.reloadSchemes();
+      openScheme(target);
+    },
+  });
 }
 
 function openRenameSchemeDialog(old) {
@@ -279,6 +331,14 @@ function openDeleteSchemeDialog(name) {
       await synapse.reloadSchemes();
     },
   });
+}
+
+function standardMenu(name) {
+  return [
+    { label: "Open", action: () => openStandardScheme(name) },
+    "-",
+    { label: "Copy to My Schemes…", action: () => openCopySchemeDialog(name) },
+  ];
 }
 
 function schemeMenu(name) {
@@ -332,9 +392,10 @@ function openConfDialog(view, node) {
   }
   const variant = synapse.variant(block, record.type) || block.variants[0];
   const family = synapseGroup(block.group);
+  const editable = variant.conf.length !== 0 && !view.readOnly;
   formDialog({
-    title: "Configure Block", icon: "settings", className: "wide scheme-conf-dialog",
-    submit: variant.conf.length ? "Apply" : "", cancel: variant.conf.length ? "Cancel" : "Close",
+    title: editable ? "Configure Block" : "Block", icon: "settings", className: "wide scheme-conf-dialog",
+    submit: editable ? "Apply" : "", cancel: editable ? "Cancel" : "Close",
     lead: { icon: family.icon, title: `${record.id} · ${synapseTitle(block, record.type)}`,
       text: synapsePorts(variant, !record.type) || family.title },
     build: (context) => {
@@ -345,6 +406,7 @@ function openConfDialog(view, node) {
           const control = item.choices ? selectOf(item.choices, value) : item.kind === "bool" ?
             selectOf(["false", "true"], String(value)) : inputOf("text", String(value),
               { inputMode: typeof item.factory === "number" ? "decimal" : "text" });
+          control.disabled = !editable;
           controls.set(item.name, control);
         }
       };
@@ -402,12 +464,14 @@ function openConfDialog(view, node) {
       });
       factory.title = "Put the values the block was made with into the fields";
       remember.title = `A new ${block.name} block dropped on a scheme takes these values`;
-      if (fields.length !== 0) {
+      if (editable) {
         context.side.append(factory, remember);
+      } else if (fields.length !== 0) {
+        context.body.prepend(alertBox("info", "A standard scheme is read-only: copy it to change the values."));
       }
     },
     onSubmit: (context) => {
-      if (variant.conf.length !== 0) {
+      if (editable) {
         view.setConf(node, context.read());
       }
     },
@@ -466,6 +530,21 @@ class BlocksSide {
     }
     if (!filter || shown.length !== 0) {
       parts.push(sideSection("Schemes", synapse.schemes.length, "blocks.schemes", schemes), schemes);
+    }
+    const standard = element("div", "list");
+    const known = synapse.standard.filter((scheme) => !filter || scheme.name.toLowerCase().includes(filter));
+    for (const scheme of known) {
+      const row = listRow({
+        mark: icon(STANDARD_ICON, "scheme-mark"), title: scheme.name, value: String(scheme.blocks),
+        valueClass: "muted", sub: `${scheme.blocks} blocks · read-only`,
+        actions: [iconButton("copy", "Copy to My Schemes…", () => openCopySchemeDialog(scheme.name))],
+        open: () => openStandardScheme(scheme.name), menu: () => standardMenu(scheme.name),
+      });
+      row.title = scheme.description;
+      standard.append(row);
+    }
+    if (known.length !== 0) {
+      parts.push(sideSection("Standard", known.length, "blocks.standard", standard), standard);
     }
     const groups = new Map();
     for (const block of synapse.catalog) {
@@ -591,6 +670,7 @@ class SchemeView {
     this.name = "scheme";
     this.alive = true;
     this.loading = true;
+    this.readOnly = false;
     this.ready = [];
     this.saveTimer = 0;
     this.saving = null;
@@ -611,7 +691,13 @@ class SchemeView {
     blocks.append(icon("circuit-board"), "Blocks");
     blocks.addEventListener("click", () => showSide("blocks"));
     this.status = element("span", "scheme-status");
-    toolbar.append(blocks, arrange, iconButton("screen-full", "Fit to Window", () => this.fit()),
+    this.copyButton = element("button", "text-button");
+    this.copyButton.type = "button";
+    this.copyButton.title = "Copy the scheme to your schemes to change it";
+    this.copyButton.append(icon("copy"), "Copy to My Schemes");
+    this.copyButton.hidden = true;
+    this.copyButton.addEventListener("click", () => openCopySchemeDialog(this.params.name));
+    toolbar.append(blocks, arrange, iconButton("screen-full", "Fit to Window", () => this.fit()), this.copyButton,
       element("span", "toolbar-separator"), this.undoButton, this.redoButton, this.configButton, this.deleteButton,
       element("span", "toolbar-spacer"), this.status);
     this.canvas = element("div", "scheme-canvas");
@@ -634,6 +720,15 @@ class SchemeView {
   init(parameters) {
     this.id = parameters.api.id;
     this.params = parameters.params;
+    this.readOnly = !!this.params.standard;
+    if (this.readOnly) {
+      this.element.classList.add("read-only");
+      this.copyButton.hidden = false;
+      for (const button of [this.undoButton, this.redoButton, this.deleteButton]) {
+        button.hidden = true;
+      }
+      this.configButton.title = "Show the Block…";
+    }
     views.set(this.id, this);
     SchemeView.last = this;
     this.subscription = parameters.api.onDidActiveChange ? parameters.api.onDidActiveChange((event) => {
@@ -655,6 +750,7 @@ class SchemeView {
       height: Math.max(1, this.canvas.clientHeight),
       grid: { size: 10, visible: true, type: "dot", args: { color: this.token("--scheme-grid"), thickness: 1 } },
       background: false,
+      interacting: this.readOnly ? SCHEME_LOCKED : { edgeLabelMovable: false },
       panning: { enabled: true, eventTypes: ["mouseWheel", "mouseWheelDown"] },
       mousewheel: { enabled: true, modifiers: ["ctrl", "meta"], zoomAtMousePosition: true, minScale: 0.25,
         maxScale: 2 },
@@ -688,8 +784,8 @@ class SchemeView {
       }
     });
     this.resizer.observe(this.canvas);
-    this.history = new X6.History({ enabled: true, beforeAddCommand: () => !this.loading });
-    this.selection = new X6.Selection({ enabled: true, rubberband: true, multiple: true, movable: true,
+    this.history = new X6.History({ enabled: !this.readOnly, beforeAddCommand: () => !this.loading });
+    this.selection = new X6.Selection({ enabled: true, rubberband: true, multiple: true, movable: !this.readOnly,
       showNodeSelectionBox: false, showEdgeSelectionBox: false, pointerEvents: "none" });
     this.keyboard = new X6.Keyboard({ enabled: true });
     this.graph.use(this.history);
@@ -716,12 +812,13 @@ class SchemeView {
     this.graph.on("node:dblclick", ({ node }) => openConfDialog(this, node));
     this.graph.on("node:contextmenu", ({ e, node }) => this.menu(e, () => this.nodeMenu(node)));
     this.graph.on("edge:contextmenu", ({ e, edge }) => this.menu(e, () => [
-      { label: "Delete Link", action: () => this.graph.removeCells([edge]) }]));
+      { label: "Delete Link", disabled: this.readOnly, action: () => this.graph.removeCells([edge]) }]));
     this.graph.on("blank:contextmenu", ({ e }) => this.menu(e, () => [
       { label: "Arrange", action: () => this.arrange() },
       { label: "Fit to Window", action: () => this.fit() },
       "-",
-      { label: "Show Blocks", action: () => showSide("blocks") }]));
+      this.readOnly ? { label: "Copy to My Schemes…", action: () => openCopySchemeDialog(this.params.name) } :
+        { label: "Show Blocks", action: () => showSide("blocks") }]));
   }
 
   // NOTE: X6 paints the grid on a canvas, which knows no CSS variables: the dots take the color of the
@@ -747,16 +844,18 @@ class SchemeView {
     const block = synapse.block(record.block);
     const variant = block ? synapse.variant(block, record.type) || block.variants[0] : null;
     return [
-      { label: "Configure…", disabled: !variant || variant.conf.length === 0, action: () => openConfDialog(this, node) },
+      { label: this.readOnly ? "Show Configuration…" : "Configure…",
+        disabled: !variant || variant.conf.length === 0, action: () => openConfDialog(this, node) },
       "-",
-      { label: "Delete", shortcut: "Delete", action: () => this.graph.removeCells(
+      { label: "Delete", shortcut: "Delete", disabled: this.readOnly, action: () => this.graph.removeCells(
         this.selection.isSelected(node) ? this.selection.getSelectedCells() : [node]) },
     ];
   }
 
   async load() {
     try {
-      const scheme = await api("GET", `/api/synapse/schemes/${encodeURIComponent(this.params.name)}`);
+      const scheme = await api("GET", `/api/synapse/${this.readOnly ? "standard" : "schemes"}/` +
+        encodeURIComponent(this.params.name));
       await (synapse.loaded ? Promise.resolve() : synapse.load());
       this.build(scheme);
     } catch (error) {
@@ -849,7 +948,7 @@ class SchemeView {
 
   drag(base, event) {
     const block = synapse.block(base);
-    if (block && !this.loading) {
+    if (block && !this.loading && !this.readOnly) {
       event.preventDefault();
       this.dnd.start(this.createNode({ id: block.name.toLowerCase(), block: base,
         type: synapseGeneric(block) ? "" : block.variants[0].type, conf: synapseDefaults(block.variants[0]) }), event);
@@ -858,7 +957,7 @@ class SchemeView {
 
   addBlock(base) {
     const block = synapse.block(base);
-    if (!block || this.loading) {
+    if (!block || this.loading || this.readOnly) {
       return;
     }
     const area = this.graph.getGraphArea();
@@ -965,7 +1064,7 @@ class SchemeView {
 
   removeSelected() {
     const cells = this.selection.getSelectedCells();
-    if (cells.length) {
+    if (cells.length && !this.readOnly) {
       this.graph.removeCells(cells);
     }
   }
@@ -1012,8 +1111,8 @@ class SchemeView {
     this.empty.hidden = this.loading || nodes !== 0;
     this.minimap.hidden = nodes === 0;
     if (!this.status.classList.contains("error")) {
-      this.status.textContent = this.loading ? "" : `${nodes === 1 ? "1 block" : `${nodes} blocks`} · ` +
-        `${links === 1 ? "1 link" : `${links} links`}`;
+      this.status.textContent = this.loading ? "" : `${this.readOnly ? "Read-only · " : ""}` +
+        `${nodes === 1 ? "1 block" : `${nodes} blocks`} · ${links === 1 ? "1 link" : `${links} links`}`;
     }
   }
 
@@ -1022,6 +1121,9 @@ class SchemeView {
       return;
     }
     this.sync();
+    if (this.readOnly) {
+      return;
+    }
     clearTimeout(this.saveTimer);
     this.saveTimer = setTimeout(() => this.save(), SCHEME_SAVE_DELAY);
   }

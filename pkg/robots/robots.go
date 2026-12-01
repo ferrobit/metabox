@@ -3,9 +3,14 @@ package robots
 import (
 	"fmt"
 	"slices"
+	"strings"
+	"sync/atomic"
 
 	"orion.io/tools/metabox/pkg/market/providers/mt5"
 	"orion.io/tools/metabox/pkg/robots/minimax"
+	"orion.io/tools/metabox/pkg/robots/scheme"
+	"orion.io/tools/metabox/pkg/synapse"
+	"orion.io/tools/metabox/pkg/synapse/standard"
 )
 
 type Factory func(settings Settings) (mt5.Handler, error)
@@ -15,10 +20,28 @@ type entry struct {
 	factory Factory
 }
 
-const DefaultTimeframe = 60
+const (
+	DefaultTimeframe = 60
+	SchemePrefix     = "scheme:"
+	StandardPrefix   = "standard:"
+	SchemeStyle      = "Scheme"
+	SchemeVersion    = "1.0.0"
+)
 
 var registry = []entry{{program: maCrossProgram, factory: makeMaCross},
 	{program: minimax.Program, factory: minimax.New}}
+
+// NOTE: The schemes of the scheme editor are robots too ("scheme:<name>"): the server tells where
+// they are kept when it starts.
+var schemeFolder atomic.Pointer[string]
+
+func SetSchemeFolder(folder string) {
+	if folder == "" {
+		schemeFolder.Store(nil)
+	} else {
+		schemeFolder.Store(&folder)
+	}
+}
 
 func Catalog() []Program {
 	result := make([]Program, 0, len(registry))
@@ -26,6 +49,18 @@ func Catalog() []Program {
 		program := item.program
 		program.Inputs = slices.Clone(program.Inputs)
 		result = append(result, program)
+	}
+	if list, err := standard.List(); err == nil {
+		for _, info := range list {
+			result = append(result, standardProgram(info))
+		}
+	}
+	if folder := schemeFolder.Load(); folder != nil {
+		if list, err := synapse.ReadSchemes(*folder); err == nil {
+			for _, info := range list {
+				result = append(result, schemeProgram(info.Name, info.Blocks))
+			}
+		}
 	}
 	return result
 }
@@ -37,6 +72,9 @@ func Find(id string) (Program, bool) {
 			program.Inputs = slices.Clone(program.Inputs)
 			return program, true
 		}
+	}
+	if program, _, err := findScheme(id); err == nil {
+		return program, true
 	}
 	return Program{}, false
 }
@@ -67,6 +105,9 @@ func internalNew(id string, settings Settings) (mt5.Handler, error) {
 	if settings.Status == nil {
 		settings.Status = NilStatus{}
 	}
+	if strings.HasPrefix(id, SchemePrefix) || strings.HasPrefix(id, StandardPrefix) {
+		return newScheme(id, settings)
+	}
 	for _, item := range registry {
 		if item.program.ID != id {
 			continue
@@ -89,4 +130,51 @@ func internalNew(id string, settings Settings) (mt5.Handler, error) {
 		}
 	}
 	return nil, fmt.Errorf("unknown robot '%v'", id)
+}
+
+func newScheme(id string, settings Settings) (mt5.Handler, error) {
+	program, source, err := findScheme(id)
+	if err != nil {
+		return nil, err
+	}
+	for key := range settings.Inputs {
+		return nil, fmt.Errorf("robot '%v' has no input '%v'", id, key)
+	}
+	if result, err := scheme.New(program.Name, source, settings); err != nil {
+		return nil, fmt.Errorf("failed to create robot '%v': %w", id, err)
+	} else {
+		return result, nil
+	}
+}
+
+func findScheme(id string) (Program, synapse.Scheme, error) {
+	if key, ok := strings.CutPrefix(id, StandardPrefix); ok {
+		if info, ok := standard.Find(key); !ok {
+			return Program{}, synapse.Scheme{}, fmt.Errorf("unknown robot '%v'", id)
+		} else if source, err := standard.Read(info.Name); err != nil {
+			return Program{}, synapse.Scheme{}, fmt.Errorf("failed to read robot '%v': %w", id, err)
+		} else {
+			info.Blocks = len(source.Blocks)
+			return standardProgram(info), source, nil
+		}
+	} else if name, ok := strings.CutPrefix(id, SchemePrefix); !ok {
+		return Program{}, synapse.Scheme{}, fmt.Errorf("unknown robot '%v'", id)
+	} else if folder := schemeFolder.Load(); folder == nil {
+		return Program{}, synapse.Scheme{}, fmt.Errorf("unknown robot '%v'", id)
+	} else if source, err := synapse.ReadScheme(*folder, name); err != nil {
+		return Program{}, synapse.Scheme{}, fmt.Errorf("failed to read robot '%v': %w", id, err)
+	} else {
+		return schemeProgram(name, len(source.Blocks)), source, nil
+	}
+}
+
+func standardProgram(info standard.Info) Program {
+	return Program{ID: StandardPrefix + info.Key, Name: info.Name + " Scheme",
+		Version: SchemeVersion, Style: SchemeStyle, Description: info.Description, Inputs: []Input{}}
+}
+
+func schemeProgram(name string, blocks int) Program {
+	return Program{ID: SchemePrefix + name, Name: name, Version: SchemeVersion, Style: SchemeStyle,
+		Description: fmt.Sprintf("Scheme of %v blocks; the blocks are set in the scheme editor.",
+			blocks), Inputs: []Input{}}
 }

@@ -52,6 +52,12 @@ func (self *Array[T]) Length() int {
 	return self.length
 }
 
+// NOTE: Pushed counts the values pushed since the array was made or reset, also the ones the ring
+// has dropped: a block that reads the array finds the new values by it.
+func (self *Array[T]) Pushed() uint64 {
+	return self.pushed
+}
+
 func (self *Array[T]) Get(index int) T {
 	return *self.pointer().Index(self.position(index))
 }
@@ -76,7 +82,7 @@ func (self *Array[T]) First() ArrayIterator[T] {
 
 func (self *Array[T]) Push(value T) {
 	*self.pointer().Index(self.position(self.length)) = value
-	if self.length < self.capacity {
+	if self.pushed++; self.length < self.capacity {
 		self.length++
 	} else if self.offset++; self.offset == self.capacity {
 		self.offset = 0
@@ -84,7 +90,7 @@ func (self *Array[T]) Push(value T) {
 }
 
 func (self *Array[T]) Reset() {
-	self.offset, self.length = 0, 0
+	self.offset, self.length, self.pushed = 0, 0, 0
 }
 
 func (self *Array[T]) position(index int) int {
