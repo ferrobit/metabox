@@ -1,4 +1,12 @@
 :root {
+  --keys-row-height: 28px;
+  --keys-column-keys: 168px;
+  --keys-column-when: 128px;
+  --keys-column-source: 88px;
+  --keys-column-actions: 100px;
+  --keys-search-min-width: 160px;
+  --keys-table-min-height: 240px;
+  --keycap-height: 20px;
   --theme-card-min: 112px;
   --theme-swatch-height: 38px;
   --theme-window-height: 204px;
@@ -142,24 +150,6 @@ dialog.settings-dialog {
   flex: 1;
   min-height: 0;
   cursor: crosshair;
-}
-
-.settings-keys {
-  border-collapse: collapse;
-  width: 100%;
-}
-
-.settings-keys td {
-  box-sizing: border-box;
-  height: var(--row-height);
-  padding: 0 var(--space-8);
-  border-bottom: 1px solid var(--grid, var(--border));
-}
-
-.settings-key {
-  text-align: right;
-  font-family: var(--mono);
-  color: var(--muted);
 }
 
 .settings-subtitle {
@@ -742,4 +732,310 @@ dialog.settings-dialog {
   display: flex;
   align-items: center;
   gap: var(--space-8);
+}
+
+/* Settings: keyboard shortcuts, after the Keyboard Shortcuts editor of VS Code. */
+
+.keys-toolbar > .input-icon {
+  min-width: var(--keys-search-min-width);
+}
+
+.keys-record.active {
+  border-color: var(--mb-accent);
+  background: var(--selected);
+}
+
+.keys-record.active > .codicon {
+  color: var(--down);
+}
+
+.keys-notice:empty {
+  display: none;
+}
+
+.keys-table-wrap {
+  flex: 1 1 0;
+  min-height: var(--keys-table-min-height);
+  overflow: auto;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-inner);
+  background: var(--mb-card);
+}
+
+.keys-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: var(--font-size-small);
+}
+
+.keys-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  box-sizing: border-box;
+  height: var(--table-row-height);
+  padding: 0 var(--space-8);
+  background: var(--mb-card);
+  box-shadow: inset 0 -1px 0 var(--border);
+  color: var(--text-secondary);
+  font-size: var(--font-size-caption);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-align: left;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.keys-table th.keys-command {
+  padding-left: calc(var(--space-12) + var(--icon-size) + var(--space-8));
+}
+
+.keys-table th.keys-keys {
+  width: var(--keys-column-keys);
+}
+
+.keys-table th.keys-when {
+  width: var(--keys-column-when);
+}
+
+.keys-table th.keys-source {
+  width: var(--keys-column-source);
+}
+
+.keys-table th.keys-actions {
+  width: var(--keys-column-actions);
+}
+
+.keys-table td {
+  box-sizing: border-box;
+  height: var(--keys-row-height);
+  padding: 0 var(--space-8);
+  border-bottom: 1px solid var(--grid);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.keys-table td.keys-command {
+  padding-left: var(--space-12);
+}
+
+.keys-row {
+  cursor: default;
+}
+
+.keys-row:hover > td {
+  background: var(--hover);
+}
+
+.keys-row.selected > td {
+  background: var(--selected);
+}
+
+.keys-glyph {
+  margin-right: var(--space-8);
+  color: var(--mb-icon);
+  vertical-align: middle;
+}
+
+.keys-category {
+  color: var(--text-secondary);
+}
+
+.keys-label {
+  color: var(--text);
+}
+
+.keycaps {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  vertical-align: middle;
+}
+
+.keycaps kbd {
+  display: inline-grid;
+  place-items: center;
+  box-sizing: border-box;
+  min-width: var(--keycap-height);
+  height: var(--keycap-height);
+  padding: 0 var(--space-4);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control);
+  background: var(--mb-input);
+  box-shadow: inset 0 -1px 0 var(--border-strong);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: var(--font-size-caption);
+  line-height: 1;
+}
+
+.keycaps-plus {
+  color: var(--muted);
+  font-size: var(--font-size-caption);
+}
+
+.keycaps-gap {
+  width: var(--space-8);
+}
+
+.keycaps.large {
+  gap: var(--space-4);
+}
+
+.keycaps.large kbd {
+  min-width: var(--control-height);
+  height: var(--control-height);
+  padding: 0 var(--space-8);
+  font-size: var(--font-size);
+}
+
+.keycaps.large .keycaps-plus {
+  font-size: var(--font-size);
+}
+
+.keys-warning {
+  margin-left: var(--space-4);
+  color: var(--warning-color);
+  vertical-align: middle;
+}
+
+.keys-none {
+  color: var(--muted);
+}
+
+.keys-table td.keys-when {
+  color: var(--text-secondary);
+  font-family: var(--mono);
+  font-size: var(--font-size-caption);
+}
+
+.keys-table td.keys-actions {
+  padding-right: var(--space-4);
+  text-align: right;
+}
+
+.keys-actions > .icon-button {
+  vertical-align: middle;
+  opacity: 0;
+}
+
+.keys-row:hover .keys-actions > .icon-button,
+.keys-row.selected .keys-actions > .icon-button,
+.keys-actions > .icon-button:focus-visible {
+  opacity: 1;
+}
+
+.keys-empty > td {
+  height: calc(3 * var(--keys-row-height));
+  color: var(--text-secondary);
+  text-align: center;
+}
+
+.keys-define > td {
+  height: auto;
+  padding: var(--space-8) var(--space-12) var(--space-12);
+  background: var(--selected);
+  white-space: normal;
+}
+
+.keys-define-box {
+  display: grid;
+  gap: var(--space-8);
+  padding: var(--space-12);
+  border: 1px solid var(--mb-accent);
+  border-radius: var(--radius-inner);
+  background: var(--dialog-background);
+  box-shadow: var(--menu-shadow);
+}
+
+.keys-define-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  color: var(--text);
+  font-size: var(--font-size);
+}
+
+.keys-define-head > .codicon {
+  color: var(--mb-accent);
+}
+
+.keys-define-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+.keys-capture {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-width: 0;
+  height: var(--control-height-large);
+  border: 1px solid var(--input-border);
+  border-radius: var(--radius-control);
+  background: var(--mb-input);
+  cursor: text;
+}
+
+.keys-capture:focus,
+.keys-capture:focus-visible {
+  outline: 1px solid var(--mb-accent);
+  outline-offset: -1px;
+  border-color: var(--mb-accent);
+}
+
+.keys-placeholder {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-8);
+  color: var(--muted);
+}
+
+.keys-capture:focus .keys-placeholder::before {
+  content: "";
+  width: var(--space-8);
+  height: var(--space-8);
+  border-radius: var(--radius-pill);
+  background: var(--down);
+  animation: keys-listen 1.2s ease-in-out infinite;
+}
+
+@keyframes keys-listen {
+  50% {
+    opacity: 0.25;
+  }
+}
+
+.keys-define-result {
+  display: grid;
+  gap: var(--space-6);
+}
+
+.keys-define-result:empty {
+  display: none;
+}
+
+.keys-define-hint {
+  color: var(--text-secondary);
+  font-size: var(--font-size-small);
+}
+
+.keys-note {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+  color: var(--text-secondary);
+}
+
+.keys-note.pass > .codicon {
+  color: var(--success-color);
+}
+
+.keys-note.info > .codicon {
+  color: var(--link);
 }

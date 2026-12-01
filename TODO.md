@@ -6,6 +6,46 @@ The running plan of the current work: every request and every remark found
 on the way goes here first. Done items stay until the next commit, then
 move to the sections below.
 
+### Now: keys of the debug toolbar (2026-12-01)
+
+Asked: keys for the debug toolbar of the test data chart: F5 Start and
+Pause, F10 Step, F11 a large step of 10 ticks, F2 Restart Replay, in the
+section Debug (not Chart); the other actions of the toolbar and of its
+menu are Debug commands too, without keys.
+
+- [x] Commands `debug.*` with `when: "replayChart"` (the active chart of
+      test data with a replay terminal, else the first such chart).
+- [x] Start From Here, Breakpoints, From the Beginning, Remove All
+      Breakpoints, Attach Robot, Edit and Remove Terminal: commands
+      without keys.
+- [x] Hints of Start, Step, Start From Here and Breakpoints and the menu
+      "…" show the keys and follow a change of them.
+- [x] Stand: scenes keys-debug, keys-debug-menu, keys-debug-editor.
+- [ ] Check F5 and F11 in the desktop windows (WebView2, WebKitGTK): a
+      browser may keep F11 for full screen; the stand checks Chromium only.
+
+### Now: keyboard shortcuts editor (2026-12-01)
+
+Asked: an editor of the shortcuts in Settings as in VS Code: remove a
+key, give a new one by pressing it, a search by the name of the command
+and by the keys, icons and scrolling as in the other dialogs; the keys
+apply at once and more of them come later.
+
+- [x] `keybindings.js`: one registry of keys (default `shortcut` and
+      `when` of a command, chords, rules of the user as keybindings.json
+      in `metabox.keybindings`, the last rule wins), the dispatcher.
+- [x] Menus, palette, watermark, home page, the scheme editor (Undo,
+      Redo, Delete, Select All are commands now) read the keys from it.
+- [x] Settings → Keyboard: table with icons, search by name and by keys,
+      Record Keys, filters All / With Keys / Changed / Conflicts, change,
+      add, remove, reset, Reset All with Undo, the field that listens to
+      the keys with the conflicts and the keys a browser keeps.
+- [x] Stand: 22 scenes of the group Keys (`make shots SHOTS="keys"`).
+- [ ] Change When Expression in the editor (VS Code has it); now only the
+      `when` of the default is used.
+- [ ] Keys of the chart (zoom, crosshair) and of the lists are not
+      commands yet: they cannot be changed.
+
 ### Now: sample scheme wavelet, filter, restore (2026-12-01)
 
 Asked: a scheme file that takes the bid, its wavelet, filters the waves,
@@ -412,6 +452,17 @@ Asked: do everything the review of the blocks proposed.
       and Fades show only for Custom.
 
 ### Remarks found on the way
+
+- [ ] Keys: menus of menu.js are drawn in the main page, so a context
+      menu in a dialog that is its own window (Electron, WebView2) would
+      open behind it. The keyboard editor uses buttons on the rows.
+- [ ] Keys: the commands of the scheme (Undo, Redo, Delete Selected,
+      Select All) are in the palette too and act on the last scheme.
+- [ ] Keys: no export or import of the rules of the user (the JSON view
+      of VS Code); they live in the storage of the browser only, so the
+      desktop window and a browser keep their own keys.
+- [ ] Keys: Cmd of a Mac is not read as Ctrl (X6 had meta+z); the program
+      runs on Linux and Windows.
 
 - [ ] Minimax stop of 0.5 x noise is knocked out by the noise itself on
       the stand's ticks (1208 trades, -11, against 479 trades, +197

@@ -1497,7 +1497,8 @@ class SymbolView {
     ];
     if (this.params.kind === "live") {
       const target = { terminal: this.params.provider, symbol: this.params.symbol };
-      items.unshift({ label: "New Order…", shortcut: "F9", action: () => openOrderDialog(target) },
+      items.unshift({ label: "New Order…", shortcut: keybindings.label("trade.newOrder"),
+        action: () => openOrderDialog(target) },
         { label: "Attach Robot…", action: () => openAttachDialog(target) }, "-");
     } else {
       items.push(...demoOnly({ label: "New Test Run…", action: () => openRunDialog({ provider: this.params.provider,
@@ -1695,7 +1696,7 @@ class Watermark {
       const row = element("button", "watermark-row");
       row.type = "button";
       row.append(element("span", "watermark-label", item.label.replace("…", "")),
-        element("span", "keycap", item.shortcut || ""));
+        keybindings.keyLabel(id, "keycap"));
       row.addEventListener("click", () => runCommand(id));
       list.append(row);
     }
@@ -1742,10 +1743,11 @@ function panelLayoutItems(panel) {
   const floating = panel.api.location && panel.api.location.type === "floating";
   return [
     ...Object.keys(SIDES).map((side) => ({ label: SIDES[side].label, disabled: !canSplit,
-      shortcut: side === "right" ? "Ctrl+\\" : side === "down" ? "Ctrl+Alt+\\" : "",
+      shortcut: side === "right" ? keybindings.label("window.splitRight") :
+        side === "down" ? keybindings.label("window.splitDown") : "",
       action: () => splitPanel(panel, side) })),
     "-",
-    { label: maximized ? "Restore Group" : "Maximize Group", shortcut: "Ctrl+Alt+M",
+    { label: maximized ? "Restore Group" : "Maximize Group", shortcut: keybindings.label("window.maximize"),
       action: () => toggleMaximize(panel) },
     { label: floating ? "Dock Floating Window" : "Move to Floating Window",
       action: () => floating ? dockPanel(panel) : floatPanel(panel) },
@@ -1761,7 +1763,7 @@ function tabMenu(panel) {
   }
   const group = panel.group;
   const items = [
-    { label: "Close", shortcut: "Ctrl+Alt+W", action: () => panel.api.close() },
+    { label: "Close", shortcut: keybindings.label("window.close"), action: () => panel.api.close() },
     { label: "Close Others", disabled: group.panels.length < 2, action: () => closeOthers(panel) },
     { label: "Close All in Group", action: () => closeGroup(group) },
     "-",
@@ -3892,7 +3894,8 @@ const commands = [
     run: loadProviders },
   { id: "file.settings", category: "File", label: "Settings…", shortcut: "Ctrl+,", run: () => openSettings() },
   { id: "file.demo", category: "File", label: "Toggle Demo Mode", run: () => desk.setDemo(!desk.demo) },
-  { id: "view.palette", category: "View", label: "Command Palette…", shortcut: "F1", run: openPalette },
+  { id: "view.palette", category: "View", label: "Command Palette…", shortcut: ["F1", "Ctrl+Shift+P"],
+    run: openPalette },
   { id: "view.sidebar", category: "View", label: "Toggle Side Bar", shortcut: "Ctrl+B", run: () => toggleSide() },
   { id: "view.panel", category: "View", label: "Toggle Panel", shortcut: "Ctrl+J", run: toggleBottom },
   { id: "view.market", category: "View", label: "Show Market Watch", shortcut: "Ctrl+Alt+1",
@@ -3955,9 +3958,77 @@ const commands = [
   { id: "tools.database", category: "Tools", label: "Database Settings…", run: () => openSettings("database") },
   { id: "view.themes", category: "View", label: "Color Themes…", run: () => openSettings("appearance") },
   { id: "help.formats", category: "Help", label: "Supported Import Formats…", run: openFormatsDialog },
-  { id: "help.keyboard", category: "Help", label: "Keyboard Shortcuts…", run: () => openSettings("keyboard") },
+  { id: "help.keyboard", category: "Help", label: "Keyboard Shortcuts…", shortcut: "Ctrl+K Ctrl+S",
+    run: () => openSettings("keyboard") },
   { id: "help.about", category: "Help", label: `About ${APP_NAME}`, run: openAboutDialog },
+  { id: "debug.startPause", category: "Debug", label: "Start or Pause Replay", shortcut: "F5", when: "replayChart",
+    run: () => withReplay((strip) => strip.togglePlay()) },
+  { id: "debug.step", category: "Debug", label: "Step One Tick", shortcut: "F10", when: "replayChart",
+    run: () => withReplay((strip) => strip.step(1)) },
+  { id: "debug.stepMany", category: "Debug", label: `Step ${STEP_MANY} Ticks`, shortcut: "F11", when: "replayChart",
+    run: () => withReplay((strip) => strip.step(STEP_MANY)) },
+  { id: "debug.restart", category: "Debug", label: "Restart Replay", shortcut: "F2", when: "replayChart",
+    run: () => withReplay((strip, item) => desk.restartTerminal(item.id)) },
+  { id: "debug.startFromHere", category: "Debug", label: "Start From Here", when: "replayChart",
+    run: () => withReplay((strip) => strip.setPicking(strip.picking === "start" ? "" : "start")) },
+  { id: "debug.breakpoints", category: "Debug", label: "Set Breakpoints", when: "replayChart",
+    run: () => withReplay((strip) => strip.setPicking(strip.picking === "break" ? "" : "break")) },
+  { id: "debug.fromBeginning", category: "Debug", label: "Start From the Beginning of the Data", when: "replayChart",
+    run: () => withReplay((strip, item) => desk.setReplayStart(item.id, 0)) },
+  { id: "debug.removeBreakpoints", category: "Debug", label: "Remove All Breakpoints", when: "replayChart",
+    run: () => withReplay((strip, item) => desk.setBreaks(item.id, [])) },
+  { id: "debug.attachRobot", category: "Debug", label: "Attach Robot to the Chart…", run: () => {
+    const view = activeChart();
+    if (view) {
+      view.strip.attach();
+    } else {
+      log("Open a chart first: the robot is attached to the active chart.", "error");
+    }
+  } },
+  { id: "debug.editTerminal", category: "Debug", label: "Edit Replay Terminal…", when: "replayChart",
+    run: () => withReplay((strip, item) => openTerminalDialog(item.id)) },
+  { id: "debug.removeTerminal", category: "Debug", label: "Remove Replay Terminal…", when: "replayChart",
+    run: () => withReplay((strip, item) => confirmRemoveTerminal(item.id)) },
+  { id: "scheme.undo", category: "Scheme", label: "Undo", shortcut: "Ctrl+Z", when: "schemeFocus && !inputFocus",
+    run: () => withScheme((view) => view.history.undo()) },
+  { id: "scheme.redo", category: "Scheme", label: "Redo", shortcut: ["Ctrl+Shift+Z", "Ctrl+Y"],
+    when: "schemeFocus && !inputFocus", run: () => withScheme((view) => view.history.redo()) },
+  { id: "scheme.delete", category: "Scheme", label: "Delete Selected", shortcut: ["Delete", "Backspace"],
+    when: "schemeFocus && !inputFocus", run: () => withScheme((view) => view.removeSelected()) },
+  { id: "scheme.selectAll", category: "Scheme", label: "Select All", shortcut: "Ctrl+A",
+    when: "schemeFocus && !inputFocus", run: () => withScheme((view) => view.selectAll()) },
 ];
+
+const COMMAND_ICONS = { Trade: "arrow-swap", Robots: "robot", Tester: "beaker", Terminals: "plug", Data: "database",
+  File: "file", View: "layout", Chart: "graph-line", Window: "multiple-windows", Tools: "tools", Help: "question",
+  Scheme: "type-hierarchy", Debug: "debug-alt" };
+
+function commandIcon(item) {
+  return item.icon || COMMAND_ICONS[item.category] || "symbol-event";
+}
+
+// NOTE: The replay is driven on a chart of test data with its own terminal (the robot strip): the active
+// panel when it is such a chart, else the first such chart.
+function replayStrip() {
+  const usable = (view) => view && view.strip && view.params && view.params.kind === "test" &&
+    view.strip.terminal && view.strip.terminal.remote ? view.strip : null;
+  let found = usable(dock && dock.activePanel ? views.get(dock.activePanel.id) : null);
+  eachView("chart", (view) => {
+    found = found || usable(view);
+  });
+  return found;
+}
+
+function withReplay(action) {
+  const strip = replayStrip();
+  if (strip) {
+    action(strip, strip.terminal);
+  } else {
+    log("Open a chart of test data with a robot: the replay is driven there.", "error");
+  }
+}
+
+keybindings.context("replayChart", () => !!replayStrip());
 
 function activeChart() {
   const active = dock.activePanel ? views.get(dock.activePanel.id) : null;
@@ -4000,12 +4071,12 @@ function runCommand(id) {
 
 function commandItem(id, label) {
   const item = command(id);
-  return { label: label || item.label, shortcut: item.shortcut, disabled: !!item.demo && !desk.demo,
+  return { label: label || item.label, shortcut: keybindings.label(id), disabled: !!item.demo && !desk.demo,
     action: item.run };
 }
 
 function menubarEntries() {
-  const side = (id, view) => ({ label: SIDE_VIEWS[view].title, shortcut: command(id).shortcut,
+  const side = (id, view) => ({ label: SIDE_VIEWS[view].title, shortcut: keybindings.label(id),
     checked: sideShown(view), action: () => showSide(view) });
   return [
     { label: "File", items: () => [
@@ -4024,8 +4095,9 @@ function menubarEntries() {
     { label: "View", items: () => [
       commandItem("view.palette"),
       "-",
-      { label: "Side Bar", shortcut: "Ctrl+B", checked: sideOpen(), action: () => toggleSide() },
-      { label: "Panel", shortcut: "Ctrl+J", checked: !!bottomGroup(), action: toggleBottom },
+      { label: "Side Bar", shortcut: keybindings.label("view.sidebar"), checked: sideOpen(),
+        action: () => toggleSide() },
+      { label: "Panel", shortcut: keybindings.label("view.panel"), checked: !!bottomGroup(), action: toggleBottom },
       "-",
       side("view.market", "market"),
       side("view.robots", "robots"),
@@ -4087,7 +4159,7 @@ function menubarEntries() {
       "-",
       commandItem("tools.database"),
       commandItem("file.refresh"),
-      { label: "Output", shortcut: "Ctrl+Alt+O", checked: !!dock.getPanel("output"),
+      { label: "Output", shortcut: keybindings.label("view.output"), checked: !!dock.getPanel("output"),
         action: () => showBottom("output") },
     ] },
     { label: "Window", items: () => [
@@ -4116,45 +4188,11 @@ function menubarEntries() {
   ];
 }
 
-function parseShortcut(text) {
-  const parts = text.split("+");
-  const key = parts.pop() || "+";
-  return { ctrl: parts.includes("Ctrl"), alt: parts.includes("Alt"), shift: parts.includes("Shift"), key };
-}
-
-function matchShortcut(event, text) {
-  const shortcut = parseShortcut(text);
-  if (event.ctrlKey !== shortcut.ctrl || event.altKey !== shortcut.alt || event.shiftKey !== shortcut.shift) {
-    return false;
-  }
-  if (shortcut.key.length === 1 && /[A-Z]/.test(shortcut.key)) {
-    return event.code === `Key${shortcut.key}`;
-  }
-  if (/^[0-9]$/.test(shortcut.key)) {
-    return event.code === `Digit${shortcut.key}`;
-  }
-  if (shortcut.key === "\\") {
-    return event.code === "Backslash" || event.key === "\\";
-  }
-  return event.key === shortcut.key;
-}
-
 function handleShortcut(event) {
   if (menus.isOpen() || document.querySelector("dialog[open]")) {
     return;
   }
-  if (matchShortcut(event, "Ctrl+Shift+P")) {
-    event.preventDefault();
-    openPalette();
-    return;
-  }
-  for (const item of commands) {
-    if (item.shortcut && matchShortcut(event, item.shortcut)) {
-      event.preventDefault();
-      item.run();
-      return;
-    }
-  }
+  keybindings.dispatch(event);
 }
 
 const palette = { items: [], active: 0 };
@@ -4181,7 +4219,7 @@ function renderPalette() {
   list.replaceChildren(...palette.items.map((item, index) => {
     const row = element("li", index === palette.active ? "active" : "");
     row.append(element("span", "palette-category", `${item.category}: `), element("span", "", item.label),
-      element("span", "palette-key", item.shortcut || ""));
+      element("span", "palette-key", keybindings.label(item.id)));
     row.addEventListener("pointerdown", (event) => {
       event.preventDefault();
       closePalette();

@@ -145,7 +145,8 @@ function demoOnly(...items) {
 function symbolMenuLive(terminal, symbol) {
   const params = { kind: "live", provider: terminal, symbol };
   return [
-    { label: "New Order…", shortcut: "F9", action: () => openOrderDialog({ terminal, symbol }) },
+    { label: "New Order…", shortcut: keybindings.label("trade.newOrder"),
+      action: () => openOrderDialog({ terminal, symbol }) },
     { label: "Attach Robot…", action: () => openAttachDialog({ terminal, symbol }) },
     "-",
     { label: "Open Chart", action: () => openSymbol("chart", params) },
@@ -613,7 +614,8 @@ class TradeView {
     this.element.append(this.wrap, this.footer);
     this.live = new Map();
     this.element.addEventListener("contextmenu", (event) => menus.context(event, () => [
-      { label: "New Order…", shortcut: "F9", action: () => runCommand("trade.newOrder") },
+      { label: "New Order…", shortcut: keybindings.label("trade.newOrder"),
+        action: () => runCommand("trade.newOrder") },
       { label: "Close All Positions…", disabled: desk.model.positions.length === 0,
         action: () => runCommand("trade.closeAll") },
       "-",
@@ -1116,18 +1118,41 @@ class RobotStrip {
   }
 
   replayMenu(item) {
+    const keys = (id) => keybindings.label(id);
     return [
-      { label: "Start From the Beginning of the Data", disabled: !item.settings.start,
-        action: () => desk.setReplayStart(item.id, 0) },
-      { label: "Restart Replay", action: () => desk.restartTerminal(item.id) },
+      { label: "Start From the Beginning of the Data", shortcut: keys("debug.fromBeginning"),
+        disabled: !item.settings.start, action: () => desk.setReplayStart(item.id, 0) },
+      { label: "Restart Replay", shortcut: keys("debug.restart"), action: () => desk.restartTerminal(item.id) },
       { label: `Remove All Breakpoints${item.breaks.length ? ` (${item.breaks.length})` : ""}`,
-        disabled: item.breaks.length === 0, action: () => desk.setBreaks(item.id, []) },
+        shortcut: keys("debug.removeBreakpoints"), disabled: item.breaks.length === 0,
+        action: () => desk.setBreaks(item.id, []) },
       "-",
-      { label: "Attach Robot…", action: () => this.attach() },
-      { label: "Edit Terminal…", action: () => openTerminalDialog(item.id) },
+      { label: "Attach Robot…", shortcut: keys("debug.attachRobot"), action: () => this.attach() },
+      { label: "Edit Terminal…", shortcut: keys("debug.editTerminal"), action: () => openTerminalDialog(item.id) },
       "-",
-      { label: "Remove Terminal…", action: () => confirmRemoveTerminal(item.id) },
+      { label: "Remove Terminal…", shortcut: keys("debug.removeTerminal"),
+        action: () => confirmRemoveTerminal(item.id) },
     ];
+  }
+
+  // NOTE: The keys of the replay (F5, F10, F11) do what the buttons do, and not more: nothing while the
+  // terminal restores its state or has failed, no step after the end of the data.
+  togglePlay() {
+    const item = this.terminal;
+    if (!item || item.state === "restoring" || item.state === "error") {
+      return;
+    } else if (item.state === "finished") {
+      desk.restartTerminal(item.id);
+    } else {
+      desk.setTerminalStatus(item.id, item.status === "connected" ? "disconnected" : "connected");
+    }
+  }
+
+  step(count) {
+    const item = this.terminal;
+    if (item && item.state !== "restoring" && item.state !== "error" && item.state !== "finished") {
+      desk.stepTerminal(item.id, count);
+    }
   }
 
   build(item, workers) {
@@ -1146,33 +1171,28 @@ class RobotStrip {
       const replay = element("div", "strip-group strip-replay");
       // NOTE: The buttons of the replay are made once and change in place (see update): a strip built anew
       // between the press and the release of a button loses the click.
-      const play = actionButton("Start", "debug-start", () => {
-        const now = this.terminal;
-        if (now && now.state === "finished") {
-          desk.restartTerminal(now.id);
-        } else if (now) {
-          desk.setTerminalStatus(now.id, now.status === "connected" ? "disconnected" : "connected");
-        }
-      }, "text-button strip-play");
+      const play = actionButton("Start", "debug-start", () => this.togglePlay(), "text-button strip-play");
       play.classList.remove("button");
       const speed = selectOf(desk.SPEEDS.map(([value, label]) => [String(value), label]),
         String(item.settings.speed));
       speed.classList.add("strip-speed");
       speed.title = "Speed of the replay";
       speed.addEventListener("change", () => desk.setTerminalSpeed(item.id, Number(speed.value)));
-      const toggle = (mode, glyph, hint) => {
-        const button = iconButton(glyph, hint, () => this.setPicking(this.picking === mode ? "" : mode));
+      const toggle = (mode, glyph, name, id, hint) => {
+        const button = keybindings.tip(iconButton(glyph, name, () => this.setPicking(this.picking === mode ? "" :
+          mode)), name, id, hint);
         button.classList.add("strip-pick", `strip-pick-${mode}`);
         return button;
       };
-      const pick = toggle("start", "milestone", "Start From Here. Press, then click a moment on the chart: the " +
-        "replay will start from it. The account starts anew. The Start mark on the chart can be dragged.");
-      const stop = toggle("break", "circle-large", "Breakpoints. Press, then click moments on the chart: the " +
-        "replay stops at each of them, so you can look around and go on. A breakpoint on the chart can be " +
-        "dragged, its hint has a button that takes it away. Press again to finish.");
-      const step = iconButton("debug-step-over", "Step. Plays one tick of the test data and pauses: watch what " +
-        "the robot does tick by tick. With Shift it plays 10 ticks.", (event) => desk.stepTerminal(item.id,
-        event.shiftKey ? STEP_MANY : 1));
+      const pick = toggle("start", "milestone", "Start From Here", "debug.startFromHere", "Press, then click a " +
+        "moment on the chart: the replay will start from it. The account starts anew. The Start mark on the " +
+        "chart can be dragged.");
+      const stop = toggle("break", "circle-large", "Breakpoints", "debug.breakpoints", "Press, then click moments " +
+        "on the chart: the replay stops at each of them, so you can look around and go on. A breakpoint on the " +
+        "chart can be dragged, its hint has a button that takes it away. Press again to finish.");
+      const step = keybindings.tip(iconButton("debug-step-over", "Step", (event) => this.step(event.shiftKey ?
+        STEP_MANY : 1)), "Step", "debug.step", `Plays one tick of the test data and pauses: watch what the robot ` +
+        `does tick by tick. With Shift it plays ${STEP_MANY} ticks.`);
       step.classList.add("strip-step");
       Object.assign(parts, { play, speed, step, picks: { start: pick, break: stop }, face: "" });
       const more = iconButton("ellipsis", "Replay and terminal", () => menus.dropdown(more,
@@ -1275,10 +1295,10 @@ class RobotStrip {
         parts.play.replaceChildren(icon(finished ? "debug-restart" : playing ? "debug-pause" : "debug-start"),
           element("span", "", face));
       }
-      parts.play.title = finished ? "The test data is over: play it again from the chosen start" : playing ?
-        "Pause the replay: the account and the robots keep their state" : item.stop ?
+      parts.play.title = keybindings.title(finished ? "The test data is over: play it again from the chosen start" :
+        playing ? "Pause the replay: the account and the robots keep their state" : item.stop ?
           "Play on from the breakpoint to the next one" :
-          "Feed the ticks of the test data to the robots from the chosen moment";
+          "Feed the ticks of the test data to the robots from the chosen moment", "debug.startPause");
       parts.play.disabled = stuck;
       parts.step.disabled = stuck || finished;
       if (document.activeElement !== parts.speed) {
@@ -1404,7 +1424,7 @@ class HomeView {
       "file.importDisk", "view.sidebar", "view.panel"]) {
       const item = command(id);
       const row = element("tr");
-      row.append(element("td", "", item.label.replace("…", "")), element("td", "", item.shortcut || ""));
+      row.append(element("td", "", item.label.replace("…", "")), keybindings.keyLabel(id, "", "td"));
       table.append(row);
     }
     keys.body.append(table);

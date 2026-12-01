@@ -743,8 +743,7 @@ button.data-stat.active {
 }
 
 .keycap,
-.keys td:last-child,
-.settings-key {
+.keys td:last-child {
   font-family: var(--mono);
   font-size: var(--font-size-caption);
   color: var(--text-secondary);

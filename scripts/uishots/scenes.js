@@ -730,6 +730,39 @@ const schemeStatus = (text) => async (page) => {
   }
 };
 
+// NOTE: The keyboard: the editor of Settings → Keyboard and the keys at work. A scene that presses a key
+// throws when the key did not do its job.
+const KEYS_CHANGED = { 'metabox.keybindings': JSON.stringify([{ key: 'Ctrl+Alt+P', command: 'view.palette' },
+  { key: 'F9', command: '-trade.newOrder' }, { key: 'Ctrl+B', command: 'view.panel' }]) };
+const press = (...keys) => async (page) => {
+  for (const key of keys) {
+    await page.keyboard.press(key);
+  }
+  await page.waitForTimeout(LAYOUT_PAUSE);
+};
+const keysEdit = (text) => async (page) => {
+  await page.locator('.keys-row', { hasText: text }).first().dblclick();
+  await page.locator('.keys-capture').waitFor();
+};
+const keysExpect = (test, text, value) => async (page) => {
+  if (!await page.evaluate(test, value)) {
+    throw new Error(text);
+  }
+};
+// NOTE: The calls of the replay that the keys of Debug make, in their order: 'stepTerminal:1' and so on.
+const keysSpy = (page) => page.evaluate(() => {
+  window.keysCalls = [];
+  for (const name of ['setTerminalStatus', 'stepTerminal', 'restartTerminal']) {
+    const original = desk[name];
+    desk[name] = (...values) => {
+      window.keysCalls.push(name === 'stepTerminal' ? `${name}:${values[1]}` : name);
+      return original(...values);
+    };
+  }
+});
+const keysFilter = (label) => (page) => page.locator('.keys-toolbar .segment', { hasText: label }).click();
+const keysSearch = (text) => (page) => page.locator('.keys-toolbar input').fill(text);
+
 const scenes = [
   { group: 'Workbench', name: 'main-home', title: 'First start: home page of the trading desk' },
   { group: 'Workbench', name: 'main-home-tall', title: 'Home page, tall window', size: TALL },
@@ -1384,6 +1417,108 @@ const scenes = [
       await page.evaluate(() => document.querySelector('.settings-page').scrollTo(0, 1e6));
     } },
   { group: 'Settings', name: 'settings-keyboard', title: 'Settings: keyboard', run: settings('keyboard') },
+
+  { group: 'Keys', name: 'keys-search', title: 'Keyboard: commands found by a word of the name',
+    run: steps(settings('keyboard'), keysSearch('panel')) },
+  { group: 'Keys', name: 'keys-search-keys', title: 'Keyboard: commands found by keys typed as text',
+    run: steps(settings('keyboard'), keysSearch('alt+5'), keysExpect(() => document.querySelectorAll('.keys-row')
+      .length === 1, 'alt+5 must find Show Terminals only')) },
+  { group: 'Keys', name: 'keys-record', title: 'Keyboard: Record Keys, Ctrl+B pressed into the search',
+    run: steps(settings('keyboard'), (page) => page.locator('.keys-record').click(), press('Control+b'),
+      keysExpect(() => document.querySelector('.keys-toolbar input').value === '"Ctrl+B"' &&
+        document.querySelectorAll('.keys-row').length === 1, 'Ctrl+B must be recorded and find one row')) },
+  { group: 'Keys', name: 'keys-define', title: 'Keyboard: new keys of Toggle Panel are taken by Next Theme',
+    run: steps(settings('keyboard'), keysEdit('Toggle Panel'), press('Control+Alt+k')) },
+  { group: 'Keys', name: 'keys-define-free', title: 'Keyboard: free keys for a command without keys',
+    run: steps(settings('keyboard'), keysSearch('close all positions'), keysEdit('Close All Positions'),
+      press('Control+Shift+x')) },
+  { group: 'Keys', name: 'keys-define-chord', title: 'Keyboard: a chord of two combinations',
+    run: steps(settings('keyboard'), keysSearch('reset layout'), keysEdit('Reset Layout'), press('Control+k',
+      'Control+l')) },
+  { group: 'Keys', name: 'keys-define-reserved', title: 'Keyboard: keys that a web browser keeps for itself',
+    run: steps(settings('keyboard'), keysSearch('close panel'), keysEdit('Close Panel'), press('Control+w')) },
+  { group: 'Keys', name: 'keys-define-saved', title: 'Keyboard: Ctrl+Alt+P saved for Command Palette, F1 replaced',
+    run: steps(settings('keyboard'), keysSearch('"F1"'), keysEdit('Command Palette'), press('Control+Alt+p',
+      'Enter'), keysSearch('palette'), keysExpect(() => JSON.parse(localStorage.getItem('metabox.keybindings'))
+      .length === 2 && keybindings.keysOf('view.palette').join() === 'Ctrl+Shift+P,Ctrl+Alt+P',
+    'the new keys must be stored and replace F1')) },
+  { group: 'Keys', name: 'keys-define-cancel', title: 'Keyboard: Escape cancels the keys and keeps the dialog',
+    run: steps(settings('keyboard'), keysEdit('Toggle Panel'), press('Control+Alt+k', 'Escape'),
+      keysExpect(() => !!document.querySelector('dialog.settings-dialog[open]') &&
+        !document.querySelector('.keys-capture') && !localStorage.getItem('metabox.keybindings'),
+      'Escape must close the field only')) },
+  { group: 'Keys', name: 'keys-rules', title: 'Keyboard: keys are read in any spelling, the rules of the user stay short',
+    run: steps(settings('keyboard'), keysExpect(() => {
+      const spelled = [['control+shift+alt+k', 'Ctrl+Shift+Alt+K'], ['ctrl+k  CTRL+s', 'Ctrl+K Ctrl+S'],
+        ['esc', 'Escape'], ['super+a', 'Meta+A'], ['Ctrl+', ''], ['Ctrl+Foo', ''], ['a b c', '']];
+      if (spelled.some(([text, key]) => keybindings.normalize(text) !== key)) {
+        return false;
+      }
+      const rules = () => JSON.stringify(keybindings.user());
+      const panel = () => keybindings.rules().find((entry) => entry.command === 'view.panel');
+      keybindings.change(panel(), 'Ctrl+Alt+J');
+      if (rules() !== JSON.stringify([{ key: 'Ctrl+J', command: '-view.panel' },
+        { key: 'Ctrl+Alt+J', command: 'view.panel' }])) {
+        return false;
+      }
+      keybindings.change(panel(), 'Ctrl+J');
+      if (rules() !== '[]') {
+        return false;
+      }
+      keybindings.add('view.panel', 'Ctrl+Alt+J');
+      keybindings.remove(keybindings.rules().find((entry) => entry.command === 'view.panel' && entry.key === 'Ctrl+J'));
+      if (keybindings.keysOf('view.panel').join() !== 'Ctrl+Alt+J' || keybindings.label('view.panel') !== 'Ctrl+Alt+J') {
+        return false;
+      }
+      keybindings.reset('view.panel');
+      return rules() === '[]' && keybindings.label('view.panel') === 'Ctrl+J' &&
+        !localStorage.getItem('metabox.keybindings');
+    }, 'keys must be read in any spelling and the rules must stay short')) },
+  { group: 'Keys', name: 'keys-changed', title: 'Keyboard: rules of the user, a removed key and the same keys twice',
+    storage: KEYS_CHANGED, run: steps(settings('keyboard'), keysFilter('Changed')) },
+  { group: 'Keys', name: 'keys-conflicts', title: 'Keyboard: commands that share their keys',
+    storage: KEYS_CHANGED, run: steps(settings('keyboard'), keysFilter('Conflicts')) },
+  { group: 'Keys', name: 'keys-reset', title: 'Keyboard: Reset All gives the defaults back, undo is offered',
+    storage: KEYS_CHANGED, run: steps(settings('keyboard'), (page) => page.locator('.keys-toolbar .settings-button',
+      { hasText: 'Reset All' }).click(), keysExpect(() => !localStorage.getItem('metabox.keybindings'),
+      'Reset All must clear the rules')) },
+  { group: 'Keys', name: 'keys-remove', title: 'Keyboard: Delete takes the keys of the selected row away',
+    run: steps(settings('keyboard'), keysSearch('toggle side bar'), (page) => page.locator('.keys-row').first()
+      .click(), press('Delete'), keysExpect(() => keybindings.keysOf('view.sidebar').length === 0,
+      'Delete must remove Ctrl+B')) },
+  { group: 'Keys', name: 'keys-light', title: 'Keyboard: light theme, keys being changed', theme: 'themeModernLight',
+    storage: KEYS_CHANGED, run: steps(settings('keyboard'), keysEdit('Toggle Panel'), press('Control+Alt+k')) },
+  { group: 'Keys', name: 'keys-small', title: 'Keyboard: a small window', size: [1000, 640],
+    run: steps(settings('keyboard'), keysEdit('Command Palette'), press('Control+Alt+p')) },
+  { group: 'Keys', name: 'keys-applied', title: 'Keys of the user at work: Ctrl+Alt+P opens the palette, F9 is free',
+    storage: KEYS_CHANGED, run: steps(press('F9'), keysExpect(() => !document.querySelector('dialog[open]'),
+      'F9 was removed and must not open the order dialog'), press('Control+Alt+p'), keysExpect(() =>
+      !document.getElementById('palette').hidden, 'Ctrl+Alt+P must open the palette')) },
+  { group: 'Keys', name: 'keys-menu', title: 'Menus show the keys of the user: View with Ctrl+B for Panel',
+    storage: KEYS_CHANGED, run: menu('View') },
+  { group: 'Keys', name: 'keys-chord', title: 'Ctrl+K pressed: the status bar waits for the second key',
+    run: steps(press('Control+k'), keysExpect(() => document.getElementById('status').textContent
+      .includes('Waiting for the second key'), 'the status bar must wait for the second key')) },
+  { group: 'Keys', name: 'keys-chord-done', title: 'Ctrl+K Ctrl+S opens the keyboard shortcuts',
+    run: steps(press('Control+k', 'Control+s'), keysExpect(() => !!document.querySelector(
+      'dialog.settings-dialog[open] .keys-table'), 'Ctrl+K Ctrl+S must open Settings → Keyboard')) },
+  { group: 'Keys', name: 'keys-debug', title: 'Debug keys on a test chart: F5 start, F10 step, F11 ten ticks, F2 restart',
+    mock: BENCH, run: steps(emulated, chart(EURUSD), keysSpy, press('F5', 'F10', 'F11', 'F2'), keysExpect(() =>
+      window.keysCalls.join() === 'setTerminalStatus,stepTerminal:1,stepTerminal:10,restartTerminal',
+    'F5, F10, F11 and F2 must drive the replay of the chart')) },
+  { group: 'Keys', name: 'keys-debug-menu', title: 'Debug: the menu of the replay shows the keys (Restart Replay F2)',
+    mock: BENCH, run: steps(emulated, chart(EURUSD), keysExpect(() => /\(F5\)$/.test(document.querySelector(
+      '.robot-strip .strip-play').title) && document.querySelector('.robot-strip .strip-step').title
+      .startsWith('Step (F10). '), 'the hints of Start and Step must show F5 and F10'), (page) => page.locator(
+      '.robot-strip .icon-button[title="Replay and terminal"]').click()) },
+  { group: 'Keys', name: 'keys-debug-editor', title: 'Keyboard: the commands of Debug',
+    run: steps(settings('keyboard'), keysSearch('debug')) },
+  { group: 'Keys', name: 'keys-scheme-delete', title: 'Scheme: Delete removes the selected block',
+    run: steps(minimax, schemeBlock('fourier1'), press('Delete'), schemeCount(7, 'Delete must remove the block')) },
+  { group: 'Keys', name: 'keys-scheme-undo', title: 'Scheme: Ctrl+Z brings the removed block back, Ctrl+A selects all',
+    run: steps(minimax, schemeBlock('fourier1'), press('Delete', 'Control+z'), schemeCount(8,
+      'Ctrl+Z must bring the block back'), press('Control+a'), keysExpect(() => SchemeView.last.selection
+      .getSelectedCells().length === SchemeView.last.graph.getCells().length, 'Ctrl+A must select every cell')) },
   { group: 'Settings', name: 'settings-misc', title: 'Settings: miscellaneous, the demo mode is on',
     run: settings('misc') },
   { group: 'Settings', name: 'settings-misc-off', title: 'Settings: miscellaneous, the demo mode is off',

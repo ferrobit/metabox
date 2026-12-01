@@ -66,7 +66,8 @@
 - A dialog is a small window: build it with `formDialog`, `group`, `optionCards` and the other
   builders of `pkg/gui/web/dialogs.js`; never style a dialog in place.
 - Every action is a command (`commands` in `pkg/gui/web/app.js`); menus, the palette, shortcuts and
-  buttons only run commands.
+  buttons only run commands. Keys are `shortcut` and `when` of a command, read through
+  `keybindings` (`pkg/gui/web/keybindings.js`); never type a key into a menu or a tooltip.
 - `pkg/gui/web/desk.js` is the model of the trading desk (terminals, quotes, robots, runs, trades,
   journal, chart marks). Views read it only through `desk.*` and its events. Most of it is a demo
   that the server replaces later. Terminal emulators are real already: they live in `pkg/desk`

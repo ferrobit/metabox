@@ -40,6 +40,7 @@ Scripts, in this order:
 | File | What it holds |
 | --- | --- |
 | `menu.js` | menu engine: `menus.context`, `menus.dropdown` |
+| `keybindings.js` | `keybindings`: the keys of the commands, the rules of the user, the contexts of `when`, the dispatcher of key presses |
 | `workbench.js` | own dockview themes, activity bar, window buttons of the desktop window |
 | `themes.js` | `themes`: the list of color themes, the loader of VS Code theme files |
 | `desk.js` | `desk`: the model of the trading desk (a demo plus the terminal emulators of the server) and its events |
@@ -68,11 +69,38 @@ Every action starts here. Add one entry to `commands` in `pkg/gui/web/app.js`:
   run: () => desk.setAllRobots("paused") },
 ```
 
-- The id is `<menu>.<verb><Object>`. The label ends with `…` when a dialog follows.
+- The id is `<menu>.<verb><Object>`. The label ends with `…` when a dialog follows. The category
+  gives the icon of the command (`COMMAND_ICONS`); a new category gets one there, or the command
+  sets its own `icon`.
 - The palette shows the command at once. Put it into a menu with `commandItem("robots.pauseAll")`
   in `menubarEntries()`; context menus and buttons call `runCommand(id)` or the same function.
-- A shortcut must be free: search `shortcut:` in `pkg/gui/web/app.js`. The Keyboard page of Settings
-  lists commands by itself.
+
+### Keys
+
+`shortcut` is the default key of the command: one key or a list (`["F1", "Ctrl+Shift+P"]`). A
+key is modifiers in the order `Ctrl+Shift+Alt+Meta` and one key name: `A`–`Z`, `0`–`9`, `F1`–`F24`,
+`` ` - = [ ] \ ; ' , . / ``, `Space`, `Enter`, `Escape`, `Tab`, `Backspace`, `Delete`, `Insert`,
+`Home`, `End`, `PageUp`, `PageDown`, `Up`, `Down`, `Left`, `Right`, `Num0`–`Num9`. Two keys with a
+space are a chord: `"Ctrl+K Ctrl+S"`. Keys are matched by the place of the key on the keyboard
+(`event.code`), so they work with any layout, the Russian one too.
+
+- `when` limits the key to a context: `"schemeFocus && !inputFocus"`. A context is a test of the
+  key press, given with `keybindings.context(name, (event) => …)` next to the view it belongs to.
+  `inputFocus` (a text field has the focus) is built in. `&&`, `||` and `!` are understood.
+- Plain keys (no Ctrl, Alt or Meta, not F1–F24) do not reach the commands while a text field has
+  the focus; the field keeps them.
+- The user changes the keys in Settings → Keyboard. The rules of the user are kept as in
+  keybindings.json of VS Code (`metabox.keybindings`: `{ key, command, when }`, the command `-<id>`
+  takes a key away), the last rule that fits wins, and every change applies at once.
+- Never type a key into a menu, a tooltip or a page: `keybindings.label(id)` for a menu item,
+  `keybindings.keyLabel(id, className, tag)` for an element of a page, `keybindings.tip(button,
+  text, id, more)` for a tooltip (`more` is the sentence after the name and the keys). The last
+  two follow a change of the keys by themselves.
+- A button of a view gets a command too, even without a key: the user can give it one. The debug
+  toolbar of a test data chart is the example: commands `debug.*` (F5 Start or Pause, F10 Step,
+  F11 ten ticks, F2 Restart Replay, the rest without keys) with `when: "replayChart"`; they drive
+  the active chart, else the first chart with a replay (`replayStrip()` in app.js).
+- A key must be free: Settings → Keyboard → Conflicts lists the keys that two commands share.
 
 ## 4. A dialog
 
@@ -366,6 +394,7 @@ order.
 node --check pkg/gui/web/<file>.js                 syntax of the changed script
 go build ./web                             the embed list is complete
 make shots SHOTS="dialog settings"         shoot the scenes whose name has one of the words
+make shots SHOTS="keys"                    the keyboard: the editor of keys and the keys at work
 make shots                                 shoot everything
 node scripts/uiaudit.js                    heights, paddings, radii, font sizes of the controls
 ```

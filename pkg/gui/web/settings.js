@@ -24,6 +24,9 @@ const REAL_PARTS = [
   ["robot", "Robots of the server attached to a terminal emulator"],
   ["paintcan", "Themes, chart settings and the layout of the window"],
 ];
+const KEY_FILTERS = [["all", "All"], ["bound", "With Keys"], ["changed", "Changed"], ["conflicts", "Conflicts"]];
+const KEY_COLUMNS = [["keys-command", "Command"], ["keys-keys", "Keys"], ["keys-when", "When"],
+  ["keys-source", "Source"], ["keys-actions", ""]];
 const PROVIDER_FILTERS = [["all", "All"], ["data", "With test data"], ["live", "Live trading"], ["user", "Added by you"]];
 const SETTINGS_SECTION_KEY = "metabox.settings.section";
 const BENCHMARK_SIZE_KEY = "metabox.benchmark.size";
@@ -31,7 +34,8 @@ const PREVIEW_CANDLES = 140;
 const PREVIEW_VISIBLE = 48;
 
 const settings = { dialog: null, nav: null, page: null, section: "", preview: null, observer: null, seed: 1,
-  formats: null, providerFilter: "all", providerQuery: "", watch: [] };
+  formats: null, providerFilter: "all", providerQuery: "", watch: [],
+  keys: { query: "", filter: "all", record: false, strokes: [], selected: null, editing: null } };
 
 function openSettings(section) {
   if (!settings.dialog) {
@@ -483,14 +487,424 @@ function buildChartSettings(page) {
   requestAnimationFrame(() => drawSettingsPreview(true));
 }
 
+// NOTE: The page follows the Keyboard Shortcuts editor of VS Code: one row per key of a command and one
+// row for a command without keys, a search by the name and by the keys (Record Keys puts the pressed keys
+// into the search), keys are pressed into a field under the row. The rules live in `keybindings`.
 function buildKeyboardSettings(page) {
-  const table = element("table", "settings-keys");
-  for (const item of commands.filter((entry) => entry.shortcut)) {
-    const row = element("tr");
-    row.append(element("td", "", `${item.category}: ${item.label}`), element("td", "settings-key", item.shortcut));
-    table.append(row);
+  const state = settings.keys;
+  state.editing = null;
+  const intro = element("p", "settings-description", "Every command and the keys that run it. Double-click a " +
+    "row or press Enter to give the command other keys, Delete takes them away. A change applies at once.");
+  const toolbar = element("div", "provider-toolbar keys-toolbar");
+  const search = element("input", "input");
+  search.type = "search";
+  search.value = state.query;
+  search.setAttribute("aria-label", "Search keyboard shortcuts");
+  const record = element("button", "button keys-record");
+  record.type = "button";
+  record.append(icon("record-keys"), element("span", "", "Record Keys"));
+  record.title = "Search by the keys you press (Alt+K)";
+  const filters = element("div", "segmented compact");
+  for (const [key, label] of KEY_FILTERS) {
+    const button = element("button", "segment", label);
+    button.type = "button";
+    button.dataset.filter = key;
+    button.addEventListener("click", () => {
+      state.filter = key;
+      paint();
+    });
+    filters.append(button);
   }
-  page.append(element("p", "settings-description", "Shortcuts work everywhere except inside text fields."), table);
+  const resetAll = settingsButton("Reset All", () => {
+    const old = keybindings.resetAll();
+    const undo = element("button", "link-button", "Undo");
+    undo.type = "button";
+    undo.addEventListener("click", () => {
+      notice.replaceChildren();
+      keybindings.restore(old);
+    });
+    notice.replaceChildren(alertBox("info", `${old.length === 1 ? "Your rule is" : `All ${old.length} rules of yours ` +
+      "are"} removed: every command has its default keys again.`, undo));
+  });
+  resetAll.prepend(icon("discard"));
+  toolbar.append(inputWithIcon("search", search), record, filters, resetAll);
+  const count = element("p", "settings-description keys-count");
+  const notice = element("div", "keys-notice");
+  const wrap = element("div", "keys-table-wrap");
+  const table = element("table", "keys-table");
+  const head = element("tr");
+  for (const [className, label] of KEY_COLUMNS) {
+    head.append(element("th", className, label));
+  }
+  const thead = element("thead");
+  thead.append(head);
+  const body = element("tbody");
+  table.append(thead, body);
+  wrap.append(table);
+  page.append(intro, toolbar, count, notice, wrap);
+  const toggleRecord = (on) => {
+    state.record = on;
+    state.strokes = [];
+    record.classList.toggle("active", on);
+    record.setAttribute("aria-pressed", String(on));
+    search.placeholder = on ? "Press the keys to find" : "Search commands and keys";
+    search.focus();
+  };
+  const select = (row, focus) => {
+    state.selected = { command: row.entry.command, key: row.entry.key };
+    for (const item of body.querySelectorAll(".keys-row")) {
+      const active = item.row === row;
+      item.classList.toggle("selected", active);
+      item.tabIndex = active ? 0 : -1;
+      if (active && focus) {
+        item.focus();
+      }
+    }
+  };
+  const edit = (row, mode) => {
+    state.selected = { command: row.entry.command, key: row.entry.key };
+    state.editing = { command: row.entry.command, key: row.entry.key, mode };
+    paint();
+  };
+  const finish = (selected) => {
+    state.editing = null;
+    if (selected) {
+      state.selected = selected;
+    }
+    paint();
+    const current = body.querySelector(".keys-row.selected");
+    if (current) {
+      current.focus();
+    }
+  };
+  const sameKeys = (key) => {
+    state.query = `"${key}"`;
+    state.filter = "all";
+    search.value = state.query;
+    paint();
+  };
+  const actions = { select, edit, finish, sameKeys, remove: (row) => {
+    state.selected = { command: row.entry.command, key: "" };
+    keybindings.remove(row.entry);
+  }, reset: (row) => {
+    state.selected = { command: row.entry.command, key: "" };
+    keybindings.reset(row.entry.command);
+  } };
+  const paint = () => {
+    const all = keyRows();
+    const query = keysQuery(state.query);
+    const rows = all.filter((row) => keyRowShown(row, state.filter) && keyRowMatches(row, query));
+    for (const button of filters.children) {
+      button.classList.toggle("active", button.dataset.filter === state.filter);
+    }
+    const changed = commands.filter((item) => keybindings.changed(item.id)).length;
+    const clashes = all.filter((row) => keybindings.conflicts(row.entry).length > 0).length;
+    resetAll.disabled = changed === 0;
+    const parts = [rows.length === all.length ? `${commands.length} commands, ${all.filter((row) => row.entry.key)
+      .length} keys` : `${rows.length} of ${all.length} rows`];
+    if (changed) {
+      parts.push(`${changed} changed by you`);
+    }
+    if (clashes) {
+      parts.push(`${clashes} with the same keys as another command`);
+    }
+    count.textContent = parts.join(" · ");
+    const selected = state.selected && (rows.find((row) => row.entry.command === state.selected.command &&
+      row.entry.key === state.selected.key) || rows.find((row) => row.entry.command === state.selected.command));
+    body.replaceChildren();
+    for (const row of rows) {
+      const item = keysRow(row, actions);
+      item.classList.toggle("selected", row === selected);
+      item.tabIndex = row === (selected || rows[0]) ? 0 : -1;
+      body.append(item);
+      if (state.editing && row.entry.command === state.editing.command && row.entry.key === state.editing.key) {
+        body.append(keysDefine(row, state.editing.mode, actions));
+      }
+    }
+    if (rows.length === 0) {
+      const empty = element("tr", "keys-empty");
+      const cell = element("td", "", state.query ? "No command matches the search." :
+        "No command is in this list.");
+      cell.colSpan = KEY_COLUMNS.length;
+      empty.append(cell);
+      body.append(empty);
+    }
+    if (selected) {
+      state.selected = { command: selected.entry.command, key: selected.entry.key };
+    }
+    const capture = body.querySelector(".keys-capture");
+    if (capture) {
+      capture.focus({ preventScroll: true });
+      capture.closest("tr").scrollIntoView({ block: "nearest" });
+    }
+  };
+  search.addEventListener("input", () => {
+    state.query = search.value;
+    state.strokes = [];
+    paint();
+  });
+  search.addEventListener("keydown", (event) => {
+    const stroke = keybindings.strokeOf(event);
+    if (stroke === "Alt+K") {
+      event.preventDefault();
+      toggleRecord(!state.record);
+      return;
+    } else if (!state.record) {
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        const first = body.querySelector(".keys-row.selected") || body.querySelector(".keys-row");
+        if (first) {
+          first.focus();
+        }
+      }
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    if (stroke) {
+      state.strokes = state.strokes.length < 2 ? [...state.strokes, stroke] : [stroke];
+      state.query = `"${state.strokes.join(" ")}"`;
+      search.value = state.query;
+      paint();
+    }
+  });
+  record.addEventListener("click", () => toggleRecord(!state.record));
+  toggleRecord(state.record);
+  if (!state.record) {
+    search.blur();
+  }
+  paint();
+  settings.watch.push(keybindings.on(paint));
+}
+
+function keyRows() {
+  const result = [];
+  const entries = keybindings.rules();
+  for (const item of commands) {
+    const own = entries.filter((entry) => entry.command === item.id);
+    if (own.length === 0) {
+      own.push({ key: "", command: item.id, when: item.when || "",
+        source: keybindings.removed(item.id) ? "user" : "" });
+    }
+    result.push(...own.map((entry) => ({ item, entry, title: `${item.category}: ${item.label}` })));
+  }
+  return result.sort((left, right) => left.title.localeCompare(right.title));
+}
+
+function keysQuery(text) {
+  const trimmed = text.trim();
+  const quoted = /^"([^"]*)"?$/.exec(trimmed);
+  if (quoted) {
+    return { exact: quoted[1].trim() ? keybindings.normalize(quoted[1]) || "-" : "", words: [] };
+  }
+  return { exact: "", words: trimmed.toLowerCase().split(/\s+/).filter(Boolean) };
+}
+
+function keyRowShown(row, filter) {
+  return filter === "bound" ? !!row.entry.key : filter === "changed" ? keybindings.changed(row.item.id) :
+    filter === "conflicts" ? keybindings.conflicts(row.entry).length > 0 : true;
+}
+
+function keyRowMatches(row, query) {
+  const key = row.entry.key;
+  if (query.exact) {
+    return key === query.exact || key.startsWith(`${query.exact} `);
+  }
+  const text = `${row.title} ${row.item.id} ${row.entry.when}`.toLowerCase();
+  const parts = key.toLowerCase().split(/[+ ]/);
+  return query.words.every((word) => text.includes(word) || key !== "" && keyWordMatches(word, parts));
+}
+
+function keyWordMatches(word, parts) {
+  const tokens = word.split("+").filter(Boolean).map(keybindings.token);
+  return tokens.length > 0 && tokens.every((part) => parts.includes(part));
+}
+
+function keysRow(row, actions) {
+  const { item, entry } = row;
+  const result = element("tr", "keys-row");
+  result.row = row;
+  const name = element("td", "keys-command");
+  name.title = `${row.title}\n${item.id}`;
+  name.append(icon(commandIcon(item), "keys-glyph"), element("span", "keys-category", `${item.category}: `),
+    element("span", "keys-label", item.label));
+  const keys = element("td", "keys-keys");
+  if (entry.key) {
+    keys.append(keybindings.caps(entry.key));
+    const others = keybindings.conflicts(entry);
+    if (others.length) {
+      const warning = iconButton("warning", `The same keys run ${others.map((other) =>
+        commandTitle(other.command)).join(", ")}: the rule added last wins. Click to see them all.`,
+      () => actions.sameKeys(entry.key));
+      warning.classList.add("keys-warning");
+      keys.append(warning);
+    }
+  }
+  const when = element("td", "keys-when", entry.when);
+  when.title = entry.when;
+  const source = element("td", "keys-source");
+  if (entry.source === "user") {
+    source.append(entry.key ? pill("User", "accent") : pill("Removed", "warn"));
+  } else if (entry.source === "default") {
+    source.append(element("span", "keys-none", "Default"));
+  }
+  const buttons = element("td", "keys-actions");
+  buttons.append(iconButton("edit", entry.key ? "Change Keys (Enter)" : "Add Keys (Enter)",
+    () => actions.edit(row, "change")));
+  if (entry.key) {
+    buttons.append(iconButton("add", "Add Other Keys", () => actions.edit(row, "add")),
+      iconButton("close", "Remove Keys (Delete)", () => actions.remove(row)));
+  }
+  if (keybindings.changed(item.id)) {
+    buttons.append(iconButton("discard", "Reset to Default", () => actions.reset(row)));
+  }
+  result.append(name, keys, when, source, buttons);
+  result.addEventListener("click", () => actions.select(row, true));
+  result.addEventListener("dblclick", () => actions.edit(row, "change"));
+  result.addEventListener("keydown", (event) => {
+    if (event.target !== result) {
+      return;
+    }
+    const step = event.key === "ArrowDown" ? "nextElementSibling" : event.key === "ArrowUp" ?
+      "previousElementSibling" : "";
+    if (step) {
+      event.preventDefault();
+      let next = result[step];
+      while (next && !next.row) {
+        next = next[step];
+      }
+      if (next) {
+        actions.select(next.row, true);
+      }
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      actions.edit(row, "change");
+    } else if (event.key === "Delete" && entry.key) {
+      event.preventDefault();
+      actions.remove(row);
+    }
+  });
+  return result;
+}
+
+function keysNote(name, text) {
+  const note = element("div", `keys-note ${name}`);
+  note.append(icon(name), element("span", "", text));
+  return note;
+}
+
+function commandTitle(id) {
+  const item = command(id);
+  return item ? `${item.category}: ${item.label}` : id;
+}
+
+function keysDefine(row, mode, actions) {
+  const { item, entry } = row;
+  const result = element("tr", "keys-define");
+  const cell = element("td");
+  cell.colSpan = KEY_COLUMNS.length;
+  const box = element("div", "keys-define-box");
+  const head = element("div", "keys-define-head");
+  const what = element("span", "keys-define-title");
+  what.append(mode === "add" ? "Press other keys for " : "Press the keys for ",
+    element("strong", "", row.title.replace(/…$/, "")), ", then Enter");
+  head.append(icon("keyboard"), what);
+  const capture = element("div", "keys-capture");
+  capture.tabIndex = 0;
+  capture.setAttribute("role", "textbox");
+  capture.setAttribute("aria-label", `Keys for ${row.title}`);
+  const save = element("button", "button primary compact", "Save");
+  save.type = "button";
+  const cancel = element("button", "button compact", "Cancel");
+  cancel.type = "button";
+  const line = element("div", "keys-define-line");
+  line.append(capture, save, cancel);
+  const hint = element("div", "keys-define-hint", "Enter saves, Escape cancels. Two combinations one after " +
+    "another make a chord, as Ctrl+K Ctrl+S.");
+  const verdict = element("div", "keys-define-result");
+  box.append(head, line, verdict, hint);
+  cell.append(box);
+  result.append(cell);
+  let strokes = [];
+  const show = (held) => {
+    const key = strokes.join(" ");
+    capture.replaceChildren();
+    if (key) {
+      capture.append(keybindings.caps(key, "large"));
+    } else if (held && held.length) {
+      capture.append(keybindings.caps(`${held.join("+")}+…`, "large"));
+    } else {
+      capture.append(element("span", "keys-placeholder", "Waiting for keys…"));
+    }
+    save.disabled = !key;
+    verdict.replaceChildren();
+    if (!key) {
+      return;
+    }
+    const candidate = { key, command: item.id, when: entry.when || item.when || "" };
+    const others = keybindings.conflicts(candidate, mode === "change" ? entry : null);
+    if (key === entry.key && mode === "change" || mode === "add" && keybindings.keysOf(item.id).includes(key)) {
+      verdict.append(keysNote("info", "The command has these keys already."));
+    } else if (others.length) {
+      verdict.append(alertBox("warning", `${others.length === 1 ? "One more command runs" : `${others.length} more ` +
+        "commands run"} on these keys: ${others.map((other) => commandTitle(other.command)).join(", ")}. The ` +
+        "rule added last wins."));
+    } else {
+      verdict.append(keysNote("pass", "No other command uses these keys."));
+    }
+    if (keybindings.reserved(key)) {
+      verdict.append(alertBox("warning", "A web browser keeps these keys for itself: they work in the window of " +
+        `${APP_NAME} only.`));
+    }
+  };
+  const accept = () => {
+    const key = keybindings.normalize(strokes.join(" "));
+    if (!key) {
+      return;
+    }
+    const selected = { command: item.id, key };
+    if (mode === "add") {
+      keybindings.add(item.id, key);
+    } else {
+      keybindings.change(entry, key);
+    }
+    actions.finish(selected);
+  };
+  capture.addEventListener("keydown", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const held = keybindings.modifiersOf(event);
+    if (held.length === 0 && event.key === "Enter") {
+      accept();
+      return;
+    } else if (held.length === 0 && event.key === "Escape") {
+      actions.finish(null);
+      return;
+    }
+    const stroke = keybindings.strokeOf(event);
+    if (stroke) {
+      strokes = strokes.length < 2 ? [...strokes, stroke] : [stroke];
+      show();
+    } else if (strokes.length === 0) {
+      show(held);
+    }
+  });
+  capture.addEventListener("keyup", (event) => {
+    if (strokes.length === 0) {
+      show(keybindings.modifiersOf(event));
+    }
+  });
+  box.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      actions.finish(null);
+    }
+  });
+  save.addEventListener("click", accept);
+  cancel.addEventListener("click", () => actions.finish(null));
+  show();
+  return result;
 }
 
 function settingsFacts(parts) {

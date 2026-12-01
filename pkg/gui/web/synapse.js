@@ -273,6 +273,15 @@ function currentScheme() {
   return view instanceof SchemeView ? view : last && last.alive ? last : null;
 }
 
+keybindings.context("schemeFocus", (event) => !!(event.target.closest && event.target.closest(".scheme-surface")));
+
+function withScheme(action) {
+  const view = currentScheme();
+  if (view) {
+    action(view);
+  }
+}
+
 // NOTE: A read-only scheme takes no blocks: the palette adds to the last scheme that can be changed.
 function activeScheme() {
   const panel = dock && dock.activePanel;
@@ -1445,9 +1454,10 @@ class SchemeView {
     this.saving = null;
     this.element = element("div", "view scheme-view");
     const toolbar = element("div", "view-toolbar");
-    this.undoButton = iconButton("discard", "Undo (Ctrl+Z)", () => this.history.undo());
-    this.redoButton = iconButton("redo", "Redo (Ctrl+Shift+Z)", () => this.history.redo());
-    this.deleteButton = iconButton("trash", "Delete Selected (Delete)", () => this.removeSelected());
+    this.undoButton = keybindings.tip(iconButton("discard", "Undo", () => this.history.undo()), "Undo", "scheme.undo");
+    this.redoButton = keybindings.tip(iconButton("redo", "Redo", () => this.history.redo()), "Redo", "scheme.redo");
+    this.deleteButton = keybindings.tip(iconButton("trash", "Delete Selected", () => this.removeSelected()),
+      "Delete Selected", "scheme.delete");
     this.configButton = iconButton("settings", "Configure Block…", () => this.configureSelected());
     const arrange = element("button", "text-button");
     arrange.type = "button";
@@ -1727,6 +1737,8 @@ class SchemeView {
     this.selection = new X6.Selection({ enabled: true, rubberband: true, modifiers: "shift", multiple: true,
       movable: !this.readOnly,
       showNodeSelectionBox: false, showEdgeSelectionBox: false, pointerEvents: "none" });
+    // NOTE: The keyboard plugin only gives the canvas the focus on a click. The keys of the scheme are
+    // commands of the keybindings (scheme.*) that work while the focus is there (schemeFocus).
     this.keyboard = new X6.Keyboard({ enabled: true });
     this.graph.use(this.history);
     this.graph.use(this.selection);
@@ -1735,13 +1747,6 @@ class SchemeView {
     this.graph.use(new X6.MiniMap({ container: this.minimap, width: 168, height: 104, padding: 8, scalable: false }));
     this.dnd = new X6.Dnd({ target: this.graph, scaled: true, getDropNode: (node) => this.createNode(
       this.newRecord(node.getData().block)), validateNode: () => true });
-    this.keyboard.bindKey(["delete", "backspace"], () => this.removeSelected());
-    this.keyboard.bindKey(["ctrl+z", "meta+z"], () => this.history.undo());
-    this.keyboard.bindKey(["ctrl+shift+z", "meta+shift+z", "ctrl+y"], () => this.history.redo());
-    this.keyboard.bindKey(["ctrl+a", "meta+a"], () => {
-      this.selection.select(this.graph.getCells());
-      return false;
-    });
     this.graph.on("scale", () => this.moved());
     this.graph.on("translate", () => this.moved());
     this.graph.on("history:change", () => this.sync());
@@ -1801,8 +1806,9 @@ class SchemeView {
       { label: this.readOnly ? "Show Configuration…" : "Configure…",
         disabled: !variant || variant.conf.length === 0, action: () => openConfDialog(this, node) },
       "-",
-      { label: "Delete", shortcut: "Delete", disabled: this.readOnly, action: () => this.graph.removeCells(
-        this.selection.isSelected(node) ? this.selection.getSelectedCells() : [node]) },
+      { label: "Delete", shortcut: keybindings.label("scheme.delete"), disabled: this.readOnly,
+        action: () => this.graph.removeCells(this.selection.isSelected(node) ?
+          this.selection.getSelectedCells() : [node]) },
     ];
   }
 
@@ -2046,6 +2052,10 @@ class SchemeView {
     if (nodes.length === 1) {
       openConfDialog(this, nodes[0]);
     }
+  }
+
+  selectAll() {
+    this.selection.select(this.graph.getCells());
   }
 
   removeSelected() {

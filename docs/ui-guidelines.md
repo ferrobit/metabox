@@ -46,6 +46,8 @@ status bar    terminals · robots · equity · last message · demo mark · them
   how many terminals are connected. An error replaces the message with a red item.
 - Every action has one command (`commands` in `pkg/gui/web/app.js`). Menus, the palette, shortcuts
   and buttons run commands, they do not own logic. A new action starts with a command.
+- Keys belong to commands (`keybindings`), the user changes them in Settings → Keyboard. A menu or
+  a tooltip shows the keys the user has now, never a typed text.
 - Nine menus in this order: File, View, Trade, Robots, Tester, Terminals, Tools, Window, Help.
 
 ## 2. Tokens
