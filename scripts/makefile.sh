@@ -211,7 +211,7 @@ push() {
 			continue
 		elif git -C "$folder" merge-base --is-ancestor HEAD "refs/remotes/$remote/$branch" \
 			2> /dev/null; then
-			pushed+=("$remote")
+			pushed+=("${targets[@]}")
 		elif [ "${#targets[@]}" = "${#urls[@]}" ]; then
 			target=$(printf '%s, ' "${urls[@]}")
 			pushto "$folder" "Push $name$branch to ${target%, }" "$branch" "$remote" "${urls[0]}" ||

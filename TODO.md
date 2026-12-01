@@ -9,7 +9,8 @@ move to the sections below.
 ### Faster make: pushes and MQL5 builds (2026-12-01)
 
 - [x] `make push` skips a remote whose branch in `refs/remotes` already has
-      the HEAD (`✔ Push main to origin, ferrobit · nothing new`).
+      the HEAD (`✔ Push main to <url>, <url> · nothing new`, the URLs as
+      in the lines of the pushes).
 - [x] `make ex5` skips MetaEditor when every EX5 is in place and the MD5 of
       name, size and mtime of the files of `scripts/mql.depends` (globs)
       and of MetaEditor equals `../metabox-build/mql5/mql.md5`.
