@@ -12,6 +12,8 @@ WINCC := x86_64-w64-mingw32-gcc
 WINDRES := x86_64-w64-mingw32-windres
 CLANG_FORMAT := clang-format
 GOLANGCI_LINT := golangci-lint
+UPX := upx
+UPX_FLAGS := --best
 WINE := wine
 METAEDITOR := $(HOME)/.wine/drive_c/Program Files/MetaTrader 5/MetaEditor64.exe
 
@@ -22,6 +24,7 @@ METABOX := $(BUILD_DIR)/metabox
 METABOX_EXE := $(BUILD_DIR)/metabox.exe
 METABOX_DLL := $(BUILD_DIR)/metabox.dll
 METABOX_LOG := $(BUILD_DIR)/metabox.log
+DIST_DIR := $(BUILD_DIR)/dist
 PUSH_PENDING := $(BUILD_DIR)/push.pending
 MQL5_DIR := pkg/ports/mql5
 MQL5_BUILD := $(BUILD_DIR)/mql5
@@ -152,6 +155,26 @@ mt5expert: prepare mql5
 		env CGO_ENABLED=1 GOOS=windows GOARCH=amd64 CC=$(MT5CC) \
 		$(GO) build -buildmode=c-shared -ldflags "$(LDFLAGS)" -o $(METABOX_DLL) ./cmd/mt5expert
 
+# NOTE: The Linux and Windows binaries go to $(DIST_DIR) packed by UPX, each packed file is tested.
+# UPX does not know EX5, so the MQL5 programs are copied as they are. `--best` takes about a minute
+# for 10 MB. Some antivirus programs on Windows flag files packed by UPX.
+dist: metabox metabox.exe mt5expert ex5
+	@$(SAY) if ! command -v $(UPX) > /dev/null; then \
+		fail "No $(UPX), install the package upx (upx-ucl on Debian and Ubuntu)"; \
+		exit 1; \
+	fi; \
+	rm -rf $(DIST_DIR) && mkdir -p $(DIST_DIR) && \
+	for binary in $(METABOX) $(METABOX_EXE) $(METABOX_DLL); do \
+		run "Pack $$(basename $$binary) with UPX" \
+			upxpack $(UPX) "$(UPX_FLAGS)" $$binary $(DIST_DIR) || exit 1; \
+	done && \
+	if mql5compiled $(MQL5_DIR) $(MQL5_BUILD); then \
+		run "Copy the MQL5 programs to $(BUILD_NAME)/dist/mql5" \
+			ex5copy $(MQL5_BUILD) $(DIST_DIR)/mql5; \
+	else \
+		info "No EX5 files in $(BUILD_NAME)/mql5, the MQL5 programs are not in the dist"; \
+	fi
+
 test: prepare
 	@$(SAY) stream "Test the Go packages" $(GO) test -cover ./...
 	@$(MAKE) --no-print-directory -C $(SERIES_DIR) test
@@ -187,7 +210,7 @@ profile:
 clean:
 	@$(SAY) run "Remove the build files" bash -c "find . -type d -empty -delete && \
 		rm -f $(METABOX) $(METABOX_EXE) $(METABOX_DLL) $(BUILD_DIR)/metabox.h $(METABOX_LOG) \
-		$(WINDOWS_RESOURCES) metabox_debug && rm -rf $(MQL5_BUILD)"
+		$(WINDOWS_RESOURCES) metabox_debug && rm -rf $(MQL5_BUILD) $(DIST_DIR)"
 	@$(MAKE) --no-print-directory -C $(SERIES_DIR) clean
 
 # NOTE: The issues are remarks: they go to the standard error and mark the step yellow; only a
@@ -209,6 +232,6 @@ tidy:
 vendor:
 	@$(SAY) run "Vendor the modules" $(GO) mod vendor
 
-.PHONY: all prepare metabox metabox.exe commit push run serve mql5 format ex5 mt5expert lint \
+.PHONY: all prepare metabox metabox.exe commit push run serve mql5 format ex5 mt5expert dist lint \
 	test shots deskcheck samples \
 	stress profile clean tidy vendor

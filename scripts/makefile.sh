@@ -396,6 +396,27 @@ fingerprint() (
 	fi | LC_ALL=C sort -u | md5sum | cut -d ' ' -f 1
 )
 
+# upxpack <upx> <flags> <binary> <folder>: packs <binary> into <folder> with UPX, tests the packed
+# file and prints its path, its size and how much of the original it takes.
+upxpack() {
+	local upx=$1 flags=$2 source=$3 folder=$4 target percent
+	target=$folder/$(basename "$source")
+	"$upx" -q $flags --no-progress -o "$target" "$source" > /dev/null &&
+		"$upx" -q -t "$target" > /dev/null || return 1
+	percent=$(($(stat -c %s "$target") * 100 / $(stat -c %s "$source")))
+	echo "${MAKE_BUILD_NAME:-.}/$(basename "$folder")/$(basename "$target"), $(size "$target")," \
+		"$percent% of $(size "$source")"
+}
+
+# ex5copy <build> <folder>: copies the EX5 programs of <build> into <folder> with their subfolders
+# and prints how many there are.
+ex5copy() (
+	local folder=$2
+	cd "$1" || return 1
+	mkdir -p "$folder" && find . -type f -name '*.ex5' -exec cp --parents {} "$folder" \; &&
+		echo "$(find "$folder" -type f -name '*.ex5' | wc -l) EX5 programs"
+)
+
 # mql5compiled <sources> <build>: tells whether every MQL5 program of <sources> has its EX5 in
 # <build>.
 mql5compiled() (

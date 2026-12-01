@@ -6,6 +6,35 @@ The running plan of the current work: every request and every remark found
 on the way goes here first. Done items stay until the next commit, then
 move to the sections below.
 
+### Now: review of the synapse blocks (2026-12-01)
+
+- [ ] The web UI sees the state of blocks only through the chart blocks
+      (`Line`, `Curve`, `Spectrum`) of an emulator: `GET
+      /api/desk/terminals/{id}/plots` and `/spectra`. The scheme page shows no
+      values, nothing reads the outputs of the engine. Proposal:
+      `Engine.State()` read under the lock of the emulator, `GET
+      .../robots/{robot}/state`, values on the ports of a scheme page that
+      watches a running robot.
+- [ ] The engine checks neither `min`/`max` of `Conf` nor linked inputs: the
+      blocks repeat 29 checks of inputs, 16 of the arena and the tick and
+      their own ranges. Check once in the engine (a tag `optional` for
+      optional inputs).
+- [ ] `chart.Spectrum.Snapshot` and its `version` serve only a test; `Scale`
+      and `Floor` change nothing on the chart.
+- [ ] 11 choice types repeat the same three methods (about 200 lines): a
+      generic helper.
+- [ ] Math: 17 functions could be one block with a choice of the function
+      (catalog 50 to 34); the user decides.
+- [ ] Arena: arrays of values without pointers in `[]T` cost the garbage
+      collector the same, and `Grow` already takes Go memory. Drop `Arena`,
+      `unsafe` and `hasPointers`? The user decides.
+- [ ] Math on series computes the whole series again on every new point (O(N)
+      per tick); count only the new points by `Pushed`.
+- [ ] `cycles` (1000 lines on top of `pkg/robots/minimax`) and `trade.Swing`
+      go once the small blocks do what Minimax should.
+- [ ] `BlockName` compiles its regular expression on every call.
+- [ ] `cycles/types.go` repeats `NOTE:` on every line of a note.
+
 ### Now: what a block does, in the palette and the dialog (2026-12-01)
 
 - [x] `synapse.Describer`: every block of `pkg/synapse/blocks` tells in a
