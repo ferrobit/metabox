@@ -236,8 +236,20 @@ The editor in the web UI (`pkg/gui/web/synapse.js`, AntV X6 and dagre in `vendor
   (`Accum[T]` becomes `Accum[Point]`) and is open again when its last link is removed.
 - A double click on a block opens its configuration: limits and choices of the catalog,
   Factory Values, Save as Defaults (the user layer above).
-- Arrange lays the blocks out from left to right by their links (dagre); every change is
-  saved at once, Undo and Redo work on the page.
+- A block head is one line: the type in bold, the id next to it in the mono font (cut with
+  "…" when it does not fit).
+- Links use the router `scheme`: a link goes right, turns once in the gap between the
+  columns and goes right again, so both ends are the same length. Links of different outputs
+  that would lie on each other get their own lanes 12 px apart (the order with the fewest
+  crossings); links of one output share a lane. A link that would cross a block or goes
+  backwards is routed around the blocks (manhattan). The link under the mouse turns amber
+  (`--warning-color`) together with its arrow; the hover never reaches the history or the
+  saved scheme.
+- Arrange lays the blocks out from left to right by their links: dagre gives the columns,
+  then the order in a column is chosen by the ports of the links (barycenter sweeps from
+  several starts, fewest crossings), and each block is pulled to the links it has (isotonic
+  regression, so blocks never overlap). Every change is saved at once, Undo and Redo work on
+  the page.
 - Moving around: a drag over the blank moves the scheme, Shift and a drag draws the
   rubberband, a drag with the middle button moves it too. As in Blender, the wheel zooms at
   the mouse from 25% to 200%, Shift+wheel scrolls up and down, Ctrl+wheel left and right.

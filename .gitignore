@@ -1,17 +1,18 @@
+*.ex5
+/cmd/metabox/*.syso
 /metabox
-/metabox.exe
-/metabox_debug
 /metabox.dll
+/metabox.exe
 /metabox.h
 /metabox.log
-/scripts/commit.txt
+/metabox_debug
+
 /scripts/commit.*.txt
 /scripts/commit.run
-/cmd/metabox/*.syso
+/scripts/commit.txt
 
+/.claude/
 /dist/
+/docs/sample_archive/
 /target/
 /tests/
-/docs/sample_archive/
-
-*.ex5

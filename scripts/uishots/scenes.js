@@ -491,6 +491,53 @@ const schemeScrolled = (key, dx, dy) => async (page) => {
     throw new Error(`${key}+Wheel must move the scheme by ${dx}, ${dy}: ${JSON.stringify([before, after])}`);
   }
 };
+// NOTE: Links of different outputs must not lie on each other, and a link with one trunk has straight ends
+// of the same length (up to the lanes of its gap).
+const schemeRoutes = (spread) => async (page) => {
+  const problems = await page.evaluate((spread) => {
+    const view = views.get(dock.activePanel.id);
+    const links = view.graph.getEdges().map((edge) => {
+      const cell = view.graph.findViewByCell(edge);
+      const points = [cell.sourceAnchor, ...cell.routePoints, cell.targetAnchor];
+      return { name: `${edge.getSourceCell().getData().id}.${edge.getSourcePortId()}->` +
+        `${edge.getTargetCell().getData().id}.${edge.getTargetPortId()}`,
+      net: `${edge.getSourceCellId()}/${edge.getSourcePortId()}`, points };
+    });
+    const result = [];
+    const overlap = (a1, a2, b1, b2) => Math.min(Math.max(a1, a2), Math.max(b1, b2)) -
+      Math.max(Math.min(a1, a2), Math.min(b1, b2)) > 1;
+    links.forEach((first, one) => links.slice(one + 1).forEach((second) => {
+      if (first.net === second.net) {
+        return;
+      }
+      for (let i = 1; i < first.points.length; i++) {
+        for (let j = 1; j < second.points.length; j++) {
+          const [a, b, c, d] = [first.points[i - 1], first.points[i], second.points[j - 1], second.points[j]];
+          if ((Math.abs(a.x - b.x) < 1 && Math.abs(c.x - d.x) < 1 && Math.abs(a.x - c.x) < 1 &&
+            overlap(a.y, b.y, c.y, d.y)) || (Math.abs(a.y - b.y) < 1 && Math.abs(c.y - d.y) < 1 &&
+            Math.abs(a.y - c.y) < 1 && overlap(a.x, b.x, c.x, d.x))) {
+            result.push(`${first.name} lies on ${second.name}`);
+          }
+        }
+      }
+    }));
+    for (const link of links.filter((item) => item.points.length === 4)) {
+      const [source, bend, , target] = link.points;
+      const ends = [bend.x - source.x, target.x - link.points[2].x];
+      if (Math.abs(ends[0] - ends[1]) > spread) {
+        result.push(`${link.name} has ends ${ends.map(Math.round).join(' and ')}`);
+      }
+    }
+    return result;
+  }, spread);
+  if (problems.length) {
+    throw new Error(problems.join('; '));
+  }
+};
+const schemeArrange = async (page) => {
+  await page.locator('.scheme-view .text-button', { hasText: 'Arrange' }).click();
+  await page.waitForTimeout(LAYOUT_PAUSE);
+};
 const schemeControl = (title) => (page) => page.locator(`.scheme-view .scheme-controls [title^="${title}"]`).click();
 
 const scenes = [
@@ -1228,9 +1275,10 @@ const scenes = [
     run: steps(minimax, schemePan(180, 60)) },
   { group: 'Scheme', name: 'scheme-scrollbar-drag', title: 'The thumb of the scroll bar is dragged to the right',
     run: steps(maCross, schemeControl('Actual Size'), async (page) => {
+      const thumb = page.locator('.scheme-view .scheme-scrollbar.horizontal .scheme-scrollbar-thumb');
+      await thumb.waitFor({ state: 'visible', timeout: 5000 });
       const before = await schemeState(page);
-      const box = await page.locator('.scheme-view .scheme-scrollbar.horizontal .scheme-scrollbar-thumb')
-        .boundingBox();
+      const box = await thumb.boundingBox();
       await mouseDrag(page, { x: box.x + box.width / 2, y: box.y + box.height / 2 },
         { x: box.x + box.width / 2 + 160, y: box.y + box.height / 2 });
       const after = await schemeState(page);
@@ -1246,6 +1294,31 @@ const scenes = [
     run: steps(maCross, schemeControl('Minimap'), (page) => page.mouse.move(600, 300),
       (page) => page.waitForTimeout(LAYOUT_PAUSE + 300),
       schemeExpect((state) => state.map, 'a pinned minimap must stay open')) },
+  { group: 'Scheme', name: 'scheme-standard-routes',
+    title: 'Standard MA Cross as saved: links do not lie on each other',
+    run: steps(maCross, schemeRoutes(Infinity)) },
+  { group: 'Scheme', name: 'scheme-standard-arrange',
+    title: 'Arrange of MA Cross: Fast over Slow, no links on each other, even ends of the links',
+    run: steps(maCross, schemeArrange, schemeRoutes(12)) },
+  { group: 'Scheme', name: 'scheme-arrange-minimax', title: 'Arrange of Minimax: even ends of the links',
+    run: steps(minimax, schemeArrange, schemeRoutes(12)) },
+  { group: 'Scheme', name: 'scheme-link-hover', title: 'The link under the mouse is drawn on top in its own color',
+    run: steps(maCross, schemeArrange, async (page) => {
+      const box = await page.evaluate(() => {
+        const view = views.get(dock.activePanel.id);
+        const edge = view.graph.getEdges().find((item) => item.getTargetPortId() === 'in:Slow');
+        const cell = view.graph.findViewByCell(edge);
+        const [, bend, after] = [cell.sourceAnchor, ...cell.routePoints, cell.targetAnchor];
+        const point = view.graph.localToClient((bend.x + after.x) / 2, (bend.y + after.y) / 2);
+        return { x: point.x, y: point.y };
+      });
+      await page.mouse.move(box.x - 30, box.y);
+      await page.mouse.move(box.x, box.y, { steps: 4 });
+      await page.waitForTimeout(LAYOUT_PAUSE);
+      if (await page.locator('.scheme-view .x6-edge.scheme-link-hover').count() !== 1) {
+        throw new Error('the link under the mouse must be marked');
+      }
+    }) },
   { group: 'Scheme', name: 'scheme-standard-light', title: 'Standard scheme MA Cross, light theme',
     theme: 'themeModernLight', run: maCross },
   { group: 'Scheme', name: 'scheme-standard-conf', title: 'Standard scheme: the values of Trade are shown, not changed',

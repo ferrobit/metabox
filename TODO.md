@@ -49,6 +49,22 @@ move to the sections below.
 - [ ] Draw `chart.Spectrum` in a pane of the chart: needs a running scheme,
       waves sent to the web in binary.
 
+### Now: links and Arrange of a scheme (2026-12-01)
+
+- [x] Both ends of a link are the same length: router `scheme` turns once
+      in the middle of the gap between the columns.
+- [x] Links of different outputs no longer lie on each other: own lanes
+      12 px apart, order with the fewest crossings (stand
+      `scheme-standard-routes`).
+- [x] Arrange: columns by dagre, order by the ports of the links, blocks
+      pulled to their links without overlap (`scheme-standard-arrange`,
+      `scheme-arrange-minimax`); before, blocks stuck to each other.
+- [x] The link under the mouse and its arrow turn amber
+      (`scheme-link-hover`).
+- [x] Block head on one line: bold type, id next to it.
+- [ ] Long links that cross a column still go around the blocks the old way
+      (manhattan); no lanes for them yet.
+
 ### Now: moving around a scheme (2026-12-01)
 
 - [x] A scheme opened behind another page was drawn in a dot (scale 0.01):

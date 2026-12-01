@@ -6,6 +6,7 @@ body {
   --scheme-block: var(--mb-card);
   --scheme-block-border: var(--border-strong);
   --scheme-link: var(--muted);
+  --scheme-link-hover: var(--warning-color);
   --scheme-head-opacity: 0.45;
 }
 
@@ -329,6 +330,12 @@ body.scheme-light {
   stroke-width: 2.4;
 }
 
+/* The link under the mouse: its own color over the color of a selected link, its arrow too. */
+.x6-edge.scheme-link-hover .scheme-link-line {
+  stroke: var(--scheme-link-hover) !important;
+  stroke-width: 2.8;
+}
+
 .x6-edge-selected .scheme-link-line,
 .x6-edge.selected .scheme-link-line {
   stroke: var(--mb-accent) !important;
@@ -338,6 +345,11 @@ body.scheme-light {
 .scheme-view marker path {
   fill: var(--scheme-link);
   stroke: var(--scheme-link);
+}
+
+.scheme-view marker path.scheme-marker-hover {
+  fill: var(--scheme-link-hover);
+  stroke: var(--scheme-link-hover);
 }
 
 .scheme-snapline .x6-widget-snapline-vertical,

@@ -22,7 +22,7 @@ const SYNAPSE_TONES = ["var(--csv-0)", "var(--csv-2)", "var(--csv-3)", "var(--cs
 const SCHEME_ICON = "type-hierarchy-sub";
 const STANDARD_ICON = "library";
 const SCHEME_WIDTH = 188;
-const SCHEME_HEAD = 38;
+const SCHEME_HEAD = 24;
 const SCHEME_ROW = 22;
 const SCHEME_LINE = 14;
 const SCHEME_LETTERS = 30;
@@ -34,6 +34,16 @@ const SCHEME_THUMB = 24;
 const SCHEME_BARS_HIDE = 1000;
 const SCHEME_MAP_HIDE = 300;
 const SCHEME_MAP_KEY = "metabox.scheme.minimap";
+const SCHEME_STUB = 16;
+const SCHEME_LANE = 12;
+const SCHEME_CLEAR = 6;
+const SCHEME_COLUMN_GAP = 96;
+const SCHEME_BLOCK_GAP = 28;
+const SCHEME_DUMMY_GAP = 14;
+const SCHEME_DUMMY_WEIGHT = 0.3;
+const SCHEME_STARTS = 12;
+const SCHEME_PASSES = 12;
+const SCHEME_DETOUR = { padding: 14, startDirections: ["right"], endDirections: ["left"] };
 const SCHEME_LOCKED = { nodeMovable: false, magnetConnectable: false, edgeMovable: false, edgeLabelMovable: false,
   arrowheadMovable: false, vertexMovable: false, vertexAddable: false, vertexDeletable: false };
 const SCHEME_NAME = /^(?![. ])[A-Za-z0-9 ._-]{0,63}[A-Za-z0-9._-]$/;
@@ -640,8 +650,8 @@ function registerSchemeShapes() {
       head: { d: `M1,${SCHEME_HEAD} V6 A5,5 0 0 1 6,1 H${SCHEME_WIDTH - 6} ` +
         `A5,5 0 0 1 ${SCHEME_WIDTH - 1},6 V${SCHEME_HEAD} Z` },
       rule: { x1: 0, y1: SCHEME_HEAD, refX2: "100%", y2: SCHEME_HEAD },
-      title: { refX: 10, refY: 15, textAnchor: "start", textVerticalAnchor: "middle" },
-      name: { refX: 10, refY: 29, textAnchor: "start", textVerticalAnchor: "middle" },
+      title: { refX: 10, refY: SCHEME_HEAD / 2, textAnchor: "start", textVerticalAnchor: "middle" },
+      name: { refX: 10, refY: SCHEME_HEAD / 2, textAnchor: "start", textVerticalAnchor: "middle" },
       summary: { refX: 10, textAnchor: "start", textVerticalAnchor: "top", lineHeight: SCHEME_LINE },
     },
     ports: {
@@ -655,6 +665,7 @@ function registerSchemeShapes() {
       },
     },
   }, true);
+  X6.Graph.registerRouter("scheme", schemeRoute, true);
   X6.Graph.registerEdge("scheme-link", {
     inherit: "edge",
     markup: [
@@ -669,6 +680,385 @@ function registerSchemeShapes() {
     },
   }, true);
 }
+
+// NOTE: The name of a block stands right after its title on one line. SVG text does not flow, so the title is
+// measured on a canvas with the fonts of the page, and a long name is cut with an ellipsis.
+const schemeMeasure = { context: null, fonts: null };
+
+function schemeTextWidth(text, bold) {
+  if (!schemeMeasure.context) {
+    const style = getComputedStyle(document.body);
+    const token = (name, fallback) => style.getPropertyValue(name).trim() || fallback;
+    schemeMeasure.context = document.createElement("canvas").getContext("2d");
+    schemeMeasure.fonts = [`400 ${token("--font-size-caption", "11px")} ${token("--mono", "monospace")}`,
+      `600 ${token("--font-size-small", "12px")} ${token("--font", "sans-serif")}`];
+  }
+  schemeMeasure.context.font = schemeMeasure.fonts[bold ? 1 : 0];
+  return schemeMeasure.context.measureText(text).width;
+}
+
+function schemeHead(title, name) {
+  const x = Math.round(10 + schemeTextWidth(title, true) + 6);
+  let text = name;
+  while (text.length > 1 && schemeTextWidth(text, false) > SCHEME_WIDTH - 10 - x) {
+    text = `${text.slice(0, -2)}…`;
+  }
+  return { x, text };
+}
+
+// NOTE: The router of links. A link leaves its output, turns on a trunk and comes into its input, and the trunk
+// stands in the middle of the free gap, so both ends are straight for the same length. Trunks of different
+// outputs that would lie on each other take lanes SCHEME_LANE apart (SchemeView.planRoutes). A link that has
+// no clear way like this (backwards, through blocks) goes by the router manhattan of X6.
+function schemeRoute(vertices, args, view) {
+  const source = view.sourceAnchor;
+  const target = view.targetAnchor;
+  const owner = schemeViews.get(view.graph);
+  const lane = owner ? owner.lane(view.cell) : undefined;
+  if (lane === null || target.x - source.x < 2 * SCHEME_STUB) {
+    return X6.routerRegistry.get("manhattan").call(view, vertices, SCHEME_DETOUR, view);
+  }
+  if (Math.abs(source.y - target.y) < 1) {
+    return [];
+  }
+  const x = lane === undefined ? (source.x + target.x) / 2 : lane;
+  return [{ x, y: source.y }, { x, y: target.y }];
+}
+
+function schemeClear(source, target, x, boxes, ends) {
+  return boxes.every((box) => {
+    const left = box.x - SCHEME_CLEAR;
+    const right = box.x + box.width + SCHEME_CLEAR;
+    const top = box.y - SCHEME_CLEAR;
+    const bottom = box.y + box.height + SCHEME_CLEAR;
+    const across = (y, from, to) => y > top && y < bottom && Math.max(from, to) > left && Math.min(from, to) < right;
+    const along = (from, to) => x > left && x < right && Math.max(from, to) > top && Math.min(from, to) < bottom;
+    return (box.id === ends.source || !across(source.y, source.x, x)) &&
+      (box.id === ends.target || !across(target.y, x, target.x)) && !along(source.y, target.y);
+  });
+}
+
+// NOTE: The trunk is the middle of the way when it is clear, else the middle of the nearest free stretch
+// between blocks; null when no single trunk leads around the blocks.
+function schemeTrunk(source, target, boxes, ends) {
+  const low = source.x + SCHEME_STUB;
+  const high = target.x - SCHEME_STUB;
+  if (high < low) {
+    return null;
+  }
+  const middle = (source.x + target.x) / 2;
+  const candidates = [middle, low, high];
+  const spans = boxes.map((box) => [box.x - SCHEME_CLEAR, box.x + box.width + SCHEME_CLEAR])
+    .filter(([left, right]) => right > low && left < high).sort((first, second) => first[0] - second[0]);
+  let from = low;
+  for (const [left, right] of spans) {
+    if (left > from) {
+      candidates.push((from + Math.min(left, high)) / 2);
+    }
+    from = Math.max(from, right);
+  }
+  if (from < high) {
+    candidates.push((from + high) / 2);
+  }
+  candidates.sort((first, second) => Math.abs(first - middle) - Math.abs(second - middle));
+  const found = candidates.find((x) => schemeClear(source, target, x, boxes, ends));
+  return found === undefined ? null : found;
+}
+
+function schemeLaneCrossings(trunks, lanes) {
+  let count = 0;
+  trunks.forEach((first, one) => trunks.forEach((second, other) => {
+    const x = lanes[other];
+    const inside = (y) => y > second.top && y < second.bottom;
+    if (one === other) {
+      return;
+    }
+    if (x > first.source.x && x < lanes[one] && inside(first.source.y)) {
+      count++;
+    }
+    for (const target of first.targets) {
+      if (x > lanes[one] && x < target.x && inside(target.y)) {
+        count++;
+      }
+    }
+  }));
+  return count;
+}
+
+function schemePermutations(items) {
+  if (items.length <= 1) {
+    return [items];
+  }
+  return items.flatMap((item, index) => schemePermutations([...items.slice(0, index), ...items.slice(index + 1)])
+    .map((rest) => [item, ...rest]));
+}
+
+// NOTE: Trunks that would lie on each other form a cluster; it gets lanes around its middle in the order
+// with the fewest crossings (all orders up to 6 trunks, else top to bottom by the outputs).
+function schemeLanes(trunks) {
+  const groups = trunks.map((trunk, index) => index);
+  const root = (index) => groups[index] === index ? index : (groups[index] = root(groups[index]));
+  trunks.forEach((first, one) => trunks.forEach((second, other) => {
+    if (one < other && Math.abs(first.x - second.x) < SCHEME_LANE && first.top < second.bottom + SCHEME_LANE / 2 &&
+      second.top < first.bottom + SCHEME_LANE / 2) {
+      groups[root(one)] = root(other);
+    }
+  }));
+  const clusters = new Map();
+  trunks.forEach((trunk, index) => {
+    const key = root(index);
+    clusters.set(key, [...(clusters.get(key) || []), trunk]);
+  });
+  for (const cluster of clusters.values()) {
+    cluster.sort((first, second) => first.source.y - second.source.y);
+    const count = cluster.length;
+    const low = Math.max(...cluster.map((trunk) => trunk.source.x)) + SCHEME_STUB;
+    const high = Math.min(...cluster.flatMap((trunk) => trunk.targets.map((target) => target.x))) - SCHEME_STUB;
+    const step = count > 1 && high > low ? Math.min(SCHEME_LANE, (high - low) / (count - 1)) : SCHEME_LANE;
+    const half = step * (count - 1) / 2;
+    const middle = cluster.reduce((sum, trunk) => sum + trunk.x, 0) / count;
+    const center = high - low >= 2 * half ? Math.min(high - half, Math.max(low + half, middle)) : middle;
+    const lanes = cluster.map((trunk, index) => center + (index - (count - 1) / 2) * step);
+    let best = { order: cluster, count: schemeLaneCrossings(cluster, lanes) };
+    const orders = count <= 6 ? schemePermutations(cluster) : [];
+    for (const order of orders) {
+      const crossings = schemeLaneCrossings(order, lanes);
+      if (crossings < best.count) {
+        best = { order, count: crossings };
+      }
+    }
+    best.order.forEach((trunk, index) => {
+      trunk.lane = lanes[index];
+    });
+  }
+}
+
+function schemeMedian(values) {
+  const sorted = [...values].sort((first, second) => first - second);
+  const middle = sorted.length >> 1;
+  return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+}
+
+function schemeRandom(seed) {
+  let state = seed;
+  return () => {
+    state = (state + 0x6d2b79f5) | 0;
+    let value = Math.imul(state ^ (state >>> 15), 1 | state);
+    value = (value + Math.imul(value ^ (value >>> 7), 61 | value)) ^ value;
+    return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// NOTE: Places the column in its order as near to the wanted tops as it can, keeping the gaps: an isotonic
+// regression (pool adjacent violators) of the wanted tops less the room the blocks above take.
+function schemeSettle(layer, wanted) {
+  const offsets = [];
+  layer.forEach((item, index) => {
+    const above = layer[index - 1];
+    offsets.push(index === 0 ? 0 : offsets[index - 1] + above.height + schemeGap(above, item));
+  });
+  const pools = [];
+  layer.forEach((item, index) => {
+    let pool = { value: wanted[index].value - offsets[index], weight: wanted[index].weight, count: 1 };
+    while (pools.length && pools[pools.length - 1].value > pool.value) {
+      const last = pools.pop();
+      const weight = last.weight + pool.weight;
+      pool = { value: (last.value * last.weight + pool.value * pool.weight) / weight, weight,
+        count: last.count + pool.count };
+    }
+    pools.push(pool);
+  });
+  let index = 0;
+  for (const pool of pools) {
+    for (let count = 0; count < pool.count; count++, index++) {
+      layer[index].y = pool.value + offsets[index];
+    }
+  }
+}
+
+function schemeGap(upper, lower) {
+  return upper.block && lower.block ? SCHEME_BLOCK_GAP : SCHEME_DUMMY_GAP;
+}
+
+// NOTE: Arrange is a layered layout that knows ports. dagre gives the columns; the order of the blocks in a
+// column is searched from several starts by barycenters of port positions and swaps of neighbors, and the
+// order with the fewest crossings is kept. Then every block moves as near as it can to the ports it is
+// linked to. A link over several columns holds a dummy in every column it passes, so the blocks leave it
+// a way.
+function schemeLayout(blocks, links) {
+  const graph = new dagre.graphlib.Graph();
+  graph.setGraph({ rankdir: "LR", nodesep: SCHEME_BLOCK_GAP, ranksep: SCHEME_COLUMN_GAP });
+  graph.setDefaultEdgeLabel(() => ({}));
+  for (const block of blocks) {
+    graph.setNode(block.id, { width: block.width, height: block.height });
+  }
+  for (const link of links) {
+    graph.setEdge(link.source, link.target);
+  }
+  dagre.layout(graph);
+  const columns = [...new Set(blocks.map((block) => Math.round(graph.node(block.id).x)))]
+    .sort((first, second) => first - second);
+  const items = new Map();
+  const layers = columns.map(() => []);
+  for (const block of blocks) {
+    const place = graph.node(block.id);
+    const item = { id: block.id, block, rank: columns.indexOf(Math.round(place.x)), height: block.height,
+      y: place.y - block.height / 2, weight: 1, ins: [], outs: [], index: 0 };
+    items.set(block.id, item);
+    layers[item.rank].push(item);
+  }
+  links.forEach((link, number) => {
+    const source = items.get(link.source);
+    const target = items.get(link.target);
+    if (!source || !target || target.rank <= source.rank) {
+      return;
+    }
+    const start = source.block.outs.get(link.sourcePort) ?? source.height / 2;
+    const end = target.block.ins.get(link.targetPort) ?? target.height / 2;
+    let from = source;
+    let offset = start;
+    for (let rank = source.rank + 1; rank <= target.rank; rank++) {
+      const share = (rank - source.rank) / (target.rank - source.rank);
+      const to = rank === target.rank ? target : { id: `~${number}:${rank}`, block: null, rank, height: 0,
+        y: source.y + start + (target.y + end - source.y - start) * share, weight: SCHEME_DUMMY_WEIGHT, ins: [],
+        outs: [], index: 0 };
+      if (!to.block) {
+        layers[rank].push(to);
+      }
+      const segment = { from, fromOffset: offset, to, toOffset: rank === target.rank ? end : 0 };
+      from.outs.push(segment);
+      to.ins.push(segment);
+      from = to;
+      offset = 0;
+    }
+  });
+  const number = (layer) => layer.forEach((item, index) => {
+    item.index = index;
+  });
+  const share = (item, offset) => item.height > 0 ? offset / item.height : 0.5;
+  const spot = (item, offset) => item.index + share(item, offset);
+  const crossings = (rank) => {
+    const segments = layers[rank].flatMap((item) => item.outs);
+    let count = 0;
+    segments.forEach((first, one) => segments.slice(one + 1).forEach((second) => {
+      if ((spot(first.from, first.fromOffset) - spot(second.from, second.fromOffset)) *
+        (spot(first.to, first.toOffset) - spot(second.to, second.toOffset)) < 0) {
+        count++;
+      }
+    }));
+    return count;
+  };
+  const near = (rank) => (rank > 0 ? crossings(rank - 1) : 0) + (rank + 1 < layers.length ? crossings(rank) : 0);
+  const total = () => layers.slice(0, -1).reduce((sum, layer, rank) => sum + crossings(rank), 0);
+  const sweep = (down) => {
+    const ranks = layers.map((layer, rank) => rank);
+    for (const rank of down ? ranks.slice(1) : ranks.slice(0, -1).reverse()) {
+      const layer = layers[rank];
+      const keys = new Map(layer.map((item) => {
+        const segments = down ? item.ins : item.outs;
+        const values = segments.map((segment) => down ? spot(segment.from, segment.fromOffset) -
+          share(item, segment.toOffset) : spot(segment.to, segment.toOffset) - share(item, segment.fromOffset));
+        return [item, values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : item.index];
+      }));
+      layer.sort((first, second) => keys.get(first) - keys.get(second) || first.index - second.index);
+      number(layer);
+    }
+  };
+  const transpose = () => {
+    for (let pass = 0, better = true; better && pass < SCHEME_PASSES; pass++) {
+      better = false;
+      layers.forEach((layer, rank) => {
+        for (let index = 0; index + 1 < layer.length; index++) {
+          const before = near(rank);
+          [layer[index], layer[index + 1]] = [layer[index + 1], layer[index]];
+          number(layer);
+          if (near(rank) < before) {
+            better = true;
+          } else {
+            [layer[index], layer[index + 1]] = [layer[index + 1], layer[index]];
+            number(layer);
+          }
+        }
+      });
+    }
+  };
+  layers.forEach((layer) => {
+    layer.sort((first, second) => first.y - second.y);
+    number(layer);
+  });
+  const first = layers.map((layer) => [...layer]);
+  const random = schemeRandom(7);
+  let best = null;
+  for (let start = 0; start < SCHEME_STARTS && (!best || best.count > 0); start++) {
+    layers.forEach((layer, rank) => {
+      layer.splice(0, layer.length, ...first[rank]);
+      if (start === 2) {
+        layer.reverse();
+      }
+      for (let index = layer.length - 1; start > 2 && index > 0; index--) {
+        const other = Math.floor(random() * (index + 1));
+        [layer[index], layer[other]] = [layer[other], layer[index]];
+      }
+      number(layer);
+    });
+    for (let pass = 0; start > 0 && pass < SCHEME_PASSES / 2; pass++) {
+      sweep(true);
+      sweep(false);
+    }
+    transpose();
+    const count = total();
+    if (!best || count < best.count) {
+      best = { count, layers: layers.map((layer) => [...layer]) };
+    }
+  }
+  best.layers.forEach((layer, rank) => {
+    layers[rank] = layer;
+    number(layer);
+  });
+  for (const layer of layers) {
+    layer.forEach((item, index) => {
+      item.y = index === 0 ? 0 : layer[index - 1].y + layer[index - 1].height + schemeGap(layer[index - 1], item);
+    });
+  }
+  const pull = (rank, down, up) => {
+    const layer = layers[rank];
+    schemeSettle(layer, layer.map((item) => {
+      const values = [...(down ? item.ins.map((segment) => segment.from.y + segment.fromOffset - segment.toOffset) :
+        []), ...(up ? item.outs.map((segment) => segment.to.y + segment.toOffset - segment.fromOffset) : [])];
+      return values.length ? { value: schemeMedian(values), weight: item.weight } : { value: item.y, weight: 0.01 };
+    }));
+  };
+  for (let pass = 0; pass < SCHEME_PASSES; pass++) {
+    layers.forEach((layer, rank) => rank > 0 && pull(rank, true, false));
+    layers.map((layer, rank) => rank).reverse().forEach((rank) => rank + 1 < layers.length && pull(rank, false, true));
+  }
+  for (let pass = 0; pass < SCHEME_PASSES / 3; pass++) {
+    layers.forEach((layer, rank) => pull(rank, true, true));
+  }
+  for (const item of items.values()) {
+    item.y = Math.round(item.y);
+  }
+  for (const layer of layers) {
+    layer.forEach((item, index) => {
+      for (const segment of item.block ? item.ins : []) {
+        const shift = segment.from.y + segment.fromOffset - item.y - segment.toOffset;
+        const above = layer[index - 1];
+        const below = layer[index + 1];
+        if (shift !== 0 && Math.abs(shift) <= 3 && segment.from.block &&
+          (!above || item.y + shift >= above.y + above.height + schemeGap(above, item) - 3) &&
+          (!below || item.y + shift + item.height <= below.y - schemeGap(item, below) + 3)) {
+          item.y += shift;
+          break;
+        }
+      }
+    });
+  }
+  const top = Math.min(...[...items.values()].map((item) => item.y));
+  return new Map([...items.values()].map((item) => [item.id, { x: item.rank * (SCHEME_WIDTH + SCHEME_COLUMN_GAP),
+    y: item.y - top }]));
+}
+
+const schemeViews = new WeakMap();
 
 class SchemeView {
   constructor() {
@@ -715,6 +1105,8 @@ class SchemeView {
     this.barsTimer = 0;
     this.mapTimer = 0;
     this.fitLater = false;
+    this.routes = { version: 0, planned: -1, lanes: new Map(), frame: 0 };
+    this.hovered = null;
     this.zoomOut = iconButton("zoom-out", "Zoom Out (Wheel)", () => this.zoomBy(1 / SCHEME_ZOOM.step));
     this.zoomIn = iconButton("zoom-in", "Zoom In (Wheel)", () => this.zoomBy(SCHEME_ZOOM.step));
     this.zoomValue = element("button", "scheme-zoom-value", "100%");
@@ -791,7 +1183,7 @@ class SchemeView {
       connecting: {
         snap: { radius: 24 }, allowBlank: false, allowLoop: false, allowNode: false, allowEdge: false,
         allowMulti: true, allowPort: true, highlight: true,
-        router: { name: "manhattan", args: { padding: 14 } },
+        router: { name: "scheme" },
         connector: { name: "rounded", args: { radius: 6 } },
         createEdge() {
           return this.createEdge({ shape: "scheme-link" });
@@ -809,6 +1201,7 @@ class SchemeView {
         magnetAdsorbed: { name: "className", args: { className: "scheme-port-adsorbed" } },
       },
     });
+    schemeViews.set(this.graph, this);
     // NOTE: A hidden panel has no size: the graph keeps its last size then, else the minimap divides by zero.
     // A scheme loaded while hidden (a page restored behind another one) is fitted once it gets its size.
     this.resizer = new ResizeObserver(() => {
@@ -824,7 +1217,8 @@ class SchemeView {
     });
     this.resizer.observe(this.canvas);
     this.surface.addEventListener("wheel", (event) => this.wheel(event), { passive: false, capture: true });
-    this.history = new X6.History({ enabled: !this.readOnly, beforeAddCommand: () => !this.loading });
+    this.history = new X6.History({ enabled: !this.readOnly, beforeAddCommand: (event, args) => !this.loading &&
+      !(args && args.options && args.options.scheme === "hover") });
     // NOTE: A drag over the blank moves the scheme, a drag with Shift draws the rubberband.
     this.selection = new X6.Selection({ enabled: true, rubberband: true, modifiers: "shift", multiple: true,
       movable: !this.readOnly,
@@ -852,7 +1246,19 @@ class SchemeView {
     this.graph.on("edge:removed", ({ edge }) => this.widen(edge));
     this.graph.on("cell:added", () => this.changed());
     this.graph.on("cell:removed", () => this.changed());
-    this.graph.on("cell:changed", () => this.changed());
+    this.graph.on("cell:changed", ({ options }) => options && options.scheme === "hover" ? null : this.changed());
+    for (const name of ["node:change:position", "node:change:size", "node:added", "node:removed", "edge:added",
+      "edge:removed", "edge:change:source", "edge:change:target"]) {
+      this.graph.on(name, () => this.reroute());
+    }
+    // NOTE: X6 does not tell mouseenter of cells here, so the hover follows mouseover and mouseout.
+    this.graph.on("edge:mouseover", ({ edge }) => this.hover(edge));
+    this.graph.on("edge:mouseout", ({ e, edge }) => {
+      const view = this.graph.findViewByCell(edge);
+      if (!view || !e.relatedTarget || !view.container.contains(e.relatedTarget)) {
+        this.hover(null);
+      }
+    });
     this.graph.on("node:dblclick", ({ node }) => openConfDialog(this, node));
     this.graph.on("node:contextmenu", ({ e, node }) => this.menu(e, () => this.nodeMenu(node)));
     this.graph.on("edge:contextmenu", ({ e, edge }) => this.menu(e, () => [
@@ -964,12 +1370,14 @@ class SchemeView {
         attrs: { circle: { style: { fill: synapseTone(type) } }, text: { text: item.name } } };
     };
     const tone = block ? synapseGroup(block.group).tone : "var(--error-color)";
+    const title = block ? synapseTitle(block, record.type) : record.block;
+    const head = schemeHead(title, record.id);
     return this.graph.createNode({
       shape: "scheme-block", x: record.x || 0, y: record.y || 0, width: SCHEME_WIDTH, height,
       attrs: {
         head: { style: { fill: tone } },
-        title: { text: block ? synapseTitle(block, record.type) : record.block },
-        name: { text: record.id },
+        title: { text: title },
+        name: { text: head.text, refX: head.x },
         summary: { text: summary.join("\n"), refY: foot + 2 },
       },
       ports: { items: [...inputs.map((item, index) => port("in", item, index)),
@@ -1078,6 +1486,8 @@ class SchemeView {
     this.graph.startBatch("retype");
     node.setData({ type }, { overwrite: false });
     node.attr("title/text", fresh.attr("title/text"));
+    node.attr("name/text", fresh.attr("name/text"));
+    node.attr("name/refX", fresh.attr("name/refX"));
     for (const port of fresh.getPorts()) {
       node.setPortProp(port.id, "data", port.data);
       node.setPortProp(port.id, "attrs/circle/style/fill", port.attrs.circle.style.fill);
@@ -1118,24 +1528,113 @@ class SchemeView {
     if (nodes.length === 0) {
       return;
     }
-    const layout = new dagre.graphlib.Graph();
-    layout.setGraph({ rankdir: "LR", nodesep: 28, ranksep: 72, marginx: 24, marginy: 24 });
-    layout.setDefaultEdgeLabel(() => ({}));
-    for (const node of nodes) {
+    const blocks = nodes.map((node) => {
+      const ins = new Map();
+      const outs = new Map();
+      for (const port of node.getPorts()) {
+        (port.group === "in" ? ins : outs).set(port.id, port.args.y);
+      }
       const size = node.getSize();
-      layout.setNode(node.id, { width: size.width, height: size.height });
-    }
-    for (const edge of this.graph.getEdges()) {
-      layout.setEdge(edge.getSourceCellId(), edge.getTargetCellId());
-    }
-    dagre.layout(layout);
+      return { id: node.id, width: size.width, height: size.height, ins, outs };
+    });
+    const links = this.graph.getEdges().filter((edge) => edge.getSourceCellId() && edge.getTargetCellId())
+      .map((edge) => ({ source: edge.getSourceCellId(), sourcePort: edge.getSourcePortId(),
+        target: edge.getTargetCellId(), targetPort: edge.getTargetPortId() }));
+    const places = schemeLayout(blocks, links);
     this.graph.startBatch("arrange");
     for (const node of nodes) {
-      const place = layout.node(node.id);
-      node.position(Math.round(place.x - place.width / 2), Math.round(place.y - place.height / 2));
+      const place = places.get(node.id);
+      node.position(place.x, place.y);
     }
     this.graph.stopBatch("arrange");
     this.fit();
+  }
+
+  // NOTE: The lanes of all links are planned at once from the model and kept until a block or a link changes;
+  // then every link is drawn again, as a move of one block may move the lanes of links far from it.
+  lane(edge) {
+    if (this.routes.planned !== this.routes.version) {
+      this.routes.planned = this.routes.version;
+      this.planRoutes();
+    }
+    return this.routes.lanes.get(edge.id);
+  }
+
+  reroute() {
+    this.routes.version++;
+    if (!this.routes.frame) {
+      this.routes.frame = requestAnimationFrame(() => {
+        this.routes.frame = 0;
+        for (const edge of this.graph.getEdges()) {
+          const view = this.graph.findViewByCell(edge);
+          if (view && view.container.isConnected) {
+            view.update();
+          }
+        }
+      });
+    }
+  }
+
+  portPoint(node, port) {
+    const position = node.getPosition();
+    const args = node.getPort(port).args;
+    return { x: position.x + args.x, y: position.y + args.y };
+  }
+
+  planRoutes() {
+    const lanes = new Map();
+    const boxes = this.graph.getNodes().map((node) => Object.assign(node.getBBox(), { id: node.id }));
+    const trunks = [];
+    for (const edge of this.graph.getEdges()) {
+      const sourceNode = edge.getSourceCell();
+      const targetNode = edge.getTargetCell();
+      const sourcePort = edge.getSourcePortId();
+      const targetPort = edge.getTargetPortId();
+      if (!sourceNode || !targetNode || !sourceNode.hasPort(sourcePort) || !targetNode.hasPort(targetPort)) {
+        continue;
+      }
+      const source = this.portPoint(sourceNode, sourcePort);
+      const target = this.portPoint(targetNode, targetPort);
+      const x = schemeTrunk(source, target, boxes, { source: sourceNode.id, target: targetNode.id });
+      lanes.set(edge.id, x);
+      if (x === null || Math.abs(source.y - target.y) < 1) {
+        continue;
+      }
+      const net = `${sourceNode.id}/${sourcePort}`;
+      let trunk = trunks.find((item) => item.net === net && Math.abs(item.x - x) < SCHEME_LANE);
+      if (!trunk) {
+        trunk = { net, x, source, targets: [], edges: [], top: source.y, bottom: source.y };
+        trunks.push(trunk);
+      }
+      trunk.targets.push(target);
+      trunk.edges.push(edge.id);
+      trunk.top = Math.min(trunk.top, target.y);
+      trunk.bottom = Math.max(trunk.bottom, target.y);
+    }
+    schemeLanes(trunks);
+    for (const trunk of trunks) {
+      for (const id of trunk.edges) {
+        lanes.set(id, trunk.lane);
+      }
+    }
+    this.routes.lanes = lanes;
+  }
+
+  // NOTE: The link under the mouse is drawn in its own color, with its arrow: an arrow is a marker in the defs
+  // of the SVG, so it is changed by an attribute that is neither saved nor undone.
+  hover(edge) {
+    if (edge === this.hovered) {
+      return;
+    }
+    for (const [cell, on] of [[this.hovered, false], [edge, true]]) {
+      const view = cell && this.graph.hasCell(cell) ? this.graph.findViewByCell(cell) : null;
+      if (view) {
+        view.container.classList.toggle("scheme-link-hover", on);
+        cell.attr("line/targetMarker", Object.assign({ name: "block", width: 7, height: 6 },
+          on ? { class: "scheme-marker-hover" } : {}), { scheme: "hover" });
+      }
+    }
+    this.hovered = edge;
   }
 
   // NOTE: X6 fits into the size it was given last: a fit asked while the canvas has no size waits for it,
@@ -1393,6 +1892,7 @@ class SchemeView {
     clearTimeout(this.barsTimer);
     clearTimeout(this.mapTimer);
     cancelAnimationFrame(this.barsFrame);
+    cancelAnimationFrame(this.routes.frame);
     this.graph.dispose();
   }
 }
