@@ -194,8 +194,8 @@ func run(root, formatter string) error {
 			}
 		}
 	}
-	fmt.Printf("%v functions, %v structs, %v manual, hash %016x\n",
-		len(model.functions), len(model.structs), len(manual), hash)
+	fmt.Printf("%v functions, %v structs, %v manual\n", len(model.functions), len(model.structs),
+		len(manual))
 	return nil
 }
 

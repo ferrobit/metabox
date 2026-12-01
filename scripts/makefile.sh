@@ -184,13 +184,13 @@ stop() {
 
 # push <folder>: pushes the current branch of the git repository in <folder> to origin first,
 # then to every other remote, to each push URL that `repolisted` allows. A remote whose branch
-# already has the HEAD is skipped. Git does not ask for a password on the first try; when it needs
-# one and make runs on a terminal, `signin` sets up libsecret and the push is tried again with
-# prompts.
+# already has the HEAD is skipped; when all are, one line says `✔ Push <branch> · nothing new`.
+# Git does not ask for a password on the first try; when it needs one and make runs on a terminal,
+# `signin` sets up libsecret and the push is tried again with prompts.
 # NOTE: The branch of a remote is the one git keeps locally (refs/remotes), so the check needs no
 # network; a push by the remote name moves it, a push to a single URL does not.
 push() {
-	local folder=$1 branch remote remotes failed=0 name="" urls url targets target pushed=()
+	local folder=$1 branch remote remotes failed=0 name="" urls url targets target fresh=0 sent=0
 	if [ "$folder" != . ]; then
 		name="$folder "
 	fi
@@ -211,21 +211,22 @@ push() {
 			continue
 		elif git -C "$folder" merge-base --is-ancestor HEAD "refs/remotes/$remote/$branch" \
 			2> /dev/null; then
-			pushed+=("${targets[@]}")
+			fresh=1
 		elif [ "${#targets[@]}" = "${#urls[@]}" ]; then
+			sent=1
 			target=$(printf '%s, ' "${urls[@]}")
 			pushto "$folder" "Push $name$branch to ${target%, }" "$branch" "$remote" "${urls[0]}" ||
 				failed=1
 		else
+			sent=1
 			for target in "${targets[@]}"; do
 				pushto "$folder" "Push $name$branch to $target" "$branch" "$target" "$target" ||
 					failed=1
 			done
 		fi
 	done
-	if [ "${#pushed[@]}" != 0 ]; then
-		target=$(printf '%s, ' "${pushed[@]}")
-		skip "Push $name$branch to ${target%, }" "nothing new"
+	if [ "$fresh" = 1 ] && [ "$sent" = 0 ]; then
+		skip "Push $name$branch" "nothing new"
 	fi
 	return $failed
 }
