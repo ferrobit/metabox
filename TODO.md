@@ -41,6 +41,9 @@ move to the sections below.
       sample robots of the demo are two groups of the list
       (`dialog-attach-groups`, `dialog-attach-no-demo`).
 - [x] Palette group Cycles (`scheme-blocks-cycles`).
+- [x] An input just right of its output (a gap under 32 px) took a detour
+      around the blocks: now one trunk in the middle of the narrow gap
+      (`scheme-narrow-gap`, the user's picture).
 - [ ] Not checked: `make` on the device (`pkg/server`, `pkg/desk`).
 - [ ] A detour runs along one straight channel; a channel that jogs in the
       gaps of the columns would keep long links nearer to their blocks.

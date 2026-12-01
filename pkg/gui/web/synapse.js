@@ -722,15 +722,19 @@ function schemeRoute(vertices, args, view) {
   if (route && typeof route === "object") {
     return [{ x: route.first, y: source.y }, { x: route.first, y: route.y }, { x: route.last, y: route.y },
       { x: route.last, y: target.y }];
-  }
-  if (route === null || target.x - source.x < 2 * SCHEME_STUB) {
+  } else if (route === null || route === undefined && target.x - source.x < 2 * SCHEME_CLEAR) {
     return X6.routerRegistry.get("manhattan").call(view, vertices, SCHEME_DETOUR, view);
-  }
-  if (Math.abs(source.y - target.y) < 1) {
+  } else if (Math.abs(source.y - target.y) < 1) {
     return [];
   }
   const x = route === undefined ? (source.x + target.x) / 2 : route;
   return [{ x, y: source.y }, { x, y: target.y }];
+}
+
+// NOTE: The straight ends of a link are SCHEME_STUB long, or half of a narrower gap: an input just right of
+// the output still takes one trunk in the middle between them.
+function schemeStub(source, target) {
+  return Math.min(SCHEME_STUB, (target.x - source.x) / 2);
 }
 
 // NOTE: An axis-aligned segment is free when it passes no block nearer than SCHEME_CLEAR; the block of its own
@@ -754,11 +758,11 @@ function schemeClear(source, target, x, boxes, ends) {
 // NOTE: The trunk is the middle of the way when it is clear, else the middle of the nearest free stretch
 // between blocks; null when no single trunk leads around the blocks.
 function schemeTrunk(source, target, boxes, ends) {
-  const low = source.x + SCHEME_STUB;
-  const high = target.x - SCHEME_STUB;
-  if (high < low) {
+  if (target.x - source.x < 2 * SCHEME_CLEAR) {
     return null;
   }
+  const low = source.x + schemeStub(source, target);
+  const high = target.x - schemeStub(source, target);
   const middle = (source.x + target.x) / 2;
   const candidates = [middle, low, high];
   const spans = boxes.map((box) => [box.x - SCHEME_CLEAR, box.x + box.width + SCHEME_CLEAR])
@@ -1711,8 +1715,8 @@ class SchemeView {
       if (x !== null) {
         lanes.set(edge.id, x);
         if (Math.abs(source.y - target.y) >= 1) {
-          plain.push({ id: edge.id, trunk: schemeJoin(trunks, net, x, source.x + SCHEME_STUB,
-            target.x - SCHEME_STUB, [source, target]) });
+          plain.push({ id: edge.id, trunk: schemeJoin(trunks, net, x, source.x + schemeStub(source, target),
+            target.x - schemeStub(source, target), [source, target]) });
         }
       } else {
         const detour = schemeDetour(source, target, boxes, ends);

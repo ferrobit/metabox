@@ -1446,6 +1446,25 @@ const scenes = [
         throw new Error(`the link back must take a detour: ${JSON.stringify(route)}`);
       }
     }, schemeRoutes(Infinity)) },
+  { group: 'Scheme', name: 'scheme-narrow-gap',
+    title: 'An input just right of the output: one trunk in the middle of the narrow gap, no detour',
+    run: steps(minimax, async (page) => {
+      const route = await page.evaluate(() => {
+        const view = views.get(dock.activePanel.id);
+        const places = { bid1: [63, 212], tick1: [63, 344], ask1: [63, 460], accum2: [353, 460], accum1: [353, 33],
+          fourier1: [673, 153], wavelet1: [561, 265], spectrum1: [927, 322] };
+        for (const node of view.graph.getNodes()) {
+          node.position(...places[node.getData().id]);
+        }
+        view.fit();
+        const edge = view.graph.getEdges().find((item) => item.getTargetCell().getData().id === 'wavelet1');
+        return view.route(edge);
+      });
+      if (typeof route !== 'number' || route <= 541 || route >= 561) {
+        throw new Error(`the link into wavelet1 must turn once between the blocks: ${JSON.stringify(route)}`);
+      }
+      await page.waitForTimeout(LAYOUT_PAUSE);
+    }, schemeRoutes(12)) },
   { group: 'Scheme', name: 'scheme-link-hover', title: 'The link under the mouse is drawn on top in its own color',
     run: steps(maCross, schemeArrange, async (page) => {
       const box = await page.evaluate(() => {
