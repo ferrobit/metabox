@@ -179,7 +179,16 @@ body.scheme-light {
   cursor: pointer;
 }
 
-.scheme-zoom-value:hover {
+.scheme-zoom-value.scheme-zoom-reset {
+  min-width: var(--icon-button-size);
+}
+
+.scheme-zoom-value:disabled {
+  opacity: var(--disabled-opacity);
+  cursor: default;
+}
+
+.scheme-zoom-value:hover:not(:disabled) {
   background: var(--dv-icon-hover-background-color, var(--hover));
 }
 

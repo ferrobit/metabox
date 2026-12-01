@@ -2,8 +2,9 @@
 
 // Stand: dragging the Electron window by the buttons of the title bar.
 // Run under X11 (Xvfb + a window manager is enough) with xdotool installed:
-//   Xvfb :99 & openbox & DISPLAY=:99 node scripts/dragcheck.js
-// Electron: METABOX_ELECTRON or `electron` on PATH. The web UI is served from pkg/gui/web without
+//   Xvfb :99 -screen 0 2560x1600x24 & DISPLAY=:99 openbox & DISPLAY=:99 node scripts/dragcheck.js
+// Electron: METABOX_ELECTRON or `electron` on PATH; METABOX_SCALE=1.25 runs with that scale factor
+// (fractional scales made the window grow on every step of a drag). The web UI is served from pkg/gui/web without
 // the Go server, so API calls fail; only the title bar is checked.
 // Checks: a click on a menu button still opens the menu; press + move on a menu button, on the
 // palette button and on a window control moves the window, closes the menu and runs no click;
@@ -48,6 +49,7 @@ function xdo(...args) {
   execFileSync("xdotool", args.map(String));
 }
 
+const scale = Number(process.env.METABOX_SCALE) || 1;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 let failed = 0;
 
@@ -64,6 +66,9 @@ async function main() {
   const app = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "dragcheck-")), "app");
   fs.cpSync(shell, app, { recursive: true });
   const args = [app, `--metabox-url=${url}`, "--metabox-geometry=100,100,1100,700,0"];
+  if (process.env.METABOX_SCALE) {
+    args.unshift(`--force-device-scale-factor=${process.env.METABOX_SCALE}`);
+  }
   if (process.getuid && process.getuid() === 0) {
     args.unshift("--no-sandbox");
   }
@@ -82,7 +87,8 @@ async function main() {
   const center = async (selector) => {
     const box = await page.locator(selector).first().boundingBox();
     const where = await bounds();
-    return { x: Math.round(where.x + box.x + box.width / 2), y: Math.round(where.y + box.y + box.height / 2) };
+    return { x: Math.round((where.x + box.x + box.width / 2) * scale),
+      y: Math.round((where.y + box.y + box.height / 2) * scale) };
   };
   const menuOpen = () => page.evaluate(() => menus.isOpen());
   {
@@ -95,7 +101,13 @@ async function main() {
     xdo("key", "Escape");
     await sleep(200);
   }
-  for (const selector of [".menubar-item", "#palette-button", ".window-minimize", "#toggle-panel"]) {
+  const first = await bounds();
+  for (const selector of [".menubar-item", "#palette-button", ".window-minimize", "#toggle-panel",
+    ".menubar-item", "#palette-button", ".window-minimize", "#toggle-panel"]) {
+    // NOTE: The window manager moves the window back: setBounds of Electron itself would change
+    // the size under a fractional scale and spoil the size check.
+    xdo("getactivewindow", "windowmove", 40, 40);
+    await sleep(300);
     const before = await bounds();
     const clicks = await page.evaluate(() => window.dragClicks);
     const point = await center(selector);
@@ -103,18 +115,22 @@ async function main() {
     await sleep(150);
     xdo("mousedown", 1);
     await sleep(100);
-    for (let index = 1; index <= 10; index++) {
-      xdo("mousemove", point.x + index * 12, point.y + index * 6);
-      await sleep(30);
+    for (let index = 1; index <= 40; index++) {
+      xdo("mousemove", point.x + index * 3 + (index % 2), point.y + index * 1.5 + (index % 3));
+      await sleep(15);
     }
+    xdo("mousemove", point.x + 120, point.y + 60);
     await sleep(200);
     xdo("mouseup", 1);
     await sleep(400);
     const after = await bounds();
     const dx = after.x - before.x;
     const dy = after.y - before.y;
-    check(`drag on ${selector} moves the window`, Math.abs(dx - 120) <= 8 && Math.abs(dy - 60) <= 8,
+    check(`drag on ${selector} moves the window`, Math.abs(dx - 120 / scale) <= 8 && Math.abs(dy - 60 / scale) <= 8,
       `moved by ${dx},${dy}`);
+    // NOTE: Under a fractional scale Electron reads the size back a few pixels off; it must not add up.
+    check(`drag on ${selector} keeps the size`, Math.abs(after.width - first.width) <= 3 &&
+      Math.abs(after.height - first.height) <= 3, `${first.width}x${first.height} -> ${after.width}x${after.height}`);
     check(`drag on ${selector} runs no click`, await page.evaluate(() => window.dragClicks) === clicks);
     check(`drag on ${selector} leaves no menu open`, !(await menuOpen()));
     check(`drag on ${selector} keeps the window shown`, !(await electron.evaluate(({ BrowserWindow }) =>

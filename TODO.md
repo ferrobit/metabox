@@ -53,8 +53,9 @@ move to the sections below.
 
 - [x] A scheme opened behind another page was drawn in a dot (scale 0.01):
       the fit waits until the page has a size (stand `scheme-standard-behind`).
-- [x] Zoom controls in the bottom right corner (25% to 200%, the percent sets
-      100%), Ctrl+wheel zooms at the mouse, the wheel scrolls.
+- [x] Zoom controls in the bottom right corner (25% to 200%, the percent and
+      the button 1:1 set 100%); as in Blender, the wheel zooms at the mouse,
+      Shift+wheel scrolls up and down, Ctrl+wheel left and right.
 - [x] Scroll bars of the scheme that fade out a second after a move.
 - [x] A drag over the blank moves the scheme; the rubberband needs Shift.
 - [x] The minimap opens on hover of its button, a click keeps it open.

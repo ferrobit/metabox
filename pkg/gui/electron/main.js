@@ -37,6 +37,7 @@ const geometry = parseGeometry(option("geometry", ""));
 let window = null;
 let closed = null;
 let dragTimer = null;
+let dragSize = null;
 
 if (profile) {
   app.setPath("userData", profile);
@@ -79,13 +80,22 @@ function toggleMaximize() {
 // cursor until the page sends "drag:end" or loses the focus; "drag:start:<dx>,<dy>" tells how far
 // the cursor went from the press before the move started, so the window catches up with it.
 // A maximized window is restored first and keeps the cursor at the same share of its width.
+// NOTE: setPosition grows the window by a few pixels on every call under a fractional scale
+// factor (Chromium converts the size to pixels and back), so every step sets the size it had.
+// The size read back may still differ by a pixel, so a size that close to the last drag is
+// taken as that size: many drags do not add up.
 function startDrag(moved) {
   stopDrag();
   const [movedX, movedY] = moved.split(",").map((item) => Number.parseInt(item, 10) || 0);
   const now = screen.getCursorScreenPoint();
   const cursor = { x: now.x - movedX, y: now.y - movedY };
   let [x, y] = window.getPosition();
-  if (window.isMaximized()) {
+  const maximized = window.isMaximized();
+  const size = maximized ? window.getNormalBounds() : window.getBounds();
+  if (!dragSize || Math.abs(size.width - dragSize.width) > 2 || Math.abs(size.height - dragSize.height) > 2) {
+    dragSize = { width: size.width, height: size.height };
+  }
+  if (maximized) {
     const bounds = window.getBounds();
     const normal = window.getNormalBounds();
     const share = bounds.width > 0 ? (cursor.x - bounds.x) / bounds.width : 0.5;
@@ -105,7 +115,7 @@ function startDrag(moved) {
       return;
     }
     last = point;
-    window.setPosition(point.x - offset.x, point.y - offset.y);
+    window.setBounds({ x: point.x - offset.x, y: point.y - offset.y, ...dragSize });
   }, DRAG_PERIOD);
 }
 

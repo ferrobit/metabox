@@ -470,17 +470,26 @@ const schemePan = (dx, dy) => async (page) => {
     throw new Error(`the scheme did not follow the mouse: ${JSON.stringify([before, after])}`);
   }
 };
-const schemeWheel = (deltaY, control) => async (page) => {
+// NOTE: The wheel zooms as in Blender; Shift+wheel scrolls up and down, Ctrl+wheel left and right.
+const schemeWheel = (deltaY, key) => async (page) => {
   const box = await page.locator('.scheme-view .scheme-surface').boundingBox();
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-  if (control) {
-    await page.keyboard.down('Control');
+  if (key) {
+    await page.keyboard.down(key);
   }
   await page.mouse.wheel(0, deltaY);
-  if (control) {
-    await page.keyboard.up('Control');
+  if (key) {
+    await page.keyboard.up(key);
   }
   await page.waitForTimeout(LAYOUT_PAUSE);
+};
+const schemeScrolled = (key, dx, dy) => async (page) => {
+  const before = await schemeState(page);
+  await schemeWheel(120, key)(page);
+  const after = await schemeState(page);
+  if (after.scale !== before.scale || after.x - before.x !== dx || after.y - before.y !== dy) {
+    throw new Error(`${key}+Wheel must move the scheme by ${dx}, ${dy}: ${JSON.stringify([before, after])}`);
+  }
 };
 const schemeControl = (title) => (page) => page.locator(`.scheme-view .scheme-controls [title^="${title}"]`).click();
 
@@ -1195,6 +1204,13 @@ const scenes = [
     run: steps(maCross, schemeControl('Actual Size'), schemeControl('Zoom In'), schemeControl('Zoom In'),
       schemeExpect((state) => Math.abs(state.scale - 1.56) < 0.01, 'Zoom In twice must give 156%'),
       (page) => page.locator('.scheme-view .scheme-scrollbar.horizontal').hover()) },
+  { group: 'Scheme', name: 'scheme-zoom-reset', title: 'The button 1:1 sets 100% and is off at 100%',
+    run: steps(maCross, schemeControl('Zoom In'), schemeControl('Zoom 100%'),
+      schemeExpect((state) => state.scale === 1, '1:1 must set 100%'), async (page) => {
+        if (await page.locator('.scheme-view .scheme-controls [title="Zoom 100%"]').isEnabled()) {
+          throw new Error('1:1 must be off at 100%');
+        }
+      }) },
   { group: 'Scheme', name: 'scheme-zoom-limit', title: 'Zoom Out to 25%: the button is off at the limit',
     run: steps(maCross, async (page) => {
       const button = page.locator('.scheme-view .scheme-controls [title^="Zoom Out"]');
@@ -1202,10 +1218,10 @@ const scenes = [
         await button.click();
       }
     }, schemeExpect((state) => Math.abs(state.scale - 0.25) < 0.001, 'Zoom Out must stop at 25%')) },
-  { group: 'Scheme', name: 'scheme-zoom-wheel', title: 'Ctrl+Wheel zooms at the mouse, Wheel scrolls',
-    run: steps(maCross, schemeControl('Actual Size'), schemeWheel(-300, true),
-      schemeExpect((state) => state.scale > 1, 'Ctrl+Wheel up must zoom in'), schemeWheel(200),
-      (page) => page.locator('.scheme-view .scheme-scrollbar.vertical').hover()) },
+  { group: 'Scheme', name: 'scheme-zoom-wheel', title: 'The wheel zooms at the mouse, Shift and Ctrl with it scroll',
+    run: steps(maCross, schemeControl('Actual Size'), schemeWheel(-300),
+      schemeExpect((state) => state.scale > 1, 'Wheel up must zoom in'), schemeScrolled('Shift', 0, -120),
+      schemeScrolled('Control', -120, 0), (page) => page.locator('.scheme-view .scheme-scrollbar.vertical').hover()) },
   { group: 'Scheme', name: 'scheme-pan', title: 'A drag over the blank moves the scheme',
     run: steps(maCross, schemeControl('Actual Size'), schemePan(-260, -90)) },
   { group: 'Scheme', name: 'scheme-pan-edit', title: 'A drag over the blank moves a scheme that can be changed too',

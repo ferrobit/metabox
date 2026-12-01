@@ -715,12 +715,17 @@ class SchemeView {
     this.barsTimer = 0;
     this.mapTimer = 0;
     this.fitLater = false;
-    this.zoomOut = iconButton("zoom-out", "Zoom Out (Ctrl+Wheel)", () => this.zoomBy(1 / SCHEME_ZOOM.step));
-    this.zoomIn = iconButton("zoom-in", "Zoom In (Ctrl+Wheel)", () => this.zoomBy(SCHEME_ZOOM.step));
+    this.zoomOut = iconButton("zoom-out", "Zoom Out (Wheel)", () => this.zoomBy(1 / SCHEME_ZOOM.step));
+    this.zoomIn = iconButton("zoom-in", "Zoom In (Wheel)", () => this.zoomBy(SCHEME_ZOOM.step));
     this.zoomValue = element("button", "scheme-zoom-value", "100%");
     this.zoomValue.type = "button";
     this.zoomValue.title = "Actual Size (100%)";
     this.zoomValue.addEventListener("click", () => this.graph.zoomTo(1));
+    this.zoomReset = element("button", "scheme-zoom-value scheme-zoom-reset", "1:1");
+    this.zoomReset.type = "button";
+    this.zoomReset.title = "Zoom 100%";
+    this.zoomReset.setAttribute("aria-label", "Zoom 100%");
+    this.zoomReset.addEventListener("click", () => this.graph.zoomTo(1));
     this.mapButton = iconButton("map", "Minimap: shown on hover, a click keeps it open", () => this.pinMap());
     this.mapButton.setAttribute("aria-pressed", String(this.mapPinned));
     for (const item of [this.mapButton, this.minimap]) {
@@ -728,8 +733,8 @@ class SchemeView {
       item.addEventListener("pointerleave", () => this.showMap(false));
     }
     this.controls = element("div", "scheme-controls");
-    this.controls.append(this.zoomOut, this.zoomValue, this.zoomIn, element("span", "scheme-controls-separator"),
-      this.mapButton);
+    this.controls.append(this.zoomOut, this.zoomValue, this.zoomIn, this.zoomReset,
+      element("span", "scheme-controls-separator"), this.mapButton);
     this.empty = element("div", "scheme-empty");
     this.empty.append(icon("circuit-board", "scheme-empty-icon"),
       element("p", "", "Drag blocks here from the Blocks view, then link an output to an input."));
@@ -780,9 +785,9 @@ class SchemeView {
       background: false,
       scaling: { min: SCHEME_ZOOM.min, max: SCHEME_ZOOM.max },
       interacting: this.readOnly ? SCHEME_LOCKED : { edgeLabelMovable: false },
-      panning: { enabled: true, eventTypes: ["leftMouseDown", "mouseWheel", "mouseWheelDown"] },
-      mousewheel: { enabled: true, modifiers: ["ctrl", "meta"], zoomAtMousePosition: true,
-        minScale: SCHEME_ZOOM.min, maxScale: SCHEME_ZOOM.max },
+      panning: { enabled: true, eventTypes: ["leftMouseDown", "mouseWheelDown"] },
+      mousewheel: { enabled: true, zoomAtMousePosition: true, minScale: SCHEME_ZOOM.min,
+        maxScale: SCHEME_ZOOM.max },
       connecting: {
         snap: { radius: 24 }, allowBlank: false, allowLoop: false, allowNode: false, allowEdge: false,
         allowMulti: true, allowPort: true, highlight: true,
@@ -818,6 +823,7 @@ class SchemeView {
       }
     });
     this.resizer.observe(this.canvas);
+    this.surface.addEventListener("wheel", (event) => this.wheel(event), { passive: false, capture: true });
     this.history = new X6.History({ enabled: !this.readOnly, beforeAddCommand: () => !this.loading });
     // NOTE: A drag over the blank moves the scheme, a drag with Shift draws the rubberband.
     this.selection = new X6.Selection({ enabled: true, rubberband: true, modifiers: "shift", multiple: true,
@@ -1147,6 +1153,18 @@ class SchemeView {
     }
   }
 
+  // NOTE: The wheel zooms at the mouse as in Blender; Shift+wheel scrolls up and down, Ctrl+wheel left and
+  // right. The browser may turn Shift+wheel into a horizontal delta, so the larger delta is taken.
+  wheel(event) {
+    if (!event.shiftKey && !event.ctrlKey) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    const delta = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX;
+    this.graph.translateBy(event.ctrlKey ? -delta : 0, event.ctrlKey ? 0 : -delta);
+  }
+
   zoomBy(factor) {
     const scale = Math.round(this.graph.zoom() * factor * 100) / 100;
     this.graph.zoomTo(Math.min(SCHEME_ZOOM.max, Math.max(SCHEME_ZOOM.min, scale)));
@@ -1157,6 +1175,7 @@ class SchemeView {
     this.zoomValue.textContent = `${Math.round(scale * 100)}%`;
     this.zoomOut.disabled = scale <= SCHEME_ZOOM.min + 0.001;
     this.zoomIn.disabled = scale >= SCHEME_ZOOM.max - 0.001;
+    this.zoomReset.disabled = Math.abs(scale - 1) < 0.001;
     this.scheduleBars();
     this.showBars();
   }
