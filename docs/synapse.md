@@ -407,6 +407,20 @@ right only near the last point. Check (`wavelet-filter.msh`, a tick a second, a 
 last point / the median of the curve): a History of 1 min gives 21/11, 7/4 and 5/3, of 10 min
 26/65, 53/66 and 35/73; `Cycles` (4, 8, 16) and `Trend` of the wavelet hardly matter. A
 low-pass curve keeps the line; a cycle (band) leaves it out (`Conf.Line` false).
+Without a filter (`wavelet-restore.msh`: History 20 min, 64 waves of 1 s - 20 min, `Cycles`
+8; waves of 600, 240, 90 and 20 s, a tick a second) the spectrum shows the four peaks, but
+the restored curve misses by 3 times the swing of the price (the error in % of the RMS
+(root mean square) swing: 213% over the window, 61% at the last point). Three causes:
+- `Restore` weights a wave as a wave of a window: `span * dw / 2pi`. A fading wave stands
+  for the stretch `pi / (Cycles * T)`, so its weight is `dw * Cycles * T / pi`: over 20 min
+  with `Cycles` 8 a wave of 1 s gets 75 times too much, a wave of 20 min 4 times too little.
+- The phase of `Wavelet` is the mirror of the one of `Fourier` (the conjugate): `Restore`
+  turns its waves back in time the wrong way, right only at the last point.
+- With both fixed (checked, not kept) the error is still 53-117% over the window: 64 waves
+  on a log grid do not hold a short wave over 20 min (a wave of 8 s turns 150 times, its
+  neighbours lose the phase), and the weights at the ends of the grid are off.
+`Restore` needs to know how the waves were measured (a window or fading `Cycles`): this goes
+with the span carried by arrays (TODO.md).
 
 ## Schemes and the editor
 
@@ -467,6 +481,9 @@ folder (`synapse.SchemeFileExtension`); a `.json` of that folder opens too.
   of them. `wavelet-filter.msh`: Bid, History (1 min), Wavelet (`Cycles` 8), a low pass at
   1 min, Restore; one pane Waves holds the spectra of the wavelet and of the filter, the price
   of the history and the restored price, each switched on and off by its `Shown`.
+  `wavelet-restore.msh`: Bid, History (20 min), Wavelet (1 s - 20 min, `Cycles` 8), Restore
+  without a filter; one pane Wavelet holds the spectrum and the restored price, the price is
+  there switched off (`Shown` false).
 
 The editor in the web UI (`pkg/gui/web/synapse.js`, AntV X6 and dagre in `vendor`):
 

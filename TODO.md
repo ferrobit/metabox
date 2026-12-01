@@ -6,6 +6,37 @@ The running plan of the current work: every request and every remark found
 on the way goes here first. Done items stay until the next commit, then
 move to the sections below.
 
+### Next: periods and tick counts "auto" from the span of History (2026-12-01)
+
+Asked (23:19), then postponed (23:20, "the next, complex task, not now"):
+blocks inherit the time span of History: an array carries the span it
+covers; a block takes it when it is not zero.
+
+- [ ] Arrays carry the span (History sets it, the blocks fed by it pass
+      it on); for waves also how they were measured (a window or fading
+      `Cycles`), which `Restore` needs.
+- [ ] Periods of Wavelet, Fourier (and the other blocks) are "auto" by
+      default: from the span of the input; a value set by hand wins.
+- [ ] Tick counts (History `Capacity`, `Limit`) "auto" by default: the
+      blocks take memory for ticks by themselves; a value set by hand wins.
+- [ ] `Restore` of wavelet waves: weights `dw * Cycles * T / pi`, the
+      phase of `Wavelet` as `Fourier` has it (conjugate); still 53-117%
+      off over 20 min with both (docs/synapse.md).
+
+### Now: a scheme wavelet 20 min, spectrum and restored price (2026-12-01)
+
+Asked: Bid, a wavelet of 20 min, its spectrum, then the restored signal in
+the same pane as the spectrum (or a pane of its own).
+
+- [x] `docs/scheme_samples/wavelet-restore.msh`: History 20 min, Wavelet
+      1 s - 20 min (`Cycles` 8), Restore; pane Wavelet: spectrum,
+      restored price, price (off).
+- [x] Check in `TestParseScheme_Samples`: one pane, 512 points over
+      20 min.
+- [ ] The restored price from wavelet waves is 3 times the swing of the
+      price off (see Next above): restore from `Fourier` of the same
+      window, or fix `Restore` for fading waves.
+
 ### Now: many elements in one pane, switched on and off (2026-12-01)
 
 Asked: the restored price across the whole width of the pane; the

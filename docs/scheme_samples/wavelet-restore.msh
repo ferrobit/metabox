@@ -1,0 +1,137 @@
+{
+	"blocks": [
+		{
+			"id": "bid",
+			"block": "market.Bid",
+			"type": "market.Bid",
+			"conf": {},
+			"x": 0,
+			"y": 205
+		},
+		{
+			"id": "history",
+			"block": "series.History",
+			"type": "series.History[quote.Point]",
+			"conf": {
+				"Span": "20m",
+				"Capacity": 1024,
+				"Limit": 1048576
+			},
+			"x": 284,
+			"y": 205
+		},
+		{
+			"id": "wavelet",
+			"block": "transform.Wavelet",
+			"type": "transform.Wavelet",
+			"conf": {
+				"Waves": 64,
+				"PeriodMin": "1s",
+				"PeriodMax": "20m",
+				"Cycles": 8,
+				"Trend": "fit"
+			},
+			"x": 568,
+			"y": 199
+		},
+		{
+			"id": "restore",
+			"block": "transform.Restore",
+			"type": "transform.Restore",
+			"conf": {
+				"Points": 512,
+				"Trend": "ends",
+				"Line": true
+			},
+			"x": 852,
+			"y": 290
+		},
+		{
+			"id": "pane",
+			"block": "chart.Pane",
+			"type": "chart.Pane",
+			"conf": {
+				"Title": "Wavelet"
+			},
+			"x": 568,
+			"y": 101
+		},
+		{
+			"id": "spectrum",
+			"block": "chart.Spectrum",
+			"type": "chart.Spectrum",
+			"conf": {
+				"Title": "Wavelet spectrum",
+				"Shown": true
+			},
+			"x": 852,
+			"y": 134
+		},
+		{
+			"id": "restored",
+			"block": "chart.Curve",
+			"type": "chart.Curve",
+			"conf": {
+				"Title": "Restored price",
+				"Points": 512,
+				"Shown": true
+			},
+			"x": 1136,
+			"y": 176
+		},
+		{
+			"id": "price",
+			"block": "chart.Curve",
+			"type": "chart.Curve",
+			"conf": {
+				"Title": "Price",
+				"Points": 512,
+				"Shown": false
+			},
+			"x": 852,
+			"y": 0
+		}
+	],
+	"links": [
+		{
+			"from": "bid.Out.Bid",
+			"to": "history.In.In"
+		},
+		{
+			"from": "history.Out.Out",
+			"to": "wavelet.In.In"
+		},
+		{
+			"from": "wavelet.Out.Out",
+			"to": "spectrum.In.In"
+		},
+		{
+			"from": "wavelet.Out.Out",
+			"to": "restore.In.Waves"
+		},
+		{
+			"from": "history.Out.Out",
+			"to": "restore.In.In"
+		},
+		{
+			"from": "restore.Out.Out",
+			"to": "restored.In.In"
+		},
+		{
+			"from": "history.Out.Out",
+			"to": "price.In.In"
+		},
+		{
+			"from": "pane.Out.Pane",
+			"to": "spectrum.In.Pane"
+		},
+		{
+			"from": "pane.Out.Pane",
+			"to": "restored.In.Pane"
+		},
+		{
+			"from": "pane.Out.Pane",
+			"to": "price.In.Pane"
+		}
+	]
+}

@@ -1144,6 +1144,29 @@ func TestParseScheme_Samples(t *testing.T) {
 			}
 		}
 	}
+	{
+		data, err := os.ReadFile("../../../docs/scheme_samples/wavelet-restore.msh")
+		require.NoError(t, err)
+		engine, err := synapse.NewEngine(registry, *synapse.ParseScheme(registry, data).Scheme)
+		require.NoError(t, err)
+		picture := &testPicture{}
+		require.NoError(t, engine.Init(synapse.Init{Settings: robot.Settings{Timeframe: 5,
+			Chart: picture}}))
+		defer engine.Free()
+		panes := make([]string, 0, len(picture.plots))
+		for _, plot := range picture.plots {
+			panes = append(panes, plot.Pane)
+		}
+		require.Equal(t, []string{"Wavelet", "Wavelet", "Wavelet"}, panes)
+		block, _ := engine.Find("restore")
+		restored := &block.(*transform.Restore).Out.Out
+		for second := range uint64(1500) {
+			require.NoError(t, engine.Run(testTick(second, 1+synapse.Double(second%7)/1000)))
+		}
+		require.Equal(t, 512, restored.Length())
+		require.InDelta(t, 1200, float64(restored.Last().Time.Microsecond()-
+			restored.Get(0).Time.Microsecond())/1e6, 1)
+	}
 }
 
 func TestSMA_Run(t *testing.T) {
