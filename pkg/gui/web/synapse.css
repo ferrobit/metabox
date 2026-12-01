@@ -109,19 +109,130 @@ body.scheme-light {
   color: var(--muted);
 }
 
+/* The minimap opens over the zoom controls while the mouse is on the map button or on the map itself;
+   a click on the button keeps it open. It is hidden by visibility, not display: X6 keeps drawing it. */
 .scheme-minimap {
   position: absolute;
-  right: var(--space-12);
-  bottom: var(--space-12);
+  right: var(--space-16);
+  bottom: calc(var(--space-16) + var(--icon-button-size) + var(--space-12));
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-inner);
   background: var(--bar);
   overflow: hidden;
   box-shadow: var(--menu-shadow);
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.12s ease, visibility 0s linear 0.12s;
+}
+
+.scheme-minimap.open {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 0.12s ease;
 }
 
 .scheme-minimap[hidden] {
   display: none;
+}
+
+.scheme-controls {
+  position: absolute;
+  right: var(--space-16);
+  bottom: var(--space-16);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-inner);
+  background: var(--bar);
+  box-shadow: var(--menu-shadow);
+}
+
+.scheme-controls[hidden] {
+  display: none;
+}
+
+.scheme-controls .icon-button[aria-pressed="true"] {
+  color: var(--mb-accent);
+  background: color-mix(in srgb, var(--mb-accent) 16%, transparent);
+}
+
+.scheme-controls-separator {
+  width: 1px;
+  height: var(--space-16);
+  margin: 0 var(--space-2);
+  background: var(--border-strong);
+}
+
+.scheme-zoom-value {
+  min-width: 48px;
+  height: var(--icon-button-size);
+  padding: 0 var(--space-4);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: var(--font-size-small);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.scheme-zoom-value:hover {
+  background: var(--dv-icon-hover-background-color, var(--hover));
+}
+
+/* Scroll bars of the scheme, drawn by SchemeView: they show while the scheme moves and fade out. */
+.scheme-scrollbar {
+  position: absolute;
+  opacity: 0;
+  transition: opacity 0.8s linear;
+}
+
+.scheme-scrollbar[hidden] {
+  display: none;
+}
+
+.scheme-canvas.scrolling .scheme-scrollbar,
+.scheme-scrollbar:hover,
+.scheme-scrollbar.dragging {
+  opacity: 1;
+  transition: opacity 0.1s linear;
+}
+
+.scheme-scrollbar.horizontal {
+  left: 0;
+  right: var(--scrollbar-size);
+  bottom: 0;
+  height: var(--scrollbar-size);
+}
+
+.scheme-scrollbar.vertical {
+  top: 0;
+  right: 0;
+  bottom: var(--scrollbar-size);
+  width: var(--scrollbar-size);
+}
+
+.scheme-scrollbar-thumb {
+  position: absolute;
+  top: 0;
+  left: 0;
+  background: var(--scrollbar-thumb);
+}
+
+.scheme-scrollbar.horizontal .scheme-scrollbar-thumb {
+  height: 100%;
+}
+
+.scheme-scrollbar.vertical .scheme-scrollbar-thumb {
+  width: 100%;
+}
+
+.scheme-scrollbar-thumb:hover,
+.scheme-scrollbar.dragging .scheme-scrollbar-thumb {
+  background: var(--scrollbar-thumb-hover);
 }
 
 .scheme-minimap .x6-widget-minimap,

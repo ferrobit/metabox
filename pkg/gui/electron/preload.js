@@ -2,9 +2,10 @@
 
 const { ipcRenderer } = require("electron");
 
-// NOTE: The same bridge as the WebKitGTK window. Resize edges and dragging are
-// handled by Chromium itself, so "region:" messages are dropped and the title bar gets
-// -webkit-app-region instead.
+// NOTE: The same bridge as the WebKitGTK window. Resize edges and dragging of the empty title bar
+// are handled by Chromium itself, so "region:" messages are dropped and the title bar gets
+// -webkit-app-region instead. Buttons of the title bar stay clickable (no-drag); a press that moves
+// on them sends "drag:start:<dx>,<dy>" and "drag:end" (workbench.js), and main.js moves the window.
 const DRAG_STYLE = ".titlebar[data-window-drag] { -webkit-app-region: drag; }" +
   ".titlebar button, .titlebar input, .titlebar select, .titlebar textarea, .titlebar a," +
   ".titlebar [data-window-nodrag], dialog, .menu, [class*=\"popover\"] { -webkit-app-region: no-drag; }";

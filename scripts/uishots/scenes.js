@@ -373,6 +373,24 @@ const standard = (name) => async (page) => {
   }, name);
   await page.waitForTimeout(LAYOUT_PAUSE);
 };
+// NOTE: A scheme restored behind another page has no size while it loads: once shown, it must fit the window,
+// not stay drawn in a dot.
+const standardBehind = (name) => async (page) => {
+  await page.evaluate((name) => dock.addPanel({ id: `standard:${name}`, component: 'scheme', tabComponent: 'tab',
+    title: `${name} · Standard`, params: { name, standard: true }, position: editorPosition(), inactive: true }),
+  name);
+  await page.waitForFunction((name) => {
+    const view = views.get(`standard:${name}`);
+    return view && !view.loading;
+  }, name);
+  await page.waitForTimeout(LAYOUT_PAUSE);
+  await page.evaluate((name) => dock.getPanel(`standard:${name}`).api.setActive(), name);
+  await page.waitForTimeout(LAYOUT_PAUSE);
+  const scale = await page.evaluate((name) => views.get(`standard:${name}`).graph.zoom(), name);
+  if (scale < 0.5) {
+    throw new Error(`the scheme is drawn at ${scale.toFixed(3)} of its size`);
+  }
+};
 const schemePoint = (page, id, port) => page.evaluate(([id, port]) => {
   const view = views.get(dock.activePanel.id) || activeScheme();
   const node = view.graph.getNodes().find((item) => item.getData().id === id);
@@ -417,15 +435,54 @@ const COPIED = {
     ...(copied.done ? [{ name: 'My Cross', modified: Date.UTC(2026, 11, 1, 9, 30), blocks: 10 }] : [])],
   'GET /api/synapse/schemes/My%20Cross$': mock.SYNAPSE_MA_CROSS,
 };
-// NOTE: Drags a rubberband from the top left corner of the scheme over a block and holds the mouse:
-// the blocks under the band must stay visible.
+// NOTE: Drags a rubberband (Shift and a drag over the blank) from the top left corner of the scheme over
+// a block and holds the mouse: the blocks under the band must stay visible.
 const schemeBand = (id) => async (page) => {
   const box = await page.locator('.scheme-view .scheme-surface').boundingBox();
   const point = await schemePoint(page, id);
   await page.mouse.move(box.x + 24, box.y + 24);
+  await page.keyboard.down('Shift');
   await page.mouse.down();
   await page.mouse.move(point.x + 120, point.y + 40, { steps: 12 });
+  await page.keyboard.up('Shift');
 };
+// NOTE: Where the active scheme is: its scale and the shift of its origin in pixels.
+const schemeState = (page) => page.evaluate(() => {
+  const view = views.get(dock.activePanel.id);
+  const origin = view.graph.translate();
+  return { scale: view.graph.zoom(), x: origin.tx, y: origin.ty,
+    map: getComputedStyle(view.minimap).visibility === 'visible' };
+});
+const schemeExpect = (check, text) => async (page) => {
+  const state = await schemeState(page);
+  if (!check(state)) {
+    throw new Error(`${text}: ${JSON.stringify(state)}`);
+  }
+};
+// NOTE: A drag over the blank of the scheme moves it; the scroll bars show while it moves.
+const schemePan = (dx, dy) => async (page) => {
+  const box = await page.locator('.scheme-view .scheme-surface').boundingBox();
+  const before = await schemeState(page);
+  await mouseDrag(page, { x: box.x + 40, y: box.y + box.height - 60 },
+    { x: box.x + 40 + dx, y: box.y + box.height - 60 + dy });
+  const after = await schemeState(page);
+  if (Math.abs(after.x - before.x - dx) > 12 || Math.abs(after.y - before.y - dy) > 12) {
+    throw new Error(`the scheme did not follow the mouse: ${JSON.stringify([before, after])}`);
+  }
+};
+const schemeWheel = (deltaY, control) => async (page) => {
+  const box = await page.locator('.scheme-view .scheme-surface').boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  if (control) {
+    await page.keyboard.down('Control');
+  }
+  await page.mouse.wheel(0, deltaY);
+  if (control) {
+    await page.keyboard.up('Control');
+  }
+  await page.waitForTimeout(LAYOUT_PAUSE);
+};
+const schemeControl = (title) => (page) => page.locator(`.scheme-view .scheme-controls [title^="${title}"]`).click();
 
 const scenes = [
   { group: 'Workbench', name: 'main-home', title: 'First start: home page of the trading desk' },
@@ -1088,7 +1145,7 @@ const scenes = [
     run: side('blocks') },
   { group: 'Scheme', name: 'scheme-blocks-filter', title: 'Blocks filtered by "ac": Accum only',
     run: steps(side('blocks'), (page) => page.locator('.blocks-side input[type=search]').fill('ac')) },
-  { group: 'Scheme', name: 'scheme-page', title: 'Scheme Minimax: blocks, typed ports, links and the minimap',
+  { group: 'Scheme', name: 'scheme-page', title: 'Scheme Minimax: blocks, typed ports, links and the zoom controls',
     run: minimax },
   { group: 'Scheme', name: 'scheme-page-light', title: 'Scheme Minimax, light theme', theme: 'themeModernLight',
     run: minimax },
@@ -1131,6 +1188,48 @@ const scenes = [
   { group: 'Scheme', name: 'scheme-small', title: '1000×640: scheme Minimax', size: [1000, 640], run: minimax },
   { group: 'Scheme', name: 'scheme-standard',
     title: 'Standard scheme MA Cross: read-only, Copy to My Schemes in the toolbar', run: maCross },
+  { group: 'Scheme', name: 'scheme-standard-behind',
+    title: 'Standard scheme opened behind the home page fits the window once shown',
+    run: steps(side('blocks'), standardBehind('MA Cross')) },
+  { group: 'Scheme', name: 'scheme-zoom-buttons', title: 'Zoom In twice: 125% of 100% and more, the scroll bars show',
+    run: steps(maCross, schemeControl('Actual Size'), schemeControl('Zoom In'), schemeControl('Zoom In'),
+      schemeExpect((state) => Math.abs(state.scale - 1.56) < 0.01, 'Zoom In twice must give 156%'),
+      (page) => page.locator('.scheme-view .scheme-scrollbar.horizontal').hover()) },
+  { group: 'Scheme', name: 'scheme-zoom-limit', title: 'Zoom Out to 25%: the button is off at the limit',
+    run: steps(maCross, async (page) => {
+      const button = page.locator('.scheme-view .scheme-controls [title^="Zoom Out"]');
+      for (let count = 0; count < 12 && await button.isEnabled(); count++) {
+        await button.click();
+      }
+    }, schemeExpect((state) => Math.abs(state.scale - 0.25) < 0.001, 'Zoom Out must stop at 25%')) },
+  { group: 'Scheme', name: 'scheme-zoom-wheel', title: 'Ctrl+Wheel zooms at the mouse, Wheel scrolls',
+    run: steps(maCross, schemeControl('Actual Size'), schemeWheel(-300, true),
+      schemeExpect((state) => state.scale > 1, 'Ctrl+Wheel up must zoom in'), schemeWheel(200),
+      (page) => page.locator('.scheme-view .scheme-scrollbar.vertical').hover()) },
+  { group: 'Scheme', name: 'scheme-pan', title: 'A drag over the blank moves the scheme',
+    run: steps(maCross, schemeControl('Actual Size'), schemePan(-260, -90)) },
+  { group: 'Scheme', name: 'scheme-pan-edit', title: 'A drag over the blank moves a scheme that can be changed too',
+    run: steps(minimax, schemePan(180, 60)) },
+  { group: 'Scheme', name: 'scheme-scrollbar-drag', title: 'The thumb of the scroll bar is dragged to the right',
+    run: steps(maCross, schemeControl('Actual Size'), async (page) => {
+      const before = await schemeState(page);
+      const box = await page.locator('.scheme-view .scheme-scrollbar.horizontal .scheme-scrollbar-thumb')
+        .boundingBox();
+      await mouseDrag(page, { x: box.x + box.width / 2, y: box.y + box.height / 2 },
+        { x: box.x + box.width / 2 + 160, y: box.y + box.height / 2 });
+      const after = await schemeState(page);
+      if (after.x >= before.x || after.y !== before.y) {
+        throw new Error(`the thumb did not move the scheme: ${JSON.stringify([before, after])}`);
+      }
+    }, (page) => page.locator('.scheme-view .scheme-scrollbar.horizontal').hover()) },
+  { group: 'Scheme', name: 'scheme-minimap-hover', title: 'The minimap opens while the mouse is on its button',
+    run: steps(maCross, schemeExpect((state) => !state.map, 'the minimap must be closed at first'),
+      (page) => page.locator('.scheme-view .scheme-controls [title^="Minimap"]').hover(),
+      (page) => page.waitForTimeout(LAYOUT_PAUSE), schemeExpect((state) => state.map, 'hover must open the minimap')) },
+  { group: 'Scheme', name: 'scheme-minimap-pinned', title: 'A click keeps the minimap open after the mouse leaves',
+    run: steps(maCross, schemeControl('Minimap'), (page) => page.mouse.move(600, 300),
+      (page) => page.waitForTimeout(LAYOUT_PAUSE + 300),
+      schemeExpect((state) => state.map, 'a pinned minimap must stay open')) },
   { group: 'Scheme', name: 'scheme-standard-light', title: 'Standard scheme MA Cross, light theme',
     theme: 'themeModernLight', run: maCross },
   { group: 'Scheme', name: 'scheme-standard-conf', title: 'Standard scheme: the values of Trade are shown, not changed',

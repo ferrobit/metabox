@@ -139,6 +139,11 @@
 - Electron runs under XWayland (`--ozone-platform=x11`) whenever `DISPLAY` is set: there a
   dialog gets `WM_TRANSIENT_FOR` and the window manager keeps it above the main window; native
   Wayland Electron does not bind it. `METABOX_OZONE_PLATFORM` (`wayland`, `auto`) overrides it.
+- The own title bar (Electron and WebKitGTK) drags the window from any place, buttons included:
+  a press that moves 4 px or more on a button, menu or tool of the title bar moves the window and
+  its click is swallowed (`watchHold` in `workbench.js`, region `hold`). Electron moves the window
+  in `main.js` (`drag:start:<dx>,<dy>` ... `drag:end`), `gui.c` calls `gtk_window_begin_move_drag`.
+  Stand: `scripts/dragcheck.js` (X11, xdotool, Electron).
 
 ## Database versions
 

@@ -266,6 +266,9 @@ const workbench = (() => {
     close: "chrome-close" };
   const edgeSize = 5;
   const noDrag = "button, input, select, textarea, a, [data-window-nodrag]";
+  const noHold = "input, select, textarea, [contenteditable], [data-window-nodrag]";
+  const holdDistance = 4;
+  const hold = { pointer: -1, x: 0, y: 0, moving: false, swallow: false };
   let region = "none";
 
   function windowIcon(button, name) {
@@ -297,9 +300,65 @@ const workbench = (() => {
     } else if (event.target.closest && event.target.closest("[data-window-drag]") &&
       !event.target.closest(noDrag)) {
       setRegion(gui, "drag");
+    } else if (holdTarget(event)) {
+      setRegion(gui, "hold");
     } else {
       setRegion(gui, "none");
     }
+  }
+
+  function holdTarget(event) {
+    const target = event.target;
+    return !!(target.closest && target.closest("[data-window-drag]") && target.closest(noDrag) &&
+      !target.closest(noHold));
+  }
+
+  // NOTE: A button of the title bar ("hold" region) stays a button for a click, but a press that
+  // moves farther than holdDistance drags the window: the menu it opened is closed, the click that
+  // follows is swallowed and the shell moves the window. Electron gets "drag:start:<dx>,<dy>" (the
+  // way from the press) and "drag:end"; gui.c starts the move by itself on the same motion.
+  function watchHold(gui) {
+    const finish = () => {
+      hold.pointer = -1;
+      if (hold.moving) {
+        hold.moving = false;
+        gui.post("drag:end");
+      }
+    };
+    document.addEventListener("pointerdown", (event) => {
+      finish();
+      hold.swallow = false;
+      if (event.button === 0 && event.pointerType === "mouse" && holdTarget(event)) {
+        hold.pointer = event.pointerId;
+        hold.x = event.screenX;
+        hold.y = event.screenY;
+      }
+    }, true);
+    document.addEventListener("pointermove", (event) => {
+      if (event.pointerId !== hold.pointer || hold.moving ||
+        Math.hypot(event.screenX - hold.x, event.screenY - hold.y) < holdDistance) {
+        return;
+      }
+      hold.moving = true;
+      hold.swallow = true;
+      try {
+        event.target.setPointerCapture(event.pointerId);
+      } catch {
+        // NOTE: The element is gone; the shell still ends the move on pointerup or blur.
+      }
+      menus.closeAll();
+      gui.post(`drag:start:${Math.round(event.screenX - hold.x)},${Math.round(event.screenY - hold.y)}`);
+    }, true);
+    document.addEventListener("pointerup", (event) => event.pointerId === hold.pointer && finish(), true);
+    document.addEventListener("pointercancel", (event) => event.pointerId === hold.pointer && finish(), true);
+    window.addEventListener("blur", finish);
+    document.addEventListener("click", (event) => {
+      if (hold.swallow) {
+        hold.swallow = false;
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    }, true);
   }
 
   function createWindowControls() {
@@ -336,6 +395,7 @@ const workbench = (() => {
     document.addEventListener("mousemove", (event) => trackRegion(gui, event), { passive: true });
     document.addEventListener("mouseover", (event) => trackRegion(gui, event), { passive: true });
     document.documentElement.addEventListener("mouseleave", () => setRegion(gui, "none"));
+    watchHold(gui);
     gui.post("state");
   }
 

@@ -238,6 +238,12 @@ The editor in the web UI (`pkg/gui/web/synapse.js`, AntV X6 and dagre in `vendor
   Factory Values, Save as Defaults (the user layer above).
 - Arrange lays the blocks out from left to right by their links (dagre); every change is
   saved at once, Undo and Redo work on the page.
+- Moving around: a drag over the blank moves the scheme, Shift and a drag draws the
+  rubberband; the wheel scrolls, Ctrl+wheel (a pinch on a touchpad) zooms at the mouse from
+  25% to 200%. The controls in the bottom right corner zoom in steps of 25%, a click on the
+  percent sets 100%. The scroll bars show while the scheme moves and fade out a second later.
+  The minimap opens while the mouse is on its button; a click keeps it open (remembered in
+  the browser). A scheme loaded while its page is hidden is fitted when the page is shown.
 - The section Standard lists the standard schemes: one opens read-only (no moves, links,
   values or saves; the configuration is shown), Copy to My Schemes writes it as a scheme of
   the user, which opens to be changed. A new or copied scheme shows up among the robots.

@@ -113,6 +113,7 @@ static struct {
     char region[16];
     int wayland;
     int pending;
+    int hold;
     int button;
     double x_root;
     double y_root;
@@ -364,9 +365,22 @@ static int on_button_press(void *widget, metabox_button_event *event, void *data
         }
         return 1;
     }
+    // NOTE: "hold" is a button of the title bar: the page gets the press and keeps its click, but
+    // a press that moves farther than the drag threshold still moves the window.
+    if (strcmp(state.region, "hold") == 0) {
+        if (event->type == GDK_BUTTON_PRESS) {
+            state.pending = 1;
+            state.hold = 1;
+            state.button = (int)event->button;
+            state.x_root = event->x_root;
+            state.y_root = event->y_root;
+        }
+        return 0;
+    }
     if (strcmp(state.region, "drag") != 0) {
         return 0;
     }
+    state.hold = 0;
     if (event->type == GDK_2BUTTON_PRESS) {
         state.pending = 0;
         toggle_maximize();
@@ -388,7 +402,7 @@ static int on_motion(void *widget, metabox_motion_event *event, void *data) {
     double dx = event->x_root - state.x_root;
     double dy = event->y_root - state.y_root;
     if (dx * dx + dy * dy < 16) {
-        return 1;
+        return !state.hold;
     }
     state.pending = 0;
     api.gtk_window_begin_move_drag(state.window, state.button, (int)state.x_root, (int)state.y_root,
@@ -404,7 +418,7 @@ static int on_button_release(void *widget, metabox_button_event *event, void *da
         return 0;
     }
     state.pending = 0;
-    return 1;
+    return !state.hold;
 }
 
 static int on_configure(void *widget, void *event, void *data) {

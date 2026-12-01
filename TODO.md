@@ -6,6 +6,13 @@ The running plan of the current work: every request and every remark found
 on the way goes here first. Done items stay until the next commit, then
 move to the sections below.
 
+### Drag the window by any part of the title bar (2026-12-01)
+
+- [x] Press and move on a menu, a tool or a window button of the own title
+      bar drags the window; a plain click stays a click (Electron, WebKitGTK).
+- [x] Stand `scripts/dragcheck.js` (Electron under X11).
+- [ ] Not checked: WebKitGTK window, KWin on the user's desktop.
+
 ### Now: synapse transform blocks (2026-11-30)
 
 - [x] `quote.Time` holds real Unix microseconds (56 bits, 8 bits of flags).
@@ -41,6 +48,16 @@ move to the sections below.
       the waves for the chart.
 - [ ] Draw `chart.Spectrum` in a pane of the chart: needs a running scheme,
       waves sent to the web in binary.
+
+### Now: moving around a scheme (2026-12-01)
+
+- [x] A scheme opened behind another page was drawn in a dot (scale 0.01):
+      the fit waits until the page has a size (stand `scheme-standard-behind`).
+- [x] Zoom controls in the bottom right corner (25% to 200%, the percent sets
+      100%), Ctrl+wheel zooms at the mouse, the wheel scrolls.
+- [x] Scroll bars of the scheme that fade out a second after a move.
+- [x] A drag over the blank moves the scheme; the rubberband needs Shift.
+- [x] The minimap opens on hover of its button, a click keeps it open.
 
 ### Now: MA Cross as a scheme, standard schemes (2026-12-01)
 

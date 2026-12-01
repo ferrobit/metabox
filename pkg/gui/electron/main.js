@@ -1,11 +1,12 @@
 "use strict";
 
-const { app, BrowserWindow, dialog, ipcMain, nativeTheme, shell } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, nativeTheme, screen, shell } = require("electron");
 const fs = require("node:fs");
 const path = require("node:path");
 
 const GEOMETRY_MARKER = "metabox-geometry";
 const MINIMUM_SIZE = 320;
+const DRAG_PERIOD = 8;
 
 function option(name, fallback) {
   const prefix = `--metabox-${name}=`;
@@ -35,6 +36,7 @@ const profile = option("profile", "");
 const geometry = parseGeometry(option("geometry", ""));
 let window = null;
 let closed = null;
+let dragTimer = null;
 
 if (profile) {
   app.setPath("userData", profile);
@@ -69,6 +71,48 @@ function toggleMaximize() {
     window.unmaximize();
   } else {
     window.maximize();
+  }
+}
+
+// NOTE: A press on a button of the title bar that starts to move drags the window by hand: the
+// button keeps its click, which -webkit-app-region: drag would swallow. The window follows the
+// cursor until the page sends "drag:end" or loses the focus; "drag:start:<dx>,<dy>" tells how far
+// the cursor went from the press before the move started, so the window catches up with it.
+// A maximized window is restored first and keeps the cursor at the same share of its width.
+function startDrag(moved) {
+  stopDrag();
+  const [movedX, movedY] = moved.split(",").map((item) => Number.parseInt(item, 10) || 0);
+  const now = screen.getCursorScreenPoint();
+  const cursor = { x: now.x - movedX, y: now.y - movedY };
+  let [x, y] = window.getPosition();
+  if (window.isMaximized()) {
+    const bounds = window.getBounds();
+    const normal = window.getNormalBounds();
+    const share = bounds.width > 0 ? (cursor.x - bounds.x) / bounds.width : 0.5;
+    x = Math.round(cursor.x - share * normal.width);
+    y = cursor.y - Math.min(cursor.y - bounds.y, normal.height - 1);
+    window.unmaximize();
+  }
+  const offset = { x: cursor.x - x, y: cursor.y - y };
+  let last = null;
+  dragTimer = setInterval(() => {
+    if (!window || window.isDestroyed()) {
+      stopDrag();
+      return;
+    }
+    const point = screen.getCursorScreenPoint();
+    if (last && last.x === point.x && last.y === point.y) {
+      return;
+    }
+    last = point;
+    window.setPosition(point.x - offset.x, point.y - offset.y);
+  }, DRAG_PERIOD);
+}
+
+function stopDrag() {
+  if (dragTimer) {
+    clearInterval(dragTimer);
+    dragTimer = null;
   }
 }
 
@@ -116,7 +160,9 @@ function createWindow() {
   for (const name of ["maximize", "unmaximize", "restore", "enter-full-screen", "leave-full-screen"]) {
     window.on(name, sendState);
   }
+  window.on("blur", stopDrag);
   window.on("close", () => {
+    stopDrag();
     const bounds = window.getNormalBounds();
     closed = { ...bounds, maximized: window.isMaximized() };
   });
@@ -174,6 +220,10 @@ ipcMain.on("metabox:command", (event, name) => {
   if (!window || event.sender !== window.webContents) {
     return;
   }
+  if (name.startsWith("drag:start:")) {
+    startDrag(name.slice(11));
+    return;
+  }
   switch (name) {
     case "minimize":
       window.minimize();
@@ -186,6 +236,9 @@ ipcMain.on("metabox:command", (event, name) => {
       break;
     case "state":
       sendState();
+      break;
+    case "drag:end":
+      stopDrag();
       break;
     case "theme:system":
     case "theme:dark":

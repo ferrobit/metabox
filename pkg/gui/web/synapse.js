@@ -28,7 +28,12 @@ const SCHEME_LINE = 14;
 const SCHEME_LETTERS = 30;
 const SCHEME_GAP = 8;
 const SCHEME_SAVE_DELAY = 400;
-const SCHEME_FIT = { padding: 48, maxScale: 1 };
+const SCHEME_ZOOM = { min: 0.25, max: 2, step: 1.25 };
+const SCHEME_FIT = { padding: 48, maxScale: 1, minScale: SCHEME_ZOOM.min };
+const SCHEME_THUMB = 24;
+const SCHEME_BARS_HIDE = 1000;
+const SCHEME_MAP_HIDE = 300;
+const SCHEME_MAP_KEY = "metabox.scheme.minimap";
 const SCHEME_LOCKED = { nodeMovable: false, magnetConnectable: false, edgeMovable: false, edgeLabelMovable: false,
   arrowheadMovable: false, vertexMovable: false, vertexAddable: false, vertexDeletable: false };
 const SCHEME_NAME = /^(?![. ])[A-Za-z0-9 ._-]{0,63}[A-Za-z0-9._-]$/;
@@ -703,6 +708,28 @@ class SchemeView {
     this.canvas = element("div", "scheme-canvas");
     this.surface = element("div", "scheme-surface");
     this.minimap = element("div", "scheme-minimap");
+    this.mapPinned = storageGet(SCHEME_MAP_KEY) === "pinned";
+    this.minimap.classList.toggle("open", this.mapPinned);
+    this.bars = { x: this.scrollbar("horizontal"), y: this.scrollbar("vertical") };
+    this.barsFrame = 0;
+    this.barsTimer = 0;
+    this.mapTimer = 0;
+    this.fitLater = false;
+    this.zoomOut = iconButton("zoom-out", "Zoom Out (Ctrl+Wheel)", () => this.zoomBy(1 / SCHEME_ZOOM.step));
+    this.zoomIn = iconButton("zoom-in", "Zoom In (Ctrl+Wheel)", () => this.zoomBy(SCHEME_ZOOM.step));
+    this.zoomValue = element("button", "scheme-zoom-value", "100%");
+    this.zoomValue.type = "button";
+    this.zoomValue.title = "Actual Size (100%)";
+    this.zoomValue.addEventListener("click", () => this.graph.zoomTo(1));
+    this.mapButton = iconButton("map", "Minimap: shown on hover, a click keeps it open", () => this.pinMap());
+    this.mapButton.setAttribute("aria-pressed", String(this.mapPinned));
+    for (const item of [this.mapButton, this.minimap]) {
+      item.addEventListener("pointerenter", () => this.showMap(true));
+      item.addEventListener("pointerleave", () => this.showMap(false));
+    }
+    this.controls = element("div", "scheme-controls");
+    this.controls.append(this.zoomOut, this.zoomValue, this.zoomIn, element("span", "scheme-controls-separator"),
+      this.mapButton);
     this.empty = element("div", "scheme-empty");
     this.empty.append(icon("circuit-board", "scheme-empty-icon"),
       element("p", "", "Drag blocks here from the Blocks view, then link an output to an input."));
@@ -710,7 +737,8 @@ class SchemeView {
     show.type = "button";
     show.addEventListener("click", () => showSide("blocks"));
     this.empty.append(show);
-    this.canvas.append(this.surface, this.empty, this.minimap);
+    this.canvas.append(this.surface, this.empty, this.bars.x.track, this.bars.y.track, this.minimap, this.controls);
+    this.canvas.addEventListener("pointermove", () => this.showBars());
     this.element.append(toolbar, this.canvas);
     this.element.addEventListener("pointerdown", () => {
       SchemeView.last = this;
@@ -750,10 +778,11 @@ class SchemeView {
       height: Math.max(1, this.canvas.clientHeight),
       grid: { size: 10, visible: true, type: "dot", args: { color: this.token("--scheme-grid"), thickness: 1 } },
       background: false,
+      scaling: { min: SCHEME_ZOOM.min, max: SCHEME_ZOOM.max },
       interacting: this.readOnly ? SCHEME_LOCKED : { edgeLabelMovable: false },
-      panning: { enabled: true, eventTypes: ["mouseWheel", "mouseWheelDown"] },
-      mousewheel: { enabled: true, modifiers: ["ctrl", "meta"], zoomAtMousePosition: true, minScale: 0.25,
-        maxScale: 2 },
+      panning: { enabled: true, eventTypes: ["leftMouseDown", "mouseWheel", "mouseWheelDown"] },
+      mousewheel: { enabled: true, modifiers: ["ctrl", "meta"], zoomAtMousePosition: true,
+        minScale: SCHEME_ZOOM.min, maxScale: SCHEME_ZOOM.max },
       connecting: {
         snap: { radius: 24 }, allowBlank: false, allowLoop: false, allowNode: false, allowEdge: false,
         allowMulti: true, allowPort: true, highlight: true,
@@ -776,16 +805,23 @@ class SchemeView {
       },
     });
     // NOTE: A hidden panel has no size: the graph keeps its last size then, else the minimap divides by zero.
+    // A scheme loaded while hidden (a page restored behind another one) is fitted once it gets its size.
     this.resizer = new ResizeObserver(() => {
       const width = this.canvas.clientWidth;
       const height = this.canvas.clientHeight;
       if (width > 0 && height > 0) {
         this.graph.resize(width, height);
+        if (this.fitLater) {
+          this.fit();
+        }
+        this.scheduleBars();
       }
     });
     this.resizer.observe(this.canvas);
     this.history = new X6.History({ enabled: !this.readOnly, beforeAddCommand: () => !this.loading });
-    this.selection = new X6.Selection({ enabled: true, rubberband: true, multiple: true, movable: !this.readOnly,
+    // NOTE: A drag over the blank moves the scheme, a drag with Shift draws the rubberband.
+    this.selection = new X6.Selection({ enabled: true, rubberband: true, modifiers: "shift", multiple: true,
+      movable: !this.readOnly,
       showNodeSelectionBox: false, showEdgeSelectionBox: false, pointerEvents: "none" });
     this.keyboard = new X6.Keyboard({ enabled: true });
     this.graph.use(this.history);
@@ -802,6 +838,8 @@ class SchemeView {
       this.selection.select(this.graph.getCells());
       return false;
     });
+    this.graph.on("scale", () => this.moved());
+    this.graph.on("translate", () => this.moved());
     this.graph.on("history:change", () => this.sync());
     this.graph.on("selection:changed", () => this.sync());
     this.graph.on("edge:connected", ({ edge }) => this.narrow(edge));
@@ -1094,10 +1132,153 @@ class SchemeView {
     this.fit();
   }
 
+  // NOTE: X6 fits into the size it was given last: a fit asked while the canvas has no size waits for it,
+  // else the scheme is drawn in a dot (scale 0.01).
   fit() {
-    if (this.graph.getNodes().length) {
+    if (this.graph.getNodes().length === 0) {
+      return;
+    }
+    const width = this.canvas.clientWidth;
+    const height = this.canvas.clientHeight;
+    this.fitLater = width === 0 || height === 0;
+    if (!this.fitLater) {
+      this.graph.resize(width, height);
       this.graph.zoomToFit(SCHEME_FIT);
     }
+  }
+
+  zoomBy(factor) {
+    const scale = Math.round(this.graph.zoom() * factor * 100) / 100;
+    this.graph.zoomTo(Math.min(SCHEME_ZOOM.max, Math.max(SCHEME_ZOOM.min, scale)));
+  }
+
+  moved() {
+    const scale = this.graph.zoom();
+    this.zoomValue.textContent = `${Math.round(scale * 100)}%`;
+    this.zoomOut.disabled = scale <= SCHEME_ZOOM.min + 0.001;
+    this.zoomIn.disabled = scale >= SCHEME_ZOOM.max - 0.001;
+    this.scheduleBars();
+    this.showBars();
+  }
+
+  showMap(hovered) {
+    clearTimeout(this.mapTimer);
+    if (hovered) {
+      this.minimap.classList.add("open");
+    } else if (!this.mapPinned) {
+      this.mapTimer = setTimeout(() => this.minimap.classList.remove("open"), SCHEME_MAP_HIDE);
+    }
+  }
+
+  pinMap() {
+    this.mapPinned = !this.mapPinned;
+    this.mapButton.setAttribute("aria-pressed", String(this.mapPinned));
+    this.minimap.classList.toggle("open", this.mapPinned);
+    storageSet(SCHEME_MAP_KEY, this.mapPinned ? "pinned" : null);
+  }
+
+  // NOTE: X6 draws no scroll bars without its Scroller, so the view draws its own over the canvas. A bar
+  // spans the scheme with the margin of a fit and the window; it shows while the scheme moves or the mouse
+  // moves over it and fades out a second later.
+  scrollbar(direction) {
+    const track = element("div", `scheme-scrollbar ${direction}`);
+    const thumb = element("div", "scheme-scrollbar-thumb");
+    track.append(thumb);
+    track.hidden = true;
+    const bar = { horizontal: direction === "horizontal", track, thumb, first: 0, total: 0, size: 0, length: 0,
+      thumbLength: 0 };
+    thumb.addEventListener("pointerdown", (event) => this.dragBar(bar, event));
+    track.addEventListener("pointerdown", (event) => {
+      if (event.target === track) {
+        this.jumpBar(bar, event);
+      }
+    });
+    track.addEventListener("wheel", (event) => {
+      event.preventDefault();
+      this.graph.translateBy(-event.deltaX, -event.deltaY);
+    }, { passive: false });
+    return bar;
+  }
+
+  scheduleBars() {
+    if (!this.barsFrame) {
+      this.barsFrame = requestAnimationFrame(() => this.updateBars());
+    }
+  }
+
+  updateBars() {
+    this.barsFrame = 0;
+    const width = this.canvas.clientWidth;
+    const height = this.canvas.clientHeight;
+    if (!this.alive || width === 0 || height === 0) {
+      return;
+    }
+    const scale = this.graph.zoom();
+    const origin = this.graph.translate();
+    const content = this.graph.getContentArea();
+    const margin = SCHEME_FIT.padding / scale;
+    const empty = this.graph.getNodes().length === 0;
+    this.placeBar(this.bars.x, empty, -origin.tx / scale, width / scale, content.x - margin,
+      content.x + content.width + margin);
+    this.placeBar(this.bars.y, empty, -origin.ty / scale, height / scale, content.y - margin,
+      content.y + content.height + margin);
+  }
+
+  placeBar(bar, empty, start, size, low, high) {
+    const first = Math.min(start, low);
+    const total = Math.max(start + size, high) - first;
+    bar.track.hidden = empty || size >= total - 0.5;
+    if (bar.track.hidden) {
+      return;
+    }
+    const length = bar.horizontal ? bar.track.clientWidth : bar.track.clientHeight;
+    const thumbLength = Math.min(length, Math.max(SCHEME_THUMB, length * size / total));
+    const offset = (start - first) / (total - size) * (length - thumbLength);
+    Object.assign(bar, { first, total, size, length, thumbLength });
+    bar.thumb.style[bar.horizontal ? "width" : "height"] = `${thumbLength}px`;
+    bar.thumb.style.transform = bar.horizontal ? `translateX(${offset}px)` : `translateY(${offset}px)`;
+  }
+
+  dragBar(bar, event) {
+    event.preventDefault();
+    event.stopPropagation();
+    const from = bar.horizontal ? event.clientX : event.clientY;
+    const origin = this.graph.translate();
+    const ratio = (bar.total - bar.size) / Math.max(1, bar.length - bar.thumbLength) * this.graph.zoom();
+    const move = (moved) => {
+      const shift = ((bar.horizontal ? moved.clientX : moved.clientY) - from) * ratio;
+      this.graph.translate(bar.horizontal ? origin.tx - shift : origin.tx, bar.horizontal ? origin.ty :
+        origin.ty - shift);
+    };
+    const stop = () => {
+      bar.thumb.removeEventListener("pointermove", move);
+      bar.thumb.removeEventListener("pointerup", stop);
+      bar.thumb.removeEventListener("pointercancel", stop);
+      bar.track.classList.remove("dragging");
+      this.showBars();
+    };
+    bar.thumb.setPointerCapture(event.pointerId);
+    bar.track.classList.add("dragging");
+    bar.thumb.addEventListener("pointermove", move);
+    bar.thumb.addEventListener("pointerup", stop);
+    bar.thumb.addEventListener("pointercancel", stop);
+  }
+
+  jumpBar(bar, event) {
+    event.preventDefault();
+    const box = bar.track.getBoundingClientRect();
+    const point = bar.first + (bar.horizontal ? event.clientX - box.left : event.clientY - box.top) /
+      bar.length * bar.total;
+    const origin = this.graph.translate();
+    const value = (bar.horizontal ? this.canvas.clientWidth : this.canvas.clientHeight) / 2 -
+      point * this.graph.zoom();
+    this.graph.translate(bar.horizontal ? value : origin.tx, bar.horizontal ? origin.ty : value);
+  }
+
+  showBars() {
+    this.canvas.classList.add("scrolling");
+    clearTimeout(this.barsTimer);
+    this.barsTimer = setTimeout(() => this.canvas.classList.remove("scrolling"), SCHEME_BARS_HIDE);
   }
 
   sync() {
@@ -1110,6 +1291,7 @@ class SchemeView {
     this.configButton.disabled = selected.filter((cell) => cell.isNode()).length !== 1;
     this.empty.hidden = this.loading || nodes !== 0;
     this.minimap.hidden = nodes === 0;
+    this.controls.hidden = nodes === 0;
     if (!this.status.classList.contains("error")) {
       this.status.textContent = this.loading ? "" : `${this.readOnly ? "Read-only · " : ""}` +
         `${nodes === 1 ? "1 block" : `${nodes} blocks`} · ${links === 1 ? "1 link" : `${links} links`}`;
@@ -1117,6 +1299,7 @@ class SchemeView {
   }
 
   changed() {
+    this.scheduleBars();
     if (this.loading) {
       return;
     }
@@ -1188,6 +1371,9 @@ class SchemeView {
       views.delete(this.id);
     }
     this.resizer.disconnect();
+    clearTimeout(this.barsTimer);
+    clearTimeout(this.mapTimer);
+    cancelAnimationFrame(this.barsFrame);
     this.graph.dispose();
   }
 }
