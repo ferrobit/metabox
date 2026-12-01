@@ -63,6 +63,9 @@ func (self *Filter) Run() error {
 		math.IsNaN(period) && math.IsNaN(self.period)) {
 		return nil
 	}
+	if err := output.Reserve(input.Capacity()); err != nil {
+		return fmt.Errorf("failed to grow filtered waves: %w", err)
+	}
 	self.version, self.period = input.Version(), period
 	lower, upper := period, self.Conf.Upper.Seconds()
 	if lower > upper {

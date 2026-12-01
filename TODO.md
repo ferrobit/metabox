@@ -42,15 +42,27 @@ move to the sections below.
 - [x] Editor: open blocks of several parameters (`Sub[T, U]`), the variant
       that fits all links; palette group Math. Stand: `scheme-blocks-math`,
       `scheme-math-link`, `scheme-waves-lab*` (mock scheme Waves lab).
+- [x] `series.History` instead of `generic.Accum`: the points of the last
+      span of time (10m), the oldest at the far edge, the room doubles up
+      to `Limit` (`Array.Grow`, `Array.Reserve`; math, Filter, Hann and
+      Spectrum grow with their input).
+- [x] Fourier `Grid` = `window` (harmonics of the window, default) | `log`;
+      the window start slides with the first point (5 us per tick).
+- [x] `transform.Hann` (Hann window on the harmonics) and `transform.Dip`
+      (first dip, period in seconds, NaN while none). Spectrum draws any
+      grid. Mock Waves lab: History, Fourier, Hann, Dip, Filter, Restore.
 - [ ] Not yet blocks: comparisons, `Limit`, resampling by the clock, the
-      average of spectra, the first dip, noise band, Schmitt trigger.
+      average of spectra, noise band, Schmitt trigger.
 - [ ] A pane shows one spectrum and no lines beside it; the robot chart
       ignores `Scale` and `Floor` of `chart.Spectrum`.
-- [ ] Restore loses the frequencies below the longest wave: `PeriodMax` of
-      Fourier is a fixed time (10m), the window is a number of ticks; a
-      grid tied to the window would keep them (asked the user).
-- [ ] `cycles.Dip` gives its period in samples without the clock, Filter
-      and Spectrum take seconds.
+- [ ] The restored price bends at the ends of the window: the last point
+      is off by 10-20% of a slow wave that is not a harmonic (kink at the
+      seam, cut by the low pass). Ideas: trend `fit` plus a mirrored
+      window, the value half a window back, a causal filter.
+- [ ] `History` has no output "whole": blocks after it start from the
+      first points, a trade should wait for the whole span.
+- [ ] `cycles.Dip` gives its period in samples without the clock (the 1:1
+      copy of Minimax stays as it is).
 - [ ] Not checked: `make` on the device, a running scheme on a real chart.
 
 ### Keep the editor area when its last tab closes (2026-12-01)

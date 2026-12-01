@@ -114,6 +114,42 @@ func (self *Array[T]) Reset() {
 	self.version++
 }
 
+// NOTE: Grow moves the values into a new room of the capacity given, in the memory of Go, not of
+// the arena: the room before is let go (the garbage collector frees it unless the arena holds it).
+// A capacity under the length keeps the newest values. The blocks that point at the array see the
+// new room; Pushed stays, Version counts the move.
+func (self *Array[T]) Grow(capacity int) error {
+	var zero T
+	class := reflect.TypeFor[T]()
+	if capacity <= 0 {
+		return fmt.Errorf("invalid array capacity (%v)", capacity)
+	} else if unsafe.Sizeof(zero) == 0 {
+		return errors.New("unexpected zero-sized array element")
+	} else if hasPointers(class) {
+		return fmt.Errorf("unexpected pointers in array element '%v'", class)
+	}
+	room := make([]uint64, (int(unsafe.Sizeof(zero))*capacity+arenaAlign-1)/arenaAlign)
+	buffer := unsafe.Pointer(unsafe.SliceData(room))
+	target, keep := utils.NewPointer[T](buffer), min(self.length, capacity)
+	for index := range keep {
+		*target.Index(index) = self.Get(self.length - keep + index)
+	}
+	self.buffer, self.capacity, self.offset, self.length = buffer, capacity, 0, keep
+	self.version++
+	return nil
+}
+
+// NOTE: Reserve grows the room to hold capacity values when it holds less: a block that sizes its
+// output by its input calls it when the input has grown.
+func (self *Array[T]) Reserve(capacity int) error {
+	if capacity <= self.capacity {
+		return nil
+	} else if err := self.Grow(capacity); err != nil {
+		return fmt.Errorf("failed to reserve %v values: %w", capacity, err)
+	}
+	return nil
+}
+
 func (self *Array[T]) position(index int) int {
 	if index += self.offset; index >= self.capacity {
 		index -= self.capacity

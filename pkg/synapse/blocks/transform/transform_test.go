@@ -8,8 +8,20 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"orion.io/tools/metabox/pkg/market/quote"
+	"orion.io/tools/metabox/pkg/robots/robot"
 	"orion.io/tools/metabox/pkg/synapse"
+	"orion.io/tools/metabox/pkg/synapse/blocks/series"
 )
+
+type testJournal struct {
+	lines []string
+}
+
+var _ robot.Journal = &testJournal{}
+
+func (self *testJournal) Record(level robot.Level, text string) {
+	self.lines = append(self.lines, string(level)+": "+text)
+}
 
 func makeFourier(t *testing.T, arena *synapse.Arena, source *synapse.Array[synapse.Point],
 	waves int, periodMin, periodMax uint64, trend Trend) *Fourier {
@@ -19,6 +31,35 @@ func makeFourier(t *testing.T, arena *synapse.Arena, source *synapse.Array[synap
 	fourier.Conf.PeriodMax = quote.NewPeriod(periodMax)
 	require.NoError(t, fourier.Init(&synapse.Init{Arena: arena}))
 	return fourier
+}
+
+func makeHarmonics(t *testing.T, arena *synapse.Arena, source *synapse.Array[synapse.Point],
+	waves int, trend Trend) *Fourier {
+	fourier := &Fourier{}
+	fourier.Conf.Waves, fourier.Conf.Grid, fourier.Conf.Trend = waves, GridWindow, trend
+	fourier.In.In = source
+	require.NoError(t, fourier.Init(&synapse.Init{Arena: arena}))
+	return fourier
+}
+
+func makeHistory(t *testing.T, arena *synapse.Arena, point *synapse.Point,
+	span uint64) *series.History[synapse.Point] {
+	history := &series.History[synapse.Point]{}
+	require.NoError(t, synapse.ResetConf(history))
+	history.In.In, history.Conf.Span, history.Conf.Capacity = point, quote.NewPeriod(span), 16
+	require.NoError(t, history.Init(&synapse.Init{Arena: arena}))
+	return history
+}
+
+func makeSpectrum(t *testing.T, arena *synapse.Arena, span uint64,
+	values ...complex128) *synapse.Array[synapse.Wave] {
+	waves, err := synapse.NewArray[synapse.Wave](arena, len(values))
+	require.NoError(t, err)
+	for index, value := range values {
+		waves.Push(synapse.Wave{Period: quote.NewPeriod(span / uint64(len(values)-index)),
+			Value: value})
+	}
+	return &waves
 }
 
 func makeWavelet(t *testing.T, arena *synapse.Arena, source *synapse.Array[synapse.Point],
@@ -73,6 +114,60 @@ func sine(microsecond uint64) float64 {
 
 func slope(microsecond uint64) float64 {
 	return sine(microsecond) + 0.001*float64(microsecond)/1e6
+}
+
+func TestDip_Run(t *testing.T) {
+	arena := synapse.NewArena(4096)
+	{
+		dip := &Dip{}
+		require.ErrorContains(t, dip.Init(nil), "unexpected <nil> init")
+		require.ErrorContains(t, dip.Init(&synapse.Init{}), "unexpected <nil> input 'In'")
+		dip.In.In, dip.Conf.Depth = makeSpectrum(t, arena, 60000000, 1, 2), 61
+		require.ErrorContains(t, dip.Init(&synapse.Init{}), "invalid depth (61)")
+		dip.Conf.Depth = 0
+		require.NoError(t, dip.Init(&synapse.Init{}))
+		require.NoError(t, dip.Run())
+		require.True(t, math.IsNaN(float64(dip.Out.Period)))
+		dip.Free()
+		require.True(t, math.IsNaN(float64(dip.Out.Period)))
+	}
+	{
+		dip := &Dip{}
+		dip.In.In = makeSpectrum(t, arena, 60000000, 4, 2, 1, 3, 5)
+		require.NoError(t, dip.Init(&synapse.Init{}))
+		require.NoError(t, dip.Run())
+		require.Equal(t, synapse.Double(20), dip.Out.Period)
+		dip.In.In.Reset()
+		require.NoError(t, dip.Run())
+		require.True(t, math.IsNaN(float64(dip.Out.Period)))
+	}
+	{
+		dip := &Dip{}
+		dip.In.In = makeSpectrum(t, arena, 60000000, 200i, 20, 1, 50, 100)
+		dip.Conf.Depth = 20
+		require.NoError(t, dip.Init(&synapse.Init{}))
+		require.NoError(t, dip.Run())
+		require.Equal(t, synapse.Double(20), dip.Out.Period)
+		dip.Conf.Depth, dip.version = 41, 0
+		require.NoError(t, dip.Run())
+		require.True(t, math.IsNaN(float64(dip.Out.Period)))
+	}
+	{
+		waves, err := synapse.NewArray[synapse.Wave](arena, 4)
+		require.NoError(t, err)
+		for index, level := range []complex128{9, 3, 4, 1} {
+			waves.Push(synapse.Wave{Period: quote.NewPeriod(uint64(8-index) * 1000000),
+				Value: level})
+		}
+		dip := &Dip{}
+		dip.In.In = &waves
+		require.NoError(t, dip.Init(&synapse.Init{}))
+		require.NoError(t, dip.Run())
+		require.Equal(t, synapse.Double(7), dip.Out.Period)
+		dip.Out.Period = 0
+		require.NoError(t, dip.Run())
+		require.Equal(t, synapse.Double(0), dip.Out.Period)
+	}
 }
 
 func TestFilter_Init(t *testing.T) {
@@ -187,6 +282,14 @@ func TestFourier_Init(t *testing.T) {
 		fourier.Conf.Trend = TrendFit
 		require.ErrorContains(t, fourier.Init(init), "failed to create fourier output")
 	}
+	{
+		var fourier Fourier
+		fourier.In.In, fourier.Conf.Grid, fourier.Conf.Waves = &source, GridWindow+1, 4
+		require.ErrorContains(t, fourier.Init(init), "invalid grid (2)")
+		fourier.Conf.Grid = GridWindow
+		require.NoError(t, fourier.Init(init))
+		require.Equal(t, 4, fourier.bins.Length())
+	}
 }
 
 func TestFourier_Run(t *testing.T) {
@@ -283,6 +386,152 @@ func TestFourier_Run(t *testing.T) {
 			fourier.Run()
 		})
 		require.Zero(t, allocs)
+	}
+}
+
+func TestFourier_Window(t *testing.T) {
+	arena := synapse.NewArena(synapse.ArenaChunkSize)
+	{
+		source, err := synapse.NewArray[synapse.Point](arena, 8192)
+		require.NoError(t, err)
+		fourier := makeHarmonics(t, arena, &source, 8, TrendMean)
+		for index := range uint64(6401) {
+			seconds := float64(index) / 100
+			source.Push(makePoint(index*10000, 1.1+0.002*math.Cos(2*math.Pi*3*seconds/64+0.5)))
+		}
+		require.NoError(t, fourier.Run())
+		require.Equal(t, uint64(8000000), fourier.Out.Out.Get(0).Period.Microsecond())
+		require.Equal(t, uint64(64000000), fourier.Out.Out.Get(7).Period.Microsecond())
+		for index := range 8 {
+			if value := fourier.Out.Out.Get(index).Value; index == 5 {
+				require.InDelta(t, 0.002, cmplx.Abs(value), 1e-6)
+				require.InDelta(t, 0.5, cmplx.Phase(value), 0.01)
+			} else {
+				require.Less(t, cmplx.Abs(value), 1e-6)
+			}
+		}
+	}
+	{
+		point := synapse.Point{}
+		history := makeHistory(t, arena, &point, 3000000)
+		sliding := []*Fourier{makeHarmonics(t, arena, &history.Out.Out, 16, TrendMean),
+			makeHarmonics(t, arena, &history.Out.Out, 16, TrendEnds),
+			makeHarmonics(t, arena, &history.Out.Out, 16, TrendFit),
+			makeFourier(t, arena, &history.Out.Out, 16, 100000, 5000000, TrendFit)}
+		microsecond := uint64(0)
+		for index := range uint64(2900) {
+			if index%97 != 0 {
+				microsecond = index*5000 + index%7*700 + index/1500*5000000
+			}
+			point = makePoint(microsecond, slope(microsecond)+float64(index%13)*1e-4)
+			require.NoError(t, history.Run())
+			for _, fourier := range sliding {
+				require.NoError(t, fourier.Run())
+			}
+		}
+		require.Equal(t, uint64(3000000), history.Out.Out.Last().Time.Microsecond()-
+			history.Out.Out.Get(0).Time.Microsecond())
+		for _, fourier := range sliding {
+			require.Positive(t, fourier.runs)
+			fresh := &Fourier{}
+			fresh.Conf, fresh.In.In = fourier.Conf, fourier.In.In
+			require.NoError(t, fresh.Init(&synapse.Init{Arena: arena}))
+			require.NoError(t, fresh.Run())
+			for index := range 16 {
+				require.Equal(t, fresh.Out.Out.Get(index).Period, fourier.Out.Out.Get(index).Period)
+				require.InDelta(t, real(fresh.Out.Out.Get(index).Value),
+					real(fourier.Out.Out.Get(index).Value), 1e-9)
+				require.InDelta(t, imag(fresh.Out.Out.Get(index).Value),
+					imag(fourier.Out.Out.Get(index).Value), 1e-9)
+			}
+		}
+		allocs := testing.AllocsPerRun(1000, func() {
+			microsecond += 3000
+			point = makePoint(microsecond, sine(microsecond))
+			history.Run()
+			sliding[0].Run()
+		})
+		require.Zero(t, allocs)
+	}
+}
+
+func TestGrid_MarshalText(t *testing.T) {
+	{
+		data, err := json.Marshal(struct{ Grid Grid }{GridWindow})
+		require.NoError(t, err)
+		require.Equal(t, `{"Grid":"window"}`, string(data))
+		var value struct{ Grid Grid }
+		require.NoError(t, json.Unmarshal([]byte(`{"Grid":"log"}`), &value))
+		require.Equal(t, GridLog, value.Grid)
+	}
+	{
+		_, err := Grid(2).MarshalText()
+		require.ErrorContains(t, err, "failed to encode grid: invalid choice (2)")
+		value := GridWindow
+		require.ErrorContains(t, value.UnmarshalText([]byte("linear")),
+			"failed to decode grid: unknown choice 'linear'")
+		require.Equal(t, GridWindow, value)
+	}
+}
+
+func TestHann_Run(t *testing.T) {
+	arena := synapse.NewArena(4096)
+	{
+		hann := &Hann{}
+		require.ErrorContains(t, hann.Init(nil), "unexpected <nil> arena")
+		require.ErrorContains(t, hann.Init(&synapse.Init{Arena: arena}),
+			"unexpected <nil> input 'In'")
+		hann.In.In = makeSpectrum(t, arena, 12000000, 0, 0, 0, 1)
+		require.NoError(t, hann.Init(&synapse.Init{Arena: arena}))
+		require.NoError(t, hann.Run())
+		require.Equal(t, []synapse.Wave{{Period: quote.NewPeriod(4000000), Value: 0},
+			{Period: quote.NewPeriod(6000000), Value: -0.5},
+			{Period: quote.NewPeriod(12000000), Value: 1}},
+			[]synapse.Wave{hann.Out.Out.Get(0), hann.Out.Out.Get(1), hann.Out.Out.Get(2)})
+		require.Equal(t, 3, hann.Out.Out.Length())
+		hann.Out.Out.Reset()
+		require.NoError(t, hann.Run())
+		require.Zero(t, hann.Out.Out.Length())
+		hann.Free()
+		require.Zero(t, hann.Out.Out.Capacity())
+	}
+	{
+		waves, err := synapse.NewArray[synapse.Wave](arena, 4)
+		require.NoError(t, err)
+		for index, value := range []complex128{2i, 1, 0, 4} {
+			waves.Push(synapse.Wave{Period: quote.NewPeriod(12000000 / uint64(index+1)),
+				Value: value})
+		}
+		hann := &Hann{}
+		hann.In.In = &waves
+		require.NoError(t, hann.Init(&synapse.Init{Arena: arena}))
+		require.NoError(t, hann.Run())
+		require.Equal(t, []complex128{2i - 0.5, 1 - 1i, -2.5},
+			[]complex128{hann.Out.Out.Get(0).Value, hann.Out.Out.Get(1).Value,
+				hann.Out.Out.Get(2).Value})
+		require.NoError(t, waves.Grow(8))
+		waves.Push(synapse.Wave{Period: quote.NewPeriod(2400000), Value: 1})
+		require.NoError(t, hann.Run())
+		require.Equal(t, 8, hann.Out.Out.Capacity())
+		require.Equal(t, 4, hann.Out.Out.Length())
+	}
+	{
+		journal := &testJournal{}
+		hann := &Hann{}
+		hann.In.In = makeWaves(t, arena, 3)
+		require.NoError(t, hann.Init(&synapse.Init{Arena: arena,
+			Settings: robot.Settings{Journal: journal}}))
+		require.NoError(t, hann.Run())
+		hann.In.In.Push(synapse.Wave{Period: quote.NewPeriod(5000000)})
+		require.NoError(t, hann.Run())
+		require.Zero(t, hann.Out.Out.Length())
+		require.Equal(t, []string{"warning: the waves are not the harmonics of a window: Hann " +
+			"takes the waves of Fourier with the grid of the window"}, journal.lines)
+		hann.In.In.Reset()
+		hann.In.In.Push(synapse.Wave{})
+		hann.In.In.Push(synapse.Wave{})
+		require.NoError(t, hann.Run())
+		require.Zero(t, hann.Out.Out.Length())
 	}
 }
 
@@ -575,6 +824,33 @@ func BenchmarkFourier_Run(b *testing.B) {
 	for range b.N {
 		microsecond += 1000
 		source.Push(makePoint(microsecond, sine(microsecond)))
+		fourier.Run()
+	}
+}
+
+func BenchmarkFourier_Window(b *testing.B) {
+	arena := synapse.NewArena(synapse.ArenaChunkSize)
+	point := synapse.Point{}
+	history := &series.History[synapse.Point]{}
+	synapse.ResetConf(history)
+	history.In.In = &point
+	history.Init(&synapse.Init{Arena: arena})
+	fourier := &Fourier{}
+	synapse.ResetConf(fourier)
+	fourier.In.In = &history.Out.Out
+	fourier.Init(&synapse.Init{Arena: arena})
+	microsecond := uint64(0)
+	for range 4000 {
+		microsecond += 300000
+		point = makePoint(microsecond, sine(microsecond))
+		history.Run()
+		fourier.Run()
+	}
+	b.ResetTimer()
+	for range b.N {
+		microsecond += 300000
+		point = makePoint(microsecond, sine(microsecond))
+		history.Run()
 		fourier.Run()
 	}
 }

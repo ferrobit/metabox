@@ -844,30 +844,6 @@ const SYNAPSE_BLOCKS = [
     variants: [{ type: 'market.Tick', conf: [], in: [], out: [{ name: 'Tick', type: 'quote.Tick', kind: 'struct' }] }],
   },
   {
-    group: 'generic',
-    name: 'Accum',
-    variants: [
-      {
-        type: 'generic.Accum[quote.Double]',
-        conf: [{ name: 'Capacity', type: 'int', kind: 'int', default: 1024, factory: 1024, min: 1 }],
-        in: [{ name: 'In', type: '*quote.Double', kind: 'ptr' }],
-        out: [{ name: 'Out', type: 'synapse.Array[quote.Double]', kind: 'struct' }],
-      },
-      {
-        type: 'generic.Accum[quote.Point]',
-        conf: [{ name: 'Capacity', type: 'int', kind: 'int', default: 1024, factory: 1024, min: 1 }],
-        in: [{ name: 'In', type: '*quote.Point', kind: 'ptr' }],
-        out: [{ name: 'Out', type: 'synapse.Array[quote.Point]', kind: 'struct' }],
-      },
-      {
-        type: 'generic.Accum[quote.Tick]',
-        conf: [{ name: 'Capacity', type: 'int', kind: 'int', default: 1024, factory: 1024, min: 1 }],
-        in: [{ name: 'In', type: '*quote.Tick', kind: 'ptr' }],
-        out: [{ name: 'Out', type: 'synapse.Array[quote.Tick]', kind: 'struct' }],
-      },
-    ],
-  },
-  {
     group: 'series',
     name: 'Bars',
     variants: [
@@ -886,6 +862,32 @@ const SYNAPSE_BLOCKS = [
         ],
         in: [{ name: 'In', type: '*quote.Point', kind: 'ptr' }],
         out: [{ name: 'Out', type: 'synapse.Array[quote.Point]', kind: 'struct' }],
+      },
+    ],
+  },
+  {
+    group: 'series',
+    name: 'History',
+    variants: [
+      {
+        type: 'series.History[quote.Point]',
+        conf: [
+          { name: 'Span', type: 'quote.Period', kind: 'struct', default: '10m', factory: '10m' },
+          { name: 'Capacity', type: 'int', kind: 'int', default: 1024, factory: 1024, min: 2, max: 1048576 },
+          { name: 'Limit', type: 'int', kind: 'int', default: 1048576, factory: 1048576, min: 2, max: 16777216 },
+        ],
+        in: [{ name: 'In', type: '*quote.Point', kind: 'ptr' }],
+        out: [{ name: 'Out', type: 'synapse.Array[quote.Point]', kind: 'struct' }],
+      },
+      {
+        type: 'series.History[quote.Tick]',
+        conf: [
+          { name: 'Span', type: 'quote.Period', kind: 'struct', default: '10m', factory: '10m' },
+          { name: 'Capacity', type: 'int', kind: 'int', default: 1024, factory: 1024, min: 2, max: 1048576 },
+          { name: 'Limit', type: 'int', kind: 'int', default: 1048576, factory: 1048576, min: 2, max: 16777216 },
+        ],
+        in: [{ name: 'In', type: '*quote.Tick', kind: 'ptr' }],
+        out: [{ name: 'Out', type: 'synapse.Array[quote.Tick]', kind: 'struct' }],
       },
     ],
   },
@@ -909,6 +911,14 @@ const SYNAPSE_BLOCKS = [
         type: 'transform.Fourier',
         conf: [
           { name: 'Waves', type: 'int', kind: 'int', default: 64, factory: 64, min: 1, max: 1024 },
+          {
+            name: 'Grid',
+            type: 'transform.Grid',
+            kind: 'int',
+            default: 'window',
+            factory: 'window',
+            choices: ['log', 'window'],
+          },
           { name: 'PeriodMin', type: 'quote.Period', kind: 'struct', default: '1s', factory: '1s' },
           { name: 'PeriodMax', type: 'quote.Period', kind: 'struct', default: '10m', factory: '10m' },
           {
@@ -1000,6 +1010,30 @@ const SYNAPSE_BLOCKS = [
           { name: 'In', type: '*synapse.Array[quote.Point]', kind: 'ptr' },
         ],
         out: [{ name: 'Out', type: 'synapse.Array[quote.Point]', kind: 'struct' }],
+      },
+    ],
+  },
+  {
+    group: 'transform',
+    name: 'Hann',
+    variants: [
+      {
+        type: 'transform.Hann',
+        conf: [],
+        in: [{ name: 'In', type: '*synapse.Array[synapse.Wave]', kind: 'ptr' }],
+        out: [{ name: 'Out', type: 'synapse.Array[synapse.Wave]', kind: 'struct' }],
+      },
+    ],
+  },
+  {
+    group: 'transform',
+    name: 'Dip',
+    variants: [
+      {
+        type: 'transform.Dip',
+        conf: [{ name: 'Depth', type: 'quote.Double', kind: 'float64', default: 0, factory: 0, min: 0, max: 60 }],
+        in: [{ name: 'In', type: '*synapse.Array[synapse.Wave]', kind: 'ptr' }],
+        out: [{ name: 'Period', type: 'quote.Double', kind: 'float64' }],
       },
     ],
   },
@@ -1840,44 +1874,51 @@ const SYNAPSE_BLOCKS = [
 const SYNAPSE_SCHEMES = [
   { name: 'Minimax', modified: Date.UTC(2026, 10, 30, 21, 40), blocks: 8 },
   { name: 'Spectrum lab', modified: Date.UTC(2026, 10, 29, 18, 5), blocks: 3 },
-  { name: 'Waves lab', modified: Date.UTC(2026, 11, 1, 11, 20), blocks: 10 },
+  { name: 'Waves lab', modified: Date.UTC(2026, 11, 1, 11, 20), blocks: 12 },
 ];
 
-// NOTE: The small parts of Minimax: the spectrum of the bid, its long waves restored to a smooth price over the
-// prices, the rest (the noise) and the spectrum together in the pane "Waves".
+// NOTE: The small parts of Minimax: the history of the bid over its span, its spectrum on the harmonics of the window,
+// the first dip of the spectrum weighed by Hann as the period of the low-pass filter, the long waves restored to a
+// smooth price over the prices, the rest (the noise) and the spectrum with the dip in the pane "Waves".
 const SYNAPSE_WAVES = {
   blocks: [
-    { id: 'bid1', block: 'market.Bid', type: 'market.Bid', conf: {}, x: 0, y: 229 },
-    { id: 'accum1', block: 'generic.Accum', type: 'generic.Accum[quote.Point]', conf: { Capacity: 4096 },
-      x: 284, y: 229 },
+    { id: 'bid1', block: 'market.Bid', type: 'market.Bid', conf: {}, x: 0, y: 215 },
+    { id: 'history1', block: 'series.History', type: 'series.History[quote.Point]',
+      conf: { Span: '10m', Capacity: 1024, Limit: 1048576 }, x: 284, y: 215 },
     { id: 'fourier1', block: 'transform.Fourier', type: 'transform.Fourier',
-      conf: { Waves: 128, PeriodMin: '1s', PeriodMax: '10m', Trend: 'ends' }, x: 568, y: 157 },
+      conf: { Waves: 64, Grid: 'window', PeriodMin: '1s', PeriodMax: '10m', Trend: 'ends' }, x: 568, y: 137 },
+    { id: 'hann1', block: 'transform.Hann', type: 'transform.Hann', conf: {}, x: 852, y: 92 },
+    { id: 'dip1', block: 'transform.Dip', type: 'transform.Dip', conf: { Depth: 0 }, x: 1136, y: 98 },
     { id: 'filter1', block: 'transform.Filter', type: 'transform.Filter',
-      conf: { Pass: 'lowpass', Period: '1m', Upper: '5m', Order: 2 }, x: 852, y: 162 },
+      conf: { Pass: 'lowpass', Period: '1m', Upper: '5m', Order: 2 }, x: 1420, y: 180 },
     { id: 'restore1', block: 'transform.Restore', type: 'transform.Restore',
-      conf: { Points: 512, Trend: 'ends', Line: true }, x: 1136, y: 191 },
+      conf: { Points: 512, Trend: 'ends', Line: true }, x: 1704, y: 205 },
     { id: 'sub1', block: 'math.Sub', type: 'math.Sub[synapse.Array[quote.Point],synapse.Array[quote.Point]]',
-      conf: { B: 0 }, x: 1420, y: 276 },
-    { id: 'pane1', block: 'chart.Pane', type: 'chart.Pane', conf: { Title: 'Waves' }, x: 1420, y: 44 },
+      conf: { B: 0 }, x: 1988, y: 264 },
+    { id: 'pane1', block: 'chart.Pane', type: 'chart.Pane', conf: { Title: 'Waves' }, x: 1136, y: 0 },
     { id: 'spectrum1', block: 'chart.Spectrum', type: 'chart.Spectrum',
-      conf: { Title: 'Amplitude', Scale: 'decibel', Floor: -60 }, x: 1704, y: 0 },
-    { id: 'noise1', block: 'chart.Curve', type: 'chart.Curve', conf: { Title: 'Noise', Points: 512 }, x: 1704, y: 156 },
+      conf: { Title: 'Amplitude', Scale: 'decibel', Floor: -60 }, x: 1420, y: 24 },
+    { id: 'noise1', block: 'chart.Curve', type: 'chart.Curve', conf: { Title: 'Noise', Points: 512 }, x: 2272, y: 161 },
     { id: 'smooth1', block: 'chart.Curve', type: 'chart.Curve', conf: { Title: 'Smooth price', Points: 512 },
-      x: 1420, y: 142 },
+      x: 1988, y: 130 },
   ],
   links: [
-    { from: 'bid1.Out.Bid', to: 'accum1.In.In' },
-    { from: 'accum1.Out.Out', to: 'fourier1.In.In' },
+    { from: 'bid1.Out.Bid', to: 'history1.In.In' },
+    { from: 'history1.Out.Out', to: 'fourier1.In.In' },
+    { from: 'fourier1.Out.Out', to: 'hann1.In.In' },
+    { from: 'hann1.Out.Out', to: 'dip1.In.In' },
     { from: 'fourier1.Out.Out', to: 'filter1.In.In' },
+    { from: 'dip1.Out.Period', to: 'filter1.In.Period' },
     { from: 'filter1.Out.Out', to: 'restore1.In.Waves' },
-    { from: 'accum1.Out.Out', to: 'restore1.In.In' },
-    { from: 'accum1.Out.Out', to: 'sub1.In.A' },
+    { from: 'history1.Out.Out', to: 'restore1.In.In' },
+    { from: 'history1.Out.Out', to: 'sub1.In.A' },
     { from: 'restore1.Out.Out', to: 'sub1.In.B' },
     { from: 'restore1.Out.Out', to: 'smooth1.In.In' },
     { from: 'sub1.Out.Out', to: 'noise1.In.In' },
     { from: 'pane1.Out.Pane', to: 'noise1.In.Pane' },
-    { from: 'fourier1.Out.Out', to: 'spectrum1.In.In' },
+    { from: 'hann1.Out.Out', to: 'spectrum1.In.In' },
     { from: 'pane1.Out.Pane', to: 'spectrum1.In.Pane' },
+    { from: 'dip1.Out.Period', to: 'spectrum1.In.Period' },
   ],
 };
 
@@ -1886,22 +1927,22 @@ const SYNAPSE_MINIMAX = {
     { id: 'bid1', block: 'market.Bid', type: 'market.Bid', conf: {}, x: 40, y: 40 },
     { id: 'ask1', block: 'market.Ask', type: 'market.Ask', conf: {}, x: 40, y: 170 },
     { id: 'tick1', block: 'market.Tick', type: 'market.Tick', conf: {}, x: 40, y: 300 },
-    { id: 'accum1', block: 'generic.Accum', type: 'generic.Accum[quote.Point]',
-      conf: { Capacity: 4096 }, x: 300, y: 40 },
-    { id: 'accum2', block: 'generic.Accum', type: 'generic.Accum[quote.Point]',
-      conf: { Capacity: 4096 }, x: 300, y: 190 },
+    { id: 'history1', block: 'series.History', type: 'series.History[quote.Point]',
+      conf: { Span: '10m', Capacity: 1024, Limit: 1048576 }, x: 300, y: 40 },
+    { id: 'history2', block: 'series.History', type: 'series.History[quote.Point]',
+      conf: { Span: '10m', Capacity: 1024, Limit: 1048576 }, x: 300, y: 190 },
     { id: 'fourier1', block: 'transform.Fourier', type: 'transform.Fourier',
-      conf: { Waves: 64, PeriodMin: '1s', PeriodMax: '10m', Trend: 'ends' }, x: 560, y: 0 },
+      conf: { Waves: 64, Grid: 'window', PeriodMin: '1s', PeriodMax: '10m', Trend: 'ends' }, x: 560, y: 0 },
     { id: 'wavelet1', block: 'transform.Wavelet', type: 'transform.Wavelet',
       conf: { Waves: 64, PeriodMin: '1s', PeriodMax: '10m', Cycles: 4, Trend: 'fit' }, x: 560, y: 150 },
     { id: 'spectrum1', block: 'chart.Spectrum', type: 'chart.Spectrum', conf: { Scale: 'decibel', Floor: -60 },
       x: 820, y: 0 },
   ],
   links: [
-    { from: 'bid1.Out.Bid', to: 'accum1.In.In' },
-    { from: 'ask1.Out.Ask', to: 'accum2.In.In' },
-    { from: 'accum1.Out.Out', to: 'fourier1.In.In' },
-    { from: 'accum1.Out.Out', to: 'wavelet1.In.In' },
+    { from: 'bid1.Out.Bid', to: 'history1.In.In' },
+    { from: 'ask1.Out.Ask', to: 'history2.In.In' },
+    { from: 'history1.Out.Out', to: 'fourier1.In.In' },
+    { from: 'history1.Out.Out', to: 'wavelet1.In.In' },
     { from: 'fourier1.Out.Out', to: 'spectrum1.In.In' },
   ],
 };

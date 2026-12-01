@@ -110,6 +110,42 @@ func TestArray_First(t *testing.T) {
 	}
 }
 
+func TestArray_Grow(t *testing.T) {
+	arena := NewArena(1024)
+	{
+		array, err := NewArray[Point](arena, 3)
+		require.NoError(t, err)
+		for index := range 5 {
+			array.Push(Point{Price: Double(index)})
+		}
+		version := array.Version()
+		require.NoError(t, array.Grow(6))
+		require.Equal(t, 6, array.Capacity())
+		require.Equal(t, []Double{2, 3, 4}, []Double{array.Get(0).Price, array.Get(1).Price,
+			array.Last().Price})
+		require.Equal(t, uint64(5), array.Pushed())
+		require.Equal(t, version+1, array.Version())
+		for index := range 4 {
+			array.Push(Point{Price: Double(5 + index)})
+		}
+		require.Equal(t, 6, array.Length())
+		require.Equal(t, Double(3), array.Get(0).Price)
+		require.NoError(t, array.Grow(2))
+		require.Equal(t, []Double{7, 8}, []Double{array.Get(0).Price, array.Last().Price})
+	}
+	{
+		var array Array[int]
+		require.ErrorContains(t, array.Grow(0), "invalid array capacity (0)")
+		require.NoError(t, array.Grow(2))
+		array.Push(1)
+		require.Equal(t, 1, array.Last())
+		var empty Array[struct{}]
+		require.ErrorContains(t, empty.Grow(2), "unexpected zero-sized array element")
+		var text Array[string]
+		require.ErrorContains(t, text.Grow(2), "unexpected pointers in array element 'string'")
+	}
+}
+
 func TestArray_Push(t *testing.T) {
 	arena := NewArena(1024)
 	{
@@ -149,4 +185,19 @@ func TestArray_Push(t *testing.T) {
 		})
 		require.Zero(t, allocs)
 	}
+}
+
+func TestArray_Reserve(t *testing.T) {
+	arena := NewArena(1024)
+	array, err := NewArray[int](arena, 2)
+	require.NoError(t, err)
+	array.Push(1)
+	version := array.Version()
+	require.NoError(t, array.Reserve(2))
+	require.Equal(t, version, array.Version())
+	require.NoError(t, array.Reserve(5))
+	require.Equal(t, 5, array.Capacity())
+	require.Equal(t, 1, array.Last())
+	var text Array[string]
+	require.ErrorContains(t, text.Reserve(2), "failed to reserve 2 values: unexpected pointers")
 }

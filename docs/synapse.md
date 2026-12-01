@@ -17,8 +17,8 @@ Every block is a struct with three groups of fields:
   blocks can point at it. Memory an output needs (for example a ring buffer) is allocated in
   `Init` from the shared arena.
 
-Fields of a group are named after the port: `Bid.Out.Bid`, `Tick.Out.Tick`, `Accum.In.In`,
-`Accum.Out.Out`.
+Fields of a group are named after the port: `Bid.Out.Bid`, `Tick.Out.Tick`, `History.In.In`,
+`History.Out.Out`.
 
 ```go
 type Block interface {
@@ -68,25 +68,31 @@ historian how many came.
 - `synapse.Array[T]` is a ring buffer of `capacity` items in arena memory: `Push` overwrites
   the oldest item when full; `Get`, `Last`, `Copy` and `First` (an `ArrayIterator`) read it.
   Access goes through `utils.Pointer[T]` without bounds checks, on purpose.
+- `Array.Grow(capacity)` moves the values into a new room in Go memory (not the arena): the
+  room before is let go, the garbage collector frees it (the first room stays in the arena
+  until the scheme stops). The blocks that point at the array see the new room, `Pushed` stays,
+  `Version` counts the move. `Array.Reserve(capacity)` grows only when the room is smaller: a
+  block whose output is sized by its input (math, `Filter`, `Hann`) calls it on every change.
 
 ## Registry
 
 Go cannot instantiate a generic type at run time, so every generic block is instantiated
 in code for each supported type. `synapse.Registry` keeps the supported block types as a
-list of `reflect.Type` (`reflect.TypeFor[generic.Accum[synapse.Double]]()`), checks that
+list of `reflect.Type` (`reflect.TypeFor[series.History[synapse.Point]]()`), checks that
 `*T` implements `Block`, and creates blocks by name with `reflect.New`. The name is the Go
-type name without package paths: `generic.Accum[quote.Double]`.
+type name without package paths: `series.History[quote.Point]`.
 
 `blocks.NewRegistry()` (`pkg/synapse/blocks`) builds the registry from two short lists
 instead of a "blocks x types" table:
 
-- group functions, one per type constraint (`plain[T any]`, later `number[T Number]`), list
-  every block of the group once: `add[generic.Accum[T]](registry)`;
-- `NewRegistry` calls each group once per supported type: `plain[synapse.Double]`, ...
+- group functions list every block of the group once; a generic block is added once per
+  supported type (`add[series.History[synapse.Point]]`, `add[series.History[synapse.Tick]]`);
+- a group of generic blocks is a function of the type parameters (`operations[T, U]`,
+  `functions[T]` of the math blocks), `NewRegistry` calls it once per supported type.
 
 `Registry.Catalog()` describes the blocks for the scheme editor (`GET /api/synapse/blocks`):
-one entry per block, a generic block is one entry too (`generic.Accum`, the name without
-`[...]`), with the list of its registered variants (`generic.Accum[quote.Point]`, ...). A
+one entry per block, a generic block is one entry too (`series.History`, the name without
+`[...]`), with the list of its registered variants (`series.History[quote.Point]`, ...). A
 variant lists the fields of `Conf`, `In` and `Out` with their types (package paths cut) and
 kinds. On a scheme a dropped generic block stays open: every link keeps only the variants
 whose port fits (an input fits an output when its type is `"*"` + the type of the output);
@@ -121,16 +127,45 @@ block that misses a method of an extended `Block` does not build. Ports (`Conf`,
 `Out`) are read from the type by reflection when a scheme is built; `Run` never uses
 reflection.
 
+## History block
+
+`series.History[T]` (`T` is `Point` or `Tick`) keeps the points of the last `Conf.Span` of
+time (10m) in its output `Array[T]`; it replaced `generic.Accum`, which kept a number of
+points.
+
+- The oldest point stays until the next one is as old as the span and stands at the far edge
+  (its time is moved there): its price is the one that stood at the edge, so a history that
+  has points as old covers the span exactly. After a pause longer than the span the history
+  is the price before the pause at the edge and the new points.
+- The room starts with `Conf.Capacity` points (1024) and doubles (`Array.Grow`) when the span
+  does not fit, up to `Conf.Limit` (1 048 576). A full room of `Limit` points drops the oldest
+  ones: the history is shorter than the span, the journal tells it once.
+- `Span` 0 keeps the last `Capacity` points, the room never grows.
+- Nothing is allocated per point (the time is read by a function that takes the value).
+
 ## Fourier block
 
-`transform.Fourier` turns a ring of ticks (`Array[Point]`) into amplitudes of `Conf.Waves`
-periods spread on a log scale from `PeriodMin` to `PeriodMax` (`Array[Wave]`).
+`transform.Fourier` turns a series (`Array[Point]`) into the amplitudes and phases of
+`Conf.Waves` waves (`Array[Wave]`, the shortest first). `Conf.Grid` chooses the periods:
+
+- `window` (the default): the harmonics of the time the input covers, its whole length `L`,
+  `L / 2`, ... `L / Waves`. The harmonics are a Fourier series of the window: `Restore` gives
+  back the price with the weight 1 for each wave, `Hann` weighs them, `Dip` finds the dip on
+  an even grid. `PeriodMin` and `PeriodMax` are not used.
+- `log`: `Waves` periods evenly on a log scale from `PeriodMin` to `PeriodMax`.
 
 - Ticks are uneven, so the price is a step: it holds from its tick to the next one. The
   transform of each step is exact: `p * (e^(-iwa) - e^(-iwb)) / (iw)`.
-- Sliding DFT: a new tick adds the step of the previous price, the tick that left the ring
-  subtracts its step. Each bin keeps `e^(-iwt)` of the first and last tick, so one tick
-  costs two `sincos` per bin and the ring is never repacked (about 6 us for 64 waves).
+- Sliding DFT: a new tick adds the step of the previous price; the start of the window moves
+  to the time of the first point and the stretch it left is taken away (the old first point
+  held its price until the next one, that one holds its own when it became the first and was
+  moved to the edge by `History`). Each bin keeps `e^(-iwt)` of the start and the last tick,
+  so one tick costs two to three `sincos` per bin and the ring is never repacked (about 5 us
+  for 64 harmonics of a `History` of 10 minutes of a tick every 300 ms).
+- New points are counted by `Array.Pushed`. One new point slides the spectrum; more points,
+  a point that came back in time, or another length of the window on the grid `window` (the
+  harmonics change) take it again from all points (about 0.5 ms for 2000 points and 64
+  waves). A `History` with a span keeps the length, so it is taken again only while it fills.
 - `Conf.Trend` says what is taken out of the price before the transform (`X - mean * W0 -
   slope * W1`, `W0` and `W1` are the exact transforms of the window and of `t - middle`):
   `TrendMean` the time-weighted mean only; `TrendEnds` the line with the slope from the first
@@ -142,6 +177,24 @@ periods spread on a log scale from `PeriodMin` to `PeriodMax` (`Array[Wave]`).
   at the last tick.
 - Everything is counted again from the ring once per ring length (rounding drift), and when
   more than one tick came or left between two runs.
+
+## Hann and Dip
+
+- `transform.Hann`: harmonics of a window in (`Fourier` with the grid `window`), the same
+  waves weighed by the Hann window out: `V(k) - V(k-1) / 2 - V(k+1) / 2`, the gain of the
+  window (1/2) made up, `V(0)` is 0 (the transform takes the mean away). The spectrum is
+  smoother and a price that does not meet itself at the ends of the window leaks less into
+  the short waves, so a dip of the spectrum is the price's own. The shortest wave is left out
+  (the harmonic after it is not known). Waves that are not harmonics of one window give
+  nothing and a warning in the journal. The weighed waves are for `Spectrum` and `Dip`; the
+  price restored from them is weighed too, so `Restore` and `Filter` take the waves of
+  `Fourier` (as Minimax took the amplitudes with the window and the price without it).
+- `transform.Dip`: waves in, `Period` (`Double`, seconds) out: the period of the bottom of
+  the first dip of the amplitudes from the long waves to the short ones, the one the eye
+  finds first. A dip counts when the amplitude falls into it from a peak and rises after it
+  by `Conf.Depth` dB at least (0: any fall and rise). NaN while there is none, so `Filter`
+  passes every wave then. The logic of `minimax.Spectrum.FirstDip`, on any grid and in
+  seconds always (`cycles.Dip` gives samples without the clock).
 
 ## Wavelet block
 
@@ -172,7 +225,7 @@ a wave lasts.
   `bandpass` (between `Period` and `Upper`) or `bandstop` (the others); `Conf.Order` 0 cuts
   sharp, more is the gain of a Butterworth filter of that order,
   `1 / sqrt(1 + (Period / T)^(2 Order))` for a low pass. The optional input `Period`
-  (`Double`, seconds, for example from `cycles.Dip`) replaces `Conf.Period`; a period that is
+  (`Double`, seconds, for example from `transform.Dip`) replaces `Conf.Period`; a period that is
   not above zero (NaN, 0) passes every wave. The waves are filtered again when the input
   array changed (`Array.Version()`) or the period did.
 - `transform.Restore`: `Waves` (`Array[Wave]`) and `In` (`Array[Point]`, the points the waves
@@ -219,10 +272,12 @@ The group Chart draws on the chart of the robot; its blocks have no outputs exce
   not later. Over the prices, or in the linked pane; in a pane with a spectrum it is drawn as
   the window of the spectrum (fitted to the height of the pane), as Minimax draws its window.
   Drawn again when the series changed.
-- `chart.Spectrum`: `Array[Wave]` in (`Fourier`, `Wavelet`, `Filter`), optional `Pane` and
-  `Period` (`Double`, seconds: marked with a dashed line, `cycles.Dip` gives one). The
+- `chart.Spectrum`: `Array[Wave]` in (`Fourier`, `Wavelet`, `Filter`, `Hann`), optional `Pane`
+  and `Period` (`Double`, seconds: marked with a dashed line, `transform.Dip` gives one). The
   amplitudes `|Value|` go to `robot.Spectrum` from the longest period to the shortest one on a
-  log scale; the chart labels the periods in time and shows dB below the strongest wave. Its
+  log scale; waves on another grid (the harmonics) are drawn through, 8 levels between two
+  waves on a straight line in the log of the period. The chart labels the periods in time and
+  shows dB below the strongest wave. Its
   own pane, named by its title, when no Pane is linked. A run counts a version; the chart can
   also copy the waves with `Snapshot(target)` between the runs. `Conf.Scale` and `Conf.Floor`
   are kept for that copy, the robot chart always draws dB down to -60.
@@ -313,11 +368,18 @@ longest one; they must lie closer than about `pi / span` in frequency there, or 
 repeats itself in time. Check of `TestRestore_Run`: 128 waves from 0.25 s to 20 s over a
 window of 10 s of ticks every 10 ms restore the price within 0.00015 inside the window (it
 moves by 0.0002 between two ticks), a low pass at 3 s leaves the slow wave within 0.0003.
-The frequencies below the longest wave are lost: the longest period must be 2-4 times the
-window. Check (600 s of ticks every second, a wave of 300 s plus one of 20 s, low pass at
-60 s): with the longest period equal to the window the slow price is off by 19% of its
+On a log grid the frequencies below the longest wave are lost: the longest period must be 2-4
+times the window. Check (600 s of ticks every second, a wave of 300 s plus one of 20 s, low
+pass at 60 s): with the longest period equal to the window the slow price is off by 19% of its
 amplitude, at 4 windows by 4%; the number of waves (64 or 256) hardly matters. `ends` keeps
 the edges of the window right, `fit` rings there 2-3 times more.
+The grid `window` (64 harmonics of 600 s, the same check) restores the inside of the window
+10 times better: the median error is 0.7-1.5% of the slow amplitude (slow waves of 300, 250
+and 170 s), on the log grid 6-16%. The last point is worse on both: 1%, 13% and 21% on the
+harmonics, 8%, 6% and 13% on the log grid. A slow wave that is not a harmonic leaves a kink
+at the seam of the window (`ends` makes the ends meet, not their slopes), and a low pass
+cuts the short harmonics that draw the kink: the restored price bends near both ends, at the
+last point too, which is the one a trade looks at.
 The waves of `Wavelet` fade with time (`Cycles` periods), so the curve restored from them is
 right only near the last point. A low-pass curve keeps the line; a cycle (band) leaves it out
 (`Conf.Line` false).
@@ -330,10 +392,10 @@ A scheme is a JSON file `~/.config/metabox/synapse/schemes/<name>.json` (`synaps
 {
 	"blocks": [
 		{"id": "bid1", "block": "market.Bid", "type": "market.Bid", "conf": {}, "x": 40, "y": 40},
-		{"id": "accum1", "block": "generic.Accum", "type": "generic.Accum[quote.Point]",
-			"conf": {"Capacity": 4096}, "x": 300, "y": 40}
+		{"id": "history1", "block": "series.History", "type": "series.History[quote.Point]",
+			"conf": {"Span": "10m", "Capacity": 1024, "Limit": 1048576}, "x": 300, "y": 40}
 	],
-	"links": [{"from": "bid1.Out.Bid", "to": "accum1.In.In"}]
+	"links": [{"from": "bid1.Out.Bid", "to": "history1.In.In"}]
 }
 ```
 
@@ -353,7 +415,7 @@ The editor in the web UI (`pkg/gui/web/synapse.js`, AntV X6 and dagre in `vendor
   block is dragged from there onto a scheme, a click adds it to the open scheme.
 - A link is drawn from an output to an input. It is allowed when the input type is `"*"` +
   the output type of some variant; a generic block takes the variant of its first link
-  (`Accum[T]` becomes `Accum[Point]`) and is open again when its last link is removed.
+  (`History[T]` becomes `History[Point]`) and is open again when its last link is removed.
 - A double click on a block opens its configuration: limits and choices of the catalog,
   Factory Values, Save as Defaults (the user layer above).
 - A block head is one line: the type in bold, the id next to it in the mono font (cut with
@@ -381,7 +443,7 @@ The editor in the web UI (`pkg/gui/web/synapse.js`, AntV X6 and dagre in `vendor
   second later. The minimap opens while the mouse is on its button; a click keeps it open
   (remembered in the browser). A scheme loaded while its page is hidden is fitted when the
   page is shown.
-- Generic blocks: a block with several variants (`Accum`, the math blocks) is dropped open,
+- Generic blocks: a block with several variants (`History`, the math blocks) is dropped open,
   its ports show the parameters of its type as T, U (`Sub[T, U]`: `A *T`, `B *U`, `Out T`).
   A link takes the variant that fits all the links of the block: the one it has, else the
   first that fits; the linked outputs keep their types. `Sub` linked from a series becomes
@@ -398,12 +460,12 @@ The editor in the web UI (`pkg/gui/web/synapse.js`, AntV X6 and dagre in `vendor
   registry and catalog, configuration defaults, schemes (`scheme.go`), engine (`engine.go`).
 - `pkg/synapse/blocks` - registry of all blocks (`NewRegistry`).
 - `pkg/synapse/blocks/<group>` - blocks: `market` (`Bid`, `Ask`, `Tick`: sources, they read
-  the tick of the run), `generic` (`Accum`), `series` (`Bars`), `average` (`SMA`), `transform`
-  (`Fourier`, `Wavelet`, `Filter`, `Restore`), `logic` (`Cross`), `cycles` (`Samples`, `Dip`,
-  `Lowpass`, `Noise`: the parts of Minimax), `trade` (`Trade`, `Trail`, `Swing`), `math`
-  (`Const`, the blocks of two operands, the functions), `chart` (`Pane`, `Line`, `Curve`,
-  `Spectrum`: the chart of the robot). Blocks import `synapse`; `synapse` never imports
-  blocks.
+  the tick of the run), `series` (`Bars`, `History`), `average` (`SMA`), `transform`
+  (`Fourier`, `Wavelet`, `Filter`, `Restore`, `Hann`, `Dip`), `logic` (`Cross`), `cycles`
+  (`Samples`, `Dip`, `Lowpass`, `Noise`: the parts of Minimax), `trade` (`Trade`, `Trail`,
+  `Swing`), `math` (`Const`, the blocks of two operands, the functions), `chart` (`Pane`,
+  `Line`, `Curve`, `Spectrum`: the chart of the robot). Blocks import `synapse`; `synapse`
+  never imports blocks.
 - `pkg/synapse/standard` - the standard schemes.
 - `pkg/robots/scheme` - a scheme as a robot.
 
@@ -417,5 +479,10 @@ The editor in the web UI (`pkg/gui/web/synapse.js`, AntV X6 and dagre in `vendor
   and a `chart.Line` in a pane with a spectrum is not drawn either (curves are, as its window).
 - The robot chart ignores `Scale` and `Floor` of `chart.Spectrum`.
 - Not yet blocks: comparisons (`Gt`, `Lt`, ...), `Limit`, the even resampling of ticks by the
-  clock, the average of spectra, the first dip of a spectrum, the noise band and the Schmitt
-  trigger as separate small blocks (now inside `cycles`).
+  clock, the average of spectra, the noise band and the Schmitt trigger as separate small
+  blocks (now inside `cycles`).
+- `History` does not tell whether it covers its span yet: a block after it computes from the
+  first points (Minimax waited for a whole window), a trade should wait.
+- The restored price bends at the ends of the window (Restored curve): the last point, the
+  one a trade uses, is off by 10-20% of a slow wave that is not a harmonic.
+- Saved schemes with `generic.Accum` show a block that is missing: replace it by `History`.

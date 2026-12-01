@@ -9,7 +9,6 @@
 
 const SYNAPSE_GROUPS = {
   market: { title: "Market", icon: "graph-line", tone: "var(--bid)" },
-  generic: { title: "Generic", icon: "symbol-misc", tone: "var(--csv-4)" },
   series: { title: "Series", icon: "symbol-array", tone: "var(--csv-0)" },
   average: { title: "Average", icon: "graph-scatter", tone: "var(--csv-3)" },
   transform: { title: "Transform", icon: "pulse", tone: "var(--csv-1)" },
@@ -157,7 +156,7 @@ function synapseGeneric(block) {
 }
 
 // NOTE: The parameters of a generic type are the parts of the type in brackets, split at the commas outside of
-// inner brackets: quote.Point of generic.Accum[quote.Point], synapse.Array[quote.Point] and quote.Double of
+// inner brackets: quote.Point of series.History[quote.Point], synapse.Array[quote.Point] and quote.Double of
 // math.Add[synapse.Array[quote.Point],quote.Double].
 function synapseParameters(type) {
   const open = type.indexOf("[");

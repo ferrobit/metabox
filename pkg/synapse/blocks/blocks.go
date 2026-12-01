@@ -9,7 +9,6 @@ import (
 	"orion.io/tools/metabox/pkg/synapse/blocks/average"
 	"orion.io/tools/metabox/pkg/synapse/blocks/chart"
 	"orion.io/tools/metabox/pkg/synapse/blocks/cycles"
-	"orion.io/tools/metabox/pkg/synapse/blocks/generic"
 	"orion.io/tools/metabox/pkg/synapse/blocks/logic"
 	"orion.io/tools/metabox/pkg/synapse/blocks/market"
 	"orion.io/tools/metabox/pkg/synapse/blocks/math"
@@ -23,9 +22,6 @@ func NewRegistry() (*synapse.Registry, error) {
 		return nil, fmt.Errorf("failed to create block registry: %w", err)
 	} else if err = errors.Join(
 		sources(registry),
-		plain[synapse.Double](registry),
-		plain[synapse.Point](registry),
-		plain[synapse.Tick](registry),
 		single(registry),
 		cyclic(registry),
 		trading(registry),
@@ -48,12 +44,6 @@ func add[B any, P interface {
 	synapse.Block
 }](registry *synapse.Registry) error {
 	return registry.Register(reflect.TypeFor[B]())
-}
-
-func plain[T any](registry *synapse.Registry) error {
-	return errors.Join(
-		add[generic.Accum[T]](registry),
-	)
 }
 
 // NOTE: The math blocks of two operands come in three variants: a series and a number (the first,
@@ -104,11 +94,15 @@ func sources(registry *synapse.Registry) error {
 func single(registry *synapse.Registry) error {
 	return errors.Join(
 		add[series.Bars](registry),
+		add[series.History[synapse.Point]](registry),
+		add[series.History[synapse.Tick]](registry),
 		add[average.SMA](registry),
 		add[transform.Fourier](registry),
 		add[transform.Wavelet](registry),
 		add[transform.Filter](registry),
 		add[transform.Restore](registry),
+		add[transform.Hann](registry),
+		add[transform.Dip](registry),
 		add[logic.Cross](registry),
 	)
 }

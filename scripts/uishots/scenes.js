@@ -420,7 +420,7 @@ const USER_THEME = { name: 'Night Owl', type: 'dark', colors: { 'editor.backgrou
   'editorWidget.background': '#021320', 'charts.green': '#22da6e', 'charts.red': '#ef5350' } };
 
 // NOTE: Schemes of synapse come from the mock: Minimax has 8 blocks and 5 links, any other name is empty.
-// A block is found by its name on the scheme (bid1, accum2), a port by its id (out:Bid, in:In).
+// A block is found by its name on the scheme (bid1, history2), a port by its id (out:Bid, in:In).
 const scheme = (name) => async (page) => {
   await page.evaluate((name) => openScheme(name), name);
   await page.waitForFunction((name) => {
@@ -1325,8 +1325,8 @@ const scenes = [
 
   { group: 'Scheme', name: 'scheme-blocks', title: 'Blocks: saved schemes and the palette of function blocks',
     run: side('blocks') },
-  { group: 'Scheme', name: 'scheme-blocks-filter', title: 'Blocks filtered by "ac": Accum only',
-    run: steps(side('blocks'), (page) => page.locator('.blocks-side input[type=search]').fill('ac')) },
+  { group: 'Scheme', name: 'scheme-blocks-filter', title: 'Blocks filtered by "hist": History only',
+    run: steps(side('blocks'), (page) => page.locator('.blocks-side input[type=search]').fill('hist')) },
   { group: 'Scheme', name: 'scheme-blocks-cycles',
     title: 'Blocks of the group Cycles, the parts of Minimax, beside the standard scheme Minimax',
     run: steps(minimaxStandard, (page) => page.locator('.blocks-side input[type=search]').fill('cycles'),
@@ -1359,15 +1359,16 @@ const scenes = [
       schemeTyped('sub1', 'Sub[T, U]', { 'in:A': '*T', 'in:B': '*U', 'out:Out': 'T' }),
       schemeLink('bid1', 'out:Bid', 'sub1', 'in:A'),
       schemeTyped('sub1', 'Sub[T, U]', { 'in:A': '*T' }),
-      schemeLink('accum1', 'out:Out', 'sub1', 'in:A'),
+      schemeLink('history1', 'out:Out', 'sub1', 'in:A'),
       schemeTyped('sub1', 'Sub[Array, Double]', { 'in:A': '*synapse.Array[quote.Point]', 'in:B': '*quote.Double',
         'out:Out': 'synapse.Array[quote.Point]' }),
-      schemeLink('accum2', 'out:Out', 'sub1', 'in:B'),
+      schemeLink('history2', 'out:Out', 'sub1', 'in:B'),
       schemeTyped('sub1', 'Sub[Array, Array]', { 'in:B': '*synapse.Array[quote.Point]',
         'out:Out': 'synapse.Array[quote.Point]' }),
       (page) => page.waitForTimeout(LAYOUT_PAUSE)) },
   { group: 'Scheme', name: 'scheme-waves-lab',
-    title: 'Scheme Waves lab: Fourier, Filter, Restore, Sub and the chart blocks Pane, Curve and Spectrum',
+    title: 'Scheme Waves lab: History, Fourier, Hann, Dip, Filter, Restore, Sub and the chart blocks Pane, Curve and ' +
+      'Spectrum',
     run: steps(wavesLab, schemeTyped('sub1', 'Sub[Array, Array]', {}), schemeTyped('restore1', 'Restore', {}),
       schemeRoutes(12)) },
   { group: 'Scheme', name: 'scheme-waves-lab-arrange', title: 'Arrange of Waves lab keeps the links off the blocks',
@@ -1379,8 +1380,8 @@ const scenes = [
   { group: 'Scheme', name: 'scheme-page-arcplus', title: 'Scheme Minimax, VS Code theme Arc+',
     theme: 'vscode:bundled/arcplus', run: minimax },
   { group: 'Scheme', name: 'scheme-drop-link',
-    title: 'Accum dropped from the palette, linked from Tick (it becomes Accum[Tick]) and arranged',
-    run: steps(minimax, schemeDrop('generic.Accum', 1000, 560), schemeLink('tick1', 'out:Tick', 'accum3', 'in:In'),
+    title: 'History dropped from the palette, linked from Tick (it becomes History[Tick]) and arranged',
+    run: steps(minimax, schemeDrop('series.History', 1000, 560), schemeLink('tick1', 'out:Tick', 'history3', 'in:In'),
       (page) => page.locator('.scheme-view .text-button', { hasText: 'Arrange' }).click(),
       (page) => page.waitForTimeout(LAYOUT_PAUSE)) },
   { group: 'Scheme', name: 'scheme-spectrum',
@@ -1393,15 +1394,16 @@ const scenes = [
     run: steps(minimax, schemeBlock('fourier1'), (page) => page.keyboard.down('Control'),
       schemeBlock('wavelet1'), (page) => page.keyboard.up('Control')) },
   { group: 'Scheme', name: 'scheme-rubberband', title: 'Rubberband over blocks: the blocks show through',
-    run: steps(minimax, schemeBand('accum2')) },
+    run: steps(minimax, schemeBand('history2')) },
   { group: 'Scheme', name: 'scheme-rubberband-arcplus', title: 'Rubberband over blocks, VS Code theme Arc+',
-    theme: 'vscode:bundled/arcplus', run: steps(minimax, schemeBand('accum2')) },
-  { group: 'Scheme', name: 'scheme-menu', title: 'Menu of a block', run: steps(minimax, schemeBlock('accum1', 'right')) },
+    theme: 'vscode:bundled/arcplus', run: steps(minimax, schemeBand('history2')) },
+  { group: 'Scheme', name: 'scheme-menu', title: 'Menu of a block',
+    run: steps(minimax, schemeBlock('history1', 'right')) },
   { group: 'Scheme', name: 'scheme-conf', title: 'Configure Block: Wavelet with periods, cycles and trend',
     run: steps(minimax, schemeBlock('wavelet1', 'double')) },
   { group: 'Scheme', name: 'scheme-conf-error', title: 'Configure Block: a value out of its limits',
-    run: steps(minimax, schemeBlock('accum1', 'double'), async (page) => {
-      await page.locator('dialog[open] input').first().fill('0');
+    run: steps(minimax, schemeBlock('history1', 'double'), async (page) => {
+      await page.locator('dialog[open] input').nth(1).fill('1');
       await page.locator('dialog[open] button.primary').click();
     }) },
   { group: 'Scheme', name: 'scheme-conf-none', title: 'Configure Block: Bid has no configuration',
@@ -1483,7 +1485,7 @@ const scenes = [
     title: 'A link back to the left goes around the blocks in its own lanes',
     run: steps(minimax, async (page) => {
       const from = await schemePoint(page, 'spectrum1');
-      const column = await schemePoint(page, 'accum2');
+      const column = await schemePoint(page, 'history2');
       const row = await schemePoint(page, 'tick1');
       await mouseDrag(page, from, { x: column.x, y: row.y });
       const route = await page.evaluate(() => {
@@ -1499,7 +1501,7 @@ const scenes = [
     run: steps(minimax, async (page) => {
       const route = await page.evaluate(() => {
         const view = views.get(dock.activePanel.id);
-        const places = { bid1: [63, 212], tick1: [63, 344], ask1: [63, 460], accum2: [353, 460], accum1: [353, 33],
+        const places = { bid1: [63, 212], tick1: [63, 344], ask1: [63, 460], history2: [353, 460], history1: [353, 33],
           fourier1: [673, 153], wavelet1: [561, 265], spectrum1: [927, 322] };
         for (const node of view.graph.getNodes()) {
           node.position(...places[node.getData().id]);

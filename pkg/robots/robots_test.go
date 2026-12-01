@@ -464,7 +464,7 @@ func TestScheme_Errors(t *testing.T) {
 		_, err = New("scheme:Empty", Settings{Symbol: TestSymbol})
 		require.ErrorContains(t, err, "scheme 'Empty' has no blocks")
 		require.NoError(t, synapse.WriteScheme(folder, "Open", synapse.Scheme{
-			Blocks: []synapse.SchemeBlock{{ID: "accum1", Block: "generic.Accum"}}}))
+			Blocks: []synapse.SchemeBlock{{ID: "history1", Block: "series.History"}}}))
 		_, err = New("scheme:Open", Settings{Symbol: TestSymbol})
 		require.ErrorContains(t, err, "block has no type: link it first")
 	}

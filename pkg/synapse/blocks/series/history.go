@@ -1,0 +1,123 @@
+package series
+
+import (
+	"errors"
+	"fmt"
+
+	"orion.io/tools/metabox/pkg/robots/robot"
+	"orion.io/tools/metabox/pkg/synapse"
+)
+
+// NOTE: History keeps the points of the last Span of time. The oldest point stays until the next
+// one is as old as the span and stands at the far edge of it: its price is the one that stood
+// there, so the history covers the span exactly once it has points as old. The room starts with
+// Capacity points and doubles when the span does not fit, up to Limit points: a room of Limit
+// points drops the oldest ones, the history is shorter then and the journal tells it once. A Span
+// of 0 keeps the last Capacity points.
+type History[T Stamped] struct {
+	Conf struct {
+		Span     synapse.Period `default:"10m"`
+		Capacity int            `default:"1024" min:"2" max:"1048576"`
+		Limit    int            `default:"1048576" min:"2" max:"16777216"`
+	}
+	In struct {
+		In *T
+	}
+	Out struct {
+		Out synapse.Array[T]
+	}
+	journal   robot.Journal
+	stampFunc func(T) uint64
+	moveFunc  func(*T, uint64)
+	span      uint64
+	short     bool
+}
+
+type Stamped interface {
+	synapse.Point | synapse.Tick
+}
+
+var (
+	_ synapse.Block = &History[synapse.Point]{}
+	_ synapse.Block = &History[synapse.Tick]{}
+)
+
+func (self *History[T]) Init(init *synapse.Init) error {
+	var err error
+	self.Free()
+	conf := &self.Conf
+	if init == nil || init.Arena == nil {
+		return errors.New("unexpected <nil> arena")
+	} else if self.In.In == nil {
+		return errors.New("unexpected <nil> input 'In'")
+	} else if conf.Capacity < 2 || conf.Capacity > conf.Limit {
+		return fmt.Errorf("invalid capacity (%v) of the limit (%v)", conf.Capacity, conf.Limit)
+	} else if self.Out.Out, err = synapse.NewArray[T](init.Arena, conf.Capacity); err != nil {
+		return fmt.Errorf("failed to create history array: %w", err)
+	}
+	if self.journal = init.Settings.Journal; self.journal == nil {
+		self.journal = robot.NilJournal{}
+	}
+	self.stampFunc, self.moveFunc = stampsOf[T]()
+	self.span = conf.Span.Microsecond()
+	return nil
+}
+
+func (self *History[T]) Run() error {
+	history, value := &self.Out.Out, *self.In.In
+	now := self.stampFunc(value)
+	edge := now - min(self.span, now)
+	if self.span > 0 {
+		for history.Length() > 1 && self.stamp(history, 1) <= edge {
+			history.Drop(1)
+		}
+	}
+	if length, capacity := history.Length(), history.Capacity(); self.span > 0 &&
+		length == capacity && capacity < self.Conf.Limit {
+		if err := history.Grow(min(2*capacity, self.Conf.Limit)); err != nil {
+			return fmt.Errorf("failed to grow history of %v points: %w", capacity, err)
+		}
+	} else if self.span > 0 && length == capacity && !self.short {
+		self.short = true
+		self.journal.Record(robot.LevelWarning, fmt.Sprintf("%v points of the history cover %v "+
+			"s of the span of %v s: the oldest ones are dropped", capacity,
+			float64(now-self.stamp(history, 0))/1e6, self.Conf.Span.Seconds()))
+	}
+	history.Push(value)
+	if first := history.First(); self.span > 0 && self.stamp(history, 0) < edge {
+		self.moveFunc(first.Get(), edge)
+	}
+	return nil
+}
+
+func (self *History[T]) Free() {
+	self.Out.Out, self.journal, self.stampFunc, self.moveFunc = synapse.Array[T]{},
+		robot.NilJournal{}, nil, nil
+	self.span, self.short = 0, false
+}
+
+func (self *History[T]) stamp(history *synapse.Array[T], index int) uint64 {
+	return self.stampFunc(history.Get(index))
+}
+
+// NOTE: stampsOf gives the functions that read and move the time of a point or a tick: the reading
+// one takes the value, not a pointer to it, so that nothing goes to the heap.
+func stampsOf[T Stamped]() (func(T) uint64, func(*T, uint64)) {
+	var zero T
+	if _, ok := any(zero).(synapse.Point); ok {
+		stampFunc := func(point synapse.Point) uint64 {
+			return point.Time.Microsecond()
+		}
+		moveFunc := func(point *synapse.Point, microsecond uint64) {
+			point.Time.SetMicrosecond(microsecond)
+		}
+		return any(stampFunc).(func(T) uint64), any(moveFunc).(func(*T, uint64))
+	}
+	stampFunc := func(tick synapse.Tick) uint64 {
+		return tick.Time.Microsecond()
+	}
+	moveFunc := func(tick *synapse.Tick, microsecond uint64) {
+		tick.Time.SetMicrosecond(microsecond)
+	}
+	return any(stampFunc).(func(T) uint64), any(moveFunc).(func(*T, uint64))
+}

@@ -251,8 +251,9 @@ func TestReadSchemes_Folder(t *testing.T) {
 	{
 		folder := filepath.Join(t.TempDir(), "schemes")
 		scheme := Scheme{Blocks: []SchemeBlock{{ID: "bid1", Block: "market.Bid", Type: "market.Bid"},
-			{ID: "accum1", Block: "generic.Accum", Conf: json.RawMessage(`{"Capacity":16}`), X: 10, Y: 20}},
-			Links: []SchemeLink{{From: "bid1.Out.Bid", To: "accum1.In.In"}}}
+			{ID: "history1", Block: "series.History", Conf: json.RawMessage(`{"Capacity":16}`),
+				X: 10, Y: 20}},
+			Links: []SchemeLink{{From: "bid1.Out.Bid", To: "history1.In.In"}}}
 		require.NoError(t, WriteScheme(folder, "first", scheme))
 		require.NoError(t, WriteScheme(folder, "empty", Scheme{}))
 		require.NoError(t, os.WriteFile(filepath.Join(folder, "notes.txt"), []byte("x"), 0o644))
@@ -459,9 +460,11 @@ func TestRunOrder_Loop(t *testing.T) {
 }
 
 func TestScheme_Check(t *testing.T) {
-	blocks := []SchemeBlock{{ID: "bid1", Block: "market.Bid"}, {ID: "accum1", Block: "generic.Accum"}}
+	blocks := []SchemeBlock{{ID: "bid1", Block: "market.Bid"},
+		{ID: "history1", Block: "series.History"}}
 	{
-		scheme := Scheme{Blocks: blocks, Links: []SchemeLink{{From: "bid1.Out.Bid", To: "accum1.In.In"}}}
+		scheme := Scheme{Blocks: blocks, Links: []SchemeLink{{From: "bid1.Out.Bid",
+			To: "history1.In.In"}}}
 		require.NoError(t, scheme.Check())
 	}
 	{
@@ -474,16 +477,16 @@ func TestScheme_Check(t *testing.T) {
 		require.ErrorContains(t, scheme.Check(), "unexpected empty name of block 'bid1'")
 	}
 	{
-		scheme := Scheme{Blocks: blocks, Links: []SchemeLink{{From: "bid1.Out", To: "accum1.In.In"}}}
+		scheme := Scheme{Blocks: blocks, Links: []SchemeLink{{From: "bid1.Out", To: "history1.In.In"}}}
 		require.ErrorContains(t, scheme.Check(), "invalid port 'bid1.Out'")
-		scheme.Links = []SchemeLink{{From: "bid1.In.Bid", To: "accum1.In.In"}}
+		scheme.Links = []SchemeLink{{From: "bid1.In.Bid", To: "history1.In.In"}}
 		require.ErrorContains(t, scheme.Check(), "unexpected port group 'In'")
 		scheme.Links = []SchemeLink{{From: "bid1.Out.Bid", To: "gone.In.In"}}
 		require.ErrorContains(t, scheme.Check(),
 			"failed to check link 'gone.In.In': unknown block 'gone'")
-		scheme.Links = []SchemeLink{{From: "bid1.Out.Bid", To: "accum1.In.In"},
-			{From: "bid1.Out.Bid", To: "accum1.In.In"}}
-		require.ErrorContains(t, scheme.Check(), "input 'accum1.In.In' has more than one link")
+		scheme.Links = []SchemeLink{{From: "bid1.Out.Bid", To: "history1.In.In"},
+			{From: "bid1.Out.Bid", To: "history1.In.In"}}
+		require.ErrorContains(t, scheme.Check(), "input 'history1.In.In' has more than one link")
 	}
 }
 

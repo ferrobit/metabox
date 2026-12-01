@@ -77,7 +77,7 @@ func (self *operands) run() error {
 	if self.number != nil {
 		*self.result = synapse.Double(self.applyFunc(float64(*self.number), self.second()))
 	} else if self.series != nil {
-		self.compute()
+		return self.compute()
 	}
 	return nil
 }
@@ -89,14 +89,16 @@ func (self *operands) second() float64 {
 	return self.value
 }
 
-func (self *operands) compute() {
+func (self *operands) compute() error {
 	source, target, second, version := self.series, self.results, self.second(), uint64(0)
 	if self.others != nil {
 		version = self.others.Version()
 	}
 	if source.Version() == self.versions[0] && version == self.versions[1] &&
 		stdmath.Float64bits(second) == stdmath.Float64bits(self.held) {
-		return
+		return nil
+	} else if err := target.Reserve(source.Capacity()); err != nil {
+		return fmt.Errorf("failed to grow result series: %w", err)
 	}
 	self.versions, self.held = [2]uint64{source.Version(), version}, second
 	target.Reset()
@@ -106,9 +108,9 @@ func (self *operands) compute() {
 			target.Push(synapse.Point{Time: point.Time,
 				Price: synapse.Double(self.applyFunc(float64(point.Price), second))})
 		}
-		return
+		return nil
 	} else if self.others.Length() == 0 {
-		return
+		return nil
 	}
 	other := self.others.First()
 	held := float64(other.Get().Price)
@@ -120,4 +122,5 @@ func (self *operands) compute() {
 		target.Push(synapse.Point{Time: point.Time,
 			Price: synapse.Double(self.applyFunc(float64(point.Price), held))})
 	}
+	return nil
 }
