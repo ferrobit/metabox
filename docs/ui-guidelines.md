@@ -244,7 +244,9 @@ One chart is one price plot with linked panes below it. The code is `ChartStudy`
 - **A chip is short.** A chip of the legend, over the prices and in a pane alike, is a color, a
   short name and the values: `FT 2h  -41 dB  6.1 min`, `Minimax  -33 dB  1.08825  8 s · filter
   53 s`. The name is the short name of the indicator and its first `brief` inputs (`label(item)`;
-  without `brief` all of them: `MACD 12, 26, 9`); the chip of a robot is the name of the robot.
+  without `brief` all of them: `MACD 12, 26, 9`); the chip of a robot is the name of the robot,
+  in a pane with the title of the pane (`Minimax · Fourier spectrum`), and a robot that runs a
+  scheme has the mark of the scheme before it (the icon of the scheme in the Blocks view).
   The note after the values (`note` of the result) is a few words without labels. Everything else
   goes into hints: the hint of the name tells the full title, every input and what is drawn
   (`Study.hint`), the hint of the values tells the details (`detail` of the result: the window of
@@ -258,6 +260,11 @@ One chart is one price plot with linked panes below it. The code is `ChartStudy`
   pane below, tied to the same time axis, crosshair and zoom. Any indicator can be moved: an
   oscillator into the price plot (it gets its own hidden scale), an average into its own pane.
   Panes are resized by dragging the line between them and never take more than 58% of the chart.
+- **Panes move up and down** (`Study.movePane`): the name of the chip of a pane is dragged (more
+  than 4 px; less is a click, the settings): the pane is shaded and a line shows the gap it goes
+  to. The arrows of the chip move it by one pane. The order is the order of the indicators of
+  the chart; a pane of a robot keeps its place among the panes (`order` of its choices,
+  `metabox.chart.robots`) and comes back to it.
 - **Direction is color.** A line that can rise and fall is painted in `--up` while it rises and
   in `--down` while it falls; bars grow from zero, bright while growing and pale while fading.
   Parts that have no direction use the indicator palette. The switch "Color by direction" turns
@@ -326,7 +333,8 @@ One chart is one price plot with linked panes below it. The code is `ChartStudy`
   not shown. A choice between modes (the transform, the filter) is a list at the head of its
   section, and the inputs of the mode follow it.
 - **The chip of a robot** has four buttons: hide, settings of the lines, inputs of the robot
-  (the same dialog as the button of the strip), remove.
+  (the same dialog as the button of the strip), remove; in a pane the arrows that move it come
+  first.
 - **The robots of a chart live in a strip under its toolbar** (`RobotStrip`). Controls come
   first, on the left: stop or start, Inputs, the menu; then the name, the state, profit and
   trades. Settings are not written in a strip: the inputs of a robot are in the hint of its

@@ -104,6 +104,17 @@
   gap: var(--space-8);
 }
 
+.chart-chip-scheme {
+  flex: none;
+  margin-left: calc(-1 * var(--space-2));
+  color: var(--mb-icon);
+  font-size: 12px;
+}
+
+.chart-chip.dragged .chart-chip-name {
+  cursor: grabbing;
+}
+
 .chart-chip-actions {
   display: none;
   align-items: center;
@@ -149,6 +160,28 @@
   top: 2px;
   height: 3px;
   background: var(--mb-accent);
+}
+
+/* A pane dragged by the name of its chip: the pane is shaded, the line is the gap it goes to. */
+.chart-pane-shade,
+.chart-pane-drop {
+  position: absolute;
+  pointer-events: none;
+}
+
+.chart-pane-shade {
+  background: color-mix(in srgb, var(--mb-accent) 10%, transparent);
+  outline: 1px dashed color-mix(in srgb, var(--mb-accent) 60%, transparent);
+}
+
+.chart-pane-drop {
+  height: 3px;
+  border-radius: 2px;
+  background: var(--mb-accent);
+}
+
+.chart-pane-drop[hidden] {
+  display: none;
 }
 
 .chart-trade {

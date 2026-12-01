@@ -121,6 +121,7 @@ const PAN_START = 4;
 const PANE_HEIGHT = 104;
 const PANE_MIN = 48;
 const PANE_GAP = 8;
+const PANE_DRAG = 4;
 const MAIN_MIN = 140;
 const PANE_SHARE = 0.58;
 const CHART_TOP = 8;
@@ -814,15 +815,20 @@ function robotIndicator(group) {
   const curves = group.curves || [];
   const titles = [...group.lines, ...curves].map((plot) => plot.title).join(", ");
   const spectrum = !!group.spectrum;
-  // NOTE: The chip of a robot is its name: the pane it draws in is told by the hint.
-  return Object.assign(indicator, { plots: group, short: group.name,
-    title: group.pane ? `${group.name}: ${group.pane}` : `${group.name}: lines over the prices`,
+  const program = group.program || "";
+  const scheme = program.startsWith("scheme:") ? "scheme" : program.startsWith("standard:") ? "standard" : "";
+  const schemeName = scheme === "scheme" ? program.slice("scheme:".length) : group.name;
+  // NOTE: The chip of a robot tells whose lines these are and what they are: the name of the robot (a robot
+  // that runs a scheme has the mark of the scheme before it) and, in a pane, the title of the pane.
+  return Object.assign(indicator, { plots: group, short: group.pane ? `${group.name} · ${group.pane}` : group.name,
+    scheme, schemeName, title: group.pane ? `${group.name}: ${group.pane}` : `${group.name}: lines over the prices`,
     group: group.pane ? "pane" : "price", format: group.format,
     bounds: spectrum ? [SPECTRUM_FLOOR, 0] : undefined,
-    about: spectrum ? "The window of the robot (thin line) and the spectrum it computed from it, in dB. The " +
+    about: (spectrum ? "The window of the robot (thin line) and the spectrum it computed from it, in dB. The " +
       "dashed line is the period of its filter." :
       `Drawn by the robot: ${titles}${(group.zones || []).length > 0 ?
-        "; its window is the brighter stretch of its band, or a shaded stretch of the prices" : ""}.` });
+        "; its window is the brighter stretch of its band, or a shaded stretch of the prices" : ""}.`) +
+      (scheme ? ` The robot runs the ${scheme === "standard" ? "standard " : ""}scheme “${schemeName}”.` : "") });
 }
 
 // NOTE: The lines of a robot over time. A line that names another one to fill up to (`fill`) makes a
@@ -1498,8 +1504,10 @@ class ChartStudy {
     const guests = this.items.filter((item) => item.guest);
     if (guests.length !== 0) {
       const kept = robotChoices();
-      for (const { saved: name, color, placement, height, hidden, direction } of guests) {
-        kept[name] = { color, placement, height, hidden, direction };
+      const panes = this.items.filter((item) => item.placement === "pane");
+      for (const guest of guests) {
+        const { saved: name, color, placement, height, hidden, direction } = guest;
+        kept[name] = { color, placement, height, hidden, direction, order: panes.indexOf(guest) };
       }
       chartStore(CHART_ROBOT_KEY, kept);
     }
@@ -1526,28 +1534,42 @@ class ChartStudy {
   }
 
   // NOTE: The lines of the robots of this chart become its indicators, the lines of a robot that is
-  // gone leave it. Returns whether the list of the indicators changed.
+  // gone leave it. A pane of a robot comes back to the place among the panes it had (`order`), the
+  // others go after the last one. Returns whether the list of the indicators changed.
   adopt(groups) {
     const wanted = new Map(groups.map((group) => [group.id, group]));
     const count = this.items.length;
     this.items = this.items.filter((item) => !item.guest || wanted.has(item.key));
     let changed = this.items.length !== count;
+    const choices = robotChoices();
+    const order = (group) => {
+      const place = (choices[group.saved] || {}).order;
+      return Number.isInteger(place) && place >= 0 ? place : Number.MAX_SAFE_INTEGER;
+    };
     for (const group of groups) {
       robotIndicator(group);
-      if (!this.items.some((item) => item.key === group.id)) {
-        const choice = robotChoices()[group.saved] || {};
-        const used = new Set(this.items.map((item) => item.color));
-        let color = Number.isInteger(choice.color) ? choice.color : 0;
-        while (!Number.isInteger(choice.color) && used.has(color) && color < STUDY_COLORS.length - 1) {
-          color++;
-        }
-        this.items.push({ id: `robot-${++this.sequence}`, key: group.id, guest: true, saved: group.saved, inputs: {},
-          color, placement: choice.placement === "main" || choice.placement === "pane" ? choice.placement :
-            group.pane ? "pane" : "main",
-          height: choice.height > 0 ? choice.height : PANE_HEIGHT, hidden: !!choice.hidden,
-          direction: choice.direction !== false, state: null });
-        changed = true;
+    }
+    for (const group of groups.filter((entry) => !this.items.some((item) => item.key === entry.id))
+      .sort((one, two) => order(one) - order(two))) {
+      const choice = choices[group.saved] || {};
+      const used = new Set(this.items.map((item) => item.color));
+      let color = Number.isInteger(choice.color) ? choice.color : 0;
+      while (!Number.isInteger(choice.color) && used.has(color) && color < STUDY_COLORS.length - 1) {
+        color++;
       }
+      const item = { id: `robot-${++this.sequence}`, key: group.id, guest: true, saved: group.saved, inputs: {},
+        color, placement: choice.placement === "main" || choice.placement === "pane" ? choice.placement :
+          group.pane ? "pane" : "main",
+        height: choice.height > 0 ? choice.height : PANE_HEIGHT, hidden: !!choice.hidden,
+        direction: choice.direction !== false, state: null };
+      const anchor = item.placement === "pane" ?
+        this.items.filter((entry) => entry.placement === "pane")[order(group)] : undefined;
+      if (anchor) {
+        this.items.splice(this.items.indexOf(anchor), 0, item);
+      } else {
+        this.items.push(item);
+      }
+      changed = true;
     }
     return changed;
   }
@@ -1588,7 +1610,8 @@ class ChartStudy {
     const indicator = indicatorOf(item.key);
     const whole = this.label(item, true);
     return `${indicator.title}${whole === indicator.short ? "" : ` (${whole})`}\n${indicator.about}\n` +
-      "Click: settings";
+      (item.placement === "pane" && !item.hidden ? "Click: settings · Drag up or down: move the pane" :
+        "Click: settings");
   }
 
   // NOTE: Nothing leaves a chart without a question: an indicator loses its settings, a robot is taken
@@ -3050,6 +3073,7 @@ class ChartStudy {
   }
 
   chip(item, colors) {
+    const indicator = indicatorOf(item.key);
     const chip = element("div", `chart-chip${item.hidden ? " off" : ""}`);
     chip.dataset.id = item.id;
     const name = element("button", "chart-chip-name");
@@ -3057,10 +3081,33 @@ class ChartStudy {
     name.title = this.hint(item);
     const swatch = element("span", "chart-swatch");
     swatch.style.background = STUDY_COLORS[item.color % STUDY_COLORS.length];
-    name.append(swatch, this.label(item));
-    name.addEventListener("click", () => openIndicatorPopover(this, item.id, name));
+    name.append(swatch);
+    if (indicator.scheme) {
+      const mark = icon(indicator.scheme === "standard" ? STANDARD_ICON : SCHEME_ICON, "chart-chip-scheme");
+      mark.title = `${indicator.scheme === "standard" ? "Standard scheme" : "Scheme"} “${indicator.schemeName}”`;
+      name.append(mark);
+    }
+    name.append(this.label(item));
+    name.addEventListener("click", () => {
+      if (!this.paneDragged) {
+        openIndicatorPopover(this, item.id, name);
+      }
+      this.paneDragged = false;
+    });
     const values = element("span", "chart-chip-values");
     const actions = element("span", "chart-chip-actions");
+    const panes = this.items.filter((entry) => entry.placement === "pane" && !entry.hidden);
+    const place = panes.indexOf(item);
+    if (place >= 0) {
+      name.addEventListener("pointerdown", (event) => this.dragPane(event, item, chip));
+    }
+    if (place >= 0 && panes.length > 1) {
+      const up = iconButton("arrow-up", "Move the pane up", () => this.movePane(item, place - 1));
+      const down = iconButton("arrow-down", "Move the pane down", () => this.movePane(item, place + 2));
+      up.disabled = place === 0;
+      down.disabled = place === panes.length - 1;
+      actions.append(up, down);
+    }
     actions.append(iconButton(item.hidden ? "eye-closed" : "eye", item.hidden ? "Show" : "Hide",
       () => this.change(item.id, { hidden: !item.hidden })),
     iconButton("settings-gear", item.guest ? "Settings of the lines" : "Settings",
@@ -3153,6 +3200,85 @@ class ChartStudy {
     }
     this.sell.textContent = quote.bid.toFixed(quote.info.digits);
     this.buy.textContent = quote.ask.toFixed(quote.info.digits);
+  }
+
+  // NOTE: The panes stand in the order of the indicators of the chart: the pane goes before the shown pane
+  // number `slot` (after the last one when there is none), the indicators over the prices keep their places.
+  movePane(item, slot) {
+    const panes = this.items.filter((entry) => entry.placement === "pane" && !entry.hidden);
+    const place = panes.indexOf(item);
+    if (place < 0 || slot < 0 || slot > panes.length || slot === place || slot === place + 1) {
+      return;
+    }
+    const rest = this.items.filter((entry) => entry !== item);
+    const index = slot < panes.length ? rest.indexOf(panes[slot]) : rest.indexOf(panes[panes.length - 1]) + 1;
+    rest.splice(index, 0, item);
+    this.items = rest;
+    this.persist();
+    this.draw(false);
+  }
+
+  // NOTE: The gap between the panes nearest to a height over the chart: `slot` 0 is over the first pane,
+  // `slot` N under the last one; `top` is the middle of the gap.
+  paneSlot(y) {
+    const grids = this.info.grids;
+    let result = { slot: 0, top: grids[1].top - PANE_GAP / 2 };
+    for (let slot = 1; slot < grids.length; slot++) {
+      const grid = grids[slot];
+      const top = grid.top + grid.height + (slot + 1 < grids.length ? PANE_GAP / 2 : 0);
+      if (Math.abs(y - top) < Math.abs(y - result.top)) {
+        result = { slot, top };
+      }
+    }
+    return result;
+  }
+
+  // NOTE: The name in the chip of a pane drags the pane up or down: a move of a few pixels starts it (less is
+  // a click, the settings), the pane is shaded and a line shows the gap it goes to, the release puts it there.
+  dragPane(event, item, chip) {
+    if (event.button !== 0) {
+      return;
+    }
+    const handle = event.currentTarget;
+    const start = event.clientY;
+    const info = this.info;
+    const grid = info.grids.find((entry) => entry.item === item);
+    const place = info.grids.indexOf(grid) - 1;
+    const shade = element("div", "chart-pane-shade");
+    const line = element("div", "chart-pane-drop");
+    Object.assign(shade.style, { top: `${grid.top}px`, height: `${grid.height}px`, left: `${info.left}px`,
+      right: `${info.right}px` });
+    Object.assign(line.style, { left: `${info.left}px`, right: `${info.right}px` });
+    let target = null;
+    const move = (step) => {
+      if (!target && Math.abs(step.clientY - start) < PANE_DRAG) {
+        return;
+      } else if (!target) {
+        this.paneDragged = true;
+        chip.classList.add("dragged");
+        this.overlay.append(shade, line);
+      }
+      target = this.paneSlot(step.clientY - this.overlay.getBoundingClientRect().top);
+      line.hidden = target.slot === place || target.slot === place + 1;
+      line.style.top = `${target.top - 1}px`;
+    };
+    const stop = (step) => {
+      handle.removeEventListener("pointermove", move);
+      handle.removeEventListener("pointerup", stop);
+      handle.removeEventListener("pointercancel", stop);
+      handle.removeEventListener("lostpointercapture", stop);
+      shade.remove();
+      line.remove();
+      chip.classList.remove("dragged");
+      if (target && step.type === "pointerup") {
+        this.movePane(item, target.slot);
+      }
+    };
+    handle.setPointerCapture(event.pointerId);
+    handle.addEventListener("pointermove", move);
+    handle.addEventListener("pointerup", stop);
+    handle.addEventListener("pointercancel", stop);
+    handle.addEventListener("lostpointercapture", stop);
   }
 
   startResize(event, item, splitter) {

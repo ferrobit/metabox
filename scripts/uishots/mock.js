@@ -675,6 +675,29 @@ function waiting(wait) {
   return base;
 }
 
+// NOTE: The same bench with a robot of the scheme wavelet-filter next to Minimax: it draws in three panes of
+// its own (see schemeSpectra).
+function schemePanes() {
+  const base = pair();
+  const robot = { id: 'bot-5006', program: 'scheme:wavelet-filter', symbol: 'EURUSD', timeframe: 'M1', magic: 5006,
+    inputs: {}, stopped: false };
+  return Object.assign(base, { robots: [...base.robots, robot],
+    instances: [...base.instances, Object.assign({ name: 'wavelet-filter', state: 'running', error: '', wait: '',
+      started: DESK_TIME - 90 * 60000, first: 0, trades: 0, wins: 0, profit: 0, drawdown: 0, curve: [] }, robot)] });
+}
+
+// NOTE: What the scheme wavelet-filter draws: the spectrum of its wavelet, the same waves after a low pass and the
+// price restored from them, each in a pane of its own.
+function schemeSpectra() {
+  const spectrum = spectrumAt(DESK_TIME);
+  Object.assign(spectrum, { title: 'Wavelet spectrum', pane: 'Wavelet spectrum', unit: 'seconds', picked: 0,
+    window: round(spectrum.span / 1000, 3) });
+  const filtered = Object.assign({}, spectrum, { key: 'filtered', title: 'Filtered spectrum',
+    pane: 'Filtered spectrum', levels: spectrum.levels.map((level, point) =>
+      round(level / Math.sqrt(1 + (point / 300) ** 8), 6)) });
+  return [spectrum, filtered, Object.assign(curveAt(DESK_TIME), { title: 'Restored', pane: 'Restored price' })];
+}
+
 // NOTE: The Fourier spectrum Minimax had at a moment, with the period it picked at the first dip: the
 // spectrum moves with the moment, so a chart scrolled back shows another picture than the last one. The
 // window of the robot is its last 512 ticks.
@@ -876,7 +899,9 @@ function plots(query, programs) {
   const all = { 'ma-cross': { robot: 'bot-5001', program: 'ma-cross', name: 'MA Cross', symbol: 'EURUSD', plots: [
     Object.assign({ key: 'fast', title: 'Fast average 12', pane: '', format: 'price' }, smooth(1 / 60)),
     Object.assign({ key: 'slow', title: 'Slow average 48', pane: '', format: 'price' }, smooth(1 / 240))] },
-  minimax: minimax(true), 'minimax-turns': minimax(false) };
+  minimax: minimax(true), 'minimax-turns': minimax(false),
+  'wavelet-filter': { robot: 'bot-5006', program: 'scheme:wavelet-filter', name: 'wavelet-filter', symbol: 'EURUSD',
+    plots: [], spectra: schemeSpectra() } };
   return { epoch: PLOT_EPOCH, time: DESK_TIME, robots: (programs || ['ma-cross']).map((name) => all[name]) };
 }
 
@@ -2078,6 +2103,6 @@ function respond(method, url, overrides, delivered, body) {
   return { status: UNKNOWN_STATUS, json: { error: `no mock for ${key}` } };
 }
 
-module.exports = { respond, SYNAPSE_MA_CROSS, SYNAPSE_STANDARD_MINIMAX, UNKNOWN_STATUS, benchmarkStatus, jobStatus, webStatus, emulator, bench, broke, stopped, pair, waiting, plots, spectra, planFor,
+module.exports = { respond, SYNAPSE_MA_CROSS, SYNAPSE_STANDARD_MINIMAX, UNKNOWN_STATUS, benchmarkStatus, jobStatus, webStatus, emulator, bench, broke, stopped, pair, waiting, schemePanes, plots, spectra, planFor,
   schemeRobot, schemeState, parseScheme,
   MESSAGES, PROVIDERS, PLAN, SETTINGS };

@@ -1603,8 +1603,8 @@ const desk = (() => {
       }
       const id = `robot:${holder.id}/${line.robot}/${line.pane}`;
       if (!groups.has(id)) {
-        groups.set(id, { id, saved: `${line.program}/${line.pane}`, name: line.name, pane: line.pane,
-          format: line.format, clock: state.clock, lines: [], zones: [] });
+        groups.set(id, { id, saved: `${line.program}/${line.pane}`, name: line.name, program: line.program,
+          pane: line.pane, format: line.format, clock: state.clock, lines: [], zones: [] });
       }
       const group = groups.get(id);
       group[line.kind === "area" ? "zones" : "lines"].push(line);
@@ -1619,8 +1619,8 @@ const desk = (() => {
       }
       const id = `robot:${holder.id}/${shown.robot}/${shown.pane}`;
       if (!groups.has(id)) {
-        groups.set(id, { id, saved: `${shown.program}/${shown.pane}`, name: shown.name, pane: shown.pane,
-          format: shown.format, clock: state.clock, lines: [] });
+        groups.set(id, { id, saved: `${shown.program}/${shown.pane}`, name: shown.name, program: shown.program,
+          pane: shown.pane, format: shown.format, clock: state.clock, lines: [] });
       }
       const group = groups.get(id);
       if (shown.kind === "curve") {

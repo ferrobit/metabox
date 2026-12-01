@@ -115,6 +115,12 @@ const PAIR = { 'GET /api/desk/terminals$': [mock.pair()],
 const WAITING = Object.assign({}, PAIR, { 'GET /api/desk/terminals$': [mock.waiting()] });
 const BAND_WAIT = Object.assign({}, PAIR, { 'GET /api/desk/terminals$': [mock.waiting('the price to leave the ' +
   'noise band')] });
+// NOTE: Minimax and a robot of the scheme wavelet-filter: five panes under the prices (RSI of the chart, the
+// spectrum of Minimax, the two spectra and the restored price of the scheme).
+const PANES = Object.assign({}, PAIR, { 'GET /api/desk/terminals$': [mock.schemePanes()],
+  'GET /api/desk/terminals/[^/]+/plots$': (query) => mock.plots(query, ['ma-cross', 'minimax', 'wavelet-filter']) });
+const PANE_NAMES = ['RSI 14', 'Minimax · Fourier spectrum', 'wavelet-filter · Wavelet spectrum',
+  'wavelet-filter · Filtered spectrum', 'wavelet-filter · Restored price'];
 // NOTE: Minimax that trades the turns of its line has no band: its window is a shaded stretch.
 const TURNS = Object.assign({}, PAIR, { 'GET /api/desk/terminals/[^/]+/plots$': (query) =>
   mock.plots(query, ['ma-cross', 'minimax-turns']) });
@@ -268,6 +274,60 @@ const choose = (label, value) => (page) => page.locator('dialog[open] .field', {
 const chipOf = (text) => async (page) => {
   const chip = page.locator('.chart-chip', { has: page.locator('.chart-chip-name', { hasText: text }) }).last();
   await chip.hover();
+};
+
+// NOTE: The panes under the prices must stand in this order: the names of their chips from the top down.
+const paneOrder = (wanted) => async (page) => {
+  await page.waitForTimeout(LAYOUT_PAUSE);
+  const found = await page.evaluate(() => [...document.querySelectorAll('.chart-legend')]
+    .filter((legend) => !legend.querySelector('.chart-title') && legend.querySelector('.chart-chip-name'))
+    .sort((one, two) => parseFloat(one.style.top) - parseFloat(two.style.top))
+    .map((legend) => legend.querySelector('.chart-chip-name').textContent.trim()));
+  if (JSON.stringify(found) !== JSON.stringify(wanted)) {
+    throw new Error(`the panes must be ${JSON.stringify(wanted)}: ${JSON.stringify(found)}`);
+  }
+};
+
+// NOTE: Presses a button of the chip of a pane: its buttons show up under the pointer.
+const chipButton = (text, title) => async (page) => {
+  const chip = page.locator('.chart-chip', { has: page.locator('.chart-chip-name', { hasText: text }) }).last();
+  await chip.hover();
+  await chip.locator(`button[title="${title}"]`).click();
+  await page.waitForTimeout(LAYOUT_PAUSE);
+};
+
+// NOTE: Drags the pane of a chip by its name to the gap under the pane of another chip. Without `release` the
+// button stays down: the picture shows the shaded pane and the line of the gap it goes to.
+const dragPane = (text, under, release) => async (page) => {
+  const box = await page.locator('.chart-chip-name', { hasText: text }).last().boundingBox();
+  const y = await page.evaluate((under) => {
+    const chip = [...document.querySelectorAll('.chart-chip')].find((entry) =>
+      entry.querySelector('.chart-chip-name').textContent.includes(under));
+    const study = [...views.values()].find((view) => view.study && view.study.overlay.contains(chip)).study;
+    const grid = study.info.grids.find((entry) => entry.item && entry.item.id === chip.dataset.id);
+    return study.overlay.getBoundingClientRect().top + grid.top + grid.height + 4;
+  }, under);
+  const x = box.x + box.width / 2;
+  await page.mouse.move(x, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(x, box.y + box.height / 2 + 12, { steps: 3 });
+  await page.mouse.move(x, y, { steps: 12 });
+  if (release) {
+    await page.mouse.up();
+    await page.waitForTimeout(LAYOUT_PAUSE);
+  } else if (await page.locator('.chart-pane-shade').count() !== 1 ||
+    !(await page.locator('.chart-pane-drop').isVisible())) {
+    throw new Error('a dragged pane must be shaded and the gap it goes to marked by a line');
+  }
+};
+
+// NOTE: A robot keeps the place of its pane: what the chart saved for it in the browser.
+const keptOrder = (saved, order) => async (page) => {
+  const found = await page.evaluate((saved) => (JSON.parse(localStorage.getItem('metabox.chart.robots') ||
+    '{}')[saved] || {}).order, saved);
+  if (found !== order) {
+    throw new Error(`the pane '${saved}' must be kept at ${order}: ${found}`);
+  }
 };
 
 // NOTE: A candle chart opens on its latest candles; this moves the window to a mark of the kind.
@@ -896,6 +956,41 @@ const scenes = [
     mock: PAIR, run: steps(emulated, chart(EURUSD), robotLines(3)) },
   { group: 'Chart', name: 'chart-test-robots-two-light', title: 'Test data: lines of two robots, light theme',
     theme: 'themeModernLight', mock: PAIR, run: steps(emulated, chart(EURUSD), robotLines(3)) },
+  { group: 'Chart', name: 'chart-pane-titles',
+    title: 'Panes under the prices: the robot, the title of its pane and the mark of a scheme; the buttons of a ' +
+      'chip move its pane up and down',
+    mock: PANES, size: TALL, run: steps(emulated, chart(EURUSD), robotLines(6), paneOrder(PANE_NAMES),
+      async (page) => {
+        if (await page.locator('.chart-chip-scheme').count() !== 3) {
+          throw new Error('the three panes of the scheme robot must have the mark of a scheme');
+        }
+      }, chipOf('Filtered spectrum')) },
+  { group: 'Chart', name: 'chart-pane-titles-light', title: 'Panes of robots and of a scheme, light theme',
+    theme: 'themeModernLight', mock: PANES, size: TALL,
+    run: steps(emulated, chart(EURUSD), robotLines(6), chipOf('Minimax · Fourier')) },
+  { group: 'Chart', name: 'chart-pane-move-up',
+    title: 'The restored price moved up twice by the button of its chip: it stands under the spectrum of Minimax',
+    mock: PANES, size: TALL, run: steps(emulated, chart(EURUSD), robotLines(6),
+      chipButton('Restored price', 'Move the pane up'), chipButton('Restored price', 'Move the pane up'),
+      paneOrder([PANE_NAMES[0], PANE_NAMES[1], PANE_NAMES[4], PANE_NAMES[2], PANE_NAMES[3]]),
+      keptOrder('scheme:wavelet-filter/Restored price', 2), chipOf('Restored price')) },
+  { group: 'Chart', name: 'chart-pane-drag-line',
+    title: 'The spectrum of Minimax dragged by the name of its chip: the pane is shaded, the line is the gap ' +
+      'under the restored price it goes to',
+    mock: PANES, size: TALL, run: steps(emulated, chart(EURUSD), robotLines(6),
+      dragPane('Minimax · Fourier', 'Restored price', false)) },
+  { group: 'Chart', name: 'chart-pane-drag',
+    title: 'The spectrum of Minimax dropped under the restored price: it is the last pane now',
+    mock: PANES, size: TALL, run: steps(emulated, chart(EURUSD), robotLines(6),
+      dragPane('Minimax · Fourier', 'Restored price', true),
+      paneOrder([PANE_NAMES[0], PANE_NAMES[2], PANE_NAMES[3], PANE_NAMES[4], PANE_NAMES[1]]),
+      keptOrder('minimax/Fourier spectrum', 4)) },
+  { group: 'Chart', name: 'chart-pane-order-kept',
+    title: 'A robot comes back to the place of its pane: the restored price was kept first',
+    mock: PANES, size: TALL, storage: { 'metabox.chart.robots': JSON.stringify({
+      'scheme:wavelet-filter/Restored price': { placement: 'pane', order: 0 } }) },
+    run: steps(emulated, chart(EURUSD), robotLines(6),
+      paneOrder([PANE_NAMES[4], PANE_NAMES[0], PANE_NAMES[1], PANE_NAMES[2], PANE_NAMES[3]])) },
   { group: 'Chart', name: 'chart-test-robot-spectrum-past',
     title: 'Test data: a chart scrolled back still shows the last window and spectrum of the robot',
     mock: PAIR, run: steps(emulated, chart(EURUSD), earlier(0.3)) },

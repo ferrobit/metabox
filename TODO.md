@@ -6,6 +6,22 @@ The running plan of the current work: every request and every remark found
 on the way goes here first. Done items stay until the next commit, then
 move to the sections below.
 
+### Now: titles and order of the panes under the chart (2026-12-01)
+
+Asked: a pane under the prices names the robot, the title of the
+indicator and the scheme when there is one; panes are moved up and down
+(look how others do it, take the simplest).
+
+- [x] Chip of a robot pane: `Robot · title of the pane`; a robot of a
+      scheme has the mark of the scheme (icon of the Blocks view).
+- [x] The name of a pane chip drags the pane (shade and a line of the
+      gap, like TC2000); arrows Move the pane up / down in the chip.
+- [x] A pane of a robot keeps its place (`order` in
+      `metabox.chart.robots`) and comes back to it.
+- [x] Stand scenes `chart-pane-*` (6): titles, arrows, drag, kept order.
+- [ ] A pane cannot be dragged over the prices (or an indicator from
+      the prices into a pane): the settings popover does that.
+
 ### Now: windows of dock panels (2026-12-01)
 
 Asked: a tab or panel dragged outside the window opens in a new window; a
@@ -27,11 +43,11 @@ all windows are saved on close and come back with their content at start.
 - [ ] Windows (WebView2): popout.html in NewWindowRequested of
       gui_windows.c and docking on WM_EXITSIZEMOVE.
 - [ ] Check on the real KDE desktop of the user (X11 and XWayland).
-- [ ] Remark (user, KDE Wayland): windows do not snap to the screen
+- [x] Remark (user, KDE Wayland): windows do not snap to the screen
       edges. Only a move by the window manager snaps (empty title bar of
       the main window, frames of dialogs); our own move (tab strip of a
-      dock window, press on a title bar button) does not. Options: own
-      magnet and tiling in startDrag, or a native move for dock windows.
+      dock window, press on a title bar button) does not. Kept as is
+      (user): docking a window by moving it matters more.
 
 ### Now: keys of the debug toolbar (2026-12-01)
 
