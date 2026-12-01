@@ -6,7 +6,7 @@
 			"type": "market.Bid",
 			"conf": {},
 			"x": 0,
-			"y": 123
+			"y": 233
 		},
 		{
 			"id": "history",
@@ -18,7 +18,7 @@
 				"Limit": 1048576
 			},
 			"x": 284,
-			"y": 123
+			"y": 233
 		},
 		{
 			"id": "wavelet",
@@ -32,17 +32,7 @@
 				"Trend": "fit"
 			},
 			"x": 568,
-			"y": 123
-		},
-		{
-			"id": "spectrum",
-			"block": "chart.Spectrum",
-			"type": "chart.Spectrum",
-			"conf": {
-				"Title": "Wavelet spectrum"
-			},
-			"x": 852,
-			"y": 59
+			"y": 233
 		},
 		{
 			"id": "filter",
@@ -55,7 +45,7 @@
 				"Order": 2
 			},
 			"x": 852,
-			"y": 201
+			"y": 297
 		},
 		{
 			"id": "restore",
@@ -67,14 +57,49 @@
 				"Line": true
 			},
 			"x": 1136,
-			"y": 0
+			"y": 446
 		},
 		{
 			"id": "pane",
 			"block": "chart.Pane",
 			"type": "chart.Pane",
 			"conf": {
-				"Title": "Restored price"
+				"Title": "Waves"
+			},
+			"x": 852,
+			"y": 199
+		},
+		{
+			"id": "price",
+			"block": "chart.Curve",
+			"type": "chart.Curve",
+			"conf": {
+				"Title": "Price",
+				"Points": 512,
+				"Shown": true
+			},
+			"x": 1136,
+			"y": 0
+		},
+		{
+			"id": "restored",
+			"block": "chart.Curve",
+			"type": "chart.Curve",
+			"conf": {
+				"Title": "Restored price",
+				"Points": 512,
+				"Shown": true
+			},
+			"x": 1420,
+			"y": 332
+		},
+		{
+			"id": "spectrum",
+			"block": "chart.Spectrum",
+			"type": "chart.Spectrum",
+			"conf": {
+				"Title": "Wavelet spectrum",
+				"Shown": true
 			},
 			"x": 1136,
 			"y": 134
@@ -84,21 +109,11 @@
 			"block": "chart.Spectrum",
 			"type": "chart.Spectrum",
 			"conf": {
-				"Title": "Filtered spectrum"
+				"Title": "Filtered spectrum",
+				"Shown": true
 			},
 			"x": 1136,
-			"y": 232
-		},
-		{
-			"id": "restored",
-			"block": "chart.Curve",
-			"type": "chart.Curve",
-			"conf": {
-				"Title": "Restored",
-				"Points": 512
-			},
-			"x": 1420,
-			"y": 56
+			"y": 290
 		}
 	],
 	"links": [
@@ -112,15 +127,7 @@
 		},
 		{
 			"from": "wavelet.Out.Out",
-			"to": "spectrum.In.In"
-		},
-		{
-			"from": "wavelet.Out.Out",
 			"to": "filter.In.In"
-		},
-		{
-			"from": "filter.Out.Out",
-			"to": "filtered.In.In"
 		},
 		{
 			"from": "filter.Out.Out",
@@ -131,12 +138,36 @@
 			"to": "restore.In.In"
 		},
 		{
+			"from": "history.Out.Out",
+			"to": "price.In.In"
+		},
+		{
 			"from": "restore.Out.Out",
 			"to": "restored.In.In"
 		},
 		{
+			"from": "wavelet.Out.Out",
+			"to": "spectrum.In.In"
+		},
+		{
+			"from": "filter.Out.Out",
+			"to": "filtered.In.In"
+		},
+		{
+			"from": "pane.Out.Pane",
+			"to": "price.In.Pane"
+		},
+		{
 			"from": "pane.Out.Pane",
 			"to": "restored.In.Pane"
+		},
+		{
+			"from": "pane.Out.Pane",
+			"to": "spectrum.In.Pane"
+		},
+		{
+			"from": "pane.Out.Pane",
+			"to": "filtered.In.Pane"
 		}
 	]
 }

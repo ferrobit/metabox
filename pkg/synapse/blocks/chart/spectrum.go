@@ -13,10 +13,12 @@ import (
 // (the name of the block when Title is empty). The periods lie on a log scale, the longest on the
 // left: waves on another grid (the harmonics of a window) are drawn through, spectrumCells levels
 // between two of them. Period, when it is linked, is marked (seconds: the Dip block finds one).
-// The chart draws the levels in decibels under the loudest one, down to -60.
+// The chart draws the levels in decibels under the loudest one of the pane, down to -60. Shown is
+// for the chart: whether it shows the spectrum; its switch on the chart writes it into the scheme.
 type Spectrum struct {
 	Conf struct {
 		Title string
+		Shown bool `default:"true"`
 	}
 	In struct {
 		In     *synapse.Array[synapse.Wave]

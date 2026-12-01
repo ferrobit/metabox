@@ -115,12 +115,35 @@ const PAIR = { 'GET /api/desk/terminals$': [mock.pair()],
 const WAITING = Object.assign({}, PAIR, { 'GET /api/desk/terminals$': [mock.waiting()] });
 const BAND_WAIT = Object.assign({}, PAIR, { 'GET /api/desk/terminals$': [mock.waiting('the price to leave the ' +
   'noise band')] });
-// NOTE: Minimax and a robot of the scheme wavelet-filter: five panes under the prices (RSI of the chart, the
+// NOTE: Minimax and a robot of the scheme spectra-apart: five panes under the prices (RSI of the chart, the
 // spectrum of Minimax, the two spectra and the restored price of the scheme).
 const PANES = Object.assign({}, PAIR, { 'GET /api/desk/terminals$': [mock.schemePanes()],
-  'GET /api/desk/terminals/[^/]+/plots$': (query) => mock.plots(query, ['ma-cross', 'minimax', 'wavelet-filter']) });
-const PANE_NAMES = ['RSI 14', 'Minimax · Fourier spectrum', 'wavelet-filter · Wavelet spectrum',
-  'wavelet-filter · Filtered spectrum', 'wavelet-filter · Restored price'];
+  'GET /api/desk/terminals/[^/]+/plots$': (query) => mock.plots(query, ['ma-cross', 'minimax', 'spectra-apart']) });
+const PANE_NAMES = ['RSI 14', 'Minimax · Fourier spectrum', 'spectra-apart · Wavelet spectrum',
+  'spectra-apart · Filtered spectrum', 'spectra-apart · Restored price'];
+// NOTE: Minimax and a robot of the scheme of docs/scheme_samples/wavelet-filter.msh: its two spectra, its price and
+// the restored price in one pane Waves. The mock answers with what the chart wrote last (puts) or with the given
+// scheme.
+const waves = (scheme) => {
+  const puts = [];
+  return { puts, mock: Object.assign({}, PAIR, { 'GET /api/desk/terminals$': [mock.schemePanes('wavelet-filter')],
+    'GET /api/desk/terminals/[^/]+/plots$': (query) => mock.plots(query, ['ma-cross', 'minimax', 'wavelet-filter']),
+    'GET /api/synapse/schemes/wavelet-filter$': () => puts.length ? puts[puts.length - 1] :
+      scheme || mock.SYNAPSE_WAVELET_FILTER,
+    'PUT /api/synapse/schemes/wavelet-filter$': (query, body) => {
+      puts.push(JSON.parse(body));
+      return { blocks: [], links: [] };
+    } }) };
+};
+const WAVES = waves();
+const WAVES_OFF = waves();
+const WAVES_PAGE = waves();
+const wavesOff = (...ids) => waves(Object.assign({}, mock.SYNAPSE_WAVELET_FILTER, {
+  blocks: mock.SYNAPSE_WAVELET_FILTER.blocks.map((block) => ids.includes(block.id) ?
+    Object.assign({}, block, { conf: Object.assign({}, block.conf, { Shown: false }) }) : block) }));
+const WAVES_PRICES = wavesOff('spectrum', 'filtered');
+const WAVES_NONE = wavesOff('spectrum', 'filtered', 'price', 'restored');
+const WAVE_PANES = ['RSI 14', 'Minimax · Fourier spectrum', 'wavelet-filter · Waves'];
 // NOTE: Minimax that trades the turns of its line has no band: its window is a shaded stretch.
 const TURNS = Object.assign({}, PAIR, { 'GET /api/desk/terminals/[^/]+/plots$': (query) =>
   mock.plots(query, ['ma-cross', 'minimax-turns']) });
@@ -318,6 +341,71 @@ const dragPane = (text, under, release) => async (page) => {
   } else if (await page.locator('.chart-pane-shade').count() !== 1 ||
     !(await page.locator('.chart-pane-drop').isVisible())) {
     throw new Error('a dragged pane must be shaded and the gap it goes to marked by a line');
+  }
+};
+
+// NOTE: The study of the chart and the result of the robot pane with the title, in the page.
+const PANE_RESULT = `const study = [...views.values()].find((view) => view.study && view.study.items).study;
+  const item = study.items.find((entry) => entry.guest && indicatorOf(entry.key).short.endsWith(pane));
+  const result = study.results.get(item.id);`;
+// NOTE: The curves of a pane must cover its whole width: their first points at its left edge, their last ones at
+// the right one.
+const acrossPane = (pane, titles) => async (page) => {
+  const found = await page.evaluate(new Function('[pane, titles]', `${PANE_RESULT}
+    return titles.map((title) => {
+      const part = result.parts.find((entry) => entry.name === title);
+      return part && part.places ? [part.places[0], part.places[part.places.length - 1]] : null;
+    });`), [pane, titles]);
+  if (found.some((ends) => !ends || ends[0] > 0.01 || ends[1] < 0.99)) {
+    throw new Error(`${titles.join(', ')} must lie across the pane ${pane}: ${JSON.stringify(found)}`);
+  }
+};
+// NOTE: The pane must be drawn in this format (decibel, price) with these parts. The switches of a scheme come
+// with its first reading: the pane is asked again for a while.
+const paneDrawn = (pane, format, names) => async (page) => {
+  let found = null;
+  for (let attempt = 0; attempt < 20; attempt++) {
+    found = await page.evaluate(new Function('pane', `${PANE_RESULT}
+      return { format: indicatorOf(item.key).format, names: result.parts.map((part) => part.name),
+        labels: (result.labels || []).map((label) => label[2]) };`), pane);
+    if (found.format === format && JSON.stringify(found.names) === JSON.stringify(names)) {
+      return;
+    }
+    await page.waitForTimeout(100);
+  }
+  throw new Error(`the pane ${pane} must be ${format} with ${JSON.stringify(names)}: ${JSON.stringify(found)}`);
+};
+// NOTE: Clicks the switch of an element in the open popover of the elements.
+const toggleElement = (title) => async (page) => {
+  await page.locator('.elements-popover .switch-row', { has: page.locator('.switch-label',
+    { hasText: new RegExp(`^${title}$`) }) }).locator('.switch').click();
+  await page.waitForTimeout(LAYOUT_PAUSE);
+};
+// NOTE: The switches of the open popover of the elements must be as given (title: on) and tell where they are kept.
+const switchesAre = (wanted, kept) => async (page) => {
+  const found = await page.evaluate(() => [...document.querySelectorAll('.elements-popover .switch-row')].map((row) =>
+    [row.querySelector('.switch-label').textContent, row.querySelector('.switch').getAttribute('aria-checked') ===
+      'true', row.querySelector('.switch-hint').textContent]));
+  const states = Object.fromEntries(found.map(([title, on]) => [title, on]));
+  if (JSON.stringify(states) !== JSON.stringify(wanted) || found.some((row) => !row[2].includes(kept))) {
+    throw new Error(`the switches must be ${JSON.stringify(wanted)} kept ${kept}: ${JSON.stringify(found)}`);
+  }
+};
+// NOTE: The scheme the chart wrote last must have these chart blocks on and off (id: Shown).
+const shownWritten = (puts, wanted) => async () => {
+  const last = puts[puts.length - 1];
+  const found = last ? Object.fromEntries(last.blocks.filter((block) => block.id in wanted)
+    .map((block) => [block.id, block.conf.Shown])) : null;
+  if (!found || Object.keys(wanted).some((id) => found[id] !== wanted[id])) {
+    throw new Error(`the scheme must be written with ${JSON.stringify(wanted)}: ${JSON.stringify(found)}`);
+  }
+};
+// NOTE: What the chart keeps of a robot in the browser must be off for these elements.
+const keptOff = (saved, off) => async (page) => {
+  const found = await page.evaluate((saved) => (JSON.parse(localStorage.getItem('metabox.chart.robots') ||
+    '{}')[saved] || {}).off, saved);
+  if (JSON.stringify(found) !== JSON.stringify(off)) {
+    throw new Error(`the robot '${saved}' must keep off ${JSON.stringify(off)}: ${JSON.stringify(found)}`);
   }
 };
 
@@ -973,7 +1061,7 @@ const scenes = [
     mock: PANES, size: TALL, run: steps(emulated, chart(EURUSD), robotLines(6),
       chipButton('Restored price', 'Move the pane up'), chipButton('Restored price', 'Move the pane up'),
       paneOrder([PANE_NAMES[0], PANE_NAMES[1], PANE_NAMES[4], PANE_NAMES[2], PANE_NAMES[3]]),
-      keptOrder('scheme:wavelet-filter/Restored price', 2), chipOf('Restored price')) },
+      keptOrder('scheme:spectra-apart/Restored price', 2), chipOf('Restored price')) },
   { group: 'Chart', name: 'chart-pane-drag-line',
     title: 'The spectrum of Minimax dragged by the name of its chip: the pane is shaded, the line is the gap ' +
       'under the restored price it goes to',
@@ -988,9 +1076,58 @@ const scenes = [
   { group: 'Chart', name: 'chart-pane-order-kept',
     title: 'A robot comes back to the place of its pane: the restored price was kept first',
     mock: PANES, size: TALL, storage: { 'metabox.chart.robots': JSON.stringify({
-      'scheme:wavelet-filter/Restored price': { placement: 'pane', order: 0 } }) },
+      'scheme:spectra-apart/Restored price': { placement: 'pane', order: 0 } }) },
     run: steps(emulated, chart(EURUSD), robotLines(6),
       paneOrder([PANE_NAMES[4], PANE_NAMES[0], PANE_NAMES[1], PANE_NAMES[2], PANE_NAMES[3]])) },
+  { group: 'Chart', name: 'chart-pane-waves',
+    title: 'One pane of the scheme wavelet-filter: both spectra in dB, the price and the restored price across the ' +
+      'whole width; the chip has the button of the elements',
+    mock: WAVES.mock, size: TALL, run: steps(emulated, chart(EURUSD), robotLines(4), paneOrder(WAVE_PANES),
+      acrossPane('Waves', ['Price', 'Restored price']), paneDrawn('Waves', 'decibel', ['Wavelet spectrum',
+        'Filtered spectrum', 'Price', 'Restored price']), chipOf('Waves')) },
+  { group: 'Chart', name: 'chart-pane-waves-light', title: 'One pane of the scheme wavelet-filter, light theme',
+    theme: 'themeModernLight', mock: WAVES.mock, size: TALL,
+    run: steps(emulated, chart(EURUSD), robotLines(4), paneOrder(WAVE_PANES)) },
+  { group: 'Chart', name: 'chart-pane-elements',
+    title: 'The button of the elements opens the switches of the pane: every chart block of the scheme keeps its ' +
+      'switch in the scheme',
+    mock: WAVES.mock, size: TALL, run: steps(emulated, chart(EURUSD), robotLines(4),
+      chipButton('Waves', 'Elements of the pane…'), switchesAre({ 'Wavelet spectrum': true,
+        'Filtered spectrum': true, Price: true, 'Restored price': true }, 'kept in the scheme')) },
+  { group: 'Chart', name: 'chart-pane-elements-off',
+    title: 'Both spectra switched off: the scheme is written with Shown false, the pane draws the two prices in ' +
+      'prices',
+    mock: WAVES_OFF.mock, size: TALL, run: steps(emulated, chart(EURUSD), robotLines(4),
+      chipButton('Waves', 'Elements of the pane…'), toggleElement('Wavelet spectrum'),
+      toggleElement('Filtered spectrum'), shownWritten(WAVES_OFF.puts, { spectrum: false, filtered: false,
+        price: true, restored: true }), switchesAre({ 'Wavelet spectrum': false, 'Filtered spectrum': false,
+        Price: true, 'Restored price': true }, 'kept in the scheme'),
+      paneDrawn('Waves', 'price', ['Price', 'Restored price'])) },
+  { group: 'Chart', name: 'chart-pane-waves-prices',
+    title: 'A scheme with its spectra off (Shown false): the pane draws the price and the restored price in ' +
+      'prices, the times of the window under them',
+    mock: WAVES_PRICES.mock, size: TALL, run: steps(emulated, chart(EURUSD), robotLines(4),
+      paneDrawn('Waves', 'price', ['Price', 'Restored price']), acrossPane('Waves', ['Price', 'Restored price'])) },
+  { group: 'Chart', name: 'chart-pane-elements-none',
+    title: 'Every element of the pane is off in the scheme: the pane stays and says so',
+    mock: WAVES_NONE.mock, size: TALL, run: steps(emulated, chart(EURUSD), robotLines(4),
+      paneDrawn('Waves', 'price', []), (page) => page.waitForFunction(() => [...document.querySelectorAll(
+        '.chart-chip-values')].some((values) => values.textContent.includes('every element is off')))) },
+  { group: 'Chart', name: 'chart-pane-elements-browser',
+    title: 'Minimax is not a scheme: its restored price over the prices is switched off and kept in this browser',
+    mock: WAVES.mock, size: TALL, run: steps(emulated, chart(EURUSD), robotLines(4),
+      chipButton(/^\s*Minimax\s*$/, 'Elements of the lines…'), toggleElement('Restored price'),
+      switchesAre({ 'Filtered price': true, 'Upper level – Lower level': true, 'Restored price': false },
+        'kept in this browser'), keptOff('minimax/', ['restored'])) },
+  { group: 'Chart', name: 'chart-pane-elements-page',
+    title: 'With the scheme open on its page the switch goes through the page: the block changes there and the ' +
+      'page saves the scheme',
+    mock: WAVES_PAGE.mock, size: TALL, run: steps(emulated, scheme('wavelet-filter'), chart(EURUSD), robotLines(4),
+      chipButton('Waves', 'Elements of the pane…'), toggleElement('Restored price'),
+      (page) => page.waitForFunction(() => views.get('scheme:wavelet-filter').graph.getNodes()
+        .find((node) => node.getData().id === 'restored').getData().conf.Shown === false),
+      (page) => page.waitForTimeout(800), shownWritten(WAVES_PAGE.puts, { spectrum: true, filtered: true,
+        price: true, restored: false })) },
   { group: 'Chart', name: 'chart-test-robot-spectrum-past',
     title: 'Test data: a chart scrolled back still shows the last window and spectrum of the robot',
     mock: PAIR, run: steps(emulated, chart(EURUSD), earlier(0.3)) },

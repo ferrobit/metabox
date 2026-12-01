@@ -1566,9 +1566,9 @@ const desk = (() => {
   // NOTE: What the robots of a chart draw on it: the lines they look at when they decide. A group is
   // the lines of one robot that share a place: over the prices (an empty pane) or in a pane of their
   // own. A line holds its value until its next point and up to the clock of the terminal. A spectrum
-  // (kind "spectrum") is a group of its own, not a line over time: `spectrum` is the last picture of the
-  // robot. A curve (kind "curve") is a line the robot draws anew as a whole: it joins the lines over the
-  // prices as `curves`, `last` is the last one. An area (kind "area") is the stretch of time the robot
+  // (kind "spectrum") is not a line over time: the spectra of a pane are its `spectra`, each the last picture
+  // of the robot (`spectrum` is the first one). A curve (kind "curve") is a line the robot draws anew as a
+  // whole: it joins the lines of its pane (over the prices without one) as `curves`, `last` is the last one. An area (kind "area") is the stretch of time the robot
   // works on: it joins the group over the prices as `zones`, each a line of its length in seconds at
   // every moment it ends at. A line with `fill` (the key of another line) makes a band with that line.
   // The chart shows what the robot has at its last tick, not at a moment of the screen: the earlier
@@ -1626,7 +1626,8 @@ const desk = (() => {
       if (shown.kind === "curve") {
         group.curves = [...(group.curves || []), { title: shown.title, last: shown }];
       } else {
-        Object.assign(group, { kind: "spectrum", format: "decibel", lines: [shown], spectrum: shown });
+        const spectra = [...(group.spectra || []), shown];
+        Object.assign(group, { kind: "spectrum", format: "decibel", lines: spectra, spectra, spectrum: spectra[0] });
       }
     }
     // NOTE: Two robots of one program on a chart are told apart by their magic numbers.

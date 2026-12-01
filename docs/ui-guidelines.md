@@ -317,6 +317,16 @@ One chart is one price plot with linked panes below it. The code is `ChartStudy`
   pane and fitted to its height: the pane is a picture of the data of the robot, not of the
   screen. The legend tells the period under the cursor and the period of the filter, in time; the
   hint of the values tells the window (from, to, length, samples). The switch "Lines of Robots" takes all of them away.
+- **A pane of a robot holds many elements** (`robotPicture`): spectra in dB below the loudest of
+  them on the scale of the first one, curves across the whole width by their times (fitted to the
+  height under a spectrum, in prices with the times at the bottom without one). An element that is
+  off keeps its color, the series of a part is named by the part (`<id>/<index>/<name>`), so a part
+  that takes another's place does not keep its area.
+- **Elements are switched, not removed.** A chip with two elements or more has the button
+  Elements (icon layers): a popover with a switch per line, band, spectrum and curve, a swatch of its
+  color and a hint of where the switch is kept: in the scheme (`Conf.Shown` of a chart block,
+  written through the open scheme page or by a read and a write of the file) or in this browser
+  (`off` of the choices of the robot). A pane with every element off stays and says so.
 - **Still pictures.** A picture that is not a line over time (the spectrum of FT, the pane of a
   robot) has its own hidden x axis from 0 to 1 in its pane (`still: true` in the result of
   `compute`, `Study.stills`, `stillPlaces`): a zoom or a scroll of the prices does not lay it out
@@ -334,7 +344,7 @@ One chart is one price plot with linked panes below it. The code is `ChartStudy`
   section, and the inputs of the mode follow it.
 - **The chip of a robot** has four buttons: hide, settings of the lines, inputs of the robot
   (the same dialog as the button of the strip), remove; in a pane the arrows that move it come
-  first.
+  first, then the button Elements when it has two elements or more.
 - **The robots of a chart live in a strip under its toolbar** (`RobotStrip`). Controls come
   first, on the left: stop or start, Inputs, the menu; then the name, the state, profit and
   trades. Settings are not written in a strip: the inputs of a robot are in the hint of its

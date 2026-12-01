@@ -73,6 +73,7 @@ const synapse = {
   loaded: false,
   loading: null,
   listeners: new Set(),
+  shown: new Map(),
 
   on(listener) {
     this.listeners.add(listener);
@@ -123,6 +124,79 @@ const synapse = {
 
   variant(block, type) {
     return block.variants.find((variant) => variant.type === type) || null;
+  },
+
+  // NOTE: The switches of the elements of a robot that runs a scheme of the editor (program "scheme:<name>"):
+  // `kept` are the blocks that keep theirs in the scheme (blocks with the setting Shown, chart blocks), `off`
+  // those of them that are off. Null for other robots. The scheme is read once; until it comes all is on.
+  shownOf(program) {
+    if (!program.startsWith("scheme:")) {
+      return null;
+    }
+    const name = program.slice("scheme:".length);
+    if (!this.shown.has(name)) {
+      this.shown.set(name, { kept: new Set(), off: new Set() });
+      Promise.all([api("GET", `/api/synapse/schemes/${encodeURIComponent(name)}`), this.loaded ? null : this.load()])
+        .then(([scheme]) => this.keepShown(name, scheme), () => {});
+    }
+    return this.shown.get(name);
+  },
+
+  keepShown(name, scheme) {
+    const kept = new Set();
+    const off = new Set();
+    for (const record of scheme.blocks || []) {
+      const block = this.block(record.block);
+      if (block && block.variants.some((variant) => variant.conf.some((field) => field.name === "Shown"))) {
+        kept.add(record.id);
+        if (record.conf && record.conf.Shown === false) {
+          off.add(record.id);
+        }
+      }
+    }
+    const old = this.shown.get(name);
+    const same = (one, two) => one.size === two.size && [...one].every((id) => two.has(id));
+    this.shown.set(name, { kept, off });
+    if (!old || !same(old.kept, kept) || !same(old.off, off)) {
+      eachView("chart", (view) => view.draw(false));
+    }
+  },
+
+  // NOTE: A switch of the chart writes Shown into the scheme: through its page when the page is open (its
+  // undo and its saving go on), else by a fresh read and a write of the file. A failure forgets what was read.
+  async setShown(program, id, shown) {
+    const name = program.slice("scheme:".length);
+    const state = this.shownOf(program);
+    const off = new Set(state.off);
+    if (shown) {
+      off.delete(id);
+    } else {
+      off.add(id);
+    }
+    this.shown.set(name, { kept: state.kept, off });
+    try {
+      const page = dock.getPanel(schemeId(name));
+      const view = page ? views.get(page.id) : null;
+      const node = view instanceof SchemeView && view.alive && !view.loading ?
+        view.graph.getNodes().find((cell) => cell.getData().id === id) : null;
+      if (node) {
+        view.setConf(node, Object.assign({}, node.getData().conf, { Shown: shown }));
+        return;
+      }
+      const path = `/api/synapse/schemes/${encodeURIComponent(name)}`;
+      const scheme = await api("GET", path);
+      const block = (scheme.blocks || []).find((record) => record.id === id);
+      if (!block) {
+        throw new Error(`no block '${id}' in the scheme`);
+      }
+      block.conf = Object.assign({}, block.conf, { Shown: shown });
+      await api("PUT", path, JSON.stringify(scheme));
+      this.keepShown(name, scheme);
+    } catch (error) {
+      this.shown.delete(name);
+      eachView("chart", (view) => view.draw(false));
+      throw error;
+    }
   },
 };
 
@@ -2484,6 +2558,9 @@ class SchemeView {
     const body = JSON.stringify(this.serialize());
     try {
       await api("PUT", `/api/synapse/schemes/${encodeURIComponent(this.params.name)}`, body);
+      if (synapse.shown.has(this.params.name)) {
+        synapse.keepShown(this.params.name, JSON.parse(body));
+      }
       this.status.classList.remove("error");
       this.sync();
       const entry = synapse.schemes.find((scheme) => scheme.name === this.params.name);

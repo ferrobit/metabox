@@ -282,16 +282,26 @@ The group Chart draws on the chart of the robot; its blocks have no outputs exce
   changes, NaN draws nothing.
 - `chart.Curve`: `Array[Point]` in, a whole line of the moment (`robot.Curve`):
   `Conf.Points` values (512) evenly in time over the series, each the price of the last point
-  not later. Over the prices, or in the linked pane; in a pane with a spectrum it is drawn as
-  the window of the spectrum (fitted to the height of the pane), as Minimax draws its window.
-  Drawn again when the series changed.
+  not later. Over the prices at their times, or in the linked pane across its whole width (the
+  curves of a pane lie by their times from the earliest start to the latest end). In a pane
+  with a spectrum the curves are fitted together to the height of the pane (the legend tells
+  the prices), as Minimax draws its window; without one the pane is in prices with the times
+  under it. Drawn again when the series changed.
 - `chart.Spectrum`: `Array[Wave]` in (`Fourier`, `Wavelet`, `Filter`, `Hann`), optional `Pane`
   and `Period` (`Double`, seconds: marked with a dashed line, `transform.Dip` gives one). The
   amplitudes `|Value|` go to `robot.Spectrum` from the longest period to the shortest one on a
   log scale; waves on another grid (the harmonics) are drawn through, 8 levels between two
   waves on a straight line in the log of the period. The chart labels the periods in time and
   shows dB below the strongest wave, down to -60. Its own pane, named by its title, when no
-  Pane is linked.
+  Pane is linked. A pane holds any number of spectra: all in dB below the loudest wave of them,
+  on the period scale of the first one that is on (a spectrum of another window stands at its
+  own periods); the first is filled, its `Period` is the marked one.
+- `Conf.Shown` (`true`) of `Line`, `Curve` and `Spectrum` is for the chart only: the engine
+  does not read it. The chip of a pane (or of the lines over the prices) with two elements or
+  more has the button Elements: a switch for every line, band, spectrum and curve. A switch of
+  a chart block of a scheme robot (`scheme:<name>`) writes `Shown` into the scheme (through
+  its page when the page is open); other elements (Minimax, the blocks of `cycles`, standard
+  schemes) keep the switch in the browser (`off` in `metabox.chart.robots`).
 
 ## Blocks of MA Cross
 
@@ -455,8 +465,8 @@ folder (`synapse.SchemeFileExtension`); a `.json` of that folder opens too.
     Open Anyway (Load Anyway) or Cancel.
 - Sample files lie in `docs/scheme_samples/`; `TestParseScheme_Samples` opens and runs each
   of them. `wavelet-filter.msh`: Bid, History (1 min), Wavelet (`Cycles` 8), a low pass at
-  1 min, Restore; the restored price is a curve in the pane Restored price, the spectra of the
-  wavelet and of the filter lie in panes of their own (a pane draws one spectrum).
+  1 min, Restore; one pane Waves holds the spectra of the wavelet and of the filter, the price
+  of the history and the restored price, each switched on and off by its `Shown`.
 
 The editor in the web UI (`pkg/gui/web/synapse.js`, AntV X6 and dagre in `vendor`):
 
@@ -547,8 +557,8 @@ position as side, volume and price; the tooltip has the whole value.
 - Inputs of a scheme robot in the Attach Robot dialog (now the values are in the scheme).
 - A detour runs along one straight channel; a channel that jogs in the gaps of the columns
   would keep long links nearer to the blocks they join.
-- A pane holds one spectrum: a second `chart.Spectrum` linked to the same Pane is not drawn,
-  and a `chart.Line` in a pane with a spectrum is not drawn either (curves are, as its window).
+- Lines over time and still pictures do not share a pane: a `chart.Line` in a pane with a
+  spectrum is not drawn, a curve in a pane with lines lies at its times, not across the pane.
 - Saved schemes with the old one-operand math blocks (`math.Abs`, `math.Sqrt`, ...) show a
   missing block: replace it by `math.Function` with that formula.
 - `cycles` and `trade.Swing` copy Minimax as it is; they go once the small blocks do its work.

@@ -9,10 +9,12 @@ import (
 
 // NOTE: Line draws its input on the chart of the robot: over the prices, or in the pane of the
 // Pane block it is linked to. The title is the name of the block when Title is empty. A point is
-// added when the value changes, NaN draws nothing.
+// added when the value changes, NaN draws nothing. Shown is for the chart: whether it shows the
+// line; the switch of the line on the chart writes it into the scheme.
 type Line struct {
 	Conf struct {
 		Title string
+		Shown bool `default:"true"`
 	}
 	In struct {
 		In   *synapse.Double

@@ -5,14 +5,16 @@ import (
 	"orion.io/tools/metabox/pkg/synapse"
 )
 
-// NOTE: Curve draws a series of points as a whole line of the moment: over the prices, or in the
-// pane of the Pane block it is linked to (where a spectrum is, as the window of the spectrum).
-// Points values lie evenly in time from the first point to the last one, each the price of the
-// last point not later. The chart shows the curve of the moment on the screen.
+// NOTE: Curve draws a series of points as a whole line of the moment: over the prices at their
+// times, or across the whole width of the pane of the Pane block it is linked to. Points values
+// lie evenly in time from the first point to the last one, each the price of the last point not
+// later. The chart shows the curve of the moment on the screen. Shown is for the chart: whether it
+// shows the curve; the switch of the curve on the chart writes it into the scheme.
 type Curve struct {
 	Conf struct {
 		Title  string
-		Points int `default:"512" min:"2" max:"4096"`
+		Points int  `default:"512" min:"2" max:"4096"`
+		Shown  bool `default:"true"`
 	}
 	In struct {
 		In   *synapse.Array[synapse.Point]

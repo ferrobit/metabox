@@ -6,6 +6,29 @@ The running plan of the current work: every request and every remark found
 on the way goes here first. Done items stay until the next commit, then
 move to the sections below.
 
+### Now: many elements in one pane, switched on and off (2026-12-01)
+
+Asked: the restored price across the whole width of the pane; the
+original price, the spectra and other elements in the same pane; a
+toolbar button with a drop-down of switches turns each on and off; the
+state is kept in the scheme of the robot.
+
+- [x] A pane of spectra or curves is a still picture: curves across the
+      whole width by their times; several spectra in dB below the loudest
+      one, on the scale of the first; curves alone are drawn in prices.
+- [x] `Conf.Shown` (default true) of `chart.Line`, `Curve`, `Spectrum`.
+- [x] Chip button Elements (layers): a popover with a switch for every
+      line, band, spectrum and curve; a scheme robot writes `Shown` into
+      the scheme (through its open page or GET + PUT), other robots and
+      standard schemes keep `off` in `metabox.chart.robots`.
+- [x] Sample `wavelet-filter.msh`: one pane Waves with both spectra, the
+      price and the restored price.
+- [x] Stand scenes: `chart-pane-waves*`, `chart-pane-elements*` (8).
+- [ ] Lines over time and still pictures in one pane (a `chart.Line`
+      next to a spectrum is not drawn).
+- [ ] The chart reads the switches of a scheme once: a scheme changed in
+      another window (or on disk) shows its switches after a reload.
+
 ### Now: titles and order of the panes under the chart (2026-12-01)
 
 Asked: a pane under the prices names the robot, the title of the

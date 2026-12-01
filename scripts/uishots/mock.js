@@ -675,18 +675,19 @@ function waiting(wait) {
   return base;
 }
 
-// NOTE: The same bench with a robot of the scheme wavelet-filter next to Minimax: it draws in three panes of
-// its own (see schemeSpectra).
-function schemePanes() {
+// NOTE: The same bench with a robot of a scheme next to Minimax: spectra-apart draws in three panes of its own
+// (see schemeSpectra), wavelet-filter in one (see wavesSpectra).
+function schemePanes(name) {
   const base = pair();
-  const robot = { id: 'bot-5006', program: 'scheme:wavelet-filter', symbol: 'EURUSD', timeframe: 'M1', magic: 5006,
-    inputs: {}, stopped: false };
+  const program = name || 'spectra-apart';
+  const robot = { id: name ? 'bot-5007' : 'bot-5006', program: `scheme:${program}`, symbol: 'EURUSD',
+    timeframe: 'M1', magic: name ? 5007 : 5006, inputs: {}, stopped: false };
   return Object.assign(base, { robots: [...base.robots, robot],
-    instances: [...base.instances, Object.assign({ name: 'wavelet-filter', state: 'running', error: '', wait: '',
+    instances: [...base.instances, Object.assign({ name: program, state: 'running', error: '', wait: '',
       started: DESK_TIME - 90 * 60000, first: 0, trades: 0, wins: 0, profit: 0, drawdown: 0, curve: [] }, robot)] });
 }
 
-// NOTE: What the scheme wavelet-filter draws: the spectrum of its wavelet, the same waves after a low pass and the
+// NOTE: What the scheme spectra-apart draws: the spectrum of its wavelet, the same waves after a low pass and the
 // price restored from them, each in a pane of its own.
 function schemeSpectra() {
   const spectrum = spectrumAt(DESK_TIME);
@@ -696,6 +697,16 @@ function schemeSpectra() {
     pane: 'Filtered spectrum', levels: spectrum.levels.map((level, point) =>
       round(level / Math.sqrt(1 + (point / 300) ** 8), 6)) });
   return [spectrum, filtered, Object.assign(curveAt(DESK_TIME), { title: 'Restored', pane: 'Restored price' })];
+}
+
+// NOTE: What the scheme of docs/scheme_samples/wavelet-filter.msh draws: the same two spectra, the price of its
+// history and the price restored from the filtered waves, all in its pane Waves. The keys are the ids of its chart
+// blocks.
+function wavesSpectra() {
+  const [spectrum, filtered] = schemeSpectra();
+  return [Object.assign(spectrum, { pane: 'Waves' }), Object.assign(filtered, { pane: 'Waves' }),
+    Object.assign(windowAt(DESK_TIME), { key: 'price', title: 'Price', pane: 'Waves' }),
+    Object.assign(curveAt(DESK_TIME), { title: 'Restored price', pane: 'Waves' })];
 }
 
 // NOTE: The Fourier spectrum Minimax had at a moment, with the period it picked at the first dip: the
@@ -900,8 +911,10 @@ function plots(query, programs) {
     Object.assign({ key: 'fast', title: 'Fast average 12', pane: '', format: 'price' }, smooth(1 / 60)),
     Object.assign({ key: 'slow', title: 'Slow average 48', pane: '', format: 'price' }, smooth(1 / 240))] },
   minimax: minimax(true), 'minimax-turns': minimax(false),
-  'wavelet-filter': { robot: 'bot-5006', program: 'scheme:wavelet-filter', name: 'wavelet-filter', symbol: 'EURUSD',
-    plots: [], spectra: schemeSpectra() } };
+  'spectra-apart': { robot: 'bot-5006', program: 'scheme:spectra-apart', name: 'spectra-apart', symbol: 'EURUSD',
+    plots: [], spectra: schemeSpectra() },
+  'wavelet-filter': { robot: 'bot-5007', program: 'scheme:wavelet-filter', name: 'wavelet-filter', symbol: 'EURUSD',
+    plots: [], spectra: wavesSpectra() } };
   return { epoch: PLOT_EPOCH, time: DESK_TIME, robots: (programs || ['ma-cross']).map((name) => all[name]) };
 }
 
@@ -1739,7 +1752,10 @@ const SYNAPSE_BLOCKS = [
     variants: [
       {
         type: 'chart.Line',
-        conf: [{ name: 'Title', type: 'string', kind: 'string', default: '', factory: '' }],
+        conf: [
+          { name: 'Title', type: 'string', kind: 'string', default: '', factory: '' },
+          { name: 'Shown', type: 'bool', kind: 'bool', default: true, factory: true },
+        ],
         in: [
           { name: 'In', type: '*quote.Double', kind: 'ptr' },
           { name: 'Pane', type: '*synapse.Pane', kind: 'ptr', optional: true },
@@ -1758,6 +1774,7 @@ const SYNAPSE_BLOCKS = [
         conf: [
           { name: 'Title', type: 'string', kind: 'string', default: '', factory: '' },
           { name: 'Points', type: 'int', kind: 'int', default: 512, factory: 512, min: 2, max: 4096 },
+          { name: 'Shown', type: 'bool', kind: 'bool', default: true, factory: true },
         ],
         in: [
           { name: 'In', type: '*synapse.Array[quote.Point]', kind: 'ptr' },
@@ -1774,7 +1791,10 @@ const SYNAPSE_BLOCKS = [
     variants: [
       {
         type: 'chart.Spectrum',
-        conf: [{ name: 'Title', type: 'string', kind: 'string', default: '', factory: '' }],
+        conf: [
+          { name: 'Title', type: 'string', kind: 'string', default: '', factory: '' },
+          { name: 'Shown', type: 'bool', kind: 'bool', default: true, factory: true },
+        ],
         in: [
           { name: 'In', type: '*synapse.Array[synapse.Wave]', kind: 'ptr' },
           { name: 'Pane', type: '*synapse.Pane', kind: 'ptr', optional: true },
@@ -1989,13 +2009,18 @@ const SYNAPSE_STANDARD_MINIMAX = {
   ],
 };
 
+// NOTE: The scheme of the sample file, as the server reads it.
+const SYNAPSE_WAVELET_FILTER = JSON.parse(require('fs').readFileSync(require('path').join(__dirname, '..', '..',
+  'docs', 'scheme_samples', 'wavelet-filter.msh'), 'utf8'));
+
 const ROUTES = [
   ['GET', /^\/api\/synapse\/blocks$/, () => SYNAPSE_BLOCKS],
   ['PUT', /^\/api\/synapse\/blocks\/[^/]+\/defaults$/, () => SYNAPSE_BLOCKS],
   ['DELETE', /^\/api\/synapse\/blocks\/[^/]+\/defaults$/, () => SYNAPSE_BLOCKS],
   ['GET', /^\/api\/synapse\/schemes$/, () => SYNAPSE_SCHEMES],
   ['GET', /^\/api\/synapse\/schemes\/([^/]+)$/, (match) =>
-    ({ Minimax: SYNAPSE_MINIMAX, 'Waves lab': SYNAPSE_WAVES })[decodeURIComponent(match[1])] ||
+    ({ Minimax: SYNAPSE_MINIMAX, 'Waves lab': SYNAPSE_WAVES,
+      'wavelet-filter': SYNAPSE_WAVELET_FILTER })[decodeURIComponent(match[1])] ||
     { blocks: [], links: [] }],
   ['PUT', /^\/api\/synapse\/schemes\/[^/]+$/, () => ({ blocks: [], links: [] })],
   ['DELETE', /^\/api\/synapse\/schemes\/[^/]+$/, () => ({})],
@@ -2103,6 +2128,6 @@ function respond(method, url, overrides, delivered, body) {
   return { status: UNKNOWN_STATUS, json: { error: `no mock for ${key}` } };
 }
 
-module.exports = { respond, SYNAPSE_MA_CROSS, SYNAPSE_STANDARD_MINIMAX, UNKNOWN_STATUS, benchmarkStatus, jobStatus, webStatus, emulator, bench, broke, stopped, pair, waiting, schemePanes, plots, spectra, planFor,
+module.exports = { respond, SYNAPSE_MA_CROSS, SYNAPSE_STANDARD_MINIMAX, UNKNOWN_STATUS, benchmarkStatus, jobStatus, webStatus, emulator, bench, broke, stopped, pair, waiting, schemePanes, plots, SYNAPSE_WAVELET_FILTER, spectra, planFor,
   schemeRobot, schemeState, parseScheme,
   MESSAGES, PROVIDERS, PLAN, SETTINGS };

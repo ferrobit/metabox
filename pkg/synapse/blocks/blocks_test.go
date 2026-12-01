@@ -898,7 +898,9 @@ func TestNewRegistry_Blocks(t *testing.T) {
 		require.Equal(t, "*"+catalog[6].Variants[0].Out[0].Type, catalog[33].Variants[0].In[0].Type)
 		require.Equal(t, "*"+catalog[7].Variants[0].Out[0].Type, catalog[33].Variants[0].In[0].Type)
 		require.Empty(t, catalog[33].Variants[0].Out)
-		require.Len(t, catalog[33].Variants[0].Conf, 1)
+		require.Len(t, catalog[33].Variants[0].Conf, 2)
+		require.Equal(t, []string{"Shown", "true"}, []string{catalog[33].Variants[0].Conf[1].Name,
+			string(catalog[33].Variants[0].Conf[1].Default)})
 		require.Equal(t, []bool{false, true, true}, []bool{catalog[33].Variants[0].In[0].Optional,
 			catalog[33].Variants[0].In[1].Optional, catalog[33].Variants[0].In[2].Optional})
 		require.Equal(t, "*"+catalog[30].Variants[0].Out[0].Type, catalog[33].Variants[0].In[1].Type)
@@ -1126,7 +1128,7 @@ func TestParseScheme_Samples(t *testing.T) {
 		for _, plot := range picture.plots {
 			panes = append(panes, plot.Pane)
 		}
-		require.Equal(t, []string{"Wavelet spectrum", "Filtered spectrum", "Restored price"}, panes)
+		require.Equal(t, []string{"Waves", "Waves", "Waves", "Waves"}, panes)
 		block, _ := engine.Find("restore")
 		restored := &block.(*transform.Restore).Out.Out
 		slow := func(seconds float64) float64 {

@@ -808,44 +808,111 @@ function robotIndicator(group) {
   let indicator = ROBOT_INDICATORS.get(group.id);
   if (!indicator) {
     indicator = { key: group.id, robot: true, inputs: [],
-      compute: (source) => indicator.plots.spectrum ? robotSpectrum(indicator.plots) : robotLines(source,
-        indicator.plots) };
+      compute: (source) => indicator.still ? robotPicture(indicator.plots) : robotLines(source, indicator.plots) };
     ROBOT_INDICATORS.set(group.id, indicator);
   }
+  const spectra = group.spectra || [];
   const curves = group.curves || [];
-  const titles = [...group.lines, ...curves].map((plot) => plot.title).join(", ");
-  const spectrum = !!group.spectrum;
+  const elements = robotElements(group);
+  const titles = elements.map((entry) => entry.title).join(", ");
+  // NOTE: A pane of spectra or of curves alone is a still picture across its width (see robotPicture): in dB
+  // while one of its spectra is on, in prices when only its curves are.
+  const still = !!group.pane && (spectra.length > 0 || curves.length > 0 && group.lines.length === 0);
+  const shown = robotFilter(group);
+  const decibels = still && spectra.some((entry) => shown(entry.key));
   const program = group.program || "";
   const scheme = program.startsWith("scheme:") ? "scheme" : program.startsWith("standard:") ? "standard" : "";
   const schemeName = scheme === "scheme" ? program.slice("scheme:".length) : group.name;
   // NOTE: The chip of a robot tells whose lines these are and what they are: the name of the robot (a robot
   // that runs a scheme has the mark of the scheme before it) and, in a pane, the title of the pane.
-  return Object.assign(indicator, { plots: group, short: group.pane ? `${group.name} · ${group.pane}` : group.name,
-    scheme, schemeName, title: group.pane ? `${group.name}: ${group.pane}` : `${group.name}: lines over the prices`,
-    group: group.pane ? "pane" : "price", format: group.format,
-    bounds: spectrum ? [SPECTRUM_FLOOR, 0] : undefined,
-    about: (spectrum ? "The window of the robot (thin line) and the spectrum it computed from it, in dB. The " +
-      "dashed line is the period of its filter." :
-      `Drawn by the robot: ${titles}${(group.zones || []).length > 0 ?
-        "; its window is the brighter stretch of its band, or a shaded stretch of the prices" : ""}.`) +
-      (scheme ? ` The robot runs the ${scheme === "standard" ? "standard " : ""}scheme “${schemeName}”.` : "") });
+  return Object.assign(indicator, { plots: group, elements, still, short: group.pane ?
+    `${group.name} · ${group.pane}` : group.name,
+  scheme, schemeName, title: group.pane ? `${group.name}: ${group.pane}` : `${group.name}: lines over the prices`,
+  group: group.pane ? "pane" : "price", format: decibels ? "decibel" : still ? "price" : group.format,
+  bounds: decibels ? [SPECTRUM_FLOOR, 0] : undefined,
+  about: (still ? `The last picture of the robot across the pane: ${titles}. ${spectra.length > 0 ?
+    "The spectra are in dB below the loudest wave, the curves are fitted to the height of the pane; the " +
+    "dashed line is the period of its filter." : "The curves are in prices, the oldest point on the left."}` :
+    `Drawn by the robot: ${titles}${(group.zones || []).length > 0 ?
+      "; its window is the brighter stretch of its band, or a shaded stretch of the prices" : ""}.`) +
+    (scheme ? ` The robot runs the ${scheme === "standard" ? "standard " : ""}scheme “${schemeName}”.` : "") +
+    (elements.length > 1 ? " Its elements are switched on and off by the button of the layers." : "") });
+}
+
+// NOTE: The elements of a group of a robot that are switched on and off one by one, in the order of their
+// colors: its lines (a band with the line it fills up to, by the titles of both) or its spectra, then its curves.
+function robotElements(group) {
+  const fills = new Map(group.lines.filter((plot) => plot.fill).map((plot) => [plot.fill, plot]));
+  const lines = group.spectra ? group.spectra.map((plot) => ({ key: plot.key, title: plot.title, kind: "spectrum" })) :
+    group.lines.filter((plot) => !plot.fill).map((plot) => fills.has(plot.key) ? { key: plot.key,
+      title: `${fills.get(plot.key).title} – ${plot.title}`, kind: "band" } :
+      { key: plot.key, title: plot.title, kind: "line" });
+  return [...lines, ...(group.curves || []).map((curve) => ({ key: curve.last.key, title: curve.title,
+    kind: "curve" }))];
+}
+
+// NOTE: Which elements of a robot are on. A chart block of a scheme keeps its switch in the scheme (its setting
+// Shown, see synapse.shownOf); the other elements, the standard schemes among them, keep theirs in this browser
+// with the choices of the robot (`off`).
+function robotFilter(group) {
+  const scheme = synapse.shownOf(group.program || "");
+  const off = new Set((robotChoices()[group.saved] || {}).off || []);
+  return (key) => scheme && scheme.kept.has(key) ? !scheme.off.has(key) : !off.has(key);
+}
+
+function robotKept(group, key) {
+  const scheme = synapse.shownOf(group.program || "");
+  return !!scheme && scheme.kept.has(key);
+}
+
+async function setRobotShown(group, key, shown) {
+  if (robotKept(group, key)) {
+    try {
+      await synapse.setShown(group.program, key, shown);
+    } catch (error) {
+      log(`The scheme of ${group.name} is not saved: ${error.message}`, "error");
+    }
+  } else {
+    const kept = robotChoices();
+    const choice = kept[group.saved] || {};
+    const off = new Set(choice.off || []);
+    if (shown) {
+      off.delete(key);
+    } else {
+      off.add(key);
+    }
+    kept[group.saved] = Object.assign({}, choice, { off: [...off] });
+    chartStore(CHART_ROBOT_KEY, kept);
+  }
+  eachView("chart", (view) => view.draw(false));
 }
 
 // NOTE: The lines of a robot over time. A line that names another one to fill up to (`fill`) makes a
 // band with it: the space between the two is filled along the whole length, the window of the robot
-// (its area) in another color. A single line that is not a band is colored by its direction.
+// (its area) in another color. A single line that is not a band is colored by its direction. An element
+// that is off keeps its color for when it is on again.
 function robotLines(source, plots) {
+  const shown = robotFilter(plots);
   const fills = new Map(plots.lines.filter((plot) => plot.fill).map((plot) => [plot.fill, plot]));
-  const shown = plots.lines.filter((plot) => !plot.fill);
-  const single = shown.filter((plot) => !fills.has(plot.key)).length === 1;
+  const lines = plots.lines.filter((plot) => !plot.fill);
+  const single = lines.filter((plot) => !fills.has(plot.key)).length === 1;
   const zones = (plots.zones || []).map(robotZone);
   const values = (plot) => robotValues(source, plot, plots.clock);
-  return { parts: [...shown.map((plot, index) => fills.has(plot.key) ?
-    { kind: "band", name: "Band", values: values(plot), upper: values(fills.get(plot.key)), color: index,
-      window: zones.find(Boolean) || null } :
-    line(plot.title, values(plot), { color: index, colored: !plots.pane && single })),
-  ...(plots.curves || []).map((curve, index) => line(curve.title, robotCurve(source, curve.last),
-    { color: shown.length + index, style: { type: "dashed", width: 1.25 } }))], zones };
+  const parts = [];
+  lines.forEach((plot, index) => {
+    if (shown(plot.key)) {
+      parts.push(fills.has(plot.key) ? { kind: "band", name: "Band", values: values(plot),
+        upper: values(fills.get(plot.key)), color: index, window: zones.find(Boolean) || null } :
+        line(plot.title, values(plot), { color: index, colored: !plots.pane && single }));
+    }
+  });
+  (plots.curves || []).forEach((curve, index) => {
+    if (shown(curve.last.key)) {
+      parts.push(line(curve.title, robotCurve(source, curve.last), { color: lines.length + index,
+        style: { type: "dashed", width: 1.25 } }));
+    }
+  });
+  return { parts, zones };
 }
 
 // NOTE: A curve of a robot is a whole line for one moment: its values lie evenly in time over the `span`
@@ -867,83 +934,140 @@ function robotCurve(source, shown) {
   return result;
 }
 
-// NOTE: The spectrum of a robot is drawn like the indicator FT: the frequencies from 1 to `top` waves per
-// window of the robot lie on a log scale over the width of the pane, the levels are in dB below the
-// strongest wave. The period the robot picked gets a marked label with a line across the pane. The
-// picture is the last one of the robot: what it has at its last tick, wherever the chart is scrolled to.
-// The periods are told in time: the window of the robot covers `span` milliseconds. The picture is still
-// (see stillPlaces): a zoom or a move of the prices does not touch it.
-function robotSpectrum(plots) {
-  const shown = plots.spectrum;
-  const levels = shown.levels;
-  const points = levels.length;
-  const values = emptySeries(points);
-  const parts = [line(shown.title, values, { area: true }), ...(plots.curves || []).map((curve, index) =>
-    robotWindow(curve.title, curve.last, index + 1))];
-  if (points < 2 || !(shown.top > 1)) {
-    return { still: true, parts, labels: [], note: () => "no spectrum yet" };
+// NOTE: A pane of a robot with spectra or curves is a still picture (see stillPlaces) of what the robot has at
+// its last tick, wherever the chart is scrolled to: a zoom or a move of the prices does not touch it. Its
+// spectra are drawn like the indicator FT: the frequencies from 1 to `top` waves per window of the first
+// spectrum that is on lie on a log scale over the width of the pane, the levels are in dB below the loudest
+// wave of them all, a spectrum of another window stands at its own periods on that scale. The period the
+// first spectrum picked gets a marked label with a line across the pane. The periods are told in time when
+// the window covers `span` milliseconds. Its curves lie over the whole width (see robotCurves).
+function robotPicture(plots) {
+  const shown = robotFilter(plots);
+  const spectra = [];
+  const curves = [];
+  (plots.spectra || []).forEach((entry, index) => shown(entry.key) && spectra.push([entry, index]));
+  (plots.curves || []).forEach((curve, index) => shown(curve.last.key) &&
+    curves.push([curve.last, (plots.spectra || []).length + index]));
+  if (spectra.length === 0 && curves.length === 0) {
+    return { still: true, parts: [], labels: [], note: () => "every element is off" };
   }
-  const step = shown.span > 0 && shown.window > 0 ? shown.span / shown.window : 0;
-  const count = (period) => `${formatPeriod(period)} ${shown.unit}`;
-  const text = (period) => step > 0 ? formatDuration(period * step) : count(period);
-  const frequencyAt = (place) => shown.top ** place;
+  const windows = robotCurves(curves, spectra.length > 0);
+  const inside = (place) => place >= 0 && place <= 1;
+  if (spectra.length === 0) {
+    return { still: true, parts: windows.parts, labels: windows.labels,
+      note: (place) => inside(place) ? windows.clock(windows.at(place)) : "", detail: () => windows.about };
+  }
+  const usable = spectra.filter(([entry]) => entry.levels.length > 1 && entry.top > 1);
+  if (usable.length === 0) {
+    return { still: true, parts: windows.parts, labels: [], note: () => "no spectrum yet" };
+  }
+  const main = usable[0][0];
   let loudest = 0;
-  for (const level of levels) {
-    loudest = Math.max(loudest, level);
+  for (const [entry] of usable) {
+    for (const level of entry.levels) {
+      loudest = Math.max(loudest, level);
+    }
   }
-  for (let point = 0; point < points; point++) {
-    values[point] = loudest > 0 ? Math.max(SPECTRUM_FLOOR, 20 * Math.log10(levels[point] / loudest)) :
-      SPECTRUM_FLOOR;
-  }
+  const parts = usable.map(([entry, color], order) => {
+    const values = emptySeries(entry.levels.length);
+    for (let point = 0; point < values.length; point++) {
+      values[point] = loudest > 0 ? Math.max(SPECTRUM_FLOOR, 20 * Math.log10(entry.levels[point] / loudest)) :
+        SPECTRUM_FLOOR;
+    }
+    return line(entry.title, values, order === 0 ? { color, area: true } :
+      { color, places: spectrumPlaces(main, entry), style: { width: 1.25 } });
+  });
+  const step = main.span > 0 && main.window > 0 ? main.span / main.window : 0;
+  const count = (period) => `${formatPeriod(period)} ${main.unit}`;
+  const text = (period) => step > 0 ? formatDuration(period * step) : count(period);
+  const frequencyAt = (place) => main.top ** place;
   const labels = [];
   let marked = NaN;
-  if (shown.picked > 0) {
-    marked = Math.min(1, Math.max(0, Math.log(shown.window / shown.picked) / Math.log(shown.top)));
-    labels.push([marked, 0, text(shown.picked), 1]);
+  if (main.picked > 0) {
+    marked = Math.min(1, Math.max(0, Math.log(main.window / main.picked) / Math.log(main.top)));
+    labels.push([marked, 0, text(main.picked), 1]);
   }
   // NOTE: A label of the scale that would stand under the marked one gives way to it.
   for (let tick = 0; tick < SPECTRUM_TICKS; tick++) {
     const place = tick / (SPECTRUM_TICKS - 1);
     if (!(Math.abs(place - marked) <= ROBOT_LABEL_GAP)) {
-      labels.push([place, 0, step > 0 ? text(shown.window / frequencyAt(place)) :
-        formatPeriod(shown.window / frequencyAt(place)), 0]);
+      labels.push([place, 0, step > 0 ? text(main.window / frequencyAt(place)) :
+        formatPeriod(main.window / frequencyAt(place)), 0]);
     }
   }
   // NOTE: The legend is short: the period under the cursor and the period of the filter. The hint of the
   // values tells the rest: why there is no filter and the window the prices cover.
-  const clock = (time) => new Date(time).toISOString().slice(11, 19);
-  const window = step > 0 ? ` · window ${clock(shown.time - shown.span)}–${clock(shown.time)}, ${
-    formatDuration(shown.span)}, ${count(shown.window)}` : "";
-  const picked = shown.picked > 0 ? `filter ${text(shown.picked)}` : "no filter";
-  const whole = `${shown.picked > 0 ? `filter at the period of ${text(shown.picked)}` :
+  const window = step > 0 ? ` · window ${windows.clock(main.time - main.span)}–${windows.clock(main.time)}, ${
+    formatDuration(main.span)}, ${count(main.window)}` : "";
+  const picked = main.picked > 0 ? `filter ${text(main.picked)}` : "no filter";
+  const whole = `${main.picked > 0 ? `filter at the period of ${text(main.picked)}` :
     "no filter: no dip in the spectrum yet, or the smoothing is off"}${window}`;
-  const inside = (place) => place >= 0 && place <= 1;
-  return { still: true, parts, labels,
-    note: (place) => inside(place) ? `${text(shown.window / frequencyAt(place))} · ${picked}` : picked,
-    detail: (place) => inside(place) ? `Period under the cursor: ${text(shown.window / frequencyAt(place))} · ` +
+  return { still: true, parts: [...parts, ...windows.parts], labels,
+    note: (place) => inside(place) ? `${text(main.window / frequencyAt(place))} · ${picked}` : picked,
+    detail: (place) => inside(place) ? `Period under the cursor: ${text(main.window / frequencyAt(place))} · ` +
       `${whole}` : whole };
 }
 
-// NOTE: The window of a robot in the pane of its spectrum: the prices the spectrum was computed from, laid
-// over the whole width of the pane and fitted to its height, the oldest on the left. It is a picture of the
-// data of the robot, not of the screen; the legend tells the real price under the cursor.
-function robotWindow(title, shown, color) {
-  const levels = shown.levels;
-  const values = emptySeries(levels.length);
-  const prices = emptySeries(levels.length);
+// NOTE: The places of the points of a spectrum on the scale of the first one (`main`): by their periods in
+// time when both windows tell their spans, else in the units of the windows. The same window: no places,
+// the points lie evenly.
+function spectrumPlaces(main, entry) {
+  const count = entry.levels.length;
+  if (entry.top === main.top && entry.window === main.window && entry.span === main.span) {
+    return undefined;
+  }
+  const step = (shown) => shown.span > 0 && shown.window > 0 ? shown.span / shown.window : 0;
+  const scale = step(entry) > 0 && step(main) > 0 ? step(entry) / step(main) : 1;
+  const result = new Float64Array(count);
+  for (let point = 0; point < count; point++) {
+    const period = entry.window / entry.top ** (point / (count - 1)) * scale;
+    result[point] = Math.log(main.window / period) / Math.log(main.top);
+  }
+  return result;
+}
+
+// NOTE: The curves of a pane ([curve, color]) lie by their times over the whole width of the pane, from the
+// earliest start of them to the latest end, the oldest point on the left. Under a spectrum (`fitted`) they
+// are fitted together into the height of the pane and the legend tells their real prices; without one they
+// are drawn in prices with the times of the stretch under them.
+function robotCurves(curves, fitted) {
+  let start = Infinity;
+  let end = -Infinity;
   let low = Infinity;
   let high = -Infinity;
-  for (const level of levels) {
-    low = Math.min(low, level);
-    high = Math.max(high, level);
+  for (const [curve] of curves) {
+    start = Math.min(start, curve.time - curve.span);
+    end = Math.max(end, curve.time);
+    for (const level of curve.levels) {
+      low = Math.min(low, curve.base + level);
+      high = Math.max(high, curve.base + level);
+    }
   }
+  const width = end > start ? end - start : 1;
   const height = high > low ? high - low : 1;
-  for (let point = 0; point < levels.length; point++) {
-    prices[point] = shown.base + levels[point];
-    values[point] = SPECTRUM_FLOOR * (WINDOW_EDGE + (1 - 2 * WINDOW_EDGE) * (1 - (levels[point] - low) / height));
+  const clock = (time) => new Date(time).toISOString().slice(11, 19);
+  const at = (place) => start + place * width;
+  const parts = curves.map(([curve, color]) => {
+    const count = curve.levels.length;
+    const prices = emptySeries(count);
+    const values = emptySeries(count);
+    const places = new Float64Array(count);
+    for (let point = 0; point < count; point++) {
+      prices[point] = curve.base + curve.levels[point];
+      places[point] = (curve.time - curve.span * (1 - point / Math.max(1, count - 1)) - start) / width;
+      values[point] = fitted ? SPECTRUM_FLOOR * (WINDOW_EDGE + (1 - 2 * WINDOW_EDGE) * (1 - (prices[point] - low) /
+        height)) : prices[point];
+    }
+    return line(curve.title, values, fitted ? { places, shown: prices, format: "price", color, under: true,
+      style: { width: 1.25, opacity: 0.9 } } : { places, color });
+  });
+  const labels = [];
+  for (let tick = 0; curves.length > 0 && !fitted && end > start && tick < SPECTRUM_TICKS; tick++) {
+    const place = tick / (SPECTRUM_TICKS - 1);
+    labels.push([place, low, clock(at(place)), 0]);
   }
-  return line(title, values, { shown: prices, format: "price", color, under: true,
-    style: { width: 1.25, opacity: 0.9 } });
+  return { parts, labels, clock, at, about: end > start ? `Curves of ${clock(start)}–${clock(end)}, ${
+    formatDuration(end - start)}` : "" };
 }
 
 // NOTE: The stretch of time a robot works on now (an area of the robot, see desk.chartPlots): [start, end]
@@ -968,6 +1092,27 @@ function cutSeries(time, values, stretch) {
     met = met || within;
   }
   return { inside, outside };
+}
+
+// NOTE: The point of a part with places of its own (see robotCurves) that is the nearest to a place of its
+// pane; -1 out of the stretch of the part.
+function nearestPlace(places, place) {
+  const last = places.length - 1;
+  const gap = last > 0 ? (places[last] - places[0]) / last : 0;
+  if (last < 0 || place < places[0] - gap / 2 || place > places[last] + gap / 2) {
+    return -1;
+  }
+  let low = 0;
+  let high = last;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (places[middle] < place) {
+      low = middle + 1;
+    } else {
+      high = middle;
+    }
+  }
+  return low > 0 && place - places[low - 1] < places[low] - place ? low - 1 : low;
 }
 
 // NOTE: The places of the points of a still picture across its pane: 0 at the left edge, 1 at the right.
@@ -1507,7 +1652,8 @@ class ChartStudy {
       const panes = this.items.filter((item) => item.placement === "pane");
       for (const guest of guests) {
         const { saved: name, color, placement, height, hidden, direction } = guest;
-        kept[name] = { color, placement, height, hidden, direction, order: panes.indexOf(guest) };
+        kept[name] = Object.assign({}, kept[name], { color, placement, height, hidden, direction,
+          order: panes.indexOf(guest) });
       }
       chartStore(CHART_ROBOT_KEY, kept);
     }
@@ -2227,7 +2373,8 @@ class ChartStudy {
       return index;
     }
     const place = this.placeAt(index);
-    return place >= 0 ? Math.round(place * (part.values.length - 1)) : -1;
+    return !(place >= 0) ? -1 : part.places ? nearestPlace(part.places, place) :
+      Math.round(place * (part.values.length - 1));
   }
 
   partText(item, part, index) {
@@ -2323,17 +2470,20 @@ class ChartStudy {
     const indicator = indicatorOf(item.key);
     const source = this.source;
     const smooth = chartOptions.smoothing > 0 ? 0.35 : 0;
-    // NOTE: A still picture has an axis of its own (see option): its points lie evenly across the pane.
+    // NOTE: A still picture has an axis of its own (see option): its points lie evenly across the pane, or
+    // at the places a part tells.
     const still = result.still ? this.stills.get(item.id) : undefined;
-    const across = (values) => still === undefined ? source.x : stillPlaces(values.length);
+    const across = (part) => still === undefined ? source.x : part.places || stillPlaces(part.values.length);
     const base = { xAxisIndex: still === undefined ? grid : still, yAxisIndex: axis, silent: true,
       animation: this.animated(), z: 3, emphasis: { disabled: true } };
     const lineOf = (id, data, color, style) => ({ ...base, id, type: "line", showSymbol: false,
       dimensions: ["x", "value"], encode: { x: "x", y: "value" }, data, smooth,
       lineStyle: { width: 1.5, color, ...style }, itemStyle: { color } });
     const list = [];
+    // NOTE: A part is a series of its own name: a series merges with the one of its id, so a part that takes
+    // the place of another one (an element switched off) would keep the area or the style of the one before.
     result.parts.forEach((part, index) => {
-      const id = `${item.id}/${index}`;
+      const id = `${item.id}/${index}/${part.name}`;
       const color = this.partColor(item, part, index, colors);
       if (part.kind === "bars") {
         list.push({ ...base, id, type: "custom", dimensions: ["x", "value", "tone"], encode: { x: "x", y: "value" },
@@ -2360,7 +2510,7 @@ class ChartStudy {
         const split = splitDirection(source.x, part.values);
         list.push(lineOf(`${id}/up`, split.up, colors.up), lineOf(`${id}/down`, split.down, colors.down));
       } else {
-        list.push({ ...lineOf(id, packSeries(across(part.values), part.values), color, part.style),
+        list.push({ ...lineOf(id, packSeries(across(part), part.values), color, part.style),
           ...(part.area ? { areaStyle: { color: alphaColor(color, 0.18), origin: "start" } } : {}),
           ...(part.under ? { z: 2 } : {}) });
       }
@@ -3108,6 +3258,11 @@ class ChartStudy {
       down.disabled = place === panes.length - 1;
       actions.append(up, down);
     }
+    if (item.guest && indicator.elements.length > 1) {
+      const layers = iconButton("layers", `Elements of the ${item.placement === "pane" ? "pane" : "lines"}…`,
+        () => openElementsPopover(item, layers));
+      actions.append(layers);
+    }
     actions.append(iconButton(item.hidden ? "eye-closed" : "eye", item.hidden ? "Show" : "Hide",
       () => this.change(item.id, { hidden: !item.hidden })),
     iconButton("settings-gear", item.guest ? "Settings of the lines" : "Settings",
@@ -3399,6 +3554,39 @@ function openIndicatorPopover(study, id, anchor) {
         action: () => study.confirmRemove(item) }, ...(item.guest ? [{ label: "Robot Inputs…",
         action: () => openInputsDialog(indicatorOf(item.key).plots.robot) }] : []), { label: "Add Another…", action: () =>
         openIndicatorPicker(study, anchor.isConnected ? anchor : study.view.indicatorButton), keep: true }]));
+    } });
+}
+
+// NOTE: The elements of a robot in one place (see robotElements), each with a switch: what is off is not drawn and
+// keeps its color. The hint of a switch tells where the switch is kept: in the scheme of the robot or in this
+// browser.
+function openElementsPopover(item, anchor) {
+  const indicator = indicatorOf(item.key);
+  const group = indicator.plots;
+  const shown = robotFilter(group);
+  const kinds = { line: "Line", band: "Band", spectrum: "Spectrum", curve: "Curve" };
+  const scheme = indicator.elements.some((entry) => robotKept(group, entry.key));
+  const standard = indicator.scheme === "standard" ? ": the standard scheme does not change" : "";
+  popover.open({ anchor, className: "elements-popover", icon: "layers", title: indicator.short,
+    subtitle: `Switch the ${item.placement === "pane" ? "elements of the pane" : "lines of the robot"} on and ` +
+      `off. ${scheme ? "A chart block keeps its switch in the scheme (its setting Shown), the rest is kept in " +
+      "this browser." : indicator.scheme === "standard" ? "The standard scheme does not change: the switches " +
+      "are kept in this browser." : "The switches are kept in this browser."}`,
+    build: (body) => {
+      const list = element("div", "elements-list");
+      indicator.elements.forEach((entry, index) => {
+        const row = switchControl(entry.title, `${kinds[entry.kind]} · ${robotKept(group, entry.key) ?
+          `kept in the scheme, block ${entry.key}` : `kept in this browser${standard}`}`, shown(entry.key),
+        (value) => {
+          setRobotShown(group, entry.key, value);
+        });
+        row.dataset.key = entry.key;
+        const swatch = element("span", "chart-swatch");
+        swatch.style.background = STUDY_COLORS[(item.color + index) % STUDY_COLORS.length];
+        row.prepend(swatch);
+        list.append(row);
+      });
+      body.append(list);
     } });
 }
 

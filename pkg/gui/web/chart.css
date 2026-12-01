@@ -659,6 +659,25 @@
   transform: translateX(14px);
 }
 
+/* Elements of a robot: a switch for every line, spectrum and curve of one pane. */
+
+.elements-popover {
+  width: 320px;
+}
+
+.elements-list {
+  display: grid;
+  gap: var(--space-12);
+}
+
+.elements-list .switch-row {
+  justify-content: flex-start;
+}
+
+.elements-list .switch-text {
+  flex: 1;
+}
+
 /* Indicator picker. */
 
 .picker-popover {
