@@ -24,7 +24,11 @@ var files embed.FS
 
 var catalog = []Info{{Name: "MA Cross", Key: "ma-cross", Robot: "ma-cross",
 	Description: "MA Cross robot built of blocks: bars of the bid, two simple moving averages, " +
-		"their cross, a trade with a stop loss and a take profit and a trailing stop."}}
+		"their cross, a trade with a stop loss and a take profit and a trailing stop."},
+	{Name: "Minimax", Key: "minimax", Robot: "minimax",
+		Description: "Minimax robot built of blocks: the window of samples, the first dip of its " +
+			"spectrum, the low-pass filter at that period, the band of the noise around the " +
+			"filtered line and the trade of the band with stops by the noise."}}
 
 func List() ([]Info, error) {
 	result := make([]Info, 0, len(catalog))

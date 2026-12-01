@@ -39,6 +39,8 @@ const SIDEBAR_WIDTH = 304;
 const PANEL_HEIGHT = 232;
 const LOG_LIMIT = 500;
 const SIDE_PREFIX = "side:";
+const WATERMARK_COMMANDS = ["view.palette", "view.home", "file.importDisk", "trade.newOrder", "view.sidebar",
+  "view.panel"];
 const OLD_SIDE_ID = "sidebar";
 const BOTTOM_PANELS = [["positions", "Positions"], ["orders", "Orders"], ["history", "History"],
   ["journal", "Journal"], ["output", "Output"]];
@@ -87,11 +89,14 @@ const state = {
 
 const views = new Map();
 const tabs = new Map();
+const editorGroups = new WeakSet();
 const byId = (id) => document.getElementById(id);
 const systemDark = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
 const themeListeners = new Set();
 let dock = null;
 let saveTimer = 0;
+let centerGroup = null;
+let sweeping = false;
 
 function storageGet(key) {
   try {
@@ -1675,16 +1680,26 @@ class HeaderActions {
   }
 }
 
+// NOTE: An editor area without tabs shows the sign of the program and the commands to start with, as
+// in VS Code. A small area drops the sign first, then the commands (container queries of style.css).
 class Watermark {
   constructor() {
     this.element = element("div", "watermark");
-    this.element.append(element("div", "watermark-title", APP_NAME));
-    for (const id of ["view.palette", "view.home", "view.sidebar", "view.panel", "trade.newOrder"]) {
+    const sign = element("img", "watermark-sign");
+    sign.src = "icon.svg";
+    sign.alt = "";
+    sign.draggable = false;
+    const list = element("div", "watermark-commands");
+    for (const id of WATERMARK_COMMANDS) {
       const item = command(id);
-      const row = element("div", "watermark-row");
-      row.append(element("span", "", item.label.replace("…", "")), element("span", "keycap", item.shortcut || ""));
-      this.element.append(row);
+      const row = element("button", "watermark-row");
+      row.type = "button";
+      row.append(element("span", "watermark-label", item.label.replace("…", "")),
+        element("span", "keycap", item.shortcut || ""));
+      row.addEventListener("click", () => runCommand(id));
+      list.append(row);
     }
+    this.element.append(sign, list);
   }
 
   init() {
@@ -2011,7 +2026,7 @@ function showSide(name) {
     setGroupVisible(group, true);
     return addSidePanel(view, { referenceGroup: group });
   }
-  const panel = addSidePanel(view, dock.panels.length === 0 ? undefined : { direction: "left" });
+  const panel = addSidePanel(view, dock.groups.length === 0 ? undefined : { direction: "left" });
   panel.api.group.api.setSize({ width: SIDEBAR_WIDTH });
   syncGroups();
   return panel;
@@ -2102,7 +2117,7 @@ function showBottom(id) {
   }
   const editor = side ? null : editorGroup(null);
   const panel = addBottomPanel(id, editor ? { referenceGroup: editor, direction: "below" } :
-    dock.panels.length === 0 ? undefined : { direction: "below" });
+    dock.groups.length === 0 ? undefined : { direction: "below" });
   panel.api.group.api.setSize({ height: PANEL_HEIGHT });
   if (names.length !== 0) {
     names.forEach((view, index) => addSidePanel(view, index === 0 ? { direction: "left" } :
@@ -2150,12 +2165,43 @@ function syncGroups() {
     const bottom = group.panels.some((panel) => BOTTOM_IDS.includes(panel.id));
     group.element.classList.toggle("side-group", side);
     group.element.classList.toggle("bottom-group", bottom);
+    group.element.classList.toggle("empty-group", group.panels.length === 0);
     if (group.locked) {
       group.locked = false;
     }
   }
   if (typeof workbench !== "undefined") {
     workbench.refresh();
+  }
+}
+
+// NOTE: The editor area never collapses. Dockview keeps every group that lost its last tab
+// (closeEmptyGroups: false), and after each change of the layout the empty groups are removed here,
+// except the last group of editors: when no group of the grid holds only editors any more (the last
+// tab was closed, dragged into the bottom panel or floated), it stays in its place with its size and
+// shows the watermark. A group that once held editors counts as one, so a side view dropped into the
+// empty area and taken away again does not collapse it either.
+function sweepGroups(event) {
+  if (sweeping) {
+    return;
+  }
+  const editors = dock.groups.filter((group) => isEditorGroup(group) && group.panels.length !== 0);
+  editors.forEach((group) => editorGroups.add(group));
+  const empty = dock.groups.filter((group) => group.panels.length === 0);
+  if (event.kind === "load") {
+    empty.forEach((group) => editorGroups.add(group));
+  }
+  centerGroup = editors.length !== 0 ? null : [centerGroup, ...empty].find((group) => empty.includes(group) &&
+    isEditorGroup(group) && editorGroups.has(group)) || null;
+  sweeping = true;
+  try {
+    for (const group of empty) {
+      if (group !== centerGroup) {
+        dock.removeGroup(group);
+      }
+    }
+  } finally {
+    sweeping = false;
   }
 }
 
@@ -4197,8 +4243,10 @@ function createDock() {
       return actions;
     },
     createWatermarkComponent: () => new Watermark(),
+    closeEmptyGroups: false,
   });
   dock = component.api;
+  dock.onDidMutateLayout(sweepGroups);
   dock.onDidLayoutChange(() => {
     scheduleSave();
     refreshHeaders();

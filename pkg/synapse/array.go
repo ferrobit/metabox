@@ -89,6 +89,15 @@ func (self *Array[T]) Push(value T) {
 	}
 }
 
+// NOTE: Drop lets go of the oldest values: the array keeps the newest Length() - count of them.
+func (self *Array[T]) Drop(count int) {
+	count = min(max(count, 0), self.length)
+	self.length -= count
+	if self.offset += count; self.offset >= self.capacity {
+		self.offset -= self.capacity
+	}
+}
+
 func (self *Array[T]) Reset() {
 	self.offset, self.length, self.pushed = 0, 0, 0
 }

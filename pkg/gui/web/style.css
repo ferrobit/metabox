@@ -682,28 +682,64 @@ button.data-stat.active {
   margin-right: var(--space-12);
 }
 
+/* The empty editor area: the sign of the program pressed into the background and the commands to
+   start with. A small area drops the sign first, then the commands. */
 .watermark {
+  container: watermark / size;
   height: 100%;
   display: grid;
   place-content: center;
-  gap: var(--space-8);
+  justify-items: center;
+  gap: var(--space-32);
   color: var(--muted);
   font-size: var(--font-size-small);
+  user-select: none;
 }
 
-.watermark-title {
-  margin-bottom: var(--space-12);
-  font-size: 40px;
-  font-weight: 600;
-  letter-spacing: -0.02em;
-  opacity: 0.2;
-  text-align: center;
+.watermark-sign {
+  width: var(--watermark-size);
+  height: var(--watermark-size);
+  filter: grayscale(1);
+  opacity: var(--watermark-opacity);
+  pointer-events: none;
+}
+
+.watermark-commands {
+  display: grid;
+  gap: var(--space-2);
 }
 
 .watermark-row {
   display: grid;
   grid-template-columns: 1fr auto;
+  align-items: center;
   gap: var(--space-24);
+  height: var(--row-height);
+  padding: 0 var(--space-8);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.watermark-row:hover {
+  background: var(--row-hover);
+  color: var(--text);
+}
+
+@container watermark (max-height: 340px) {
+  .watermark-sign {
+    display: none;
+  }
+}
+
+@container watermark (max-height: 180px) or (max-width: 240px) {
+  .watermark-commands {
+    display: none;
+  }
 }
 
 .keycap,

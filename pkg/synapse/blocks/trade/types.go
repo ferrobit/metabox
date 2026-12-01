@@ -1,6 +1,7 @@
 package trade
 
 import (
+	"encoding"
 	"errors"
 	"fmt"
 	"math"
@@ -22,6 +23,10 @@ type Position struct {
 	Tp     synapse.Double
 }
 
+type Entry int
+type Exit int
+type Again int
+
 type broker struct {
 	api     mt5.API
 	journal robot.Journal
@@ -38,6 +43,41 @@ type broker struct {
 const (
 	Comment        = "synapse"
 	TrailStepShare = 10
+)
+
+// NOTE: What Swing does when the price leaves the band of the noise: goes with the price or against
+// NOTE: it.
+const (
+	EntryBreakout Entry = iota
+	EntryReturn
+)
+
+// NOTE: A stop loss or a take profit of Swing: there is none, it stays where it was put, or it
+// NOTE: follows the price.
+const (
+	ExitNone Exit = iota
+	ExitFixed
+	ExitTrailing
+)
+
+// NOTE: When Swing trades again after its position was closed by a stop: after the price has come
+// NOTE: back inside the band, only on the other side of the band, or at once.
+const (
+	AgainInside Again = iota
+	AgainOpposite
+	AgainNow
+)
+
+var (
+	_ synapse.Chooser          = EntryBreakout
+	_ encoding.TextMarshaler   = EntryBreakout
+	_ encoding.TextUnmarshaler = new(Entry)
+	_ synapse.Chooser          = ExitNone
+	_ encoding.TextMarshaler   = ExitNone
+	_ encoding.TextUnmarshaler = new(Exit)
+	_ synapse.Chooser          = AgainInside
+	_ encoding.TextMarshaler   = AgainInside
+	_ encoding.TextUnmarshaler = new(Again)
 )
 
 func makeBroker(init *synapse.Init) (broker, error) {
@@ -58,6 +98,28 @@ func makeBroker(init *synapse.Init) (broker, error) {
 		return broker{}, fmt.Errorf("symbol %v is not available", result.symbol)
 	}
 	return result, nil
+}
+
+// NOTE: sizing rounds the lots to the volume step of the symbol within its limits and picks the
+// NOTE: filling of the orders that the symbol allows.
+func (self *broker) sizing(lots types.Double) (types.Double, types.EnumOrderTypeFilling, error) {
+	api, symbol := self.api, self.symbol
+	minimum := api.SymbolInfoDouble(symbol, types.SymbolVolumeMin)
+	maximum := api.SymbolInfoDouble(symbol, types.SymbolVolumeMax)
+	step := api.SymbolInfoDouble(symbol, types.SymbolVolumeStep)
+	modes := types.EnumSymbolFillingFlags(api.SymbolInfoInteger(symbol, types.SymbolFillingMode))
+	if step <= 0 || minimum <= 0 || maximum < minimum {
+		return 0, 0, fmt.Errorf("symbol %v is not available", symbol)
+	}
+	volume := types.Double(math.Round(float64(lots/step))) * step
+	volume = min(max(volume, minimum), maximum)
+	switch {
+	case modes&types.SymbolFillingFok != 0:
+		return volume, types.OrderFillingFok, nil
+	case modes&types.SymbolFillingIoc != 0:
+		return volume, types.OrderFillingIoc, nil
+	}
+	return volume, types.OrderFillingReturn, nil
 }
 
 func (self *broker) position() (Position, bool) {
@@ -107,4 +169,67 @@ func (self *broker) pick(price, fallback types.Double) types.Double {
 
 func (self *broker) format(price types.Double) string {
 	return fmt.Sprintf("%.*f", self.digits, float64(price))
+}
+
+func (self Entry) Choices() []string {
+	return []string{"breakout", "return"}
+}
+
+func (self Entry) MarshalText() ([]byte, error) {
+	if data, err := synapse.MarshalChoice(self.Choices(), int(self)); err != nil {
+		return nil, fmt.Errorf("failed to encode entry: %w", err)
+	} else {
+		return data, nil
+	}
+}
+
+func (self *Entry) UnmarshalText(text []byte) error {
+	if index, err := synapse.UnmarshalChoice(self.Choices(), text); err != nil {
+		return fmt.Errorf("failed to decode entry: %w", err)
+	} else {
+		*self = Entry(index)
+		return nil
+	}
+}
+
+func (self Exit) Choices() []string {
+	return []string{"none", "fixed", "trailing"}
+}
+
+func (self Exit) MarshalText() ([]byte, error) {
+	if data, err := synapse.MarshalChoice(self.Choices(), int(self)); err != nil {
+		return nil, fmt.Errorf("failed to encode exit: %w", err)
+	} else {
+		return data, nil
+	}
+}
+
+func (self *Exit) UnmarshalText(text []byte) error {
+	if index, err := synapse.UnmarshalChoice(self.Choices(), text); err != nil {
+		return fmt.Errorf("failed to decode exit: %w", err)
+	} else {
+		*self = Exit(index)
+		return nil
+	}
+}
+
+func (self Again) Choices() []string {
+	return []string{"inside", "opposite", "now"}
+}
+
+func (self Again) MarshalText() ([]byte, error) {
+	if data, err := synapse.MarshalChoice(self.Choices(), int(self)); err != nil {
+		return nil, fmt.Errorf("failed to encode entry after a stop: %w", err)
+	} else {
+		return data, nil
+	}
+}
+
+func (self *Again) UnmarshalText(text []byte) error {
+	if index, err := synapse.UnmarshalChoice(self.Choices(), text); err != nil {
+		return fmt.Errorf("failed to decode entry after a stop: %w", err)
+	} else {
+		*self = Again(index)
+		return nil
+	}
 }

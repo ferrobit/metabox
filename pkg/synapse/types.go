@@ -48,13 +48,23 @@ type Block interface {
 	Run() error
 }
 
+// NOTE: A block that wants the ticks of the past before the first tick of the trading: the engine
+// asks it for History ticks (0: none) after Init, runs them through the whole scheme with Replay
+// set and tells Primed how many ticks the terminal gave.
+type Historian interface {
+	History() int
+	Primed(copied int)
+}
+
 // NOTE: The engine gives every block the terminal of its robot (API), the settings of the robot
 // (symbol, timeframe, magic, journal, chart), the tick of the current run and the name of the block
-// on the scheme. A block alone (in a test) may get only what it needs.
+// on the scheme. Replay is true while the engine runs the ticks of the history: a block does not
+// trade then. A block alone (in a test) may get only what it needs.
 type Init struct {
 	Arena    *Arena
 	API      mt5.API
 	Settings robot.Settings
 	Tick     *Tick
+	Replay   *bool
 	Name     string
 }

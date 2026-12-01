@@ -156,6 +156,67 @@ func compareRobots(t *testing.T, native, other string, inputs map[string]float64
 	return otherJournal
 }
 
+func playTape(t *testing.T, server *virtual.Virtual, tape *virtual.Tape, robot mt5.Handler,
+	first, count int) {
+	for index := first; index < first+count; index++ {
+		var tick types.MqlTick
+		value := float64(index)
+		bid := 1.1 + 0.004*math.Sin(value/40) + 0.001*math.Sin(value/7) + 0.0003*math.Sin(value*1.3)
+		require.NoError(t, server.Tick(TestSymbol, &types.MqlTick{
+			Time: types.Datetime(TestStart + index), Bid: types.Double(bid),
+			Ask: types.Double(bid + 0.00008)}))
+		require.True(t, server.SymbolInfoTick(TestSymbol, &tick))
+		require.NoError(t, tape.Add(TestSymbol, &tick))
+		if robot != nil {
+			robot.OnTick()
+		}
+		server.Dispatch()
+	}
+}
+
+func runTape(t *testing.T, id string, inputs map[string]float64, history,
+	count int) (*virtual.Virtual, *testJournal, *testChart) {
+	server, tape := makeServer(t, virtual.DefaultSymbol(TestSymbol)), virtual.NewTape()
+	if history >= 0 {
+		server.SetHistory(tape)
+	}
+	playTape(t, server, tape, nil, 0, max(history, 0))
+	journal, chart := &testJournal{}, &testChart{}
+	robot, err := New(id, Settings{Symbol: TestSymbol, Timeframe: 5, Magic: 9, Inputs: inputs,
+		Journal: journal, Chart: chart})
+	require.NoError(t, err)
+	robot.(expert.Binder).Bind(server)
+	require.Equal(t, types.Int(types.InitSucceeded), robot.OnInit())
+	playTape(t, server, tape, robot, max(history, 0), count)
+	robot.OnDeinit(1)
+	return server, journal, chart
+}
+
+func compareMinimax(t *testing.T, other string, inputs map[string]float64, history, count,
+	least int) *testJournal {
+	nativeServer, nativeJournal, nativeChart := runTape(t, minimax.ID, inputs, history, count)
+	otherServer, otherJournal, otherChart := runTape(t, other, nil, history, count)
+	deals := serverDeals(t, nativeServer)
+	require.GreaterOrEqual(t, len(deals), least)
+	require.Equal(t, deals, serverDeals(t, otherServer))
+	require.Equal(t, nativeServer.AccountInfoDouble(types.AccountBalance),
+		otherServer.AccountInfoDouble(types.AccountBalance))
+	require.Equal(t, nativeServer.PositionsTotal(), otherServer.PositionsTotal())
+	trades := func(journal *testJournal) []string {
+		return slices.DeleteFunc(slices.Clone(journal.lines), func(line string) bool {
+			return !strings.HasPrefix(line, "info: buy ") && !strings.HasPrefix(line, "info: sell ") &&
+				!strings.HasPrefix(line, "info: position #") && !strings.HasPrefix(line, "error: ")
+		})
+	}
+	require.Equal(t, trades(nativeJournal), trades(otherJournal))
+	require.Len(t, otherChart.lines, len(nativeChart.lines))
+	for index, line := range otherChart.lines {
+		require.Equal(t, nativeChart.lines[index].times, line.times)
+		require.Equal(t, nativeChart.lines[index].values, line.values)
+	}
+	return otherJournal
+}
+
 func play(t *testing.T, server *virtual.Virtual, robot mt5.Handler, count int) {
 	for index := range count {
 		bid := 1.1 + 0.004*math.Sin(float64(index)/40) + 0.001*math.Sin(float64(index)/7)
@@ -169,10 +230,12 @@ func play(t *testing.T, server *virtual.Virtual, robot mt5.Handler, count int) {
 
 func TestCatalog_Programs(t *testing.T) {
 	programs := Catalog()
-	require.Len(t, programs, 3)
+	require.Len(t, programs, 4)
 	require.Equal(t, MaCrossID, programs[0].ID)
 	require.Equal(t, minimax.ID, programs[1].ID)
 	require.Equal(t, StandardPrefix+MaCrossID, programs[2].ID)
+	require.Equal(t, StandardPrefix+minimax.ID, programs[3].ID)
+	require.Equal(t, "Minimax Scheme", programs[3].Name)
 	require.Equal(t, "MA Cross", programs[0].Name)
 	require.Len(t, programs[0].Inputs, 6)
 	programs[0].Inputs[0].Value = 99
@@ -196,16 +259,16 @@ func TestCatalog_Schemes(t *testing.T) {
 	_, err = standard.Read("Missing")
 	require.ErrorContains(t, err, "standard.Read failed: unknown scheme 'Missing'")
 	programs := Catalog()
-	require.Len(t, programs, 4)
+	require.Len(t, programs, 5)
 	require.Equal(t, Program{ID: "standard:ma-cross", Name: "MA Cross Scheme",
 		Version: SchemeVersion, Style: SchemeStyle, Description: programs[2].Description,
 		Inputs: []Input{}}, programs[2])
 	require.Equal(t, Program{ID: "scheme:My Cross", Name: "My Cross", Version: SchemeVersion,
 		Style: SchemeStyle, Description: "Scheme of 10 blocks; the blocks are set in the scheme " +
-			"editor.", Inputs: []Input{}}, programs[3])
+			"editor.", Inputs: []Input{}}, programs[4])
 	program, ok := Find("scheme:My Cross")
 	require.True(t, ok)
-	require.Equal(t, programs[3], program)
+	require.Equal(t, programs[4], program)
 	program, ok = Find("standard:ma-cross")
 	require.True(t, ok)
 	require.Equal(t, programs[2], program)
@@ -214,7 +277,7 @@ func TestCatalog_Schemes(t *testing.T) {
 		require.False(t, ok, id)
 	}
 	require.NoError(t, os.WriteFile(filepath.Join(folder, "Bad.json"), []byte("{"), 0o644))
-	require.Len(t, Catalog(), 3)
+	require.Len(t, Catalog(), 4)
 	SetSchemeFolder("")
 	_, ok = Find("scheme:My Cross")
 	require.False(t, ok)
@@ -460,5 +523,55 @@ func TestScheme_MaCross(t *testing.T) {
 		journal := compareRobots(t, MaCrossID, SchemePrefix+"Fast Cross", map[string]float64{
 			"fast": 3, "slow": 8, "stop": 150, "take": 300, "trail": 60}, TestTicks)
 		require.True(t, journal.has("by the opposite signal"))
+	}
+}
+
+func TestScheme_Minimax(t *testing.T) {
+	{
+		journal := compareMinimax(t, StandardPrefix+minimax.ID, nil, 700, TestTicks, 1)
+		require.True(t, journal.has("info: 700 ticks of the history taken: the window covers 600 "+
+			"of 600 s, 601 samples"))
+		require.True(t, journal.has("info: first dip at 1.0 waves per window: the period goes to "+
+			"576.1 s"))
+	}
+	variants := []struct {
+		name    string
+		history int
+		inputs  map[string]float64
+		values  map[string]string
+	}{{name: "Short Window", history: 700, inputs: map[string]float64{"window": 120},
+		values: map[string]string{"samples": `{"Length":"2m"}`}},
+		{name: "Wavelet Bars", history: -1, inputs: map[string]float64{"window": 300, "ticks": 0,
+			"method": 1, "entry": 1, "stops": 1, "takes": 1, "again": 1},
+			values: map[string]string{"samples": `{"Ticks":0,"Length":"5m"}`,
+				"dip":   `{"Method":"wavelets"}`,
+				"swing": `{"Entry":"return","Stops":"fixed","Takes":"fixed","Again":"opposite"}`}},
+		{name: "Wavelet Ticks", history: 400, inputs: map[string]float64{"window": 120,
+			"method": 1, "entry": 1, "stops": 1, "takes": 1, "again": 1},
+			values: map[string]string{"samples": `{"Length":"2m"}`, "dip": `{"Method":"wavelets"}`,
+				"swing": `{"Entry":"return","Stops":"fixed","Takes":"fixed","Again":"opposite"}`}},
+		{name: "Plain Turns", history: 100, inputs: map[string]float64{"family": 3, "clock": 0,
+			"ticks": 2, "window": 0, "samples": 256, "stops": 1, "stop": 40},
+			values: map[string]string{"samples": `{"Clock":"number","Ticks":2,"Length":"0s",` +
+				`"Samples":256}`, "lowpass": `{"Family":"none"}`,
+				"swing": `{"Stops":"fixed","Stop":40}`}},
+		{name: "Manual Butterworth", history: 0, inputs: map[string]float64{"period": 30,
+			"family": 1, "order": 3, "glide": 0, "band": 0, "restore": 0, "stop": 60, "again": 2},
+			values: map[string]string{"dip": `{"Period":30}`,
+				"lowpass": `{"Family":"butterworth","Order":3,"Glide":0}`,
+				"noise":   `{"Band":0,"Restore":false}`, "swing": `{"Stop":60,"Again":"now"}`}}}
+	folder := t.TempDir()
+	SetSchemeFolder(folder)
+	defer SetSchemeFolder("")
+	for _, variant := range variants {
+		source, err := standard.Read("Minimax")
+		require.NoError(t, err)
+		for index, block := range source.Blocks {
+			if value, ok := variant.values[block.ID]; ok {
+				source.Blocks[index].Conf = json.RawMessage(value)
+			}
+		}
+		require.NoError(t, synapse.WriteScheme(folder, variant.name, source))
+		compareMinimax(t, SchemePrefix+variant.name, variant.inputs, variant.history, TestTicks, 50)
 	}
 }

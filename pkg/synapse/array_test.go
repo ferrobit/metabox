@@ -42,6 +42,31 @@ func TestNewArray_Plain(t *testing.T) {
 	}
 }
 
+func TestArray_Drop(t *testing.T) {
+	arena := NewArena(1024)
+	{
+		array, err := NewArray[int](arena, 4)
+		require.NoError(t, err)
+		for index := range 6 {
+			array.Push(index)
+		}
+		array.Drop(1)
+		require.Equal(t, 3, array.Length())
+		require.Equal(t, 3, array.Get(0))
+		require.Equal(t, uint64(6), array.Pushed())
+		array.Drop(-1)
+		require.Equal(t, 3, array.Length())
+		array.Push(6)
+		array.Push(7)
+		require.Equal(t, []int{4, 5, 6, 7}, []int{array.Get(0), array.Get(1), array.Get(2),
+			array.Last()})
+		array.Drop(9)
+		require.Zero(t, array.Length())
+		array.Push(8)
+		require.Equal(t, 8, array.Get(0))
+	}
+}
+
 func TestArray_First(t *testing.T) {
 	arena := NewArena(1024)
 	{

@@ -8,6 +8,7 @@ import (
 	"orion.io/tools/metabox/pkg/synapse"
 	"orion.io/tools/metabox/pkg/synapse/blocks/average"
 	"orion.io/tools/metabox/pkg/synapse/blocks/chart"
+	"orion.io/tools/metabox/pkg/synapse/blocks/cycles"
 	"orion.io/tools/metabox/pkg/synapse/blocks/generic"
 	"orion.io/tools/metabox/pkg/synapse/blocks/logic"
 	"orion.io/tools/metabox/pkg/synapse/blocks/market"
@@ -25,6 +26,7 @@ func NewRegistry() (*synapse.Registry, error) {
 		plain[synapse.Point](registry),
 		plain[synapse.Tick](registry),
 		single(registry),
+		cyclic(registry),
 		trading(registry),
 		sinks(registry),
 	); err != nil {
@@ -65,10 +67,20 @@ func single(registry *synapse.Registry) error {
 	)
 }
 
+func cyclic(registry *synapse.Registry) error {
+	return errors.Join(
+		add[cycles.Samples](registry),
+		add[cycles.Dip](registry),
+		add[cycles.Lowpass](registry),
+		add[cycles.Noise](registry),
+	)
+}
+
 func trading(registry *synapse.Registry) error {
 	return errors.Join(
 		add[trade.Trade](registry),
 		add[trade.Trail](registry),
+		add[trade.Swing](registry),
 	)
 }
 

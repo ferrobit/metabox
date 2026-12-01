@@ -35,6 +35,12 @@ status bar    terminals · robots · equity · last message · demo mark · them
 - The side bar shows lists and trees: what exists and what state it is in. It never holds forms.
 - The editor area shows one thing in detail: a chart, a robot, a test run. A page is opened from
   a list row and gets a tab.
+- The editor area never collapses. When its last tab is closed, dragged into another group or
+  moved to a floating window, the area keeps its place and its size, hides its empty tab strip and
+  shows the watermark: the sign of the program pressed into the background (`--watermark-size`,
+  `--watermark-opacity`) and the commands to start with, each a row that runs its command, with
+  its shortcut. A small area drops the sign first, then the commands. The next page opens there.
+  Other groups that lose their last tab close as before.
 - The panel shows what changes all the time: trades and logs.
 - The status bar is the summary of the desk. The first item has the accent background and tells
   how many terminals are connected. An error replaces the message with a red item.
@@ -71,6 +77,7 @@ Only these steps: `2, 4, 6, 8, 12, 16, 20, 24, 32, 40` (`--space-N`).
 | `--dialog-title-height` | 36 | the title bar of a dialog, equal to the window title bar |
 | `--icon-tile-size` | 40 | the picture of a lead, a confirmation, a provider card |
 | `--split-size` | 190 | the default width of the left pane of a split dialog |
+| `--watermark-size` | 128 | the sign of the program in the empty editor area |
 
 ### Radius
 

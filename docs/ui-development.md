@@ -145,6 +145,12 @@ Rules of the code:
   in `createComponent` of `pkg/gui/web/app.js`, opened with `openPage(id, component, title,
   params)`. The page id is `<kind>:<id>`, so that the same thing is never opened twice.
 - **Bottom tab**: a mode of `TradeView`; add its id to `BOTTOM_IDS`.
+- **Groups of the dock.** Dockview keeps every group that lost its last tab (`closeEmptyGroups:
+  false` in `createDock`); `sweepGroups` (`pkg/gui/web/app.js`) removes the empty ones after each
+  change of the layout (`onDidMutateLayout`, before the next frame), except the last group of
+  editors: it stays as the empty editor area with the `Watermark` and the class `empty-group`. So
+  `dock.panels.length === 0` does not mean an empty dock any more: ask `dock.groups.length`, and
+  find the editor area with `editorGroup(null)`, which returns the empty group too.
 - A view subscribes with `desk.on(name, handler)`, keeps the returned function and calls it in
   `dispose()`. A view that is not disposed leaks a subscription and repaints a dead element.
 - **Facts of stored data are asked lazily.** The Test Data view (`NavigatorView` in
@@ -376,7 +382,9 @@ node scripts/uiaudit.js                    heights, paddings, radii, font sizes 
   ```
 
   Helpers there: `command(id)`, `settings(section)`, `steps(...)`, `drag(selector, x, y)`,
-  `chart(...)`, `clickMark(type, level)`. A scene may set `theme`, `size`, `storage`, `mock`.
+  `chart(...)`, `clickMark(type, level)`, `closeTab(id)` and `dragTab(id, x, y)` (with the mouse),
+  `keepsCenter(...)` and `fillsCenter(...)` (the scene fails when the editor area moves or changes
+  its size). A scene may set `theme`, `size`, `storage`, `mock`.
 - The run must end with `0 with problems`: a problem is an error in the console, a failed
   request, a scene that threw, a box that scrolls by a few pixels only (`overflow: ...` in the
   report: the content is 1 to 6 px larger than its scroll container, so scroll bars are shown

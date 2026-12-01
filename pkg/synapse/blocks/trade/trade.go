@@ -3,7 +3,6 @@ package trade
 import (
 	"errors"
 	"fmt"
-	"math"
 
 	"orion.io/tools/metabox/pkg/market/providers/mt5/types"
 	"orion.io/tools/metabox/pkg/robots/robot"
@@ -47,25 +46,9 @@ func (self *Trade) Init(init *synapse.Init) error {
 		return fmt.Errorf("invalid stops (%v, %v)", conf.Stop, conf.Take)
 	} else if self.broker, err = makeBroker(init); err != nil {
 		return err
-	}
-	api, symbol := self.broker.api, self.broker.symbol
-	minimum := api.SymbolInfoDouble(symbol, types.SymbolVolumeMin)
-	maximum := api.SymbolInfoDouble(symbol, types.SymbolVolumeMax)
-	step := api.SymbolInfoDouble(symbol, types.SymbolVolumeStep)
-	modes := types.EnumSymbolFillingFlags(api.SymbolInfoInteger(symbol, types.SymbolFillingMode))
-	if step <= 0 || minimum <= 0 || maximum < minimum {
+	} else if self.volume, self.filling, err = self.broker.sizing(conf.Lots); err != nil {
 		self.Free()
-		return fmt.Errorf("symbol %v is not available", symbol)
-	}
-	self.volume = types.Double(math.Round(float64(conf.Lots/step))) * step
-	self.volume = min(max(self.volume, minimum), maximum)
-	switch {
-	case modes&types.SymbolFillingFok != 0:
-		self.filling = types.OrderFillingFok
-	case modes&types.SymbolFillingIoc != 0:
-		self.filling = types.OrderFillingIoc
-	default:
-		self.filling = types.OrderFillingReturn
+		return err
 	}
 	return nil
 }

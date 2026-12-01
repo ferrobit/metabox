@@ -20,9 +20,16 @@ type Robot struct {
 	engine   *synapse.Engine
 	settings robot.Settings
 	name     string
+	past     []types.MqlTick
 	tick     types.MqlTick
+	stamp    int64
+	attempts int
 	ready    bool
 }
+
+// NOTE: A terminal that gives no ticks of the history at the start (a real one may be loading it)
+// NOTE: is asked again on the next ticks, Attempts times.
+const Attempts = 3
 
 var (
 	_ mt5.Handler   = &Robot{}
@@ -75,6 +82,11 @@ func (self *Robot) OnInit() types.Int {
 	self.ready = true
 	self.settings.Journal.Record(robot.LevelInfo, fmt.Sprintf("started on %v: scheme '%v', %v blocks",
 		self.settings.Symbol, self.name, len(self.engine.Names())))
+	if self.attempts = 0; self.engine.History() > 0 && !self.prime() {
+		self.attempts = Attempts
+		self.settings.Journal.Record(robot.LevelWarning, fmt.Sprintf("the terminal gave no ticks of "+
+			"the history (error %v): the window fills with the ticks to come", self.GetLastError()))
+	}
 	return types.Int(types.InitSucceeded)
 }
 
@@ -87,11 +99,48 @@ func (self *Robot) OnDeinit(reason types.Int) {
 func (self *Robot) OnTick() {
 	if !self.ready || !self.SymbolInfoTick(self.settings.Symbol, &self.tick) {
 		return
+	} else if self.attempts > 0 && self.retry() {
+		return
 	} else if err := self.engine.Run(Convert(&self.tick)); err != nil {
 		self.ready = false
 		self.settings.Journal.Record(robot.LevelError, fmt.Sprintf("scheme '%v' stopped: %v",
 			self.name, err))
 	}
+}
+
+// NOTE: prime runs the last ticks of the history through the scheme, as many as its blocks want:
+// NOTE: they take them as if they had come one by one, but do not trade. It is false when the
+// NOTE: terminal has refused.
+func (self *Robot) prime() bool {
+	copied := int(self.CopyTicks(self.settings.Symbol, &self.past, types.Uint(types.CopyTicksInfo),
+		0, types.Uint(self.engine.History())))
+	if copied < 0 {
+		return false
+	}
+	for index := range self.past[:min(copied, len(self.past))] {
+		if tick := &self.past[index]; tick.Bid > 0 {
+			self.stamp = int64(tick.TimeMsc)
+			if err := self.engine.Replay(Convert(tick)); err != nil {
+				self.ready = false
+				self.settings.Journal.Record(robot.LevelError, fmt.Sprintf("scheme '%v' stopped: %v",
+					self.name, err))
+				break
+			}
+		}
+	}
+	self.past = nil
+	self.engine.Primed(copied)
+	return true
+}
+
+// NOTE: retry asks for the history once more on a tick. The history ends with that very tick then,
+// NOTE: so it is true when the tick has been taken already.
+func (self *Robot) retry() bool {
+	if self.attempts--; self.engine.History() == 0 || !self.prime() {
+		return false
+	}
+	self.attempts = 0
+	return !self.ready || self.stamp >= int64(self.tick.TimeMsc)
 }
 
 func (self *Robot) Engine() *synapse.Engine {

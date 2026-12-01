@@ -1,0 +1,127 @@
+{
+	"blocks": [
+		{
+			"id": "tick",
+			"block": "market.Tick",
+			"type": "market.Tick",
+			"conf": {},
+			"x": 0,
+			"y": 6
+		},
+		{
+			"id": "samples",
+			"block": "cycles.Samples",
+			"type": "cycles.Samples",
+			"conf": {
+				"Ticks": 1,
+				"Clock": "clock",
+				"Length": "10m",
+				"Samples": 4096,
+				"Least": 100,
+				"History": 100000
+			},
+			"x": 284,
+			"y": 22
+		},
+		{
+			"id": "dip",
+			"block": "cycles.Dip",
+			"type": "cycles.Dip",
+			"conf": {
+				"Method": "fourier",
+				"Waves": 64,
+				"Cycles": 4,
+				"Memory": 2,
+				"Refit": 16,
+				"Depth": 0,
+				"Change": 20,
+				"Period": 0
+			},
+			"x": 568,
+			"y": 65
+		},
+		{
+			"id": "lowpass",
+			"block": "cycles.Lowpass",
+			"type": "cycles.Lowpass",
+			"conf": {
+				"Family": "bessel",
+				"Order": 2,
+				"Glide": 2
+			},
+			"x": 852,
+			"y": 17
+		},
+		{
+			"id": "noise",
+			"block": "cycles.Noise",
+			"type": "cycles.Noise",
+			"conf": {
+				"Band": 1.2,
+				"Restore": true
+			},
+			"x": 1136,
+			"y": 72
+		},
+		{
+			"id": "swing",
+			"block": "trade.Swing",
+			"type": "trade.Swing",
+			"conf": {
+				"Entry": "breakout",
+				"Lots": 1,
+				"Stops": "trailing",
+				"Guard": 0.5,
+				"Stop": 300,
+				"Takes": "trailing",
+				"Take": 2,
+				"Back": 0.25,
+				"Again": "inside"
+			},
+			"x": 1420,
+			"y": 0
+		}
+	],
+	"links": [
+		{
+			"from": "tick.Out.Tick",
+			"to": "samples.In.Tick"
+		},
+		{
+			"from": "samples.Out.Window",
+			"to": "dip.In.Window"
+		},
+		{
+			"from": "samples.Out.Window",
+			"to": "lowpass.In.Window"
+		},
+		{
+			"from": "dip.Out.Period",
+			"to": "lowpass.In.Period"
+		},
+		{
+			"from": "samples.Out.Window",
+			"to": "noise.In.Window"
+		},
+		{
+			"from": "dip.Out.Spectrum",
+			"to": "noise.In.Spectrum"
+		},
+		{
+			"from": "lowpass.Out.Line",
+			"to": "noise.In.Line"
+		},
+		{
+			"from": "tick.Out.Tick",
+			"to": "swing.In.Tick"
+		},
+		{
+			"from": "lowpass.Out.Line",
+			"to": "swing.In.Line"
+		},
+		{
+			"from": "noise.Out.Band",
+			"to": "swing.In.Band"
+		}
+	]
+}

@@ -6,6 +6,14 @@ The running plan of the current work: every request and every remark found
 on the way goes here first. Done items stay until the next commit, then
 move to the sections below.
 
+### Keep the editor area when its last tab closes (2026-12-01)
+
+- [x] The last group of editors keeps its place and size when its last tab
+      is closed, dragged into another group or floated; it shows the
+      watermark: the sign of the program and the commands to start with.
+- [x] Stand: scenes `main-no-panels*` and `main-floating-closed` fail when
+      the editor area moves or changes its size.
+
 ### Drag the window by any part of the title bar (2026-12-01)
 
 - [x] Press and move on a menu, a tool or a window button of the own title

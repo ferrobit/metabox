@@ -102,6 +102,8 @@
   --dialog-width: 440px;
   --dialog-width-wide: 620px;
   --dialog-width-huge: 960px;
+  --watermark-size: 128px;
+  --watermark-opacity: 0.16;
   --warning-color: #cca700;
   --success-color: #3fb950;
   --danger-color: #e81123;
@@ -786,6 +788,12 @@ html[data-window-edge="ne"] *, html[data-window-edge="sw"] * { cursor: nesw-resi
   padding: 0 0 0 var(--space-4);
   background: var(--mb-sidebar);
   box-shadow: none;
+}
+
+/* NOTE: The editor area keeps its place when its last tab is closed (sweepGroups in app.js). It shows
+   the watermark and no empty tab strip, as in VS Code. */
+.empty-group > .dv-tabs-and-actions-container {
+  display: none;
 }
 
 .bottom-group .dv-content-container {

@@ -53,6 +53,53 @@ const steps = (...list) => async (page) => {
   }
   return result;
 };
+const wait = (time) => (page) => page.waitForTimeout(time);
+const tabBox = (page, id, part) => page.evaluate(([id, part]) => {
+  const rect = tabs.get(id)[part].getBoundingClientRect();
+  return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+}, [id, part]);
+// NOTE: Closes a tab with the mouse: the pointer rests on the tab, then its close button is clicked.
+const closeTab = (id) => async (page) => {
+  const tab = await tabBox(page, id, 'element');
+  await page.mouse.move(tab.x, tab.y);
+  const close = await tabBox(page, id, 'close');
+  await page.mouse.click(close.x, close.y);
+};
+// NOTE: Drags a tab of the dock with the mouse to a point of the window and drops it there.
+const dragTab = (id, x, y) => async (page) => {
+  const tab = await tabBox(page, id, 'element');
+  await page.mouse.move(tab.x, tab.y);
+  await page.mouse.down();
+  await page.mouse.move(tab.x + 12, tab.y + 6, { steps: 2 });
+  await page.mouse.move(x, y, { steps: 8 });
+  await page.mouse.move(x + 1, y + 1);
+  await page.mouse.up();
+};
+const centerBox = (page) => page.evaluate(() => {
+  const group = dock.groups.find((item) => item.api.location.type === 'grid' && isEditorGroup(item));
+  if (!group) {
+    return 'no group of editors';
+  }
+  const rect = group.element.getBoundingClientRect();
+  return [rect.left, rect.top, rect.width, rect.height].map(Math.round).join(' ');
+});
+// NOTE: The editor area keeps its place and its size when its last tab is closed or taken away, and a page
+// opened later fills the same place. The scene fails when the group of editors moved or changed its size,
+// when the empty area shows no watermark or when an empty group is left after a page was opened.
+const checkCenter = (empty, list) => async (page) => {
+  const before = await centerBox(page);
+  await steps(...list)(page);
+  await page.waitForTimeout(LAYOUT_PAUSE);
+  const after = await centerBox(page);
+  const marked = await page.evaluate(() => dock.groups.some((group) => group.panels.length === 0 &&
+    !!group.element.querySelector('.watermark')));
+  if (after !== before || marked !== empty) {
+    throw new Error(`the editor area changed: ${before} -> ${after}, watermark ${marked}`);
+  }
+};
+const keepsCenter = (...list) => checkCenter(true, list);
+const fillsCenter = (...list) => checkCenter(false, list);
+const watermarkRow = (label) => (page) => page.locator('.watermark-row', { hasText: label }).first();
 
 // NOTE: A scene with a terminal emulator answers GET /api/desk/terminals with one emulator and
 // waits until the desk has mirrored it into its model.
@@ -607,8 +654,31 @@ const scenes = [
     chart(GOLD, 'h1', { fresh: true, side: 'down' })) },
   { group: 'Workbench', name: 'main-floating', title: 'Floating window',
     run: steps(desk, open('chart', GBPUSD, { fresh: true, floating: true })) },
+  { group: 'Workbench', name: 'main-floating-closed', title: 'Floating window closed with its last tab: no empty ' +
+    'window is left', run: fillsCenter(open('chart', GBPUSD, { fresh: true, floating: true }),
+    (page, id) => closeTab(id)(page)) },
   { group: 'Workbench', name: 'main-maximized', title: 'Maximized group', run: steps(desk, command('window.maximize')) },
-  { group: 'Workbench', name: 'main-no-panels', title: 'All editors closed', run: command('window.closeAll') },
+  { group: 'Workbench', name: 'main-no-panels', title: 'All editors closed: the editor area keeps its place and ' +
+    'shows the watermark', run: keepsCenter(command('window.closeAll')) },
+  { group: 'Workbench', name: 'main-no-panels-tab', title: 'The last tab closed with its close button',
+    run: keepsCenter(closeTab('home')) },
+  { group: 'Workbench', name: 'main-no-panels-dragged', title: 'The last tab dragged into the bottom panel',
+    run: keepsCenter(dragTab('home', 870, 740)) },
+  { group: 'Workbench', name: 'main-no-panels-floating', title: 'The last tab moved to a floating window',
+    run: keepsCenter(command('window.float')) },
+  { group: 'Workbench', name: 'main-no-panels-restored', title: 'All editors closed, the layout saved and read again',
+    run: keepsCenter(command('window.closeAll'), wait(LAYOUT_PAUSE * 2), call('restoreLayout')) },
+  { group: 'Workbench', name: 'main-no-panels-reopened', title: 'All editors closed, then a chart opens in the ' +
+    'editor area', run: fillsCenter(command('window.closeAll'), chart(EURUSD)) },
+  { group: 'Workbench', name: 'main-no-panels-home', title: 'All editors closed, then Home is clicked in the watermark',
+    run: fillsCenter(command('window.closeAll'), (page) => watermarkRow('Home')(page).click()) },
+  { group: 'Workbench', name: 'main-no-panels-bare', title: 'All editors closed, side bar and panel hidden',
+    run: steps(command('window.closeAll'), command('view.sidebar'), command('view.panel')) },
+  { group: 'Workbench', name: 'main-no-panels-light', title: 'All editors closed, light theme, a command under the pointer',
+    theme: 'themeModernLight', run: steps(command('window.closeAll'),
+      (page) => watermarkRow('Import Test Data')(page).hover()) },
+  { group: 'Workbench', name: 'main-no-panels-small', title: 'All editors closed in a small window: no sign',
+    size: [1000, 560], run: command('window.closeAll') },
   { group: 'Workbench', name: 'main-bare', title: 'Side bar and panel hidden', run: steps(desk, command('view.sidebar'),
     command('view.panel')) },
   { group: 'Workbench', name: 'main-side-tabs', title: 'Side bar: three views as tabs, the one in front has a caption',

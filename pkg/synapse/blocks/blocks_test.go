@@ -13,6 +13,7 @@ import (
 	"orion.io/tools/metabox/pkg/synapse"
 	"orion.io/tools/metabox/pkg/synapse/blocks/average"
 	"orion.io/tools/metabox/pkg/synapse/blocks/chart"
+	"orion.io/tools/metabox/pkg/synapse/blocks/cycles"
 	"orion.io/tools/metabox/pkg/synapse/blocks/generic"
 	"orion.io/tools/metabox/pkg/synapse/blocks/logic"
 	"orion.io/tools/metabox/pkg/synapse/blocks/market"
@@ -20,6 +21,10 @@ import (
 	"orion.io/tools/metabox/pkg/synapse/blocks/trade"
 	"orion.io/tools/metabox/pkg/synapse/blocks/transform"
 )
+
+type testJournal struct {
+	lines []string
+}
 
 type testChart struct {
 	robot.NilChart
@@ -29,9 +34,14 @@ type testChart struct {
 }
 
 var (
-	_ robot.Chart = &testChart{}
-	_ robot.Line  = &testChart{}
+	_ robot.Journal = &testJournal{}
+	_ robot.Chart   = &testChart{}
+	_ robot.Line    = &testChart{}
 )
+
+func (self *testJournal) Record(level robot.Level, text string) {
+	self.lines = append(self.lines, string(level)+": "+text)
+}
 
 func (self *testChart) Line(plot robot.Plot) robot.Line {
 	self.plots = append(self.plots, plot)
@@ -50,6 +60,14 @@ func testTick(seconds uint64, bid synapse.Double) synapse.Tick {
 func testScheme(t *testing.T, text string) synapse.Scheme {
 	var result synapse.Scheme
 	require.NoError(t, json.Unmarshal([]byte(text), &result))
+	return result
+}
+
+func testWindow(t *testing.T, init *synapse.Init, tick *synapse.Tick) *cycles.Samples {
+	result := &cycles.Samples{}
+	require.NoError(t, synapse.ResetConf(result))
+	result.In.Tick, result.Conf.Samples, result.Conf.Length = tick, 64, quote.NewPeriod(0)
+	require.NoError(t, result.Init(init))
 	return result
 }
 
@@ -123,6 +141,38 @@ func TestCross_Run(t *testing.T) {
 	require.Equal(t, []synapse.Int{0, 0, 0, 1, 0, -1, 0, 1}, signals)
 	cross.Free()
 	require.Zero(t, cross.Out.Signal)
+}
+
+func TestDip_Init(t *testing.T) {
+	tick := testTick(10, 1.1)
+	init := &synapse.Init{Arena: synapse.NewArena(1 << 16)}
+	window := testWindow(t, init, &tick)
+	block := &cycles.Dip{}
+	require.NoError(t, synapse.ResetConf(block))
+	require.ErrorContains(t, block.Init(nil), "unexpected <nil> init")
+	require.ErrorContains(t, block.Init(init), "unexpected <nil> input 'Window'")
+	block.In.Window = &window.Out.Window
+	require.ErrorContains(t, block.Init(init), "invalid number of waves (64)")
+	block.Conf.Waves, block.Conf.Method = 16, 2
+	require.ErrorContains(t, block.Init(init), "invalid spectrum (2)")
+	block.Conf.Method, block.Conf.Cycles = cycles.MethodWavelets, 0.1
+	require.ErrorContains(t, block.Init(init), "invalid wavelet length (0.1)")
+	block.Conf.Cycles, block.Conf.Memory = 4, -1
+	require.ErrorContains(t, block.Init(init), "invalid spectrum averaging (-1)")
+	block.Conf.Memory, block.Conf.Refit = 0, 0
+	require.ErrorContains(t, block.Init(init), "invalid refit (0)")
+	block.Conf.Refit, block.Conf.Depth = 4, 61
+	require.ErrorContains(t, block.Init(init), "invalid dip depth (61)")
+	block.Conf.Depth, block.Conf.Change = 0, 101
+	require.ErrorContains(t, block.Init(init), "invalid period dead band (101)")
+	block.Conf.Change, block.Conf.Period = 20, 2
+	require.ErrorContains(t, block.Init(init), "invalid filter period (2)")
+	block.Conf.Period = 0
+	require.NoError(t, block.Init(init))
+	require.Zero(t, block.Out.Spectrum.Span())
+	require.False(t, block.Out.Spectrum.Restore(1, make([]float64, 4)))
+	block.Free()
+	require.Zero(t, (&cycles.Spectrum{}).Span())
 }
 
 func TestEngine_Run(t *testing.T) {
@@ -199,6 +249,36 @@ func TestEngine_Run(t *testing.T) {
 	}
 }
 
+func TestEngine_Replay(t *testing.T) {
+	registry, err := NewRegistry()
+	require.NoError(t, err)
+	scheme := testScheme(t, `{"blocks":[
+			{"id":"tick","block":"market.Tick","type":"market.Tick"},
+			{"id":"samples","block":"cycles.Samples","type":"cycles.Samples",
+			"conf":{"Samples":32,"Ticks":2,"Length":"0s","History":100}}],
+			"links":[{"from":"tick.Out.Tick","to":"samples.In.Tick"}]}`)
+	engine, err := synapse.NewEngine(registry, scheme)
+	require.NoError(t, err)
+	journal := &testJournal{}
+	require.NoError(t, engine.Init(synapse.Init{Settings: robot.Settings{Timeframe: 5,
+		Journal: journal}}))
+	require.Equal(t, 64, engine.History())
+	for second := range uint64(70) {
+		require.NoError(t, engine.Replay(testTick(second, 1+synapse.Double(second)/100)))
+	}
+	engine.Primed(70)
+	require.Equal(t, []string{"info: 70 ticks of the history taken: 32 of 32 samples of the " +
+		"window are there"}, journal.lines)
+	require.Zero(t, engine.History())
+	block, _ := engine.Find("samples")
+	window := &block.(*cycles.Samples).Out.Window
+	require.True(t, window.Begun)
+	require.Equal(t, uint64(35), window.Taken)
+	require.Equal(t, 1.69, window.Samples.Last().Price)
+	engine.Free()
+	require.ErrorContains(t, engine.Replay(synapse.Tick{}), "synapse.Engine.Replay failed")
+}
+
 func TestLine_Run(t *testing.T) {
 	line := &chart.Line{}
 	tick := testTick(7, 1)
@@ -223,6 +303,40 @@ func TestLine_Run(t *testing.T) {
 	}
 	require.Equal(t, []int64{9000, 11000}, target.times)
 	require.Equal(t, []float64{2, 3}, target.values)
+}
+
+func TestLowpass_Init(t *testing.T) {
+	tick, period := testTick(10, 1.1), synapse.Double(0)
+	init := &synapse.Init{Arena: synapse.NewArena(1 << 16)}
+	window := testWindow(t, init, &tick)
+	block := &cycles.Lowpass{}
+	require.NoError(t, synapse.ResetConf(block))
+	require.ErrorContains(t, block.Init(nil), "unexpected <nil> init")
+	require.ErrorContains(t, block.Init(init), "unexpected <nil> input 'Window'")
+	block.In.Window, block.Conf.Family = &window.Out.Window, 4
+	require.ErrorContains(t, block.Init(init), "invalid filter (4)")
+	block.Conf.Family = cycles.FamilyChebyshev
+	require.ErrorContains(t, block.Init(init), "unexpected <nil> input 'Period'")
+	block.In.Period, block.Conf.Order = &period, 9
+	require.ErrorContains(t, block.Init(init), "invalid filter order (9)")
+	block.Conf.Order, block.Conf.Glide = 2, 101
+	require.ErrorContains(t, block.Init(init), "invalid period glide (101)")
+	block.Conf.Glide = 0
+	require.NoError(t, block.Init(init))
+	require.True(t, math.IsNaN(float64(block.Out.Price)))
+	for second := range uint64(80) {
+		tick = testTick(second, 1.1+synapse.Double(math.Sin(float64(second)/5))/100)
+		require.NoError(t, window.Run())
+		if period = 0; second >= 64 {
+			period = synapse.Double(12 + second%2*10)
+		}
+		require.NoError(t, block.Run())
+	}
+	require.True(t, block.Out.Line.Ready)
+	require.Equal(t, 12.0, block.Out.Line.Period)
+	require.Equal(t, block.Out.Line.Price, float64(block.Out.Price))
+	block.Free()
+	require.Equal(t, cycles.Line{}, block.Out.Line)
 }
 
 func TestNewEngine_Errors(t *testing.T) {
@@ -260,7 +374,7 @@ func TestNewRegistry_Blocks(t *testing.T) {
 	{
 		registry, err := NewRegistry()
 		require.NoError(t, err)
-		require.Len(t, registry.Classes(), 15)
+		require.Len(t, registry.Classes(), 20)
 		block, err := registry.Create("generic.Accum[quote.Point]")
 		require.NoError(t, err)
 		accum, ok := block.(*generic.Accum[synapse.Point])
@@ -277,7 +391,7 @@ func TestNewRegistry_Blocks(t *testing.T) {
 		require.NoError(t, err)
 		catalog, err := registry.Catalog()
 		require.NoError(t, err)
-		require.Len(t, catalog, 13)
+		require.Len(t, catalog, 18)
 		require.Equal(t, "market", catalog[0].Group)
 		require.Equal(t, []string{"Bid", "Ask", "Tick"},
 			[]string{catalog[0].Name, catalog[1].Name, catalog[2].Name})
@@ -310,21 +424,44 @@ func TestNewRegistry_Blocks(t *testing.T) {
 		require.Equal(t, "1024", string(catalog[3].Variants[2].Conf[0].Default))
 		require.Equal(t, []string{"logic", "Cross"}, []string{catalog[8].Group, catalog[8].Name})
 		require.Equal(t, "*"+catalog[5].Variants[0].Out[0].Type, catalog[8].Variants[0].In[1].Type)
-		require.Equal(t, []string{"trade", "Trade", "Trail"}, []string{catalog[9].Group,
-			catalog[9].Name, catalog[10].Name})
-		require.Equal(t, "*"+catalog[8].Variants[0].Out[0].Type, catalog[9].Variants[0].In[0].Type)
-		require.Equal(t, "*"+catalog[2].Variants[0].Out[0].Type, catalog[9].Variants[0].In[1].Type)
+		require.Equal(t, []string{"cycles", "Samples", "Dip", "Lowpass", "Noise"},
+			[]string{catalog[9].Group, catalog[9].Name, catalog[10].Name, catalog[11].Name,
+				catalog[12].Name})
+		require.Equal(t, "*"+catalog[2].Variants[0].Out[0].Type, catalog[9].Variants[0].In[0].Type)
+		require.Equal(t, synapse.CatalogField{Name: "Clock", Type: "cycles.Clock", Kind: "int",
+			Default: []byte(`"clock"`), Factory: []byte(`"clock"`),
+			Choices: []string{"clock", "number"}}, catalog[9].Variants[0].Conf[1])
+		require.Equal(t, `"10m"`, string(catalog[9].Variants[0].Conf[2].Default))
 		require.Equal(t, "*"+catalog[9].Variants[0].Out[0].Type, catalog[10].Variants[0].In[0].Type)
-		require.Equal(t, "0.1", string(catalog[9].Variants[0].Conf[0].Default))
-		require.Equal(t, []string{"chart", "Spectrum"}, []string{catalog[11].Group, catalog[11].Name})
-		require.Equal(t, "*"+catalog[6].Variants[0].Out[0].Type, catalog[11].Variants[0].In[0].Type)
-		require.Equal(t, "*"+catalog[7].Variants[0].Out[0].Type, catalog[11].Variants[0].In[0].Type)
-		require.Empty(t, catalog[11].Variants[0].Out)
-		require.Equal(t, []string{"decibel", "linear"}, catalog[11].Variants[0].Conf[0].Choices)
-		require.Equal(t, "-60", string(catalog[11].Variants[0].Conf[1].Default))
-		require.Equal(t, "Line", catalog[12].Name)
-		require.Equal(t, "*"+catalog[5].Variants[0].Out[0].Type, catalog[12].Variants[0].In[0].Type)
-		require.Equal(t, `""`, string(catalog[12].Variants[0].Conf[0].Factory))
+		require.Equal(t, []string{"fourier", "wavelets"}, catalog[10].Variants[0].Conf[0].Choices)
+		require.Equal(t, "*"+catalog[10].Variants[0].Out[0].Type, catalog[11].Variants[0].In[1].Type)
+		require.Equal(t, []string{"bessel", "butterworth", "chebyshev", "none"},
+			catalog[11].Variants[0].Conf[0].Choices)
+		require.Equal(t, "*"+catalog[10].Variants[0].Out[1].Type, catalog[12].Variants[0].In[1].Type)
+		require.Equal(t, "*"+catalog[11].Variants[0].Out[0].Type, catalog[12].Variants[0].In[2].Type)
+		require.Equal(t, synapse.CatalogField{Name: "Restore", Type: "bool", Kind: "bool",
+			Default: []byte(`true`), Factory: []byte(`true`)}, catalog[12].Variants[0].Conf[1])
+		require.Equal(t, []string{"trade", "Trade", "Trail", "Swing"}, []string{catalog[13].Group,
+			catalog[13].Name, catalog[14].Name, catalog[15].Name})
+		require.Equal(t, "*"+catalog[8].Variants[0].Out[0].Type, catalog[13].Variants[0].In[0].Type)
+		require.Equal(t, "*"+catalog[2].Variants[0].Out[0].Type, catalog[13].Variants[0].In[1].Type)
+		require.Equal(t, "*"+catalog[13].Variants[0].Out[0].Type, catalog[14].Variants[0].In[0].Type)
+		require.Equal(t, "0.1", string(catalog[13].Variants[0].Conf[0].Default))
+		require.Equal(t, "*"+catalog[11].Variants[0].Out[0].Type, catalog[15].Variants[0].In[1].Type)
+		require.Equal(t, "*"+catalog[12].Variants[0].Out[0].Type, catalog[15].Variants[0].In[2].Type)
+		require.Equal(t, []string{"breakout", "return"}, catalog[15].Variants[0].Conf[0].Choices)
+		require.Equal(t, []string{"none", "fixed", "trailing"}, catalog[15].Variants[0].Conf[2].Choices)
+		require.Equal(t, `"trailing"`, string(catalog[15].Variants[0].Conf[5].Default))
+		require.Equal(t, []string{"inside", "opposite", "now"}, catalog[15].Variants[0].Conf[8].Choices)
+		require.Equal(t, []string{"chart", "Spectrum"}, []string{catalog[16].Group, catalog[16].Name})
+		require.Equal(t, "*"+catalog[6].Variants[0].Out[0].Type, catalog[16].Variants[0].In[0].Type)
+		require.Equal(t, "*"+catalog[7].Variants[0].Out[0].Type, catalog[16].Variants[0].In[0].Type)
+		require.Empty(t, catalog[16].Variants[0].Out)
+		require.Equal(t, []string{"decibel", "linear"}, catalog[16].Variants[0].Conf[0].Choices)
+		require.Equal(t, "-60", string(catalog[16].Variants[0].Conf[1].Default))
+		require.Equal(t, "Line", catalog[17].Name)
+		require.Equal(t, "*"+catalog[5].Variants[0].Out[0].Type, catalog[17].Variants[0].In[0].Type)
+		require.Equal(t, `""`, string(catalog[17].Variants[0].Conf[0].Factory))
 		block, err := registry.Create("transform.Wavelet")
 		require.NoError(t, err)
 		require.Equal(t, transform.TrendFit, block.(*transform.Wavelet).Conf.Trend)
@@ -336,6 +473,34 @@ func TestNewRegistry_Blocks(t *testing.T) {
 		require.ErrorContains(t, plain[synapse.Double](registry),
 			"block 'generic.Accum[quote.Double]' is already registered")
 	}
+}
+
+func TestNoise_Init(t *testing.T) {
+	tick := testTick(10, 1.1)
+	init := &synapse.Init{Arena: synapse.NewArena(1 << 16)}
+	window, spectrum, line := testWindow(t, init, &tick), cycles.Spectrum{}, cycles.Line{}
+	block := &cycles.Noise{}
+	require.NoError(t, synapse.ResetConf(block))
+	require.ErrorContains(t, block.Init(nil), "unexpected <nil> init")
+	require.ErrorContains(t, block.Init(init), "unexpected <nil> input 'Window'")
+	block.In.Window = &window.Out.Window
+	require.ErrorContains(t, block.Init(init), "unexpected <nil> input 'Spectrum'")
+	block.In.Spectrum = &spectrum
+	require.ErrorContains(t, block.Init(init), "unexpected <nil> input 'Line'")
+	block.In.Line, block.Conf.Band = &line, 101
+	require.ErrorContains(t, block.Init(init), "invalid noise multiplier (101)")
+	block.Conf.Band = 1.2
+	chart := &testChart{}
+	init.Settings.Chart, init.Name = chart, "noise"
+	require.NoError(t, block.Init(init))
+	require.True(t, block.Out.Band.On)
+	require.Equal(t, []robot.Plot{{Key: "noise-upper", Title: "Upper level",
+		Format: robot.FormatPrice, Fill: "noise-lower"}, {Key: "noise-lower", Title: "Lower level",
+		Format: robot.FormatPrice}}, chart.plots)
+	line.Plain = true
+	require.NoError(t, block.Init(init))
+	require.False(t, block.Out.Band.On)
+	block.Free()
 }
 
 func TestSMA_Run(t *testing.T) {
@@ -371,6 +536,58 @@ func TestSMA_Run(t *testing.T) {
 		require.NoError(t, sma.Run())
 	}
 	require.Equal(t, synapse.Double(3), sma.Out.Out)
+}
+
+func TestSamples_Init(t *testing.T) {
+	tick := testTick(10, 1.1)
+	journal := &testJournal{}
+	init := &synapse.Init{Arena: synapse.NewArena(1 << 16), Settings: robot.Settings{
+		Timeframe: 5, Journal: journal}}
+	block := &cycles.Samples{}
+	require.NoError(t, synapse.ResetConf(block))
+	require.ErrorContains(t, block.Init(&synapse.Init{}), "unexpected <nil> arena")
+	require.ErrorContains(t, block.Init(init), "unexpected <nil> input 'Tick'")
+	block.In.Tick, block.Conf.Samples = &tick, 16
+	require.ErrorContains(t, block.Init(init), "invalid number of samples (16)")
+	block.Conf.Samples, block.Conf.Length = 32, quote.NewPeriod(400*86400*quote.MaxMicrosecond)
+	require.ErrorContains(t, block.Init(init), "invalid window")
+	block.Conf.Length, block.Conf.Ticks = quote.NewPeriod(60*quote.MaxMicrosecond), 0
+	require.ErrorContains(t, block.Init(init), "window of 60 s holds less than 32 bars of 5 s")
+	block.Conf.Ticks, block.Conf.Least = 1, 0
+	require.ErrorContains(t, block.Init(init), "invalid share of the window (0)")
+	block.Conf.Least, block.Conf.Ticks = 100, -1
+	require.ErrorContains(t, block.Init(init), "invalid number of ticks per sample (-1)")
+	block.Conf.Ticks, block.Conf.Clock = 1, 2
+	require.ErrorContains(t, block.Init(init), "invalid time of a tick (2)")
+	block.Conf.Clock, block.Conf.History = cycles.ClockTime, -1
+	require.ErrorContains(t, block.Init(init), "invalid number of ticks of the history (-1)")
+	block.Conf.History = 0
+	require.NoError(t, block.Init(init))
+	require.Zero(t, block.History())
+	for second := range uint64(40) {
+		tick = testTick(second+1, 1.1)
+		require.NoError(t, block.Run())
+	}
+	window := &block.Out.Window
+	require.Equal(t, int64(31000), window.Reach)
+	require.True(t, window.Short)
+	require.True(t, window.Begun)
+	require.Equal(t, []string{"warning: 32 samples cover 31 s of the window of 60 s: more " +
+		"samples or more ticks per sample make it whole"}, journal.lines)
+	block.Primed(5)
+	require.Equal(t, "info: 5 ticks of the history taken: the window covers 31 of 60 s, 32 samples",
+		journal.lines[1])
+	block.Conf.Ticks, block.Conf.Length, block.Conf.History = 0, quote.NewPeriod(0), 50
+	require.NoError(t, block.Init(&synapse.Init{Arena: init.Arena, Settings: robot.Settings{
+		Timeframe: 5}}))
+	require.Equal(t, 50, block.History())
+	for second := range uint64(21) {
+		tick = testTick(second, 1+synapse.Double(second)/100)
+		require.NoError(t, block.Run())
+	}
+	require.Equal(t, uint64(4), block.Out.Window.Taken)
+	require.Equal(t, 1.19, block.Out.Window.Samples.Last().Price)
+	block.Free()
 }
 
 func TestSpectrum_Snapshot(t *testing.T) {
@@ -416,6 +633,58 @@ func TestSpectrum_Snapshot(t *testing.T) {
 		require.NoError(t, scale.UnmarshalText([]byte("linear")))
 		require.Equal(t, chart.ScaleLinear, scale)
 	}
+}
+
+func TestSwing_Init(t *testing.T) {
+	tick, line, band := testTick(10, 1.1), cycles.Line{Ready: true}, cycles.Band{}
+	server := testServer(t, "EURUSD")
+	init := &synapse.Init{API: server, Settings: robot.Settings{Symbol: "EURUSD", Magic: 3}}
+	block := &trade.Swing{}
+	require.NoError(t, synapse.ResetConf(block))
+	require.ErrorContains(t, block.Init(init), "unexpected <nil> input 'Tick'")
+	block.In.Tick = &tick
+	require.ErrorContains(t, block.Init(init), "unexpected <nil> input 'Line'")
+	block.In.Line, block.Conf.Lots = &line, 0
+	require.ErrorContains(t, block.Init(init), "invalid volume (0)")
+	block.Conf.Lots, block.Conf.Stop = 0.1, -1
+	require.ErrorContains(t, block.Init(init), "invalid stop loss (-1)")
+	block.Conf.Stop, block.Conf.Entry = 100, 2
+	require.ErrorContains(t, block.Init(init), "invalid entry beyond the band (2)")
+	block.Conf.Entry, block.Conf.Stops = trade.EntryReturn, 3
+	require.ErrorContains(t, block.Init(init), "invalid kind of the stop loss (3)")
+	block.Conf.Stops, block.Conf.Takes = trade.ExitFixed, 3
+	require.ErrorContains(t, block.Init(init), "invalid kind of the take profit (3)")
+	block.Conf.Takes, block.Conf.Again = trade.ExitFixed, 3
+	require.ErrorContains(t, block.Init(init), "invalid entry after a stop (3)")
+	block.Conf.Again, block.Conf.Guard = trade.AgainNow, -1
+	require.ErrorContains(t, block.Init(init), "invalid stop multiplier (-1)")
+	block.Conf.Guard, block.Conf.Take = 0.5, -1
+	require.ErrorContains(t, block.Init(init), "invalid target multiplier (-1)")
+	block.Conf.Take, block.Conf.Back = 2, -1
+	require.ErrorContains(t, block.Init(init), "invalid pullback multiplier (-1)")
+	block.Conf.Back = 0.25
+	require.ErrorContains(t, block.Init(&synapse.Init{}), "unexpected <nil> terminal")
+	require.ErrorContains(t, block.Init(&synapse.Init{API: testServer(t, "GBPUSD"),
+		Settings: robot.Settings{Symbol: "EURUSD"}}), "symbol EURUSD is not available")
+	require.NoError(t, block.Init(init))
+	require.Zero(t, block.History())
+	block.Primed(0)
+	require.NoError(t, server.Tick("EURUSD", &types.MqlTick{Time: 10, Bid: 1.1, Ask: 1.1001}))
+	line.Turn = 1
+	require.NoError(t, block.Run())
+	require.Equal(t, synapse.Int(1), block.Out.Position.Side)
+	require.Equal(t, synapse.Double(1.099), block.Out.Position.Sl)
+	line.Turn = -1
+	require.NoError(t, block.Run())
+	require.Equal(t, synapse.Int(-1), block.Out.Position.Side)
+	block.In.Band, band.On = &band, true
+	require.NoError(t, block.Init(init))
+	band.Gated, band.Above, band.Below, band.Rise, band.Fall = true, 0.001, 0.001, 0.002, 0.002
+	line.Price, line.Turn, tick = 1.1, 0, testTick(11, 1.098)
+	require.NoError(t, block.Run())
+	require.Equal(t, synapse.Int(1), block.Out.Position.Side)
+	block.Free()
+	require.Equal(t, trade.Position{}, block.Out.Position)
 }
 
 func TestTrade_Init(t *testing.T) {

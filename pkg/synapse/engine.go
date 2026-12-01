@@ -13,6 +13,7 @@ type Engine struct {
 	blocks []engineBlock
 	arena  *Arena
 	tick   Tick
+	replay bool
 	ready  bool
 }
 
@@ -151,7 +152,8 @@ func (self *Engine) Init(init Init) error {
 	self.arena = NewArena(ArenaChunkSize)
 	for _, entry := range self.blocks {
 		local := init
-		local.Arena, local.Tick, local.Name = self.arena, &self.tick, entry.name
+		local.Arena, local.Tick, local.Replay, local.Name = self.arena, &self.tick, &self.replay,
+			entry.name
 		if err := entry.block.Init(&local); err != nil {
 			self.Free()
 			return fmt.Errorf("synapse.Engine.Init failed to init block '%v': %w", entry.name, err)
@@ -172,6 +174,39 @@ func (self *Engine) Run(tick Tick) error {
 		}
 	}
 	return nil
+}
+
+// NOTE: History is the number of ticks of the past the blocks want before the first tick: the
+// most any of them asks for.
+func (self *Engine) History() int {
+	result := 0
+	for _, entry := range self.blocks {
+		if historian, ok := entry.block.(Historian); ok {
+			result = max(result, historian.History())
+		}
+	}
+	return result
+}
+
+// NOTE: Replay runs a tick of the history: the blocks take it as a tick that has come, but they
+// do not trade.
+func (self *Engine) Replay(tick Tick) error {
+	self.replay = true
+	defer func() {
+		self.replay = false
+	}()
+	if err := self.Run(tick); err != nil {
+		return fmt.Errorf("synapse.Engine.Replay failed: %w", err)
+	}
+	return nil
+}
+
+func (self *Engine) Primed(copied int) {
+	for _, entry := range self.blocks {
+		if historian, ok := entry.block.(Historian); ok {
+			historian.Primed(copied)
+		}
+	}
 }
 
 func (self *Engine) Free() {
