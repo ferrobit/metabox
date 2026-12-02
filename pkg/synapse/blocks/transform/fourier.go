@@ -11,17 +11,19 @@ import (
 // NOTE: Fourier takes the spectrum of the price held between the points of In, from the first
 // point to the last one, less the line of the trend. The grid of the window gives the harmonics of
 // the time In covers: its whole length, a half of it and so on, Waves of them; the log grid gives
-// Waves periods from PeriodMin to PeriodMax evenly on a log scale. A wave is the amplitude and the
+// Waves periods from PeriodMin to PeriodMax evenly on a log scale (PeriodMax "auto" is the span of
+// In, PeriodMin "auto" a 600th of PeriodMax). The output tells the blocks after it the span of In
+// (ArrayInfo): the waves of a window, not of fading wavelets. A wave is the amplitude and the
 // phase at the last point; the shortest wave comes first. One new point costs a step for every
 // wave while the length of In stays (a History with a span keeps it), else the spectrum is taken
 // again from all the points.
 type Fourier struct {
 	Conf struct {
-		Waves     int            `default:"64" min:"1" max:"1024"`
-		Grid      Grid           `default:"window"`
-		PeriodMin synapse.Period `default:"1s"`
-		PeriodMax synapse.Period `default:"10m"`
-		Trend     Trend          `default:"ends"`
+		Waves     int                `default:"64" min:"1" max:"1024"`
+		Grid      Grid               `default:"window"`
+		PeriodMin synapse.AutoPeriod `default:"auto"`
+		PeriodMax synapse.AutoPeriod `default:"auto"`
+		Trend     Trend              `default:"ends"`
 	}
 	In struct {
 		In *synapse.Array[synapse.Point]
@@ -61,21 +63,25 @@ func (self *Fourier) Init(init *synapse.Init) error {
 	var err error
 	self.Free()
 	conf := &self.Conf
-	if conf.Grid == GridLog && (conf.PeriodMin.Microsecond() == 0 ||
-		conf.PeriodMax.Microsecond() < conf.PeriodMin.Microsecond()) {
-		return fmt.Errorf("invalid periods (%v - %v)", conf.PeriodMin, conf.PeriodMax)
-	} else if self.Out.Out, err = synapse.NewArray[synapse.Wave](conf.Waves); err != nil {
+	var shortest, longest synapse.Period
+	if conf.Grid == GridLog {
+		if shortest, longest, err = periodsOf(conf.PeriodMin, conf.PeriodMax, self.In.In); err != nil {
+			return err
+		}
+	}
+	if self.Out.Out, err = synapse.NewArray[synapse.Wave](conf.Waves); err != nil {
 		return fmt.Errorf("failed to create fourier output: %w", err)
 	} else if self.bins, err = synapse.NewArray[fourierBin](conf.Waves); err != nil {
 		return fmt.Errorf("failed to create fourier bins: %w", err)
 	}
-	ratio := conf.PeriodMax.Seconds() / conf.PeriodMin.Seconds()
+	self.Out.Out.SetInfo(synapse.ArrayInfo{Span: self.In.In.Info().Span, Size: conf.Waves})
+	ratio := longest.Seconds() / shortest.Seconds()
 	for index := range conf.Waves {
 		if conf.Grid == GridWindow {
 			self.bins.Push(fourierBin{})
 			continue
 		}
-		seconds := conf.PeriodMin.Seconds() * math.Pow(ratio,
+		seconds := shortest.Seconds() * math.Pow(ratio,
 			float64(index)/float64(max(conf.Waves-1, 1)))
 		self.bins.Push(fourierBin{period: quote.NewPeriod(uint64(math.Round(seconds * 1e6))),
 			omega: 2 * math.Pi / seconds})

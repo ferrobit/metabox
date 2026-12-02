@@ -83,6 +83,7 @@ func bind[T, U Operand](self *operands, source *T, operand *U, target *T, value 
 		if *self.results, err = synapse.NewArray[synapse.Point](source.Capacity()); err != nil {
 			return fmt.Errorf("failed to create result series: %w", err)
 		}
+		self.results.SetInfo(source.Info())
 	}
 	return nil
 }

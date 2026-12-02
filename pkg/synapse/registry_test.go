@@ -125,6 +125,84 @@ func (self *testSource) Description() string {
 	return "A source of tests."
 }
 
+func TestAutoCount_Values(t *testing.T) {
+	{
+		var count AutoCount
+		require.True(t, count.Auto())
+		require.Equal(t, 512, count.Resolve(0, 512))
+		require.Equal(t, 300, count.Resolve(300, 512))
+		count = 100
+		require.False(t, count.Auto())
+		require.Equal(t, 300, count.Resolve(300, 512))
+		require.Equal(t, 100, count.Resolve(0, 512))
+		require.Equal(t, 100, count.Resolve(50, 512))
+	}
+	{
+		var conf struct {
+			Points AutoCount
+			Waves  AutoCount
+			Limit  AutoCount
+		}
+		require.NoError(t, json.Unmarshal([]byte(`{"Points":"auto","Waves":64,"Limit":"128"}`),
+			&conf))
+		require.Equal(t, []AutoCount{0, 64, 128}, []AutoCount{conf.Points, conf.Waves, conf.Limit})
+		data, err := json.Marshal(conf)
+		require.NoError(t, err)
+		require.Equal(t, `{"Points":"auto","Waves":64,"Limit":128}`, string(data))
+		require.NoError(t, json.Unmarshal([]byte(`{"Waves":null}`), &conf))
+		require.Equal(t, AutoCount(64), conf.Waves)
+		require.ErrorContains(t, json.Unmarshal([]byte(`{"Points":"many"}`), &conf),
+			`cannot parse "many" as count`)
+		require.ErrorContains(t, json.Unmarshal([]byte(`{"Points":0}`), &conf), "invalid count (0)")
+	}
+	{
+		block := &testConf[struct {
+			Points AutoCount `default:"auto" min:"2" max:"8"`
+		}]{}
+		require.NoError(t, ResetConf(block))
+		require.True(t, block.Conf.Points.Auto())
+		require.NoError(t, CheckBlock(block))
+		block.Conf.Points = 9
+		require.ErrorContains(t, CheckBlock(block), "value (9) is more than 8")
+	}
+}
+
+func TestAutoPeriod_Values(t *testing.T) {
+	{
+		var period AutoPeriod
+		require.True(t, period.Auto())
+		span := quote.NewPeriod(60000000)
+		require.Equal(t, span, period.Resolve(span))
+		period = NewAutoPeriod(1000000)
+		require.False(t, period.Auto())
+		require.Equal(t, quote.NewPeriod(1000000), period.Resolve(span))
+	}
+	{
+		var conf struct {
+			Short AutoPeriod
+			Long  AutoPeriod
+		}
+		require.NoError(t, json.Unmarshal([]byte(`{"Short":"auto","Long":"20m"}`), &conf))
+		require.True(t, conf.Short.Auto())
+		require.Equal(t, uint64(1200000000), conf.Long.Microsecond())
+		data, err := json.Marshal(conf)
+		require.NoError(t, err)
+		require.Equal(t, `{"Short":"auto","Long":"20m"}`, string(data))
+		require.ErrorContains(t, json.Unmarshal([]byte(`{"Short":"soon"}`), &conf),
+			`cannot parse "soon" as period`)
+	}
+	{
+		block := &testConf[struct {
+			Period AutoPeriod `default:"auto" min:"1s"`
+		}]{}
+		require.NoError(t, ResetConf(block))
+		require.True(t, block.Conf.Period.Auto())
+		require.NoError(t, CheckBlock(block))
+		block.Conf.Period = NewAutoPeriod(500000)
+		require.ErrorContains(t, CheckBlock(block), "is less than 1s")
+	}
+}
+
 func TestBlockName_Generic(t *testing.T) {
 	require.Equal(t, "synapse.testBlock[quote.Double]",
 		BlockName(reflect.TypeFor[testBlock[Double]]()))

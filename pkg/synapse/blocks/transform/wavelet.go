@@ -3,18 +3,26 @@ package transform
 import (
 	"fmt"
 	"math"
+	"math/cmplx"
 
 	"orion.io/tools/metabox/pkg/market/quote"
 	"orion.io/tools/metabox/pkg/synapse"
 )
 
+// NOTE: Wavelet takes the running spectrum of a series by fading wavelets: a wave of a period
+// remembers Cycles periods of the past, less the line of the trend of that memory (Trend). The
+// periods lie from PeriodMin to PeriodMax evenly on a log scale; PeriodMax "auto" is the span of In
+// (the Span of a History), PeriodMin "auto" a 600th of PeriodMax. Waves "auto" are as many as cover
+// the periods without gaps (pi * Cycles waves for a ratio of e of the periods, at most 256), so
+// that Restore builds the price back from them. A wave is the amplitude and the phase at the last point, as
+// Fourier gives them; the output tells the blocks after it the span of In and Cycles (ArrayInfo).
 type Wavelet struct {
 	Conf struct {
-		Waves     int            `default:"64" min:"1" max:"1024"`
-		PeriodMin synapse.Period `default:"1s"`
-		PeriodMax synapse.Period `default:"10m"`
-		Cycles    synapse.Double `default:"4" min:"0.5" max:"64"`
-		Trend     Trend          `default:"fit" choices:"mean,fit"`
+		Waves     synapse.AutoCount  `default:"auto" min:"1" max:"1024"`
+		PeriodMin synapse.AutoPeriod `default:"auto"`
+		PeriodMax synapse.AutoPeriod `default:"auto"`
+		Cycles    synapse.Double     `default:"4" min:"0.5" max:"64"`
+		Trend     Trend              `default:"fit" choices:"mean,fit"`
 	}
 	In struct {
 		In *synapse.Array[synapse.Point]
@@ -48,21 +56,24 @@ var (
 )
 
 func (self *Wavelet) Init(init *synapse.Init) error {
-	var err error
 	self.Free()
 	conf := &self.Conf
-	if conf.PeriodMin.Microsecond() == 0 || conf.PeriodMax.Microsecond() <
-		conf.PeriodMin.Microsecond() {
-		return fmt.Errorf("invalid periods (%v - %v)", conf.PeriodMin, conf.PeriodMax)
-	} else if self.Out.Out, err = synapse.NewArray[synapse.Wave](conf.Waves); err != nil {
+	shortest, longest, err := periodsOf(conf.PeriodMin, conf.PeriodMax, self.In.In)
+	if err != nil {
+		return err
+	}
+	ratio := longest.Seconds() / shortest.Seconds()
+	needed := min(int(math.Ceil(math.Pi*float64(conf.Cycles)*math.Log(ratio)))+1, 256)
+	waves := conf.Waves.Resolve(0, needed)
+	if self.Out.Out, err = synapse.NewArray[synapse.Wave](waves); err != nil {
 		return fmt.Errorf("failed to create wavelet output: %w", err)
-	} else if self.bins, err = synapse.NewArray[waveletBin](conf.Waves); err != nil {
+	} else if self.bins, err = synapse.NewArray[waveletBin](waves); err != nil {
 		return fmt.Errorf("failed to create wavelet bins: %w", err)
 	}
-	ratio := conf.PeriodMax.Seconds() / conf.PeriodMin.Seconds()
-	for index := range conf.Waves {
-		seconds := conf.PeriodMin.Seconds() * math.Pow(ratio,
-			float64(index)/float64(max(conf.Waves-1, 1)))
+	self.Out.Out.SetInfo(synapse.ArrayInfo{Span: self.In.In.Info().Span, Size: waves,
+		Cycles: conf.Cycles})
+	for index := range waves {
+		seconds := shortest.Seconds() * math.Pow(ratio, float64(index)/float64(max(waves-1, 1)))
 		decay := 1 / (float64(conf.Cycles) * seconds)
 		self.bins.Push(waveletBin{period: quote.NewPeriod(uint64(math.Round(seconds * 1e6))),
 			speed: complex(decay, 2*math.Pi/seconds), decay: decay})
@@ -148,7 +159,8 @@ func (self *Wavelet) publish() {
 			level, slope = 2*level-moment, bin.decay*(level-moment)
 		}
 		wave := bin.wave - (complex(level, 0)-complex(slope, 0)/bin.speed)/bin.speed
-		output.Push(synapse.Wave{Period: bin.period, Value: wave * complex(2*bin.decay, 0)})
+		output.Push(synapse.Wave{Period: bin.period,
+			Value: cmplx.Conj(wave) * complex(2*bin.decay, 0)})
 	}
 }
 

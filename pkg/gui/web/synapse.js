@@ -63,6 +63,7 @@ const SCHEME_LOCKED = { nodeMovable: false, magnetConnectable: false, edgeMovabl
 const SCHEME_NAME = /^(?![. ])[A-Za-z0-9 ._-]{0,63}[A-Za-z0-9._-]$/;
 const SCHEME_PERIOD = /^(\d+(\.\d+)?(ns|us|µs|ms|s|m|h))+$/;
 const SCHEME_INTEGER = /^(int|int8|int16|int32|int64|uint|uint8|uint16|uint32|uint64|uintptr)$/;
+const SCHEME_AUTO = { "synapse.AutoCount": "count", "synapse.AutoPeriod": "period" };
 
 const synapse = {
   catalog: [],
@@ -661,25 +662,32 @@ function schemeMenu(name) {
 }
 
 // NOTE: A value of the configuration is checked here like the server checks it: integers, numbers in their
-// limits, periods of Go ("1m30s"), one of the choices.
+// limits, periods of Go ("1m30s"), one of the choices. A count or a period that may be auto (SCHEME_AUTO) takes
+// "auto": the block takes it from its input then.
 function confValue(item, text) {
   const value = text.trim();
+  const auto = SCHEME_AUTO[item.type];
   if (item.choices) {
     if (!item.choices.includes(value)) {
       throw new Error(`${item.name}: one of ${item.choices.join(", ")}.`);
     }
     return value;
-  } else if (typeof item.factory === "string") {
-    if (item.type === "quote.Period" && !SCHEME_PERIOD.test(value)) {
-      throw new Error(`${item.name}: a period like 30s, 10m or 1h30m.`);
+  } else if (auto && value === "auto") {
+    return value;
+  } else if (auto === "period" || item.type === "quote.Period") {
+    if (!SCHEME_PERIOD.test(value)) {
+      throw new Error(`${item.name}: a period like 30s, 10m or 1h30m${auto ? ", or auto" : ""}.`);
     }
+    return value;
+  } else if (typeof item.factory === "string" && !auto) {
     return value;
   } else if (item.kind === "bool") {
     return value === "true";
   }
   const number = Number(value);
-  if (value === "" || !Number.isFinite(number) || (SCHEME_INTEGER.test(item.kind) && !Number.isInteger(number))) {
-    throw new Error(`${item.name}: ${SCHEME_INTEGER.test(item.kind) ? "a whole number" : "a number"}.`);
+  const whole = SCHEME_INTEGER.test(item.kind);
+  if (value === "" || !Number.isFinite(number) || (whole && !Number.isInteger(number))) {
+    throw new Error(`${item.name}: ${whole ? "a whole number" : "a number"}${auto ? " or auto" : ""}.`);
   } else if (item.min !== undefined && number < item.min) {
     throw new Error(`${item.name}: at least ${item.min}.`);
   } else if (item.max !== undefined && number > item.max) {
@@ -691,7 +699,8 @@ function confValue(item, text) {
 function confHint(item) {
   const limits = item.min !== undefined && item.max !== undefined ? `${item.min} to ${item.max}` :
     item.min !== undefined ? `at least ${item.min}` : item.max !== undefined ? `at most ${item.max}` : "";
-  return [synapseShort(item.type), limits, `factory ${item.factory}`].filter(Boolean).join(" · ");
+  const type = SCHEME_AUTO[item.type] ? `${SCHEME_AUTO[item.type]} or auto` : synapseShort(item.type);
+  return [type, limits, `factory ${item.factory}`].filter(Boolean).join(" · ");
 }
 
 function openConfDialog(view, node) {

@@ -34,7 +34,28 @@ type Array[T any] struct {
 	pushed  uint64
 	resets  uint64
 	version uint64
+	info    ArrayInfo
 }
+
+// NOTE: ArrayInfo tells the blocks that read an array what it holds: Span is the time its values
+// cover (0: not known), Size the number of values it is expected to hold (0: not known), Cycles
+// how the waves of a spectrum were measured: 0 over a window, else by wavelets that fade in Cycles
+// periods. A block sets the info of its output in Init: a block after it reads it in its own Init.
+type ArrayInfo struct {
+	Span   Period
+	Size   int
+	Cycles Double
+}
+
+// NOTE: AutoPeriod is a period of the configuration that may be "auto" (the zero period): the
+// block takes it from the span of its input then (ArrayInfo).
+type AutoPeriod struct {
+	Period
+}
+
+// NOTE: AutoCount is a count of the configuration that may be "auto" (0): the block takes it from
+// the size its input expects then (ArrayInfo), else the larger of its own and that size.
+type AutoCount int
 
 // NOTE: ArrayMark is where a reader of an array stands: the values pushed and the resets it has
 // seen (Array.Mark, Array.Added).

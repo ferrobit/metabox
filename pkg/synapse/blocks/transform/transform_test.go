@@ -27,8 +27,8 @@ func makeFourier(t *testing.T, source *synapse.Array[synapse.Point],
 	waves int, periodMin, periodMax uint64, trend Trend) *Fourier {
 	fourier := &Fourier{}
 	fourier.Conf.Waves, fourier.Conf.Trend, fourier.In.In = waves, trend, source
-	fourier.Conf.PeriodMin = quote.NewPeriod(periodMin)
-	fourier.Conf.PeriodMax = quote.NewPeriod(periodMax)
+	fourier.Conf.PeriodMin = synapse.NewAutoPeriod(periodMin)
+	fourier.Conf.PeriodMax = synapse.NewAutoPeriod(periodMax)
 	require.NoError(t, fourier.Init(&synapse.Init{}))
 	return fourier
 }
@@ -65,10 +65,10 @@ func makeSpectrum(t *testing.T, span uint64,
 func makeWavelet(t *testing.T, source *synapse.Array[synapse.Point],
 	waves int, periodMin, periodMax uint64, cycles synapse.Double, trend Trend) *Wavelet {
 	wavelet := &Wavelet{}
-	wavelet.Conf.Waves, wavelet.Conf.Cycles, wavelet.In.In = waves, cycles, source
+	wavelet.Conf.Waves, wavelet.Conf.Cycles, wavelet.In.In = synapse.AutoCount(waves), cycles, source
 	wavelet.Conf.Trend = trend
-	wavelet.Conf.PeriodMin = quote.NewPeriod(periodMin)
-	wavelet.Conf.PeriodMax = quote.NewPeriod(periodMax)
+	wavelet.Conf.PeriodMin = synapse.NewAutoPeriod(periodMin)
+	wavelet.Conf.PeriodMax = synapse.NewAutoPeriod(periodMax)
 	require.NoError(t, wavelet.Init(&synapse.Init{}))
 	return wavelet
 }
@@ -186,8 +186,10 @@ func TestFilter_Init(t *testing.T) {
 		filter.Conf.Order = -1
 		testCheck(t, &filter, "'Order': value (-1) is less than 0")
 		filter.Conf.Order = 0
+		waves.SetInfo(synapse.ArrayInfo{Span: quote.NewPeriod(60000000), Size: 5, Cycles: 4})
 		require.NoError(t, filter.Init(init))
 		require.Equal(t, 5, filter.Out.Out.Capacity())
+		require.Equal(t, waves.Info(), filter.Out.Out.Info())
 		filter.Free()
 		require.Equal(t, 0, filter.Out.Out.Capacity())
 	}
@@ -269,11 +271,23 @@ func TestFourier_Init(t *testing.T) {
 		var fourier Fourier
 		testCheck(t, &fourier, "'Waves': value (0) is less than 1")
 		fourier.In.In = &source
+		require.ErrorContains(t, fourier.Init(init), "auto PeriodMax needs the span of the input")
+		spanned := synapse.Array[synapse.Point]{}
+		spanned.SetInfo(synapse.ArrayInfo{Span: quote.NewPeriod(600000000), Size: 100})
+		fourier.In.In, fourier.Conf.Waves = &spanned, 3
+		require.NoError(t, fourier.Init(init))
+		require.Equal(t, uint64(1000000), fourier.bins.Get(0).period.Microsecond())
+		require.Equal(t, uint64(600000000), fourier.bins.Get(2).period.Microsecond())
+		require.Equal(t, synapse.ArrayInfo{Span: quote.NewPeriod(600000000), Size: 3},
+			fourier.Out.Out.Info())
+		fourier.Conf.PeriodMin = synapse.NewAutoPeriod(60000000)
+		require.NoError(t, fourier.Init(init))
+		require.Equal(t, uint64(60000000), fourier.bins.Get(0).period.Microsecond())
+		fourier.In.In, fourier.Conf.Waves = &source, 0
+		fourier.Conf.PeriodMin = synapse.NewAutoPeriod(2)
+		fourier.Conf.PeriodMax = synapse.NewAutoPeriod(1)
 		require.ErrorContains(t, fourier.Init(init), "invalid periods")
-		fourier.Conf.PeriodMin = quote.NewPeriod(2)
-		fourier.Conf.PeriodMax = quote.NewPeriod(1)
-		require.ErrorContains(t, fourier.Init(init), "invalid periods")
-		fourier.Conf.PeriodMax = quote.NewPeriod(3)
+		fourier.Conf.PeriodMax = synapse.NewAutoPeriod(3)
 		fourier.Conf.Waves, fourier.Conf.Trend = 1, TrendFit+1
 		testCheck(t, &fourier, "invalid transform.Trend (3)")
 		fourier.Conf.Trend = TrendMean - 1
@@ -476,7 +490,9 @@ func TestHann_Run(t *testing.T) {
 		hann := &Hann{}
 		testCheck(t, hann, "unexpected <nil> input 'In'")
 		hann.In.In = makeSpectrum(t, 12000000, 0, 0, 0, 1)
+		hann.In.In.SetInfo(synapse.ArrayInfo{Span: quote.NewPeriod(12000000), Size: 4})
 		require.NoError(t, hann.Init(&synapse.Init{}))
+		require.Equal(t, hann.In.In.Info(), hann.Out.Out.Info())
 		require.NoError(t, hann.Run())
 		require.Equal(t, []synapse.Wave{{Period: quote.NewPeriod(4000000), Value: 0},
 			{Period: quote.NewPeriod(6000000), Value: -0.5},
@@ -571,9 +587,23 @@ func TestRestore_Init(t *testing.T) {
 	{
 		restore := &Restore{}
 		require.NoError(t, synapse.ResetConf(restore))
-		require.Equal(t, 512, restore.Conf.Points)
+		require.True(t, restore.Conf.Points.Auto())
 		require.Equal(t, TrendEnds, restore.Conf.Trend)
 		require.True(t, restore.Conf.Line)
+		restore.In.Waves, restore.In.In = waves, &source
+		require.NoError(t, restore.Init(init))
+		require.Equal(t, 512, restore.Out.Out.Capacity())
+		source.SetInfo(synapse.ArrayInfo{Span: quote.NewPeriod(60000000), Size: 5000})
+		require.NoError(t, restore.Init(init))
+		require.Equal(t, 4096, restore.Out.Out.Capacity())
+		require.Zero(t, restore.cycles)
+		waves.SetInfo(synapse.ArrayInfo{Size: 3, Cycles: 4})
+		restore.Conf.Points = 100
+		require.NoError(t, restore.Init(init))
+		require.Equal(t, 5000, restore.Out.Out.Capacity())
+		require.Equal(t, synapse.ArrayInfo{Span: quote.NewPeriod(60000000), Size: 5000},
+			restore.Out.Out.Info())
+		require.Equal(t, 4.0, restore.cycles)
 	}
 }
 
@@ -654,6 +684,60 @@ func TestRestore_Run(t *testing.T) {
 			require.InDelta(t, 0, line[index+1]-2*line[index]+line[index-1], 1e-12)
 		}
 	}
+	for _, trend := range []Trend{TrendFit, TrendMean} {
+		point := synapse.Point{}
+		history := makeHistory(t, &point, 120000000)
+		wavelet := makeWavelet(t, &history.Out.Out, 0, 0, 0, 4, trend)
+		restore := makeRestore(t, &wavelet.Out.Out, &history.Out.Out, trend, true)
+		price := func(microsecond uint64) float64 {
+			seconds := float64(microsecond) / 1e6
+			return 1.1 + 0.0002*seconds/60 + 0.0005*math.Sin(2*math.Pi*seconds/40+0.4) +
+				0.0002*math.Sin(2*math.Pi*seconds/7+1.2)
+		}
+		for index := range uint64(3000) {
+			point = makePoint(index*100000+index%3*20000, price(index*100000+index%3*20000))
+			require.NoError(t, history.Run())
+			require.NoError(t, wavelet.Run())
+			require.NoError(t, restore.Run())
+		}
+		output, input := &restore.Out.Out, &history.Out.Out
+		worst, sum := 0.0, 0.0
+		for index := range output.Length() {
+			restored := output.Get(output.Length() - 1 - index)
+			held := input.Get(input.Length() - 2 - index)
+			miss := float64(restored.Price - held.Price)
+			worst, sum = max(worst, math.Abs(miss)), sum+miss*miss
+		}
+		require.Equal(t, input.Length(), output.Length())
+		require.Equal(t, input.Capacity(), output.Capacity())
+		require.Less(t, worst, 0.00004)
+		require.Less(t, math.Sqrt(sum/float64(output.Length())), 0.000015)
+		pushed := output.Pushed()
+		require.NoError(t, wavelet.Run())
+		require.NoError(t, restore.Run())
+		require.Equal(t, pushed, output.Pushed())
+		history.Out.Out.Reset()
+		require.NoError(t, restore.Run())
+		require.Zero(t, output.Length())
+		require.False(t, restore.line.started)
+		restore.Free()
+		require.Nil(t, restore.weights)
+	}
+	{
+		waves := makeSpectrum(t, 0, 1, 2)
+		source, err := synapse.NewArray[synapse.Point](8)
+		require.NoError(t, err)
+		waves.SetInfo(synapse.ArrayInfo{Cycles: 4})
+		restore := makeRestore(t, waves, &source, TrendFit, true)
+		require.NoError(t, restore.Run())
+		source.Push(makePoint(0, 1))
+		source.Push(makePoint(1000000, 1))
+		require.NoError(t, restore.Run())
+		require.Zero(t, restore.Out.Out.Length())
+		require.Zero(t, restore.line.decay)
+		_, err = solveNormal([]float64{0}, []float64{1}, 1)
+		require.ErrorContains(t, err, "matrix is not positive definite")
+	}
 }
 
 func TestTrend_MarshalText(t *testing.T) {
@@ -678,7 +762,10 @@ func TestTrend_MarshalText(t *testing.T) {
 		require.NoError(t, synapse.ResetConf(fourier))
 		require.NoError(t, synapse.ResetConf(wavelet))
 		require.Equal(t, 64, fourier.Conf.Waves)
-		require.Equal(t, uint64(600000000), fourier.Conf.PeriodMax.Microsecond())
+		require.True(t, fourier.Conf.PeriodMax.Auto())
+		require.True(t, fourier.Conf.PeriodMin.Auto())
+		require.True(t, wavelet.Conf.Waves.Auto())
+		require.True(t, wavelet.Conf.PeriodMax.Auto())
 		require.Equal(t, TrendEnds, fourier.Conf.Trend)
 		require.Equal(t, synapse.Double(4), wavelet.Conf.Cycles)
 		require.Equal(t, TrendFit, wavelet.Conf.Trend)
@@ -699,20 +786,31 @@ func TestWavelet_Init(t *testing.T) {
 	}
 	{
 		var wavelet Wavelet
-		testCheck(t, &wavelet, "'Waves': value (0) is less than 1")
-		wavelet.In.In = &source
-		require.ErrorContains(t, wavelet.Init(init), "invalid periods")
-		wavelet.Conf.PeriodMin = quote.NewPeriod(2)
-		wavelet.Conf.PeriodMax = quote.NewPeriod(1)
-		require.ErrorContains(t, wavelet.Init(init), "invalid periods")
-		wavelet.Conf.PeriodMax = quote.NewPeriod(3)
-		wavelet.Conf.Waves = 1
 		testCheck(t, &wavelet, "'Cycles': value (0) is less than 0.5")
-		wavelet.Conf.Cycles = 4
+		wavelet.In.In, wavelet.Conf.Cycles = &source, 4
+		require.ErrorContains(t, wavelet.Init(init), "auto PeriodMax needs the span of the input")
+		spanned := synapse.Array[synapse.Point]{}
+		spanned.SetInfo(synapse.ArrayInfo{Span: quote.NewPeriod(600000000), Size: 100})
+		wavelet.In.In = &spanned
+		require.NoError(t, wavelet.Init(init))
+		require.Equal(t, 82, wavelet.bins.Length())
+		require.Equal(t, uint64(1000000), wavelet.bins.Get(0).period.Microsecond())
+		require.Equal(t, uint64(600000000), wavelet.bins.Get(81).period.Microsecond())
+		require.Equal(t, synapse.ArrayInfo{Span: quote.NewPeriod(600000000), Size: 82, Cycles: 4},
+			wavelet.Out.Out.Info())
+		wavelet.Conf.Waves = 8
+		require.NoError(t, wavelet.Init(init))
+		require.Equal(t, 8, wavelet.bins.Length())
+		wavelet.In.In, wavelet.Conf.Waves = &source, 0
+		wavelet.Conf.PeriodMin = synapse.NewAutoPeriod(2)
+		wavelet.Conf.PeriodMax = synapse.NewAutoPeriod(1)
+		require.ErrorContains(t, wavelet.Init(init), "invalid periods")
+		wavelet.Conf.PeriodMax = synapse.NewAutoPeriod(3)
 		wavelet.Conf.Trend = TrendEnds
 		testCheck(t, &wavelet, "'ends' is not one of 'mean,fit'")
-		wavelet.Conf.Waves, wavelet.Conf.Trend = 0, TrendFit
-		require.ErrorContains(t, wavelet.Init(init), "failed to create wavelet output")
+		wavelet.Conf.Trend = TrendFit
+		require.NoError(t, wavelet.Init(init))
+		require.Equal(t, 7, wavelet.bins.Length())
 	}
 }
 
@@ -739,6 +837,11 @@ func TestWavelet_Run(t *testing.T) {
 			}
 		}
 		require.NoError(t, wavelet.Run())
+		for index := range uint64(12) {
+			source.Push(makePoint((1526+index)*10000, sine((1526+index)*10000)))
+		}
+		require.NoError(t, wavelet.Run())
+		require.InDelta(t, 2*math.Pi*0.37-math.Pi/2, cmplx.Phase(wavelet.Out.Out.Get(2).Value), 0.05)
 	}
 	{
 		source, err := synapse.NewArray[synapse.Point](64)
@@ -801,8 +904,8 @@ func BenchmarkFourier_Run(b *testing.B) {
 	source, _ := synapse.NewArray[synapse.Point](4096)
 	fourier := &Fourier{}
 	fourier.Conf.Waves, fourier.Conf.Trend, fourier.In.In = 64, TrendFit, &source
-	fourier.Conf.PeriodMin, fourier.Conf.PeriodMax = quote.NewPeriod(100000),
-		quote.NewPeriod(5000000)
+	fourier.Conf.PeriodMin, fourier.Conf.PeriodMax = synapse.NewAutoPeriod(100000),
+		synapse.NewAutoPeriod(5000000)
 	fourier.Init(&synapse.Init{})
 	for index := range uint64(4096) {
 		source.Push(makePoint(index*1000, sine(index*1000)))
@@ -848,8 +951,8 @@ func BenchmarkWavelet_Run(b *testing.B) {
 	wavelet := &Wavelet{}
 	wavelet.Conf.Waves, wavelet.Conf.Cycles, wavelet.In.In = 64, 4, &source
 	wavelet.Conf.Trend = TrendFit
-	wavelet.Conf.PeriodMin, wavelet.Conf.PeriodMax = quote.NewPeriod(100000),
-		quote.NewPeriod(5000000)
+	wavelet.Conf.PeriodMin, wavelet.Conf.PeriodMax = synapse.NewAutoPeriod(100000),
+		synapse.NewAutoPeriod(5000000)
 	wavelet.Init(&synapse.Init{})
 	microsecond := uint64(0)
 	for range b.N {

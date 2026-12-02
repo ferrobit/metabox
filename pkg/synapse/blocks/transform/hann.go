@@ -39,6 +39,7 @@ func (self *Hann) Init(init *synapse.Init) error {
 	if self.Out.Out, err = synapse.NewArray[synapse.Wave](self.In.In.Capacity()); err != nil {
 		return fmt.Errorf("failed to create hann output: %w", err)
 	}
+	self.Out.Out.SetInfo(self.In.In.Info())
 	self.journal = init.Journal()
 	return nil
 }

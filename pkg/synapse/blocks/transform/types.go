@@ -2,7 +2,10 @@ package transform
 
 import (
 	"encoding"
+	"errors"
+	"fmt"
 
+	"orion.io/tools/metabox/pkg/market/quote"
 	"orion.io/tools/metabox/pkg/synapse"
 )
 
@@ -39,6 +42,22 @@ var (
 	_ encoding.TextMarshaler   = GridLog
 	_ encoding.TextUnmarshaler = new(Grid)
 )
+
+// NOTE: periodsOf gives the shortest and the longest period of a spectrum on a log scale:
+// PeriodMax "auto" is the span of the input, PeriodMin "auto" a 600th of PeriodMax (1s for 10m).
+func periodsOf(periodMin, periodMax synapse.AutoPeriod,
+	input *synapse.Array[synapse.Point]) (synapse.Period, synapse.Period, error) {
+	longest := periodMax.Resolve(input.Info().Span)
+	shortest := periodMin.Resolve(quote.NewPeriod(longest.Microsecond() / 600))
+	if longest.Microsecond() == 0 {
+		return synapse.Period{}, synapse.Period{}, errors.New("auto PeriodMax needs the span of " +
+			"the input (the Span of a History): set PeriodMax")
+	} else if shortest.Microsecond() == 0 || longest.Microsecond() < shortest.Microsecond() {
+		return synapse.Period{}, synapse.Period{}, fmt.Errorf("invalid periods (%v - %v)", shortest,
+			longest)
+	}
+	return shortest, longest, nil
+}
 
 func (self Trend) Choices() []string {
 	return []string{"mean", "ends", "fit"}

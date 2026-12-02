@@ -6,22 +6,35 @@ The running plan of the current work: every request and every remark found
 on the way goes here first. Done items stay until the next commit, then
 move to the sections below.
 
-### Next: periods and tick counts "auto" from the span of History (2026-12-01)
+### Now: periods and counts "auto", Restore of wavelet waves (2026-12-02)
 
-Asked (23:19), then postponed (23:20, "the next, complex task, not now"):
-blocks inherit the time span of History: an array carries the span it
-covers; a block takes it when it is not zero.
+Asked (2026-12-01 23:19, started 2026-12-02 00:00): blocks take the span
+of History; an array carries a period in seconds and the size it expects;
+a value "auto" takes them from the source, an own value is kept (a count:
+the larger of its own and the source's). Restore must work with wavelets.
 
-- [ ] Arrays carry the span (History sets it, the blocks fed by it pass
-      it on); for waves also how they were measured (a window or fading
-      `Cycles`), which `Restore` needs.
-- [ ] Periods of Wavelet, Fourier (and the other blocks) are "auto" by
-      default: from the span of the input; a value set by hand wins.
-- [ ] Tick counts (History `Capacity`, `Limit`) "auto" by default: the
-      blocks take memory for ticks by themselves; a value set by hand wins.
-- [ ] `Restore` of wavelet waves: weights `dw * Cycles * T / pi`, the
-      phase of `Wavelet` as `Fourier` has it (conjugate); still 53-117%
-      off over 20 min with both (docs/synapse.md).
+- [x] `synapse.ArrayInfo` (`Span`, `Size`, `Cycles`) on every array:
+      `Array.Info`, `SetInfo`; History, Bars, Wavelet, Fourier, Restore
+      set it, Filter, Hann and the math of series pass it on.
+- [x] `synapse.AutoPeriod`, `synapse.AutoCount` ("auto" in JSON and in
+      tags, min/max skip it, `Resolve`); auto by default: History
+      `Capacity`, `Limit`; Wavelet `Waves`, `PeriodMin`, `PeriodMax`;
+      Fourier `PeriodMin`, `PeriodMax`; Restore and Curve `Points`.
+- [x] Wavelet: `PeriodMax` = span of In, `PeriodMin` = a 600th of it,
+      `Waves` = `pi * Cycles * ln(ratio) + 1` (at most 256); the phase
+      turns as the one of Fourier (conjugate).
+- [x] Restore of wavelet waves (`Cycles` above 0): one point per new
+      spectrum, complex weights by least squares, a fading line of the
+      trend; `wavelet-restore.msh` 3% RMS of the swing (was 213%).
+- [x] Configure Block takes "auto" ("count or auto", "period or
+      auto"); scenes `scheme-conf-auto`, `scheme-conf-auto-error`; mock
+      catalog regenerated.
+- [x] Samples: `wavelet-restore.msh` all auto, `wavelet-filter.msh`
+      `Waves`, `Points`, `Capacity`, `Limit` auto, Restore `Trend` fit.
+- [x] docs/synapse.md: Span, size and auto values; Restored curve.
+- [ ] A Filter of wavelet waves lags as a causal filter (15 s for a low
+      pass at 1 min): Restore could solve its weights with the gains of
+      the filter.
 
 ### Now: a scheme wavelet 20 min, spectrum and restored price (2026-12-01)
 
@@ -33,9 +46,8 @@ the same pane as the spectrum (or a pane of its own).
       restored price, price (off).
 - [x] Check in `TestParseScheme_Samples`: one pane, 512 points over
       20 min.
-- [ ] The restored price from wavelet waves is 3 times the swing of the
-      price off (see Next above): restore from `Fourier` of the same
-      window, or fix `Restore` for fading waves.
+- [x] The restored price from wavelet waves was 3 times the swing of the
+      price off: `Restore` fixed for fading waves (see above).
 
 ### Now: many elements in one pane, switched on and off (2026-12-01)
 

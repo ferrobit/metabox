@@ -982,8 +982,24 @@ const SYNAPSE_BLOCKS = [
         type: 'series.History[quote.Point]',
         conf: [
           { name: 'Span', type: 'quote.Period', kind: 'struct', default: '10m', factory: '10m' },
-          { name: 'Capacity', type: 'int', kind: 'int', default: 1024, factory: 1024, min: 2, max: 1048576 },
-          { name: 'Limit', type: 'int', kind: 'int', default: 1048576, factory: 1048576, min: 2, max: 16777216 },
+          {
+            name: 'Capacity',
+            type: 'synapse.AutoCount',
+            kind: 'int',
+            default: 'auto',
+            factory: 'auto',
+            min: 2,
+            max: 1048576,
+          },
+          {
+            name: 'Limit',
+            type: 'synapse.AutoCount',
+            kind: 'int',
+            default: 'auto',
+            factory: 'auto',
+            min: 2,
+            max: 16777216,
+          },
         ],
         in: [{ name: 'In', type: '*quote.Point', kind: 'ptr' }],
         out: [{ name: 'Out', type: 'synapse.Array[quote.Point]', kind: 'struct' }],
@@ -992,8 +1008,24 @@ const SYNAPSE_BLOCKS = [
         type: 'series.History[quote.Tick]',
         conf: [
           { name: 'Span', type: 'quote.Period', kind: 'struct', default: '10m', factory: '10m' },
-          { name: 'Capacity', type: 'int', kind: 'int', default: 1024, factory: 1024, min: 2, max: 1048576 },
-          { name: 'Limit', type: 'int', kind: 'int', default: 1048576, factory: 1048576, min: 2, max: 16777216 },
+          {
+            name: 'Capacity',
+            type: 'synapse.AutoCount',
+            kind: 'int',
+            default: 'auto',
+            factory: 'auto',
+            min: 2,
+            max: 1048576,
+          },
+          {
+            name: 'Limit',
+            type: 'synapse.AutoCount',
+            kind: 'int',
+            default: 'auto',
+            factory: 'auto',
+            min: 2,
+            max: 16777216,
+          },
         ],
         in: [{ name: 'In', type: '*quote.Tick', kind: 'ptr' }],
         out: [{ name: 'Out', type: 'synapse.Array[quote.Tick]', kind: 'struct' }],
@@ -1031,8 +1063,8 @@ const SYNAPSE_BLOCKS = [
             factory: 'window',
             choices: ['log', 'window'],
           },
-          { name: 'PeriodMin', type: 'quote.Period', kind: 'struct', default: '1s', factory: '1s' },
-          { name: 'PeriodMax', type: 'quote.Period', kind: 'struct', default: '10m', factory: '10m' },
+          { name: 'PeriodMin', type: 'synapse.AutoPeriod', kind: 'struct', default: 'auto', factory: 'auto' },
+          { name: 'PeriodMax', type: 'synapse.AutoPeriod', kind: 'struct', default: 'auto', factory: 'auto' },
           {
             name: 'Trend',
             type: 'transform.Trend',
@@ -1055,9 +1087,17 @@ const SYNAPSE_BLOCKS = [
       {
         type: 'transform.Wavelet',
         conf: [
-          { name: 'Waves', type: 'int', kind: 'int', default: 64, factory: 64, min: 1, max: 1024 },
-          { name: 'PeriodMin', type: 'quote.Period', kind: 'struct', default: '1s', factory: '1s' },
-          { name: 'PeriodMax', type: 'quote.Period', kind: 'struct', default: '10m', factory: '10m' },
+          {
+            name: 'Waves',
+            type: 'synapse.AutoCount',
+            kind: 'int',
+            default: 'auto',
+            factory: 'auto',
+            min: 1,
+            max: 1024,
+          },
+          { name: 'PeriodMin', type: 'synapse.AutoPeriod', kind: 'struct', default: 'auto', factory: 'auto' },
+          { name: 'PeriodMax', type: 'synapse.AutoPeriod', kind: 'struct', default: 'auto', factory: 'auto' },
           { name: 'Cycles', type: 'quote.Double', kind: 'float64', default: 4, factory: 4, min: 0.5, max: 64 },
           {
             name: 'Trend',
@@ -1105,13 +1145,21 @@ const SYNAPSE_BLOCKS = [
   {
     group: 'transform',
     name: 'Restore',
-    description: 'The price built back from waves: the trend line of the points plus the waves, Points values over ' +
-      'the window.',
+    description: 'The price built back from waves: the trend line plus the waves, over the window (Fourier) or point ' +
+      'by point (Wavelet).',
     variants: [
       {
         type: 'transform.Restore',
         conf: [
-          { name: 'Points', type: 'int', kind: 'int', default: 512, factory: 512, min: 2, max: 4096 },
+          {
+            name: 'Points',
+            type: 'synapse.AutoCount',
+            kind: 'int',
+            default: 'auto',
+            factory: 'auto',
+            min: 2,
+            max: 4096,
+          },
           {
             name: 'Trend',
             type: 'transform.Trend',
@@ -1773,7 +1821,15 @@ const SYNAPSE_BLOCKS = [
         type: 'chart.Curve',
         conf: [
           { name: 'Title', type: 'string', kind: 'string', default: '', factory: '' },
-          { name: 'Points', type: 'int', kind: 'int', default: 512, factory: 512, min: 2, max: 4096 },
+          {
+            name: 'Points',
+            type: 'synapse.AutoCount',
+            kind: 'int',
+            default: 'auto',
+            factory: 'auto',
+            min: 2,
+            max: 4096,
+          },
           { name: 'Shown', type: 'bool', kind: 'bool', default: true, factory: true },
         ],
         in: [

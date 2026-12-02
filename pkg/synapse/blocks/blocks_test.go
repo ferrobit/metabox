@@ -172,6 +172,8 @@ func TestBars_Run(t *testing.T) {
 		require.ErrorContains(t, bars.Init(&synapse.Init{}), "failed to create bar array")
 		bars.Conf.Capacity = 2
 		require.NoError(t, bars.Init(&synapse.Init{}))
+		require.Equal(t, synapse.ArrayInfo{Span: quote.NewPeriod(120 * quote.MaxMicrosecond),
+			Size: 2}, bars.Out.Out.Info())
 		for _, second := range []uint64{60, 90, 119, 120, 300, 301} {
 			source = synapse.Point{Time: quote.NewTime(second*quote.MaxMicrosecond, 0),
 				Price: synapse.Double(second)}
@@ -223,7 +225,7 @@ func TestCross_Run(t *testing.T) {
 func TestCurve_Run(t *testing.T) {
 	curve := &chart.Curve{}
 	require.NoError(t, synapse.ResetConf(curve))
-	require.Equal(t, 512, curve.Conf.Points)
+	require.True(t, curve.Conf.Points.Auto())
 	testCheck(t, curve, "unexpected <nil> input 'In'")
 	input, err := synapse.NewArray[synapse.Point](8)
 	require.NoError(t, err)
@@ -252,6 +254,19 @@ func TestCurve_Run(t *testing.T) {
 	require.Equal(t, []int64{5000}, target.times)
 	curve.Free()
 	require.NoError(t, curve.Init(&synapse.Init{Name: "curve2"}))
+	draw := func(points synapse.AutoCount, size int) int {
+		curve.Conf.Points = points
+		input.SetInfo(synapse.ArrayInfo{Size: size})
+		require.NoError(t, curve.Init(&synapse.Init{Name: "curve3",
+			Settings: robot.Settings{Chart: target}}))
+		require.NoError(t, curve.Run())
+		return len(target.pictures[len(target.pictures)-1])
+	}
+	require.Equal(t, 512, draw(0, 0))
+	require.Equal(t, 3, draw(0, 3))
+	require.Equal(t, []float64{2, 3, 5}, target.pictures[len(target.pictures)-1])
+	require.Equal(t, 4, draw(4, 3))
+	require.Equal(t, 4096, draw(4, 10000))
 }
 
 func TestDip_Init(t *testing.T) {
@@ -459,6 +474,18 @@ func TestHistory_Init(t *testing.T) {
 	require.Equal(t, 4, history.Out.Out.Capacity())
 	history.Free()
 	require.Zero(t, history.Out.Out.Capacity())
+	require.NoError(t, synapse.ResetConf(history))
+	history.In.In = &point
+	require.NoError(t, history.Init(init))
+	require.Equal(t, 1024, history.Out.Out.Capacity())
+	require.Equal(t, synapse.ArrayInfo{Span: quote.NewPeriod(600 * quote.MaxMicrosecond),
+		Size: 1024}, history.Out.Out.Info())
+	history.Conf.Limit = 512
+	require.NoError(t, history.Init(init))
+	require.Equal(t, 512, history.Out.Out.Capacity())
+	history.Conf.Capacity, history.Conf.Limit = 1<<20, 0
+	require.NoError(t, history.Init(init))
+	require.Equal(t, 1<<20, history.Out.Out.Capacity())
 }
 
 func TestHistory_Run(t *testing.T) {
@@ -683,8 +710,10 @@ func TestMath_Series(t *testing.T) {
 	{
 		sub := &blockmath.Sub[synapse.Array[synapse.Point], synapse.Array[synapse.Point]]{}
 		sub.In.A, sub.In.B = &first, &second
+		first.SetInfo(synapse.ArrayInfo{Span: quote.NewPeriod(60000000), Size: 4})
 		require.NoError(t, sub.Init(init))
 		require.Equal(t, 4, sub.Out.Out.Capacity())
+		require.Equal(t, first.Info(), sub.Out.Out.Info())
 		require.NoError(t, sub.Run())
 		require.Zero(t, sub.Out.Out.Length())
 		second.Push(testPoint(2, 1))
@@ -809,7 +838,7 @@ func TestNewRegistry_Blocks(t *testing.T) {
 		require.NoError(t, err)
 		history, ok := block.(*series.History[synapse.Point])
 		require.True(t, ok)
-		require.Equal(t, 1024, history.Conf.Capacity)
+		require.True(t, history.Conf.Capacity.Auto())
 		require.Equal(t, uint64(600000000), history.Conf.Span.Microsecond())
 	}
 	{
@@ -853,11 +882,15 @@ func TestNewRegistry_Blocks(t *testing.T) {
 		require.Equal(t, synapse.CatalogField{Name: "Trend", Type: "transform.Trend", Kind: "int",
 			Default: []byte(`"ends"`), Factory: []byte(`"ends"`),
 			Choices: []string{"mean", "ends", "fit"}}, catalog[6].Variants[0].Conf[4])
-		require.Equal(t, "quote.Period", catalog[7].Variants[0].Conf[1].Type)
-		require.Equal(t, `"1s"`, string(catalog[7].Variants[0].Conf[1].Default))
+		require.Equal(t, synapse.CatalogField{Name: "PeriodMin", Type: "synapse.AutoPeriod",
+			Kind: "struct", Default: []byte(`"auto"`), Factory: []byte(`"auto"`)},
+			catalog[7].Variants[0].Conf[1])
+		require.Equal(t, synapse.CatalogField{Name: "Waves", Type: "synapse.AutoCount",
+			Kind: "int", Default: []byte(`"auto"`), Factory: []byte(`"auto"`),
+			Min: []byte(`1`), Max: []byte(`1024`)}, catalog[7].Variants[0].Conf[0])
 		require.Equal(t, []string{"mean", "fit"}, catalog[7].Variants[0].Conf[4].Choices)
 		require.Equal(t, `"10m"`, string(catalog[4].Variants[1].Conf[0].Default))
-		require.Equal(t, "1024", string(catalog[4].Variants[1].Conf[1].Default))
+		require.Equal(t, `"auto"`, string(catalog[4].Variants[1].Conf[1].Default))
 		require.Equal(t, []string{"transform", "Hann", "Dip"}, []string{catalog[10].Group,
 			catalog[10].Name, catalog[11].Name})
 		require.Equal(t, "*"+catalog[6].Variants[0].Out[0].Type, catalog[10].Variants[0].In[0].Type)
@@ -1139,7 +1172,7 @@ func TestParseScheme_Samples(t *testing.T) {
 			require.NoError(t, engine.Run(testTick(second, synapse.Double(price))))
 			if second%60 == 59 && second >= 1800 {
 				last := restored.Last()
-				require.InDelta(t, slow(float64(last.Time.Microsecond())/1e6), float64(last.Price),
+				require.InDelta(t, slow(float64(last.Time.Microsecond())/1e6-15), float64(last.Price),
 					0.00015)
 			}
 		}
@@ -1160,12 +1193,24 @@ func TestParseScheme_Samples(t *testing.T) {
 		require.Equal(t, []string{"Wavelet", "Wavelet", "Wavelet"}, panes)
 		block, _ := engine.Find("restore")
 		restored := &block.(*transform.Restore).Out.Out
-		for second := range uint64(1500) {
-			require.NoError(t, engine.Run(testTick(second, 1+synapse.Double(second%7)/1000)))
+		price := func(second uint64) float64 {
+			seconds := float64(second)
+			return 1.1 + 0.0002*seconds/600 + 0.0004*math.Sin(2*math.Pi*seconds/600+0.3) +
+				0.0003*math.Sin(2*math.Pi*seconds/90+1.1) + 0.0001*math.Sin(2*math.Pi*seconds/20+0.7)
 		}
-		require.Equal(t, 512, restored.Length())
-		require.InDelta(t, 1200, float64(restored.Last().Time.Microsecond()-
-			restored.Get(0).Time.Microsecond())/1e6, 1)
+		for second := range uint64(3600) {
+			require.NoError(t, engine.Run(testTick(second, synapse.Double(price(second)))))
+		}
+		worst, sum := 0.0, 0.0
+		for iterator := restored.First(); iterator.Valid(); iterator.Next() {
+			point := iterator.Get()
+			miss := float64(point.Price) - price(point.Time.Microsecond()/quote.MaxMicrosecond-1)
+			worst, sum = max(worst, math.Abs(miss)), sum+miss*miss
+		}
+		require.Equal(t, 1201, restored.Length())
+		require.Equal(t, uint64(2399), restored.Get(0).Time.Microsecond()/quote.MaxMicrosecond)
+		require.Less(t, worst, 0.00004)
+		require.Less(t, math.Sqrt(sum/float64(restored.Length())), 0.00002)
 	}
 }
 

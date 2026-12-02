@@ -79,6 +79,42 @@ historian how many came.
   since: false after a `Reset` (or when the count went back), then it takes all values again.
   `SMA`, `Fourier` and the math of series read their inputs so, a `Reset` of the source (a
   replay started again) does not leave them stale.
+- An array tells what it holds (`Array.Info()`, `synapse.ArrayInfo`): `Span`, the time its
+  values cover (0: not known), `Size`, the number of values it is expected to hold (0: not
+  known), and for waves `Cycles`, how they were measured (0: over a window, else fading
+  wavelets). A block sets the info of its output in `Init` (`Array.SetInfo`); the engine inits
+  the blocks in the order of the run, so a block after it reads the info in its own `Init`.
+
+## Span, size and auto values
+
+The user works with time, not with counts of ticks: a `History` of 20 minutes tells every block
+after it that its data covers 20 minutes (`ArrayInfo.Span`) and how many points it starts with
+(`ArrayInfo.Size`). A value of the configuration that follows from them is "auto" by default:
+
+- `synapse.AutoPeriod` (a period, "auto" is the zero period) and `synapse.AutoCount` (a count,
+  "auto" is 0) are written as `"auto"` in JSON and in the `default` tags; the checks of `min`
+  and `max` skip an auto value. The catalog gives their type (`synapse.AutoPeriod`,
+  `synapse.AutoCount`), the dialog Configure Block takes "auto" or a value
+  ("count or auto", "period or auto" under the field).
+- An auto period is the span of the input (`AutoPeriod.Resolve`); an own period is taken as
+  it is: a period shorter than the span is a choice (a spectrum of the short waves only).
+- An auto count is the size the input expects, or the block's fallback when the input does not
+  tell one (`AutoCount.Resolve`); an own count takes the larger of its own and that size, so a
+  block never holds less than its input brings.
+- The blocks that pass an array on (`Filter`, `Hann`, the math of series) copy the info of
+  their input. `Bars` tells the span of `Capacity` bars.
+
+| Block | Value | Auto |
+|---|---|---|
+| `History` | `Capacity`, `Limit` | 1024 points to start with (at most `Limit`); no limit but 16 777 216 |
+| `Wavelet` | `PeriodMax`, `PeriodMin` | the span of `In`; a 600th of `PeriodMax` (1 s for 10 min) |
+| `Wavelet` | `Waves` | as many as cover the periods without gaps: `pi * Cycles * ln(PeriodMax / PeriodMin) + 1`, at most 256 |
+| `Fourier` | `PeriodMax`, `PeriodMin` | as for `Wavelet` (the grid `log` only) |
+| `Restore` | `Points` | the size of `In` (at most 4096 over a window; the room of the points of wavelets grows with `In`) |
+| `Curve` | `Points` | the size of `In`, at most 4096 |
+
+An auto period without a span (a `History` with `Span` 0) stops `Init` with "auto PeriodMax
+needs the span of the input": set the period then. Saved schemes keep their own values.
 
 ## Registry
 
@@ -147,9 +183,11 @@ points.
   (its time is moved there): its price is the one that stood at the edge, so a history that
   has points as old covers the span exactly. After a pause longer than the span the history
   is the price before the pause at the edge and the new points.
-- The room starts with `Conf.Capacity` points (1024) and doubles (`Array.Grow`) when the span
-  does not fit, up to `Conf.Limit` (1 048 576). A full room of `Limit` points drops the oldest
-  ones: the history is shorter than the span, the journal tells it once.
+- The room starts with `Conf.Capacity` points (auto: 1024, at most `Limit`) and doubles
+  (`Array.Grow`) when the span does not fit, up to `Conf.Limit` (auto: 16 777 216). A full room
+  of `Limit` points drops the oldest ones: the history is shorter than the span, the journal
+  tells it once.
+- The output tells the span and the room it starts with (`ArrayInfo`).
 - `Span` 0 keeps the last `Capacity` points, the room never grows.
 - Nothing is allocated per point (the time is read by a function that takes the value).
 
@@ -162,7 +200,8 @@ points.
   `L / 2`, ... `L / Waves`. The harmonics are a Fourier series of the window: `Restore` gives
   back the price with the weight 1 for each wave, `Hann` weighs them, `Dip` finds the dip on
   an even grid. `PeriodMin` and `PeriodMax` are not used.
-- `log`: `Waves` periods evenly on a log scale from `PeriodMin` to `PeriodMax`.
+- `log`: `Waves` periods evenly on a log scale from `PeriodMin` to `PeriodMax` (auto: the span
+  of the input and a 600th of it).
 
 - Ticks are uneven, so the price is a step: it holds from its tick to the next one. The
   transform of each step is exact: `p * (e^(-iwa) - e^(-iwb)) / (iw)`.
@@ -210,7 +249,12 @@ points.
 
 `transform.Wavelet` has the same ports as `Fourier` (`Array[Point]` in, `Array[Wave]` out,
 `Conf.Waves`, `PeriodMin`, `PeriodMax`) and `Conf.Cycles`: how many periods the memory of
-a wave lasts.
+a wave lasts. By default all three are auto: `PeriodMax` is the span of the input (20 min for
+a `History` of 20 min), `PeriodMin` a 600th of it, `Waves` as many as cover the periods
+without gaps (a wave stands for `1 / (pi * Cycles)` of its frequency, so `pi * Cycles` waves
+for a ratio of e of the periods: 162 for 2 s - 20 min with `Cycles` 8; at most 256, as the
+weights of `Restore` cost the cube of it). The output tells the
+span of the input and `Cycles` (`ArrayInfo`), so `Restore` knows the waves fade.
 
 - Each period is a fading complex resonator: a wavelet with a one-sided exponential
   envelope that looks only into the past, `e^(-(l + iw) s)`, `l = 1 / (Cycles * Period)`.
@@ -221,8 +265,9 @@ a wave lasts.
 - `Conf.Trend` `TrendMean` removes a fading mean `M` with the same `l`; `TrendFit` removes
   a fading least squares line (level `L = 2 l M - l^2 M1`, slope `s = l^2 M - l^3 M1`,
   `M1` is the fading moment `p * age`, Brown's double smoothing). The response of the line
-  is exact: `Wave.Value = 2 l (S - (L - s / (l + iw)) / (l + iw))`, the phase is at the last
-  tick. `TrendEnds` has no meaning here and is refused.
+  is exact: `Wave.Value = 2 l conj(S - (L - s / (l + iw)) / (l + iw))`, the phase is at the
+  last tick and turns as the one of `Fourier` (the resonator itself turns the other way, so it
+  is conjugated). `TrendEnds` has no meaning here and is refused.
 - The ring is not read back: only new ticks are added, so the window is not the ring length
   but the fading memory (`Cycles` periods). Relative bandwidth is `1 / (pi * Cycles)`.
 - About 1.7 us per tick for 64 waves, nothing is allocated.
@@ -230,8 +275,9 @@ a wave lasts.
 ## Filter and Restore
 
 - `transform.Filter`: `Array[Wave]` in (any waves: `Fourier`, `Wavelet`, another `Filter`),
-  `Array[Wave]` out. Every wave gets a real gain, so the phase is kept and the restored price
-  does not lag. `Conf.Pass` is `lowpass` (periods longer than `Period`), `highpass` (shorter),
+  `Array[Wave]` out. Every wave gets a real gain, so the phase is kept and the price restored
+  from the waves of a window does not lag (the waves of `Wavelet` give a causal filter, see
+  Restored curve). `Conf.Pass` is `lowpass` (periods longer than `Period`), `highpass` (shorter),
   `bandpass` (between `Period` and `Upper`) or `bandstop` (the others); `Conf.Order` 0 cuts
   sharp, more is the gain of a Butterworth filter of that order,
   `1 / sqrt(1 + (Period / T)^(2 Order))` for a low pass. The optional input `Period`
@@ -239,11 +285,20 @@ a wave lasts.
   not above zero (NaN, 0) passes every wave. The waves are filtered again when the input
   array changed (`Array.Version()`) or the period did.
 - `transform.Restore`: `Waves` (`Array[Wave]`) and `In` (`Array[Point]`, the points the waves
-  were computed from) in, `Array[Point]` out: `Conf.Points` values (512) evenly in time from
-  the first point to the last one. The value is the line of the trend of the points
-  (`Conf.Trend` as `Fourier` removed it: `mean`, `ends` or `fit`; none when `Conf.Line` is
-  false) plus the waves, see Restored curve. Recomputed when either input changed: 512 points
-  of 64 waves are 32 768 complex products, the rotation of a wave goes by one product a step.
+  were computed from) in, `Array[Point]` out. How it works depends on `Cycles` of the waves
+  (`ArrayInfo`):
+  - The waves of a window (`Fourier`, `Hann`, a `Filter` of them): `Conf.Points` values (auto:
+    the size of `In`, at most 4096) evenly in time from the first point to the last one. The
+    value is the line of the trend of the points (`Conf.Trend` as `Fourier` removed it: `mean`,
+    `ends` or `fit`; none when `Conf.Line` is false) plus the waves, see Restored curve.
+    Recomputed when either input changed: 512 points of 64 waves are 32 768 complex products,
+    the rotation of a wave goes by one product a step.
+  - The waves of `Wavelet` (`Cycles` above 0, also through a `Filter`): a fading wave knows the
+    price at the last point only, so every new spectrum gives one point at the time of the
+    last point of `In`; the points older than the first one of `In` leave, the room grows
+    with `In`. The value is a fading line of the trend plus the waves weighed by weights
+    solved once for the periods, see Restored curve. `Conf.Trend` tells how the wavelet took
+    its trend out (`mean`, else a line).
 
 ## Math blocks
 
@@ -401,26 +456,39 @@ harmonics, 8%, 6% and 13% on the log grid. A slow wave that is not a harmonic le
 at the seam of the window (`ends` makes the ends meet, not their slopes), and a low pass
 cuts the short harmonics that draw the kink: the restored price bends near both ends, at the
 last point too, which is the one a trade looks at.
-The waves of `Wavelet` fade with time (`Cycles` periods), so the curve restored from them is
-right only near the last point. Check (`wavelet-filter.msh`, a tick a second, a slow wave of
-170, 300 or 450 s plus one of 20 s, the error of the low pass in % of the slow amplitude, the
-last point / the median of the curve): a History of 1 min gives 21/11, 7/4 and 5/3, of 10 min
-26/65, 53/66 and 35/73; `Cycles` (4, 8, 16) and `Trend` of the wavelet hardly matter. A
-low-pass curve keeps the line; a cycle (band) leaves it out (`Conf.Line` false).
-Without a filter (`wavelet-restore.msh`: History 20 min, 64 waves of 1 s - 20 min, `Cycles`
-8; waves of 600, 240, 90 and 20 s, a tick a second) the spectrum shows the four peaks, but
-the restored curve misses by 3 times the swing of the price (the error in % of the RMS
-(root mean square) swing: 213% over the window, 61% at the last point). Three causes:
-- `Restore` weights a wave as a wave of a window: `span * dw / 2pi`. A fading wave stands
-  for the stretch `pi / (Cycles * T)`, so its weight is `dw * Cycles * T / pi`: over 20 min
-  with `Cycles` 8 a wave of 1 s gets 75 times too much, a wave of 20 min 4 times too little.
-- The phase of `Wavelet` is the mirror of the one of `Fourier` (the conjugate): `Restore`
-  turns its waves back in time the wrong way, right only at the last point.
-- With both fixed (checked, not kept) the error is still 53-117% over the window: 64 waves
-  on a log grid do not hold a short wave over 20 min (a wave of 8 s turns 150 times, its
-  neighbours lose the phase), and the weights at the ends of the grid are off.
-`Restore` needs to know how the waves were measured (a window or fading `Cycles`): this goes
-with the span carried by arrays (TODO.md).
+The waves of `Wavelet` fade with time (`Cycles` periods): they know the price at the last
+point, not over the window. `Restore` takes them point by point (one point per new spectrum)
+and needs other weights:
+- A fading wave answers a sine of frequency `f` as `2 l (1 / (s + if) - (L - m / s) / s)`
+  with `s = l + iw` (`L`, `m`: the level and the slope it removed): a peak `pi / (Cycles T)`
+  wide with long tails (`1 / (f - w)`) that do not cancel on a log grid. Weights of a window
+  (`span * dw / 2pi`) or of a lone peak (`dw * Cycles * T / pi`) miss by 100-200%.
+- `Restore` solves complex weights by least squares once for the periods of the waves: for
+  `2 * Waves` frequencies from a tenth of the longest wave to the shortest, the waves weighed
+  so plus a fading line of the trend give a sine back. The line fades twice as fast as the
+  longest wave turns and follows every point of `In`; its own answer is taken out of the sine.
+  The normal equations (`2 * Waves` unknowns, Cholesky) are solved once: 9 ms for 82 waves,
+  27 ms for 162, 0.2 s for 323, 19 s for 1024 (an own `Waves` that large).
+- The waves must cover the periods without gaps (`Waves` auto): 64 waves of `Cycles` 8 over
+  2 s - 20 min leave gaps and miss by 10-15%, 162 by 3-5%, 322 by 2-3%.
+- The point of a new tick is the price held up to it: the step of the new tick has not held
+  yet, so the curve is one tick behind the price.
+
+Checks (the error in % of the RMS (root mean square) swing of the price, against the price of
+the tick before): `wavelet-restore.msh` (History 20 min, `Cycles` 8, all auto: 162 waves of
+2 s - 20 min; waves of 600, 90 and 20 s and a drift, a tick a second) gives 3% RMS and 7% at
+worst over the 20 minutes (before: 213% over the window, 61% at the last point);
+`TestRestore_Run` (History 2 min, `Cycles` 4, ticks every 100-140 ms) 2% RMS, 5% at worst,
+with `Trend` `fit` or `mean`. The prototype with waves of 3000-8 s and a random walk gave
+3-5%.
+
+A `Filter` of wavelet waves is a causal filter: the weights of the waves it cuts are gone and
+with them the tails that kept the phase of the others, so the restored price lags as a filter
+that looks only into the past does. `wavelet-filter.msh` (a low pass at 1 min, a slow wave of
+300 s plus one of 20 s) follows the slow price 15 s late within 6% RMS and 10% at worst of its
+amplitude (a Butterworth filter of order 2 at 1 min lags 13.5 s); the line of the trend passes
+the waves it does not cut (13% of the wave of 20 s). A low-pass curve keeps the line; a cycle
+(band) leaves it out (`Conf.Line` false).
 
 ## Schemes and the editor
 
@@ -478,12 +546,12 @@ folder (`synapse.SchemeFileExtension`); a `.json` of that folder opens too.
   - A scheme with problems opens the dialog Problems in the Scheme File: the list, then
     Open Anyway (Load Anyway) or Cancel.
 - Sample files lie in `docs/scheme_samples/`; `TestParseScheme_Samples` opens and runs each
-  of them. `wavelet-filter.msh`: Bid, History (1 min), Wavelet (`Cycles` 8), a low pass at
-  1 min, Restore; one pane Waves holds the spectra of the wavelet and of the filter, the price
-  of the history and the restored price, each switched on and off by its `Shown`.
-  `wavelet-restore.msh`: Bid, History (20 min), Wavelet (1 s - 20 min, `Cycles` 8), Restore
-  without a filter; one pane Wavelet holds the spectrum and the restored price, the price is
-  there switched off (`Shown` false).
+  of them. `wavelet-filter.msh`: Bid, History (1 min), Wavelet (1 s - 10 min, `Cycles` 8,
+  `Waves` auto), a low pass at 1 min, Restore; one pane Waves holds the spectra of the wavelet
+  and of the filter, the price of the history and the restored price, each switched on and off
+  by its `Shown`. `wavelet-restore.msh`: Bid, History (20 min), Wavelet (`Cycles` 8, periods
+  and waves auto: 2 s - 20 min, 162 waves), Restore without a filter; one pane Wavelet holds
+  the spectrum and the restored price, the price is there switched off (`Shown` false).
 
 The editor in the web UI (`pkg/gui/web/synapse.js`, AntV X6 and dagre in `vendor`):
 
@@ -586,6 +654,11 @@ position as side, volume and price; the tooltip has the whole value.
   first points (Minimax waited for a whole window), a trade should wait.
 - The restored price bends at the ends of the window (Restored curve): the last point, the
   one a trade uses, is off by 10-20% of a slow wave that is not a harmonic.
+- A `Filter` of wavelet waves lags as a causal filter (15 s for a low pass at 1 min): the
+  weights of `Restore` could be solved with the gains of the filter, if `Restore` knew them.
+- `Waves` auto stops at 256 (`Cycles` above 12 over a ratio of 600 leaves gaps): the weights of
+  `Restore` cost the cube of the waves once (19 s for 1024 waves). A faster solve would use
+  that the waves on a log grid are copies of one another.
 - Saved schemes with `generic.Accum` show a block that is missing: replace it by `History`.
 - No block takes the last point of a series (`Array[Point]` to `Double`): a restored price is
   only a curve of the moment (`Curve`), not a line over time (`Line`).

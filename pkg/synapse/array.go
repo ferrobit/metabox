@@ -31,6 +31,14 @@ func (self *Array[T]) Version() uint64 {
 	return self.version
 }
 
+func (self *Array[T]) Info() ArrayInfo {
+	return self.info
+}
+
+func (self *Array[T]) SetInfo(info ArrayInfo) {
+	self.info = info
+}
+
 func (self *Array[T]) Mark() ArrayMark {
 	return ArrayMark{pushed: self.pushed, resets: self.resets}
 }

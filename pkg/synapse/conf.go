@@ -19,6 +19,10 @@ type timeSpan interface {
 	Microsecond() uint64
 }
 
+type autoValue interface {
+	Auto() bool
+}
+
 func ResetConf(block Block) error {
 	if err := resetConf(reflect.ValueOf(block)); err != nil {
 		return fmt.Errorf("synapse.ResetConf failed: %w", err)
@@ -136,6 +140,8 @@ func checkConf(block reflect.Value) error {
 func checkField(value reflect.Value, field reflect.StructField) error {
 	if err := checkChoice(value, field); err != nil {
 		return err
+	} else if auto, ok := value.Interface().(autoValue); ok && auto.Auto() {
+		return nil
 	}
 	for _, bound := range []string{"min", "max"} {
 		text, ok := field.Tag.Lookup(bound)

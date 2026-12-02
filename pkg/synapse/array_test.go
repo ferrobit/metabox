@@ -137,6 +137,18 @@ func TestArray_Grow(t *testing.T) {
 	}
 }
 
+func TestArray_Info(t *testing.T) {
+	array, err := NewArray[Point](4)
+	require.NoError(t, err)
+	require.Zero(t, array.Info())
+	info := ArrayInfo{Span: NewAutoPeriod(60000000).Period, Size: 4, Cycles: 8}
+	array.SetInfo(info)
+	array.Push(Point{})
+	array.Reset()
+	require.NoError(t, array.Grow(8))
+	require.Equal(t, info, array.Info())
+}
+
 func TestArray_Plain(t *testing.T) {
 	{
 		array, err := NewArray[Tick](4)

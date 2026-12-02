@@ -14,8 +14,8 @@
 			"type": "series.History[quote.Point]",
 			"conf": {
 				"Span": "1m",
-				"Capacity": 1024,
-				"Limit": 1048576
+				"Capacity": "auto",
+				"Limit": "auto"
 			},
 			"x": 284,
 			"y": 233
@@ -25,7 +25,7 @@
 			"block": "transform.Wavelet",
 			"type": "transform.Wavelet",
 			"conf": {
-				"Waves": 64,
+				"Waves": "auto",
 				"PeriodMin": "1s",
 				"PeriodMax": "10m",
 				"Cycles": 8,
@@ -52,8 +52,8 @@
 			"block": "transform.Restore",
 			"type": "transform.Restore",
 			"conf": {
-				"Points": 512,
-				"Trend": "ends",
+				"Points": "auto",
+				"Trend": "fit",
 				"Line": true
 			},
 			"x": 1136,
@@ -75,7 +75,7 @@
 			"type": "chart.Curve",
 			"conf": {
 				"Title": "Price",
-				"Points": 512,
+				"Points": "auto",
 				"Shown": true
 			},
 			"x": 1136,
@@ -87,7 +87,7 @@
 			"type": "chart.Curve",
 			"conf": {
 				"Title": "Restored price",
-				"Points": 512,
+				"Points": "auto",
 				"Shown": true
 			},
 			"x": 1420,

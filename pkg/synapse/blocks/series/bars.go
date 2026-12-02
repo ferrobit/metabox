@@ -8,7 +8,8 @@ import (
 )
 
 // NOTE: Bars cuts the prices into bars of the timeframe and pushes the close of a bar when the
-// first price of the next bar comes: the time of the point is the start of the bar.
+// first price of the next bar comes: the time of the point is the start of the bar. The output
+// tells the blocks after it the span of Capacity bars (ArrayInfo).
 type Bars struct {
 	Conf struct {
 		Timeframe Timeframe `default:"chart"`
@@ -40,6 +41,8 @@ func (self *Bars) Init(init *synapse.Init) error {
 		return fmt.Errorf("failed to create bar array: %w", err)
 	} else {
 		self.length = uint64(seconds) * quote.MaxMicrosecond
+		self.Out.Out.SetInfo(synapse.ArrayInfo{Span: quote.NewPeriod(uint64(self.Conf.Capacity) *
+			self.length), Size: self.Conf.Capacity})
 		return nil
 	}
 }

@@ -10,14 +10,16 @@ import (
 // NOTE: History keeps the points of the last Span of time. The oldest point stays until the next
 // one is as old as the span and stands at the far edge of it: its price is the one that stood
 // there, so the history covers the span exactly once it has points as old. The room starts with
-// Capacity points and doubles when the span does not fit, up to Limit points: a room of Limit
-// points drops the oldest ones, the history is shorter then and the journal tells it once. A Span
-// of 0 keeps the last Capacity points.
+// Capacity points (auto: 1024, at most Limit) and doubles when the span does not fit, up to Limit
+// points (auto: the most a history holds): a room of Limit points drops the oldest ones, the
+// history is shorter then and the journal tells it once. A Span of 0 keeps the last Capacity
+// points. The output tells the blocks after it the span and the capacity it starts with
+// (ArrayInfo).
 type History[T Stamped] struct {
 	Conf struct {
-		Span     synapse.Period `default:"10m"`
-		Capacity int            `default:"1024" min:"2" max:"1048576"`
-		Limit    int            `default:"1048576" min:"2" max:"16777216"`
+		Span     synapse.Period    `default:"10m"`
+		Capacity synapse.AutoCount `default:"auto" min:"2" max:"1048576"`
+		Limit    synapse.AutoCount `default:"auto" min:"2" max:"16777216"`
 	}
 	In struct {
 		In *T
@@ -29,6 +31,7 @@ type History[T Stamped] struct {
 	stampFunc func(T) uint64
 	moveFunc  func(*T, uint64)
 	span      uint64
+	limit     int
 	short     bool
 }
 
@@ -47,12 +50,15 @@ func (self *History[T]) Init(init *synapse.Init) error {
 	var err error
 	self.Free()
 	conf := &self.Conf
-	if conf.Capacity > conf.Limit {
-		return fmt.Errorf("invalid capacity (%v) of the limit (%v)", conf.Capacity, conf.Limit)
-	} else if self.Out.Out, err = synapse.NewArray[T](conf.Capacity); err != nil {
+	limit := conf.Limit.Resolve(0, 16777216)
+	capacity := conf.Capacity.Resolve(0, min(1024, limit))
+	if capacity > limit {
+		return fmt.Errorf("invalid capacity (%v) of the limit (%v)", capacity, limit)
+	} else if self.Out.Out, err = synapse.NewArray[T](capacity); err != nil {
 		return fmt.Errorf("failed to create history array: %w", err)
 	}
-	self.journal, self.span = init.Journal(), conf.Span.Microsecond()
+	self.Out.Out.SetInfo(synapse.ArrayInfo{Span: conf.Span, Size: capacity})
+	self.journal, self.span, self.limit = init.Journal(), conf.Span.Microsecond(), limit
 	self.stampFunc, self.moveFunc = stampsOf[T]()
 	return nil
 }
@@ -67,8 +73,8 @@ func (self *History[T]) Run() error {
 		}
 	}
 	if length, capacity := history.Length(), history.Capacity(); self.span > 0 &&
-		length == capacity && capacity < self.Conf.Limit {
-		if err := history.Grow(min(2*capacity, self.Conf.Limit)); err != nil {
+		length == capacity && capacity < self.limit {
+		if err := history.Grow(min(2*capacity, self.limit)); err != nil {
 			return fmt.Errorf("failed to grow history of %v points: %w", capacity, err)
 		}
 	} else if self.span > 0 && length == capacity && !self.short {
@@ -87,7 +93,7 @@ func (self *History[T]) Run() error {
 func (self *History[T]) Free() {
 	self.Out.Out, self.journal, self.stampFunc, self.moveFunc = synapse.Array[T]{},
 		robot.NilJournal{}, nil, nil
-	self.span, self.short = 0, false
+	self.span, self.limit, self.short = 0, 0, false
 }
 
 func (self *History[T]) stamp(history *synapse.Array[T], index int) uint64 {

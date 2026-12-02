@@ -1882,6 +1882,32 @@ const scenes = [
       await page.locator('dialog[open] input').nth(1).fill('1');
       await page.locator('dialog[open] button.primary').click();
     }) },
+  { group: 'Scheme', name: 'scheme-conf-auto',
+    title: 'Configure Block: Wavelet takes its count of waves and its periods from its input (auto)',
+    run: steps(minimax, schemeBlock('wavelet1', 'double'), async (page) => {
+      for (const index of [0, 1, 2]) {
+        await page.locator('dialog[open] input').nth(index).fill('auto');
+      }
+      await page.locator('dialog[open] button.primary').click();
+      await page.waitForFunction(() => {
+        const conf = views.get('scheme:Minimax').graph.getNodes().find((node) => node.getData().id === 'wavelet1')
+          .getData().conf;
+        return conf.Waves === 'auto' && conf.PeriodMin === 'auto' && conf.PeriodMax === 'auto';
+      });
+    }, schemeBlock('wavelet1', 'double'), async (page) => {
+      const hints = await page.locator('dialog[open] .field').allTextContents();
+      if (!hints.some((text) => text.includes('count or auto')) || !hints.some((text) =>
+        text.includes('period or auto'))) {
+        throw new Error(`Configure Block must tell that a value may be auto: ${hints}`);
+      }
+    }) },
+  { group: 'Scheme', name: 'scheme-conf-auto-error', title: 'Configure Block: a period that is neither a period nor auto',
+    run: steps(minimax, schemeBlock('wavelet1', 'double'), async (page) => {
+      await page.locator('dialog[open] input').nth(2).fill('soon');
+      await page.locator('dialog[open] button.primary').click();
+      await page.locator('dialog[open]', { hasText: 'PeriodMax: a period like 30s, 10m or 1h30m, or auto.' })
+        .waitFor({ timeout: 2000 });
+    }) },
   { group: 'Scheme', name: 'scheme-conf-none', title: 'Configure Block: Bid has no configuration',
     run: steps(minimax, schemeBlock('bid1'), (page) => page.locator('.scheme-view .icon-button[title^="Configure"]')
       .click()) },
