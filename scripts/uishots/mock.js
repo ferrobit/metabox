@@ -1145,8 +1145,8 @@ const SYNAPSE_BLOCKS = [
   {
     group: 'transform',
     name: 'Restore',
-    description: 'The price built back from waves: the trend line plus the waves, over the window (Fourier) or point ' +
-      'by point (Wavelet).',
+    description: 'The price built back from waves: over the window (Fourier) or point by point (Wavelet), filtered ' +
+      'waves Lag seconds back.',
     variants: [
       {
         type: 'transform.Restore',
@@ -1169,6 +1169,7 @@ const SYNAPSE_BLOCKS = [
             choices: ['mean', 'ends', 'fit'],
           },
           { name: 'Line', type: 'bool', kind: 'bool', default: true, factory: true },
+          { name: 'Lag', type: 'synapse.AutoPeriod', kind: 'struct', default: 'auto', factory: 'auto' },
         ],
         in: [
           { name: 'Waves', type: '*synapse.Array[synapse.Wave]', kind: 'ptr' },

@@ -1164,18 +1164,26 @@ func TestParseScheme_Samples(t *testing.T) {
 		require.Equal(t, []string{"Waves", "Waves", "Waves", "Waves"}, panes)
 		block, _ := engine.Find("restore")
 		restored := &block.(*transform.Restore).Out.Out
-		slow := func(seconds float64) float64 {
-			return 1.1 + 0.0002*seconds/600 + 0.001*math.Sin(2*math.Pi*seconds/300+0.7)
+		gain := func(period float64) float64 {
+			return 1 / math.Sqrt(1+math.Pow(60/period, 4))
 		}
+		price := func(seconds float64, slow, fast float64) float64 {
+			return 1.1 + 0.0002*seconds/600 + slow*0.001*math.Sin(2*math.Pi*seconds/300+0.7) +
+				fast*0.0003*math.Sin(2*math.Pi*seconds/20+1.3)
+		}
+		worst, sum, count := 0.0, 0.0, 0
 		for second := range uint64(3600) {
-			price := slow(float64(second)) + 0.0003*math.Sin(2*math.Pi*float64(second)/20+1.3)
-			require.NoError(t, engine.Run(testTick(second, synapse.Double(price))))
-			if second%60 == 59 && second >= 1800 {
-				last := restored.Last()
-				require.InDelta(t, slow(float64(last.Time.Microsecond())/1e6-15), float64(last.Price),
-					0.00015)
+			require.NoError(t, engine.Run(testTick(second, synapse.Double(price(float64(second), 1,
+				1)))))
+			if last := restored.Last(); second >= 1800 {
+				seconds := float64(last.Time.Microsecond()) / 1e6
+				require.InDelta(t, float64(second)-16.85, seconds, 0.01)
+				miss := float64(last.Price) - price(seconds, gain(300), gain(20))
+				worst, sum, count = max(worst, math.Abs(miss)), sum+miss*miss, count+1
 			}
 		}
+		require.Less(t, worst, 0.00002)
+		require.Less(t, math.Sqrt(sum/float64(count)), 0.00001)
 	}
 	{
 		data, err := os.ReadFile("../../../docs/scheme_samples/wavelet-restore.msh")

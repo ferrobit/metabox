@@ -41,7 +41,8 @@
 			"conf": {
 				"Points": "auto",
 				"Trend": "fit",
-				"Line": true
+				"Line": true,
+				"Lag": "auto"
 			},
 			"x": 852,
 			"y": 290

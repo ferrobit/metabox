@@ -108,6 +108,14 @@ func gains(waves *synapse.Array[synapse.Wave]) []float64 {
 	return result
 }
 
+func doubles(array *synapse.Array[synapse.Double]) []float64 {
+	result := make([]float64, array.Length())
+	for index := range result {
+		result[index] = math.Round(float64(array.Get(index))*1000) / 1000
+	}
+	return result
+}
+
 func wobble(microsecond uint64) float64 {
 	return slope(microsecond) + 0.001*math.Sin(2*math.Pi*float64(microsecond)/6e6)
 }
@@ -189,9 +197,21 @@ func TestFilter_Init(t *testing.T) {
 		waves.SetInfo(synapse.ArrayInfo{Span: quote.NewPeriod(60000000), Size: 5, Cycles: 4})
 		require.NoError(t, filter.Init(init))
 		require.Equal(t, 5, filter.Out.Out.Capacity())
-		require.Equal(t, waves.Info(), filter.Out.Out.Info())
+		info := filter.Out.Out.Info()
+		require.Equal(t, synapse.ArrayInfo{Span: quote.NewPeriod(60000000), Size: 5, Cycles: 4},
+			synapse.ArrayInfo{Span: info.Span, Size: info.Size, Cycles: info.Cycles})
+		require.Same(t, waves, info.Source)
+		require.Same(t, &filter.gains, info.Gains)
+		require.Nil(t, filter.previous)
+		var second Filter
+		second.In.In = &filter.Out.Out
+		require.NoError(t, second.Init(init))
+		require.Same(t, waves, second.Out.Out.Info().Source)
+		require.Same(t, &second.gains, second.Out.Out.Info().Gains)
+		require.Same(t, &filter.gains, second.previous)
 		filter.Free()
 		require.Equal(t, 0, filter.Out.Out.Capacity())
+		require.Equal(t, 0, filter.gains.Capacity())
 	}
 	{
 		filter := &Filter{}
@@ -235,19 +255,37 @@ func TestFilter_Run(t *testing.T) {
 		require.NoError(t, filter.Init(&synapse.Init{}))
 		require.NoError(t, filter.Run())
 		require.Equal(t, []float64{0, 1, 1, 1, 1}, gains(&filter.Out.Out))
-		version := filter.Out.Out.Version()
+		require.Equal(t, []float64{0, 1, 1, 1, 1}, doubles(&filter.gains))
+		version, gained := filter.Out.Out.Version(), filter.gains.Version()
 		require.NoError(t, filter.Run())
 		require.Equal(t, version, filter.Out.Out.Version())
 		period = synapse.Double(math.NaN())
 		require.NoError(t, filter.Run())
 		require.Equal(t, []float64{1, 1, 1, 1, 1}, gains(&filter.Out.Out))
-		version = filter.Out.Out.Version()
+		require.Equal(t, []float64{1, 1, 1, 1, 1}, doubles(&filter.gains))
+		require.Greater(t, filter.gains.Version(), gained)
+		version, gained = filter.Out.Out.Version(), filter.gains.Version()
 		require.NoError(t, filter.Run())
 		require.Equal(t, version, filter.Out.Out.Version())
 		waves.Push(synapse.Wave{Period: quote.NewPeriod(1000000), Value: 1i})
 		require.NoError(t, filter.Run())
 		require.Equal(t, []float64{1, 1, 1, 1, 1}, gains(&filter.Out.Out))
 		require.Greater(t, filter.Out.Out.Version(), version)
+		require.Equal(t, gained, filter.gains.Version())
+	}
+	{
+		waves := makeWaves(t, 5)
+		low, high := &Filter{}, &Filter{}
+		low.Conf.Period, low.In.In = quote.NewPeriod(3000000), waves
+		high.Conf.Pass, high.Conf.Period, high.In.In = PassHighpass, quote.NewPeriod(4000000),
+			&low.Out.Out
+		require.NoError(t, low.Init(&synapse.Init{}))
+		require.NoError(t, high.Init(&synapse.Init{}))
+		require.NoError(t, low.Run())
+		require.NoError(t, high.Run())
+		require.Equal(t, []float64{0, 0, 1, 1, 0}, gains(&high.Out.Out))
+		require.Equal(t, []float64{0, 0, 1, 1, 0}, doubles(&high.gains))
+		require.Equal(t, []float64{0, 0, 1, 1, 1}, doubles(&low.gains))
 	}
 }
 
@@ -490,9 +528,13 @@ func TestHann_Run(t *testing.T) {
 		hann := &Hann{}
 		testCheck(t, hann, "unexpected <nil> input 'In'")
 		hann.In.In = makeSpectrum(t, 12000000, 0, 0, 0, 1)
-		hann.In.In.SetInfo(synapse.ArrayInfo{Span: quote.NewPeriod(12000000), Size: 4})
+		filtered, err := synapse.NewArray[synapse.Double](4)
+		require.NoError(t, err)
+		hann.In.In.SetInfo(synapse.ArrayInfo{Span: quote.NewPeriod(12000000), Size: 4,
+			Source: hann.In.In, Gains: &filtered})
 		require.NoError(t, hann.Init(&synapse.Init{}))
-		require.Equal(t, hann.In.In.Info(), hann.Out.Out.Info())
+		require.Equal(t, synapse.ArrayInfo{Span: quote.NewPeriod(12000000), Size: 4},
+			hann.Out.Out.Info())
 		require.NoError(t, hann.Run())
 		require.Equal(t, []synapse.Wave{{Period: quote.NewPeriod(4000000), Value: 0},
 			{Period: quote.NewPeriod(6000000), Value: -0.5},
@@ -590,6 +632,7 @@ func TestRestore_Init(t *testing.T) {
 		require.True(t, restore.Conf.Points.Auto())
 		require.Equal(t, TrendEnds, restore.Conf.Trend)
 		require.True(t, restore.Conf.Line)
+		require.True(t, restore.Conf.Lag.Auto())
 		restore.In.Waves, restore.In.In = waves, &source
 		require.NoError(t, restore.Init(init))
 		require.Equal(t, 512, restore.Out.Out.Capacity())
@@ -723,6 +766,113 @@ func TestRestore_Run(t *testing.T) {
 		restore.Free()
 		require.Nil(t, restore.weights)
 	}
+	for _, pass := range []Pass{PassLowpass, PassHighpass} {
+		point := synapse.Point{}
+		history := makeHistory(t, &point, 120000000)
+		wavelet := makeWavelet(t, &history.Out.Out, 0, 0, 0, 4, TrendFit)
+		filter := &Filter{}
+		filter.Conf.Pass, filter.Conf.Period, filter.Conf.Order, filter.In.In = pass,
+			quote.NewPeriod(10000000), 2, &wavelet.Out.Out
+		require.NoError(t, filter.Init(&synapse.Init{}))
+		restore := makeRestore(t, &filter.Out.Out, &history.Out.Out, TrendFit, true)
+		waves := makeRestore(t, &filter.Out.Out, &history.Out.Out, TrendFit, false)
+		gain, trend := func(period float64) float64 {
+			return 1 / math.Sqrt(1+math.Pow(10/period, 4))
+		}, 1.0
+		if pass == PassHighpass {
+			gain, trend = func(period float64) float64 {
+				return 1 / math.Sqrt(1+math.Pow(period/10, 4))
+			}, 0
+		}
+		price := func(seconds, trend, slow, fast float64) float64 {
+			return trend*(1.1+0.0002*seconds/60) + slow*0.0005*math.Sin(2*math.Pi*seconds/40+0.4) +
+				fast*0.0002*math.Sin(2*math.Pi*seconds/7+1.2)
+		}
+		worst, sum := 0.0, 0.0
+		for index := range uint64(3000) {
+			microsecond := index*100000 + index%3*20000
+			point = makePoint(microsecond, price(float64(microsecond)/1e6, 1, 1, 1))
+			require.NoError(t, history.Run())
+			require.NoError(t, wavelet.Run())
+			require.NoError(t, filter.Run())
+			require.NoError(t, restore.Run())
+			require.NoError(t, waves.Run())
+			if last := restore.Out.Out.Last(); index >= 1500 {
+				seconds := float64(last.Time.Microsecond()-1700000000000000) / 1e6
+				miss := float64(last.Price) - price(seconds, trend, gain(40), gain(7))
+				worst, sum = max(worst, math.Abs(miss)), sum+miss*miss
+			}
+		}
+		output := &restore.Out.Out
+		require.Less(t, worst, 0.00004)
+		require.Less(t, math.Sqrt(sum/1500), 0.000015)
+		require.InDelta(t, map[Pass]float64{PassLowpass: 2.81, PassHighpass: 4.63}[pass],
+			restore.lag, 0.01)
+		require.Equal(t, map[Pass][2]float64{PassLowpass: {0, 1}, PassHighpass: {1, -1}}[pass],
+			[2]float64{restore.floor, restore.share})
+		require.Equal(t, history.Out.Out.Last().Time.Microsecond()-
+			uint64(math.Round(restore.lag*1e6)), output.Last().Time.Microsecond())
+		require.InDelta(t, restore.share*restore.line.level(restore.lag),
+			float64(output.Last().Price-waves.Out.Out.Last().Price), 1e-12)
+		require.Equal(t, 1201, output.Length())
+	}
+	{
+		point := synapse.Point{}
+		history := makeHistory(t, &point, 120000000)
+		wavelet := makeWavelet(t, &history.Out.Out, 0, 0, 0, 4, TrendFit)
+		filter := &Filter{}
+		filter.In.In = &wavelet.Out.Out
+		require.NoError(t, filter.Init(&synapse.Init{}))
+		whole := makeRestore(t, &filter.Out.Out, &history.Out.Out, TrendFit, true)
+		late := makeRestore(t, &wavelet.Out.Out, &history.Out.Out, TrendFit, true)
+		late.Conf.Lag = synapse.NewAutoPeriod(5000000)
+		price := func(microsecond uint64) float64 {
+			seconds := float64(microsecond) / 1e6
+			return 1.1 + 0.0002*seconds/60 + 0.0005*math.Sin(2*math.Pi*seconds/40+0.4) +
+				0.0002*math.Sin(2*math.Pi*seconds/7+1.2)
+		}
+		worst := 0.0
+		for index := range uint64(2000) {
+			point = makePoint(index*100000, price(index*100000))
+			require.NoError(t, history.Run())
+			require.NoError(t, wavelet.Run())
+			require.NoError(t, filter.Run())
+			require.NoError(t, whole.Run())
+			require.NoError(t, late.Run())
+			require.InDelta(t, float64(point.Price), float64(whole.Out.Out.Last().Price), 1e-9)
+			if last := late.Out.Out.Last(); index >= 1000 {
+				microsecond := last.Time.Microsecond() - 1700000000000000
+				require.Equal(t, index*100000-5000000, microsecond)
+				worst = max(worst, math.Abs(float64(last.Price)-price(microsecond-100000)))
+			}
+		}
+		require.Zero(t, whole.lag)
+		require.Equal(t, [2]float64{1, 0}, [2]float64{whole.floor, whole.share})
+		require.Equal(t, [2]float64{0, 1}, [2]float64{late.floor, late.share})
+		require.Less(t, worst, 0.00004)
+		require.Equal(t, float64(history.Out.Out.Get(0).Price), whole.held(&history.Out.Out, 0))
+	}
+	{
+		restore := &Restore{cycles: 0.5, nodes: []restoreNode{{1, 1}, {2, 0}}}
+		require.Equal(t, 0.0, restore.gain(3))
+		require.Equal(t, 0.5, restore.gain(1.5))
+		require.Equal(t, 1.0, restore.gain(0.5))
+		require.InDelta(t, math.Pi, restore.delay(), 1e-9)
+		waves, filtered := makeSpectrum(t, 4000000, 1, 1, 1), makeSpectrum(t, 4000000, 1, 1, 1)
+		gains, err := synapse.NewArray[synapse.Double](1)
+		require.NoError(t, err)
+		gains.Push(0.25)
+		filtered.SetInfo(synapse.ArrayInfo{Cycles: 4, Source: waves, Gains: &gains})
+		source, err := synapse.NewArray[synapse.Point](8)
+		require.NoError(t, err)
+		restore = makeRestore(t, filtered, &source, TrendFit, true)
+		source.Push(makePoint(0, 1))
+		require.NoError(t, restore.Run())
+		require.Equal(t, []float64{1, 1, 0.25}, []float64{restore.nodes[0].gain,
+			restore.nodes[1].gain, restore.nodes[2].gain})
+		require.InDelta(t, 1.5*math.Pi, restore.nodes[2].frequency, 1e-5)
+		require.Equal(t, [2]float64{0, 1}, [2]float64{restore.floor, restore.share})
+	}
 	{
 		waves := makeSpectrum(t, 0, 1, 2)
 		source, err := synapse.NewArray[synapse.Point](8)
@@ -735,8 +885,7 @@ func TestRestore_Run(t *testing.T) {
 		require.NoError(t, restore.Run())
 		require.Zero(t, restore.Out.Out.Length())
 		require.Zero(t, restore.line.decay)
-		_, err = solveNormal([]float64{0}, []float64{1}, 1)
-		require.ErrorContains(t, err, "matrix is not positive definite")
+		require.ErrorContains(t, factorNormal([]float64{0}, 1), "matrix is not positive definite")
 	}
 }
 

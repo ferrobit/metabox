@@ -40,11 +40,15 @@ type Array[T any] struct {
 // NOTE: ArrayInfo tells the blocks that read an array what it holds: Span is the time its values
 // cover (0: not known), Size the number of values it is expected to hold (0: not known), Cycles
 // how the waves of a spectrum were measured: 0 over a window, else by wavelets that fade in Cycles
-// periods. A block sets the info of its output in Init: a block after it reads it in its own Init.
+// periods. Filtered waves tell the waves before the filters (Source) and the gain of the filters
+// for every wave of them (Gains, by the index of the wave), nil for waves that no filter changed. A
+// block sets the info of its output in Init: a block after it reads it in its own Init.
 type ArrayInfo struct {
 	Span   Period
 	Size   int
 	Cycles Double
+	Source *Array[Wave]
+	Gains  *Array[Double]
 }
 
 // NOTE: AutoPeriod is a period of the configuration that may be "auto" (the zero period): the

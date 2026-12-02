@@ -82,8 +82,10 @@ historian how many came.
 - An array tells what it holds (`Array.Info()`, `synapse.ArrayInfo`): `Span`, the time its
   values cover (0: not known), `Size`, the number of values it is expected to hold (0: not
   known), and for waves `Cycles`, how they were measured (0: over a window, else fading
-  wavelets). A block sets the info of its output in `Init` (`Array.SetInfo`); the engine inits
-  the blocks in the order of the run, so a block after it reads the info in its own `Init`.
+  wavelets), for filtered waves `Source` (the waves before the filters) and `Gains` (the gain
+  of all the filters for every wave, by its index). A block sets the info of its output in
+  `Init` (`Array.SetInfo`); the engine inits the blocks in the order of the run, so a block
+  after it reads the info in its own `Init`.
 
 ## Span, size and auto values
 
@@ -102,7 +104,8 @@ after it that its data covers 20 minutes (`ArrayInfo.Span`) and how many points 
   tell one (`AutoCount.Resolve`); an own count takes the larger of its own and that size, so a
   block never holds less than its input brings.
 - The blocks that pass an array on (`Filter`, `Hann`, the math of series) copy the info of
-  their input. `Bars` tells the span of `Capacity` bars.
+  their input; `Filter` adds its gains, `Hann` drops them. `Bars` tells the span of `Capacity`
+  bars.
 
 | Block | Value | Auto |
 |---|---|---|
@@ -111,6 +114,7 @@ after it that its data covers 20 minutes (`ArrayInfo.Span`) and how many points 
 | `Wavelet` | `Waves` | as many as cover the periods without gaps: `pi * Cycles * ln(PeriodMax / PeriodMin) + 1`, at most 256 |
 | `Fourier` | `PeriodMax`, `PeriodMin` | as for `Wavelet` (the grid `log` only) |
 | `Restore` | `Points` | the size of `In` (at most 4096 over a window; the room of the points of wavelets grows with `In`) |
+| `Restore` | `Lag` | the time the filters of wavelet waves look ahead (17 s for a low pass of 1 min, order 2); 0 without filters |
 | `Curve` | `Points` | the size of `In`, at most 4096 |
 
 An auto period without a span (a `History` with `Span` 0) stops `Init` with "auto PeriodMax
@@ -276,14 +280,16 @@ span of the input and `Cycles` (`ArrayInfo`), so `Restore` knows the waves fade.
 
 - `transform.Filter`: `Array[Wave]` in (any waves: `Fourier`, `Wavelet`, another `Filter`),
   `Array[Wave]` out. Every wave gets a real gain, so the phase is kept and the price restored
-  from the waves of a window does not lag (the waves of `Wavelet` give a causal filter, see
-  Restored curve). `Conf.Pass` is `lowpass` (periods longer than `Period`), `highpass` (shorter),
+  from the waves of a window does not lag (for the waves of `Wavelet` see Filtered price of
+  wavelets). `Conf.Pass` is `lowpass` (periods longer than `Period`), `highpass` (shorter),
   `bandpass` (between `Period` and `Upper`) or `bandstop` (the others); `Conf.Order` 0 cuts
   sharp, more is the gain of a Butterworth filter of that order,
   `1 / sqrt(1 + (Period / T)^(2 Order))` for a low pass. The optional input `Period`
   (`Double`, seconds, for example from `transform.Dip`) replaces `Conf.Period`; a period that is
   not above zero (NaN, 0) passes every wave. The waves are filtered again when the input
-  array changed (`Array.Version()`) or the period did.
+  array changed (`Array.Version()`) or the period did. The output tells the waves before the
+  filters (`ArrayInfo.Source`) and the gains of all the filters in a row (`ArrayInfo.Gains`,
+  their product, by the index of the wave; rewritten only when a gain changes).
 - `transform.Restore`: `Waves` (`Array[Wave]`) and `In` (`Array[Point]`, the points the waves
   were computed from) in, `Array[Point]` out. How it works depends on `Cycles` of the waves
   (`ArrayInfo`):
@@ -298,7 +304,9 @@ span of the input and `Cycles` (`ArrayInfo`), so `Restore` knows the waves fade.
     last point of `In`; the points older than the first one of `In` leave, the room grows
     with `In`. The value is a fading line of the trend plus the waves weighed by weights
     solved once for the periods, see Restored curve. `Conf.Trend` tells how the wavelet took
-    its trend out (`mean`, else a line).
+    its trend out (`mean`, else a line). Filtered waves give the filtered price `Conf.Lag`
+    seconds before the last point, the point stands at that time (Filtered price of
+    wavelets).
 
 ## Math blocks
 
@@ -482,13 +490,58 @@ worst over the 20 minutes (before: 213% over the window, 61% at the last point);
 with `Trend` `fit` or `mean`. The prototype with waves of 3000-8 s and a random walk gave
 3-5%.
 
-A `Filter` of wavelet waves is a causal filter: the weights of the waves it cuts are gone and
-with them the tails that kept the phase of the others, so the restored price lags as a filter
-that looks only into the past does. `wavelet-filter.msh` (a low pass at 1 min, a slow wave of
-300 s plus one of 20 s) follows the slow price 15 s late within 6% RMS and 10% at worst of its
-amplitude (a Butterworth filter of order 2 at 1 min lags 13.5 s); the line of the trend passes
-the waves it does not cut (13% of the wave of 20 s). A low-pass curve keeps the line; a cycle
-(band) leaves it out (`Conf.Line` false).
+### Filtered price of wavelets
+
+A filter that keeps the phase (a real gain for every wave) does not look only into the past:
+its response lies on both sides of the time it gives, so the filtered price of now needs the
+price after now. Before, `Restore` weighed the filtered waves as the whole ones: the price of
+`wavelet-filter.msh` (a low pass at 1 min, a slow wave of 300 s plus one of 20 s) lagged 6-15 s
+by the period (15 s at 300 s, 12 s at 120 s, 6 s at 20 min: the shape bent, not only shifted)
+and let 25% of the wave of 20 s through (the filter: 11%).
+
+Now `Restore` takes the waves before the filters (`ArrayInfo.Source`) and their gains
+(`ArrayInfo.Gains`) and solves the weights for the filtered price `Lag` seconds back. The sine
+the least squares give back is `(G(f) - floor) e^(-i f Lag) - share L(f)`: `G` the gain along a
+line between the gains of the waves, `L` the answer of the line of the trend at that time
+(`level - Lag * slope`). The shares are whole, as the filters pass the shortest and the longest
+periods whole or not at all: `floor` (the price itself at the time, held) is 1 when the
+shortest wave passes more than half (high pass, band stop), the line 1 when the longest one
+does, less the floor (low pass 1, high pass -1, band pass and band stop 0).
+
+- `Lag` auto is the time after which 1% of the energy of the response of `G - G(shortest wave)`
+  is left: the response is a sum of a cosine per wave (exact for a gain along lines), summed
+  every eighth of the shortest period; 0 without filters or when they pass all; at most
+  `Cycles` times the longest period.
+- The point stands at `t - Lag`: the curve ends `Lag` seconds before the price. The filtered
+  price of the last `Lag` seconds is not known without the price after it; an own `Lag`
+  shorter than auto bends the curve and lets more of the cut waves through.
+- The weights are aimed again when a gain changes (a period from `Dip`): the factored normal
+  equations stay, the sines and the right side are new, about 5 ms for 162 waves (the first
+  solve 32 ms, a tick 1-2 us).
+
+Checks: `wavelet-filter.msh` (162 waves of 1 s - 10 min, `Cycles` 8): `Lag` 16.85 s, the miss
+against the price filtered without shift at that time is 0.9% RMS and 1.7% at worst of the
+slow amplitude (before: 38% at worst at the same time, 10% against the price 15 s back).
+`TestRestore_Run` (History 2 min, `Cycles` 4, 82 waves, filters at 10 s of order 2): low pass
+`Lag` 2.8 s, 2% RMS; high pass `Lag` 4.6 s, 2.5% RMS of the wave of 40 s.
+The prototype (numpy, 162 waves of 1 s - 10 min, `Cycles` 8, RMS miss for a price whose swing
+falls as `1 / f`; before: at the shift that suits it best):
+
+| Filter (order 2 but where told) | `Lag` auto | Before | Now |
+|---|---|---|---|
+| low pass 60 s | 17 s | 20% | 3% |
+| low pass 60 s, order 0 | 198 s | 24% | 7% |
+| low pass 60 s, order 8 | 47 s | 21% | 5% |
+| low pass 10 s | 3 s | 31% | 4% |
+| low pass 300 s | 85 s | 44% | 4% |
+| high pass 60 s | 28 s | - | 2% |
+| band pass 60-300 s | 79 s | - | 10% |
+| band stop 60-300 s | 79 s | - | 6% |
+
+Lag 0 with the gains (tried) misses by 10-40%: a causal filter that keeps the phase of the
+slow waves lifts the waves at the edge of the band 1.3-10 times. A high pass at a large `Lag`
+is limited by `Cycles`: a wave of period `T` remembers `Cycles * T`, shorter than `Lag` for the
+short waves.
 
 ## Schemes and the editor
 
@@ -654,8 +707,9 @@ position as side, volume and price; the tooltip has the whole value.
   first points (Minimax waited for a whole window), a trade should wait.
 - The restored price bends at the ends of the window (Restored curve): the last point, the
   one a trade uses, is off by 10-20% of a slow wave that is not a harmonic.
-- A `Filter` of wavelet waves lags as a causal filter (15 s for a low pass at 1 min): the
-  weights of `Restore` could be solved with the gains of the filter, if `Restore` knew them.
+- The filtered price of wavelets ends `Lag` seconds before the price (17 s for a low pass at
+  1 min): a trade on it sees the filter of `Lag` seconds ago; a prediction of the last seconds
+  (the waves running on) is not tried.
 - `Waves` auto stops at 256 (`Cycles` above 12 over a ratio of 600 leaves gaps): the weights of
   `Restore` cost the cube of the waves once (19 s for 1024 waves). A faster solve would use
   that the waves on a log grid are copies of one another.

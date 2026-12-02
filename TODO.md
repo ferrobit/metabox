@@ -6,6 +6,26 @@ The running plan of the current work: every request and every remark found
 on the way goes here first. Done items stay until the next commit, then
 move to the sections below.
 
+### Now: no lag of a Filter of wavelet waves (2026-12-02)
+
+Asked (2026-12-02 00:40): take away the 15 s lag of Filter; Restore takes
+the gains of the filter directly.
+
+- [x] `ArrayInfo.Source`, `ArrayInfo.Gains`: Filter tells the waves before
+      the filters and the gains of all of them (a row of filters
+      multiplies); Hann drops them.
+- [x] Restore of filtered wavelet waves: weights solved for the filtered
+      price `Lag` seconds back (the price itself and the line by whole
+      shares); the point stands at that time. `Conf.Lag` auto = the time
+      the filter looks ahead (1% of the energy of its response left).
+- [x] `wavelet-filter.msh`: `Lag` 16.85 s, miss 0.9% RMS, 1.7% at worst
+      of the slow wave against the filtered price at that time (was 38%).
+- [x] Tests (Filter gains, chain, Hann info, Restore low and high pass,
+      own Lag, pass-all filter), docs/synapse.md "Filtered price of
+      wavelets", mock catalog.
+- [ ] The last `Lag` seconds of the filtered price are not drawn: they
+      need the price after now (a prediction is not tried).
+
 ### Now: periods and counts "auto", Restore of wavelet waves (2026-12-02)
 
 Asked (2026-12-01 23:19, started 2026-12-02 00:00): blocks take the span
@@ -32,9 +52,9 @@ the larger of its own and the source's). Restore must work with wavelets.
 - [x] Samples: `wavelet-restore.msh` all auto, `wavelet-filter.msh`
       `Waves`, `Points`, `Capacity`, `Limit` auto, Restore `Trend` fit.
 - [x] docs/synapse.md: Span, size and auto values; Restored curve.
-- [ ] A Filter of wavelet waves lags as a causal filter (15 s for a low
-      pass at 1 min): Restore could solve its weights with the gains of
-      the filter.
+- [x] A Filter of wavelet waves lags as a causal filter (15 s for a low
+      pass at 1 min): Restore solves its weights with the gains of the
+      filter (see "Now: no lag of a Filter of wavelet waves").
 
 ### Now: a scheme wavelet 20 min, spectrum and restored price (2026-12-01)
 

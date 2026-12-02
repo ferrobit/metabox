@@ -14,8 +14,9 @@ import (
 // periods lie from PeriodMin to PeriodMax evenly on a log scale; PeriodMax "auto" is the span of In
 // (the Span of a History), PeriodMin "auto" a 600th of PeriodMax. Waves "auto" are as many as cover
 // the periods without gaps (pi * Cycles waves for a ratio of e of the periods, at most 256), so
-// that Restore builds the price back from them. A wave is the amplitude and the phase at the last point, as
-// Fourier gives them; the output tells the blocks after it the span of In and Cycles (ArrayInfo).
+// that Restore builds the price back from them. A wave is the amplitude and the phase at the last
+// point, as Fourier gives them; the output tells the blocks after it the span of In and Cycles
+// (ArrayInfo).
 type Wavelet struct {
 	Conf struct {
 		Waves     synapse.AutoCount  `default:"auto" min:"1" max:"1024"`

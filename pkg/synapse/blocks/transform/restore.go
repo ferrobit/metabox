@@ -1,10 +1,13 @@
 package transform
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"math"
 	"math/cmplx"
+	"slices"
+	"sort"
 
 	"orion.io/tools/metabox/pkg/market/quote"
 	"orion.io/tools/metabox/pkg/synapse"
@@ -18,15 +21,21 @@ import (
 // count once, as in a Fourier series, and filtered waves give the filtered price. In are the points
 // the waves were computed from: the phase of a wave is taken at the last of them. The waves of
 // fading wavelets (Wavelet, Cycles above 0) know the price at the last point only: every new
-// spectrum gives a point at the time of the last point of In, the points of the span of In stay
-// and the room grows with In. The waves and a fading line of the trend give the price back by
-// weights solved by least squares once for the periods of the waves (Trend mean or a line, as the
-// wavelet removed it): (2 * waves)^3 / 6 steps, once.
+// spectrum gives a point, the points of the span of In stay and the room grows with In. The waves
+// and a fading line of the trend give the price back by weights solved by least squares once for
+// the periods of the waves (Trend mean or a line, as the wavelet removed it): (2 * waves)^3 / 6
+// steps, once. Filtered waves of wavelets are taken before the filters with the gains of the
+// filters (ArrayInfo): the weights give the filtered price Lag seconds before the last point, the
+// point stands at that time. A filter that shifts no phase needs the price after the time it
+// gives, so the filtered price of the last Lag seconds is not known; Lag "auto" is the time the
+// filter looks ahead (99% of the energy of its response), 17s for a lowpass of 1m of order 2, 0
+// without filters. The weights are solved again when the gains change: 5 ms for 162 waves.
 type Restore struct {
 	Conf struct {
-		Points synapse.AutoCount `default:"auto" min:"2" max:"4096"`
-		Trend  Trend             `default:"ends"`
-		Line   bool              `default:"true"`
+		Points synapse.AutoCount  `default:"auto" min:"2" max:"4096"`
+		Trend  Trend              `default:"ends"`
+		Line   bool               `default:"true"`
+		Lag    synapse.AutoPeriod `default:"auto"`
 	}
 	In struct {
 		Waves *synapse.Array[synapse.Wave]
@@ -38,10 +47,17 @@ type Restore struct {
 	terms   []restoreTerm
 	weights []complex128
 	periods []synapse.Period
+	factor  []float64
+	nodes   []restoreNode
 	line    restoreLine
 	cycles  float64
+	floor   float64
+	share   float64
+	lag     float64
 	waves   uint64
 	points  uint64
+	gains   uint64
+	aimed   bool
 }
 
 type restoreTerm struct {
@@ -57,6 +73,13 @@ type restoreLine struct {
 	moment  float64
 	last    synapse.Point
 	started bool
+}
+
+// NOTE: restoreNode is the gain of the filters at the frequency of a wave: the gain between two
+// waves changes along a line.
+type restoreNode struct {
+	frequency float64
+	gain      float64
 }
 
 var (
@@ -121,7 +144,9 @@ func (self *Restore) Run() error {
 func (self *Restore) Free() {
 	self.Out.Out, self.terms, self.weights, self.periods = synapse.Array[synapse.Point]{}, nil,
 		nil, nil
-	self.line, self.cycles, self.waves, self.points = restoreLine{}, 0, 0, 0
+	self.factor, self.nodes, self.line, self.cycles = nil, nil, restoreLine{}, 0
+	self.floor, self.share, self.lag, self.aimed = 0, 0, 0, false
+	self.waves, self.points, self.gains = 0, 0, 0
 }
 
 // NOTE: trend is the line the transform removed: the mean of the price held between the points,
@@ -178,45 +203,66 @@ func (self *Restore) prepare(span, step float64) {
 	}
 }
 
-// NOTE: follow gives the price of the waves of wavelets at the time of the last point of In: the
-// weights are solved again for new periods, the line of the trend takes every new point, the
-// points older than the first one of In leave.
+// NOTE: follow gives the price of the waves of wavelets Lag seconds before the last point of In:
+// the weights are solved again for new periods and aimed again for new gains of the filters, the
+// line of the trend takes every new point, the points older than the first one of In leave.
 func (self *Restore) follow() error {
 	waves, input, output := self.In.Waves, self.In.In, &self.Out.Out
+	source, gains := waves, (*synapse.Array[synapse.Double])(nil)
+	if info := waves.Info(); info.Source != nil {
+		source, gains = info.Source, info.Gains
+	}
 	if input.Length() == 0 {
 		self.line.started, self.points = false, input.Version()
 		output.Reset()
 		return nil
-	} else if waves.Length() != 0 && !self.known(waves) {
-		if err := self.solve(waves); err != nil {
-			return fmt.Errorf("failed to solve weights of %v waves: %w", waves.Length(), err)
+	} else if source.Length() != 0 && !self.known(source) {
+		if err := self.solve(source); err != nil {
+			return fmt.Errorf("failed to solve weights of %v waves: %w", source.Length(), err)
 		}
+	}
+	if self.factor != nil && (!self.aimed || gains != nil && gains.Version() != self.gains) {
+		self.aim(gains)
 	}
 	if input.Version() != self.points && self.line.decay > 0 {
 		self.points = input.Version()
 		self.line.follow(input)
 	}
-	if waves.Version() == self.waves || waves.Length() == 0 || !self.line.started {
+	if waves.Version() == self.waves || source.Length() == 0 || !self.line.started {
 		return nil
 	}
 	self.waves = waves.Version()
-	value, now := 0.0, input.Last().Time
-	if self.Conf.Line {
-		value = self.line.level()
+	now, first := input.Last().Time.Microsecond(), input.Get(0).Time.Microsecond()
+	lag := min(uint64(math.Round(self.lag*1e6)), now)
+	value := 0.0
+	if self.floor != 0 {
+		value = self.floor * self.held(input, now-lag)
 	}
-	for index := range waves.Length() {
-		value += real(self.weights[index] * waves.Get(index).Value)
+	if self.Conf.Line {
+		value += self.share * self.line.level(self.lag)
+	}
+	for index := range min(source.Length(), len(self.weights)) {
+		value += real(self.weights[index] * source.Get(index).Value)
 	}
 	output.Reserve(input.Capacity())
-	edge, gone := input.Get(0).Time.Microsecond(), 0
+	edge, gone := first-min(lag, first), 0
 	for gone < output.Length() && output.Get(gone).Time.Microsecond() < edge {
 		gone++
 	}
-	if output.Drop(gone); output.Length() == 0 ||
-		output.Last().Time.Microsecond() < now.Microsecond() {
-		output.Push(synapse.Point{Time: now, Price: synapse.Double(value)})
+	if output.Drop(gone); output.Length() == 0 || output.Last().Time.Microsecond() < now-lag {
+		output.Push(synapse.Point{Time: quote.NewTime(now-lag, 0), Price: synapse.Double(value)})
 	}
 	return nil
+}
+
+// NOTE: held is the price the points held at the time: the one of the last point not after it,
+// the first one before them.
+func (self *Restore) held(input *synapse.Array[synapse.Point], microsecond uint64) float64 {
+	index := input.Length() - 1
+	for index > 0 && input.Get(index).Time.Microsecond() > microsecond {
+		index--
+	}
+	return float64(input.Get(index).Price)
 }
 
 func (self *Restore) known(waves *synapse.Array[synapse.Wave]) bool {
@@ -231,58 +277,186 @@ func (self *Restore) known(waves *synapse.Array[synapse.Wave]) bool {
 	return true
 }
 
-// NOTE: solve finds the weights of the waves by least squares: for the frequencies from a tenth
-// of the one of the longest wave to the one of the shortest, the waves so weighed and the fading
-// line of the trend give a sine of the price back. A wave answers a sine as a wavelet of its
-// period and Cycles does (answer), the line fades twice as fast as the longest wave turns.
+// NOTE: solve finds the normal equations of least squares for the periods of the waves and factors
+// them: for the frequencies from a tenth of the one of the longest wave to the one of the shortest,
+// the weighed waves and the fading line of the trend give a sine of the price back (aim). A wave
+// answers a sine as a wavelet of its period and Cycles does (answer), the line fades twice as fast
+// as the longest wave turns.
 func (self *Restore) solve(waves *synapse.Array[synapse.Wave]) error {
 	count := waves.Length()
 	self.periods, self.weights = self.periods[:0], make([]complex128, count)
-	lowest, highest := math.Inf(1), 0.0
+	self.factor, self.aimed = nil, false
 	for index := range count {
-		period := waves.Get(index).Period
-		self.periods = append(self.periods, period)
-		if seconds := period.Seconds(); seconds > 0 {
-			lowest, highest = min(lowest, 2*math.Pi/seconds), max(highest, 2*math.Pi/seconds)
-		}
+		self.periods = append(self.periods, waves.Get(index).Period)
 	}
+	lowest, highest := self.bounds()
 	self.line, self.points = restoreLine{decay: 2 * lowest}, 0
 	if highest == 0 {
 		self.line.decay = 0
 		return nil
 	}
-	size, samples, bottom := 2*count, 2*count, lowest/10
-	matrix, vector := make([]float64, size*size), make([]float64, size)
+	size := 2 * count
+	matrix := make([]float64, size*size)
 	realRow, imaginaryRow := make([]float64, size), make([]float64, size)
-	for sample := range samples {
-		frequency := bottom * math.Pow(highest/bottom,
-			float64(sample)/float64(max(samples-1, 1)))
-		target := 1 - self.line.answer(frequency)
-		for index := range count {
-			own, cross := complex(0, 0), complex(0, 0)
-			if seconds := self.periods[index].Seconds(); seconds > 0 {
-				ahead := cmplx.Conj(self.answer(seconds, -frequency))
-				behind := self.answer(seconds, frequency)
-				own, cross = (ahead+behind)/2, (ahead-behind)*complex(0, 0.5)
-			}
-			realRow[index], imaginaryRow[index] = real(own), imag(own)
-			realRow[count+index], imaginaryRow[count+index] = real(cross), imag(cross)
-		}
+	for sample := range size {
+		self.rows(self.sample(sample, lowest, highest), realRow, imaginaryRow)
 		for row := range size {
 			for column := row; column < size; column++ {
 				matrix[row*size+column] += realRow[row]*realRow[column] +
 					imaginaryRow[row]*imaginaryRow[column]
 			}
+		}
+	}
+	if err := factorNormal(matrix, size); err != nil {
+		return err
+	}
+	self.factor = matrix
+	return nil
+}
+
+// NOTE: aim solves the weights for the gains of the filters (all 1 without filters): a sine of the
+// price comes back by the gain between the waves Lag seconds late, less the share of the price
+// itself (floor) and the share of the line. The shares are whole, as the filters pass the shortest
+// and the longest periods whole or not at all: the floor is 1 when the shortest wave passes more
+// than half, the line 1 when the longest one does, less the floor.
+func (self *Restore) aim(gains *synapse.Array[synapse.Double]) {
+	self.aimed, self.nodes = true, self.nodes[:0]
+	if gains != nil {
+		self.gains = gains.Version()
+	}
+	for index, period := range self.periods {
+		if seconds := period.Seconds(); seconds > 0 {
+			gain := 1.0
+			if gains != nil && index < gains.Length() {
+				gain = float64(gains.Get(index))
+			}
+			self.nodes = append(self.nodes, restoreNode{frequency: 2 * math.Pi / seconds,
+				gain: gain})
+		}
+	}
+	slices.SortFunc(self.nodes, func(left, right restoreNode) int {
+		return cmp.Compare(left.frequency, right.frequency)
+	})
+	self.floor, self.share, self.lag = 0, 1, 0
+	if gains != nil {
+		self.floor = math.Round(min(max(self.nodes[len(self.nodes)-1].gain, 0), 1))
+		self.share = math.Round(min(max(self.nodes[0].gain, 0), 1)) - self.floor
+	}
+	if !self.Conf.Lag.Auto() {
+		self.lag = self.Conf.Lag.Seconds()
+	} else if gains != nil {
+		self.lag = self.delay()
+	}
+	count := len(self.periods)
+	size := 2 * count
+	vector := make([]float64, size)
+	realRow, imaginaryRow := make([]float64, size), make([]float64, size)
+	lowest, highest := self.bounds()
+	for sample := range size {
+		frequency := self.sample(sample, lowest, highest)
+		self.rows(frequency, realRow, imaginaryRow)
+		target := complex(self.gain(frequency)-self.floor, 0)*cmplx.Rect(1, -frequency*self.lag) -
+			complex(self.share, 0)*self.line.answer(frequency, self.lag)
+		for row := range size {
 			vector[row] += realRow[row]*real(target) + imaginaryRow[row]*imag(target)
 		}
 	}
-	if result, err := solveNormal(matrix, vector, size); err != nil {
-		return err
-	} else {
-		for index := range count {
-			self.weights[index] = complex(result[index], result[count+index])
+	result := solveFactor(self.factor, vector, size)
+	for index := range count {
+		self.weights[index] = complex(result[index], result[count+index])
+	}
+}
+
+// NOTE: delay is the time the filters look ahead: the response of a filter that shifts no phase
+// lies on both sides of the time it gives, the one after it is the price not known yet. Lag is
+// the time after which 1% of the energy of the response is left (by the gains between the waves
+// less the gain of the shortest one); at most Cycles times the longest period.
+func (self *Restore) delay() float64 {
+	nodes := self.nodes
+	floor := nodes[len(nodes)-1].gain
+	last := len(nodes) - 1
+	energy, area := (nodes[0].gain-floor)*(nodes[0].gain-floor)*nodes[0].frequency,
+		(nodes[0].gain-floor)*nodes[0].frequency
+	turns, before := make([]float64, len(nodes)), 0.0
+	for index := range last {
+		low, high := nodes[index].gain-floor, nodes[index+1].gain-floor
+		width := nodes[index+1].frequency - nodes[index].frequency
+		energy += width * (low*low + low*high + high*high) / 3
+		area += width * (low + high) / 2
+		slope := 0.0
+		if width > 0 {
+			slope = (high - low) / width
 		}
-		return nil
+		turns[index], before = before-slope, slope
+	}
+	turns[last] = before
+	if energy /= 2 * math.Pi; !(energy > 0) {
+		return 0
+	}
+	limit := self.cycles * 2 * math.Pi / nodes[0].frequency
+	step := max(math.Pi/(8*nodes[last].frequency), limit/65536)
+	head, previous := 0.0, area/math.Pi
+	for seconds := step; seconds < limit; seconds += step {
+		value := 0.0
+		for index, node := range nodes {
+			value += turns[index] * math.Cos(node.frequency*seconds)
+		}
+		value /= math.Pi * seconds * seconds
+		if head += step * (previous*previous + value*value) / 2; energy-head <= 0.01*energy {
+			return seconds
+		}
+		previous = value
+	}
+	return limit
+}
+
+// NOTE: gain is the gain of the filters at the frequency: along a line between the waves, the one
+// of the nearest wave outside them.
+func (self *Restore) gain(frequency float64) float64 {
+	nodes := self.nodes
+	index := sort.Search(len(nodes), func(index int) bool {
+		return nodes[index].frequency >= frequency
+	})
+	if index == 0 {
+		return nodes[0].gain
+	} else if index == len(nodes) {
+		return nodes[len(nodes)-1].gain
+	}
+	low, high := nodes[index-1], nodes[index]
+	return low.gain + (high.gain-low.gain)*(frequency-low.frequency)/(high.frequency-low.frequency)
+}
+
+// NOTE: bounds are the lowest and the highest frequency of the waves.
+func (self *Restore) bounds() (float64, float64) {
+	lowest, highest := math.Inf(1), 0.0
+	for _, period := range self.periods {
+		if seconds := period.Seconds(); seconds > 0 {
+			lowest, highest = min(lowest, 2*math.Pi/seconds), max(highest, 2*math.Pi/seconds)
+		}
+	}
+	return lowest, highest
+}
+
+// NOTE: sample is the frequency of a sine of least squares: evenly on a log scale from a tenth of
+// the lowest frequency to the highest one, twice as many as the waves.
+func (self *Restore) sample(index int, lowest, highest float64) float64 {
+	bottom, count := lowest/10, 2*len(self.periods)
+	return bottom * math.Pow(highest/bottom, float64(index)/float64(max(count-1, 1)))
+}
+
+// NOTE: rows are how the real and the imaginary part of the weight of every wave answer a sine of
+// the frequency: the real part of the sum, then the imaginary one.
+func (self *Restore) rows(frequency float64, realRow, imaginaryRow []float64) {
+	count := len(self.periods)
+	for index, period := range self.periods {
+		own, cross := complex(0, 0), complex(0, 0)
+		if seconds := period.Seconds(); seconds > 0 {
+			ahead := cmplx.Conj(self.answer(seconds, -frequency))
+			behind := self.answer(seconds, frequency)
+			own, cross = (ahead+behind)/2, (ahead-behind)*complex(0, 0.5)
+		}
+		realRow[index], imaginaryRow[index] = real(own), imag(own)
+		realRow[count+index], imaginaryRow[count+index] = real(cross), imag(cross)
 	}
 }
 
@@ -301,8 +475,8 @@ func (self *Restore) answer(seconds, frequency float64) complex128 {
 }
 
 func (self *Restore) Description() string {
-	return "The price built back from waves: the trend line plus the waves, over the window " +
-		"(Fourier) or point by point (Wavelet)."
+	return "The price built back from waves: over the window (Fourier) or point by point " +
+		"(Wavelet), filtered waves Lag seconds back."
 }
 
 func (self *restoreLine) follow(input *synapse.Array[synapse.Point]) {
@@ -335,23 +509,24 @@ func (self *restoreLine) add(point synapse.Point) {
 	self.mean = self.mean*fade + price*rise/self.decay
 }
 
-// NOTE: level is the line at the last point: the level and the slope of the price held, weighed
-// by the fading of decay.
-func (self *restoreLine) level() float64 {
-	level := self.decay * self.mean
-	return 2*level - self.decay*self.decay*self.moment
+// NOTE: level is the line lag seconds before the last point: the level and the slope of the price
+// held, weighed by the fading of decay.
+func (self *restoreLine) level(lag float64) float64 {
+	level, moment := self.decay*self.mean, self.decay*self.decay*self.moment
+	return 2*level - moment - lag*self.decay*(level-moment)
 }
 
-// NOTE: answer is how the level of the line answers e^(i f t): 2 g - g^2 for g = l / (l + i f).
-func (self *restoreLine) answer(frequency float64) complex128 {
+// NOTE: answer is how the line lag seconds back answers e^(i f t): 2 g - g^2 - lag l (g - g^2) for
+// g = l / (l + i f).
+func (self *restoreLine) answer(frequency, lag float64) complex128 {
 	ratio := complex(self.decay, 0) / complex(self.decay, frequency)
-	return 2*ratio - ratio*ratio
+	return 2*ratio - ratio*ratio - complex(lag*self.decay, 0)*(ratio-ratio*ratio)
 }
 
-// NOTE: solveNormal solves the normal equations of least squares (the upper triangle of the
-// matrix) by Cholesky, a millionth of the mean of the diagonal added to it, so that waves that
-// answer alike do not swing the weights.
-func solveNormal(matrix, vector []float64, size int) ([]float64, error) {
+// NOTE: factorNormal factors the normal equations of least squares (the upper triangle of the
+// matrix) by Cholesky in place, a millionth of the mean of the diagonal added to it, so that waves
+// that answer alike do not swing the weights.
+func factorNormal(matrix []float64, size int) error {
 	trace := 0.0
 	for index := range size {
 		trace += matrix[index*size+index]
@@ -369,26 +544,30 @@ func solveNormal(matrix, vector []float64, size int) ([]float64, error) {
 			if column != row {
 				matrix[row*size+column] = sum / matrix[row*size+row]
 			} else if sum <= 0 {
-				return nil, errors.New("matrix is not positive definite")
+				return errors.New("matrix is not positive definite")
 			} else {
 				matrix[row*size+row] = math.Sqrt(sum)
 			}
 		}
 	}
+	return nil
+}
+
+func solveFactor(factor, vector []float64, size int) []float64 {
 	result := make([]float64, size)
 	for row := range size {
 		sum := vector[row]
 		for inner := range row {
-			sum -= matrix[inner*size+row] * result[inner]
+			sum -= factor[inner*size+row] * result[inner]
 		}
-		result[row] = sum / matrix[row*size+row]
+		result[row] = sum / factor[row*size+row]
 	}
 	for row := size - 1; row >= 0; row-- {
 		sum := result[row]
 		for inner := row + 1; inner < size; inner++ {
-			sum -= matrix[row*size+inner] * result[inner]
+			sum -= factor[row*size+inner] * result[inner]
 		}
-		result[row] = sum / matrix[row*size+row]
+		result[row] = sum / factor[row*size+row]
 	}
-	return result, nil
+	return result
 }
