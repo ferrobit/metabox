@@ -48,7 +48,20 @@ status bar    terminals · robots · equity · last message · demo mark · them
   and buttons run commands, they do not own logic. A new action starts with a command.
 - Keys belong to commands (`keybindings`), the user changes them in Settings → Keyboard. A menu or
   a tooltip shows the keys the user has now, never a typed text.
-- Nine menus in this order: File, View, Trade, Robots, Tester, Terminals, Tools, Window, Help.
+- Ten menus in this order: File, Edit, View, Chart, Trade, Robots, Tester, Tools, Window, Help
+  (File, Edit, View first and Tools, Window, Help last, as in desktop programs; the menus of the
+  desk stand between them). What goes where:
+  - File: scheme files, import of test data. Edit: Undo, Redo, Delete, Rename, Select All, Arrange.
+  - View: the palette, the side bar and the panel, every side view and every panel tab, the layout.
+  - Chart: indicators, the candle style and the switches of the charts.
+  - Trade: orders, positions and terminals. Robots: attach, start, stop.
+  - Tester: a new test run and the replay (start, step, breakpoints, the replay terminal).
+  - Tools: dictionaries and catalogs, Demo Mode, then Theme, Keyboard Shortcuts and Settings last.
+  - Window: splits, floating, color and closing of the pages. Help: Home, references, About.
+- A command stands in one menu only. A command that cannot run now is disabled, not hidden. At most
+  25 items in a menu, groups of up to seven between separators, a submenu only for a list of choices.
+  The scene `menu-rules` of the stand checks the order, the repeats and that a command with keys is
+  in a menu.
 
 ## 2. Tokens
 

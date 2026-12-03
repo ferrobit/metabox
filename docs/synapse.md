@@ -453,10 +453,17 @@ and every standard scheme as `standard:<key>`; such a robot has no inputs, its v
 the scheme.
 
 The standard schemes are embedded in the program (`pkg/synapse/standard`, `schemes/*.json`):
-`GET /api/synapse/standard` lists `{name, key, robot, description, blocks}`,
+`GET /api/synapse/standard` lists `{name, key, robot, description, blocks, group}`,
 `GET /api/synapse/standard/{name}` reads one. `MA Cross` repeats the robot MA Cross: the test
 `TestScheme_MaCross` runs both on the same ticks and gets the same deals, balance, journal and
 lines. `Minimax` (6 blocks, 10 links) repeats the robot Minimax with its default inputs.
+
+The test schemes come after them with the group `test`: every `.msh` file of
+`docs/scheme_samples` (embedded by `docs/scheme_samples/samples.go`) is one, the key is the
+file name and the name its words (`fourier-filter.msh` is `Fourier Filter`, robot
+`standard:fourier-filter`); the description names the blocks and the file. A file put there
+is in the program after the next build; `TestCatalog_TestSchemes` checks that keys and names
+stay unique and that every test scheme builds as a robot.
 
 ## Restored curve
 
@@ -670,8 +677,9 @@ The editor in the web UI (`pkg/gui/web/synapse.js`, AntV X6 and dagre in `vendor
 
 - Three things are kept apart. The side view Blocks (`Ctrl+Alt+6`) is the palette: only the
   catalog of blocks. The side view Schemes (`Ctrl+Alt+7`) lists the schemes: the section My
-  Schemes (changed, renamed in place with F2, deleted) and the section Standard (read-only,
-  see below).
+  Schemes (changed, renamed in place with F2, deleted), the section Standard (read-only,
+  see below) and at the bottom the section Test: the test schemes of `docs/scheme_samples`,
+  read-only like the standard ones, with their own mark (a beaker).
 - The palette is made like the stencils of a drawing program: every group of the catalog is
   a stencil of tiles, a tile is the pictogram of a block (`SYNAPSE_ICONS`, drawn in the shape
   the block has on a scheme) and its name; a generic block shows the count of its types. A
@@ -784,7 +792,7 @@ position as side, volume and price; the tooltip has the whole value.
   `Swing`), `math` (`Const`, the blocks of two operands, `Function`), `chart` (`Pane`,
   `Line`, `Curve`, `Spectrum`: the chart of the robot). Blocks import `synapse`; `synapse`
   never imports blocks.
-- `pkg/synapse/standard` - the standard schemes.
+- `pkg/synapse/standard` - the standard schemes and the test schemes of `docs/scheme_samples`.
 - `pkg/robots/scheme` - a scheme as a robot.
 
 ## Open questions

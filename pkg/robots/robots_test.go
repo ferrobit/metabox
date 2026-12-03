@@ -230,8 +230,10 @@ func play(t *testing.T, server *virtual.Virtual, robot mt5.Handler, count int) {
 }
 
 func TestCatalog_Programs(t *testing.T) {
+	list, err := standard.List()
+	require.NoError(t, err)
 	programs := Catalog()
-	require.Len(t, programs, 4)
+	require.Len(t, programs, 2+len(list))
 	require.Equal(t, MaCrossID, programs[0].ID)
 	require.Equal(t, minimax.ID, programs[1].ID)
 	require.Equal(t, StandardPrefix+MaCrossID, programs[2].ID)
@@ -260,17 +262,19 @@ func TestCatalog_Schemes(t *testing.T) {
 	_, err = standard.Read("Missing")
 	require.ErrorContains(t, err, "standard.Read failed")
 	require.ErrorContains(t, err, "unknown scheme 'Missing'")
+	list, err := standard.List()
+	require.NoError(t, err)
 	programs := Catalog()
-	require.Len(t, programs, 5)
+	require.Len(t, programs, 3+len(list))
 	require.Equal(t, Program{ID: "standard:ma-cross", Name: "MA Cross Scheme",
 		Version: SchemeVersion, Style: SchemeStyle, Description: programs[2].Description,
 		Inputs: []Input{}}, programs[2])
 	require.Equal(t, Program{ID: "scheme:My Cross", Name: "My Cross", Version: SchemeVersion,
 		Style: SchemeStyle, Description: "Scheme of 10 blocks; the blocks are set in the scheme " +
-			"editor.", Inputs: []Input{}}, programs[4])
+			"editor.", Inputs: []Input{}}, programs[2+len(list)])
 	program, ok := Find("scheme:My Cross")
 	require.True(t, ok)
-	require.Equal(t, programs[4], program)
+	require.Equal(t, programs[2+len(list)], program)
 	program, ok = Find("standard:ma-cross")
 	require.True(t, ok)
 	require.Equal(t, programs[2], program)
@@ -279,10 +283,43 @@ func TestCatalog_Schemes(t *testing.T) {
 		require.False(t, ok, id)
 	}
 	require.NoError(t, os.WriteFile(filepath.Join(folder, "Bad.json"), []byte("{"), 0o644))
-	require.Len(t, Catalog(), 4)
+	require.Len(t, Catalog(), 2+len(list))
 	SetSchemeFolder("")
 	_, ok = Find("scheme:My Cross")
 	require.False(t, ok)
+}
+
+func TestCatalog_TestSchemes(t *testing.T) {
+	list, err := standard.List()
+	require.NoError(t, err)
+	keys, names, tests := map[string]bool{}, map[string]bool{}, 0
+	for _, info := range list {
+		require.False(t, keys[info.Key], info.Key)
+		require.False(t, names[info.Name], info.Name)
+		keys[info.Key], names[info.Name] = true, true
+		if info.Group == standard.GroupTest {
+			tests++
+			require.NotZero(t, info.Blocks, info.Key)
+			_, err = New(StandardPrefix+info.Key, Settings{Symbol: TestSymbol})
+			require.NoError(t, err, info.Key)
+		}
+	}
+	require.NotZero(t, tests)
+	program, ok := Find("standard:fourier-filter")
+	require.True(t, ok)
+	require.Equal(t, "Fourier Filter Scheme", program.Name)
+	require.Contains(t, program.Description, "Blocks: Bid, History, Fourier")
+	require.Contains(t, program.Description, "docs/scheme_samples/fourier-filter.msh")
+	source, err := standard.Read("Fourier Filter")
+	require.NoError(t, err)
+	require.NotEmpty(t, source.Links)
+	info, ok := standard.Find("wavelet-filter")
+	require.True(t, ok)
+	require.Equal(t, standard.GroupTest, info.Group)
+	require.Equal(t, "Wavelet Filter", info.Name)
+	info, ok = standard.Find("ma-cross")
+	require.True(t, ok)
+	require.Equal(t, standard.GroupStandard, info.Group)
 }
 
 func TestMaCross_Init(t *testing.T) {

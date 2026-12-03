@@ -5,7 +5,8 @@
 // scheme is a page drawn with AntV X6 (vendor/x6.min.js) and arranged with dagre (vendor/dagre.min.js).
 // The server keeps every scheme in ~/.config/metabox/synapse/schemes/<name>.json, a change is saved at once.
 // The standard schemes come with the program (GET /api/synapse/standard): they open read-only and are copied
-// to the user's schemes to be changed. Every scheme is also a robot of the trading desk. A scheme file (.msh) is the
+// to the user's schemes to be changed. The test schemes (group "test": the files of docs/scheme_samples) come the
+// same way and are shown apart. Every scheme is also a robot of the trading desk. A scheme file (.msh) is the
 // same JSON: Save writes it, Load and Open read it, the server checks it (POST /api/synapse/parse).
 
 const SYNAPSE_GROUPS = {
@@ -23,6 +24,7 @@ const SYNAPSE_TONES = ["var(--csv-0)", "var(--csv-2)", "var(--csv-3)", "var(--cs
   "var(--up)", "var(--ask)", "var(--link)", "var(--warning-color)"];
 const SCHEME_ICON = "type-hierarchy-sub";
 const STANDARD_ICON = "library";
+const TEST_ICON = "beaker";
 const SCHEME_WIDTH = 188;
 const SCHEME_HEAD = 24;
 const SCHEME_ROW = 22;
@@ -629,7 +631,21 @@ function openScheme(name) {
 }
 
 function openStandardScheme(name) {
-  return openPage(`standard:${name}`, "scheme", `${name} · Standard`, { name, standard: true });
+  return openPage(`standard:${name}`, "scheme", `${name} · ${builtinKind(name)}`, { name, standard: true });
+}
+
+// NOTE: A scheme of the program is a standard or a test one; both are read-only and copied to be changed.
+function builtinScheme(name) {
+  return synapse.standard.find((item) => item.name === name) || null;
+}
+
+function builtinKind(name) {
+  const entry = builtinScheme(name);
+  return entry && entry.group === "test" ? "Test" : "Standard";
+}
+
+function builtinIcon(name) {
+  return builtinKind(name) === "Test" ? TEST_ICON : STANDARD_ICON;
 }
 
 // NOTE: The scheme of the active page, or of the last scheme page used, read-only or not.
@@ -716,7 +732,7 @@ function copySchemeName(name) {
 function openCopySchemeDialog(name) {
   formDialog({
     title: "Copy Scheme", icon: "copy", submit: "Copy", submitIcon: "copy",
-    lead: { icon: STANDARD_ICON, title: `Standard scheme "${name}"`,
+    lead: { icon: builtinIcon(name), title: `${builtinKind(name)} scheme "${name}"`,
       text: "The copy is your own scheme: its blocks are moved, linked and configured, and it runs as a robot." },
     build: (context) => {
       const input = inputOf("text", copySchemeName(name));
@@ -1061,7 +1077,8 @@ function openConfDialog(view, node) {
       if (editable) {
         context.side.append(factory, remember);
       } else if (fields.length !== 0) {
-        context.body.prepend(alertBox("info", "A standard scheme is read-only: copy it to change the values."));
+        context.body.prepend(alertBox("info", `A ${builtinKind(view.params.name).toLowerCase()} scheme is read-only: ` +
+          "copy it to change the values."));
       }
     },
     onSubmit: (context) => {
@@ -1073,7 +1090,8 @@ function openConfDialog(view, node) {
 }
 
 // NOTE: The side view Schemes lists what is drawn already: the schemes of the user, which are opened, renamed in
-// their rows and deleted, and the standard schemes of the program, which are read-only and copied to be changed.
+// their rows and deleted, the standard schemes of the program, which are read-only and copied to be changed, and
+// at the bottom the test schemes (the files of docs/scheme_samples), read-only too.
 // The palette of blocks is another view (Blocks): a scheme is not a part to build with.
 class SchemesSide {
   constructor() {
@@ -1126,23 +1144,16 @@ class SchemesSide {
       parts.push(sideSection("My Schemes", synapse.schemes.length, "schemes.own", schemes), schemes);
     }
     const standard = element("div", "list");
+    const tests = element("div", "list");
     const known = synapse.standard.filter((scheme) => !filter || scheme.name.toLowerCase().includes(filter));
     for (const scheme of known) {
-      const row = listRow({
-        mark: icon(STANDARD_ICON, "scheme-mark standard"), title: scheme.name, pills: [pill("read-only")],
-        value: String(scheme.blocks), valueClass: "muted", sub: scheme.description,
-        actions: [iconButton("copy", "Copy to My Schemes…", () => openCopySchemeDialog(scheme.name))],
-        open: () => openStandardScheme(scheme.name), menu: () => standardMenu(scheme.name),
-      });
-      row.classList.add("scheme-row", "standard");
-      row.dataset.scheme = scheme.name;
-      hintCard.attach(row, () => [hintHead(icon(STANDARD_ICON, "hint-icon"), scheme.name,
-        `Standard scheme · ${scheme.blocks} blocks · read-only`), hintText(scheme.description),
-      hintKeys("Click opens it. Copy to My Schemes makes a scheme you can change.")], "right");
-      standard.append(row);
+      (scheme.group === "test" ? tests : standard).append(this.builtinRow(scheme));
     }
-    if (known.length !== 0) {
-      parts.push(sideSection("Standard", known.length, "schemes.standard", standard), standard);
+    if (standard.childElementCount !== 0) {
+      parts.push(sideSection("Standard", standard.childElementCount, "schemes.standard", standard), standard);
+    }
+    if (tests.childElementCount !== 0) {
+      parts.push(sideSection("Test", tests.childElementCount, "schemes.test", tests), tests);
     }
     if (filter && shown.length === 0 && known.length === 0) {
       parts.push(emptyState(`No scheme matches "${this.filter.value.trim()}".`));
@@ -1153,6 +1164,24 @@ class SchemesSide {
       input.focus();
       input.select();
     }
+  }
+
+  builtinRow(scheme) {
+    const test = scheme.group === "test";
+    const mark = test ? TEST_ICON : STANDARD_ICON;
+    const row = listRow({
+      mark: icon(mark, "scheme-mark standard"), title: scheme.name, pills: [pill("read-only")],
+      value: String(scheme.blocks), valueClass: "muted", sub: scheme.description,
+      actions: [iconButton("copy", "Copy to My Schemes…", () => openCopySchemeDialog(scheme.name))],
+      open: () => openStandardScheme(scheme.name), menu: () => standardMenu(scheme.name),
+    });
+    row.classList.add("scheme-row", "standard");
+    row.classList.toggle("test", test);
+    row.dataset.scheme = scheme.name;
+    hintCard.attach(row, () => [hintHead(icon(mark, "hint-icon"), scheme.name,
+      `${test ? "Test" : "Standard"} scheme · ${scheme.blocks} blocks · read-only`), hintText(scheme.description),
+    hintKeys("Click opens it. Copy to My Schemes makes a scheme you can change.")], "right");
+    return row;
   }
 
   row(scheme) {
@@ -2304,6 +2333,7 @@ class SchemeView {
 
   init(parameters) {
     this.id = parameters.api.id;
+    this.api = parameters.api;
     this.params = parameters.params;
     this.readOnly = !!this.params.standard;
     if (this.readOnly) {
@@ -2337,7 +2367,7 @@ class SchemeView {
     if (!this.readOnly) {
       return `scheme:${this.params.name}`;
     }
-    const entry = synapse.standard.find((item) => item.name === this.params.name);
+    const entry = builtinScheme(this.params.name);
     return entry ? `standard:${entry.key}` : "";
   }
 
@@ -2608,6 +2638,10 @@ class SchemeView {
       const scheme = await api("GET", `/api/synapse/${this.readOnly ? "standard" : "schemes"}/` +
         encodeURIComponent(this.params.name));
       await (synapse.loaded ? Promise.resolve() : synapse.load());
+      // NOTE: A page opened before the list of the schemes of the program came is named again: standard or test.
+      if (this.readOnly && this.api.setTitle) {
+        this.api.setTitle(`${this.params.name} · ${builtinKind(this.params.name)}`);
+      }
       this.build(scheme);
     } catch (error) {
       this.status.textContent = `Not loaded: ${error.message}`;
@@ -3044,9 +3078,9 @@ class SchemeView {
     if (synapseGeneric(block) && !record.type) {
       parts.push(hintText(`The type comes from the first link: ${block.variants.map(synapseVariantName).join(", ")}.`));
     }
-    parts.push(hintKeys(this.readOnly ? "A standard scheme is read-only: copy it to change it. A double click " +
-      "shows the values." : "A click on a value changes it in place, F2 renames the block. A double click " +
-      "configures it."));
+    parts.push(hintKeys(this.readOnly ? `A ${builtinKind(this.params.name).toLowerCase()} scheme is read-only: ` +
+      "copy it to change it. A double click shows the values." : "A click on a value changes it in place, F2 " +
+      "renames the block. A double click configures it."));
     return parts;
   }
 

@@ -1491,18 +1491,52 @@ const scenes = [
   { group: 'Chart', name: 'quotes-candles', title: 'Quotes table: candles', run: open('quotes', NATIVE) },
 
   { group: 'Menus', name: 'menu-file', title: 'File menu', run: menu('File') },
-  { group: 'Menus', name: 'menu-view-chart', title: 'View menu with the Chart submenu', run: steps(desk, menu('View'),
-    (page) => item(page, 'Chart')) },
-  { group: 'Menus', name: 'menu-view-theme', title: 'View menu with the Theme submenu', run: steps(menu('View'),
-    (page) => item(page, 'Theme')) },
+  { group: 'Menus', name: 'menu-edit', title: 'Edit menu without a scheme: all disabled', run: menu('Edit') },
+  { group: 'Menus', name: 'menu-view', title: 'View menu', run: steps(desk, menu('View')) },
+  { group: 'Menus', name: 'menu-chart', title: 'Chart menu with the Draw submenu', run: steps(desk, menu('Chart'),
+    (page) => item(page, 'Draw')) },
   { group: 'Menus', name: 'menu-trade', title: 'Trade menu', run: menu('Trade') },
   { group: 'Menus', name: 'menu-robots', title: 'Robots menu', run: menu('Robots') },
-  { group: 'Menus', name: 'menu-tester', title: 'Tester menu', run: menu('Tester') },
-  { group: 'Menus', name: 'menu-terminals', title: 'Terminals menu', run: menu('Terminals') },
-  { group: 'Menus', name: 'menu-tools', title: 'Tools menu', run: menu('Tools') },
+  { group: 'Menus', name: 'menu-tester', title: 'Tester menu without a replay: its commands disabled',
+    run: menu('Tester') },
+  { group: 'Menus', name: 'menu-tools-theme', title: 'Tools menu with the Theme submenu', run: steps(menu('Tools'),
+    (page) => item(page, 'Theme')) },
   { group: 'Menus', name: 'menu-window-color', title: 'Window menu with the Color submenu', run: steps(desk,
     menu('Window'), (page) => item(page, 'Color')) },
   { group: 'Menus', name: 'menu-help', title: 'Help menu', run: menu('Help') },
+  // NOTE: The order of the menus, no label twice in the menu bar, and every command with keys stands in a menu.
+  { group: 'Menus', name: 'menu-rules', title: 'Menu bar: ten menus, no command twice, keys are in the menus',
+    run: steps(menu('Tools'), async (page) => {
+      const problem = await page.evaluate(() => {
+        const entries = menubarEntries();
+        const order = entries.map((entry) => entry.label).join(' ');
+        if (order !== 'File Edit View Chart Trade Robots Tester Tools Window Help') {
+          return `menus are ${order}`;
+        }
+        const seen = new Map();
+        for (const entry of entries) {
+          for (const row of entry.items()) {
+            if (row !== '-' && seen.has(row.label)) {
+              return `"${row.label}" is in ${seen.get(row.label)} and in ${entry.label}`;
+            } else if (row !== '-') {
+              seen.set(row.label, entry.label);
+            }
+          }
+          if (entry.items().filter((row) => row !== '-').length > 25) {
+            return `${entry.label} has more than 25 items`;
+          }
+        }
+        const hidden = ['view.sidebar', 'view.panel', 'view.nextTheme', 'file.demo'];
+        const side = Object.values(SIDE_VIEWS).map((view) => view.title);
+        const lost = commands.filter((command) => keybindings.label(command.id) && !hidden.includes(command.id) &&
+          !seen.has(command.label) && !side.includes(command.label.replace('Show ', '')) &&
+          !seen.has(command.label.replace('Show ', '')));
+        return lost.length ? `not in a menu: ${lost.map((command) => command.id).join(', ')}` : '';
+      });
+      if (problem) {
+        throw new Error(problem);
+      }
+    }) },
   { group: 'Menus', name: 'menu-context-quote', title: 'Context menu of a live symbol', run: (page) =>
     page.locator('.quote-row', { hasText: 'GBPUSD' }).first().click({ button: 'right' }) },
   { group: 'Menus', name: 'menu-context-robot', title: 'Context menu of a robot', run: steps(side('robots'), (page) =>
@@ -2015,16 +2049,54 @@ const scenes = [
         throw new Error(`Add must tell its ports and types: ${rows[1][1]}`);
       }
     }) },
-  { group: 'Scheme', name: 'scheme-schemes', title: 'Schemes: the schemes of the user and the standard ones, apart from the blocks',
-    run: steps(side('schemes'), (page) => page.waitForSelector('.schemes-side .scheme-row'), keysExpect(() =>
-      document.querySelectorAll('.schemes-side .scheme-row').length === 5 &&
-      document.querySelectorAll('.schemes-side .side-section').length === 2 &&
-      !document.querySelector('.schemes-side .block-row'), 'three schemes of the user and two standard ones')) },
+  { group: 'Scheme', name: 'scheme-schemes',
+    title: 'Schemes: the schemes of the user, the standard and the test ones, apart from the blocks',
+    run: steps(side('schemes'), (page) => page.waitForSelector('.schemes-side .scheme-row'), keysExpect(() => {
+      const tests = document.querySelectorAll('.schemes-side .scheme-row.test').length;
+      return tests !== 0 && tests === synapse.standard.filter((item) => item.group === 'test').length &&
+        document.querySelectorAll('.schemes-side .scheme-row').length === 5 + tests &&
+        document.querySelectorAll('.schemes-side .side-section').length === 3 &&
+        !document.querySelector('.schemes-side .block-row');
+    }, 'three schemes of the user, two standard ones and the test ones')) },
   { group: 'Scheme', name: 'scheme-schemes-hint', title: 'Schemes: the hint of a standard scheme',
     run: steps(side('schemes'), async (page) => {
       const box = await schemeRow('MA Cross', 'standard')(page).boundingBox();
       await rest(page, { x: box.x + 80, y: box.y + box.height / 2 });
     }, hintShown('MA Cross', 'Standard scheme', 'read-only', 'Copy to My Schemes')) },
+  { group: 'Scheme', name: 'scheme-schemes-test',
+    title: 'Schemes: the group Test at the bottom holds the test schemes of docs/scheme_samples',
+    run: steps(side('schemes'), (page) => page.waitForSelector('.schemes-side .scheme-row.test'),
+      (page) => page.locator('.schemes-side .scheme-row.test').last().scrollIntoViewIfNeeded(), keysExpect(() => {
+        const sections = [...document.querySelectorAll('.schemes-side .side-section')];
+        const last = sections[sections.length - 1];
+        const rows = [...document.querySelectorAll('.schemes-side .scheme-row.test')];
+        return last.textContent.startsWith('Test') && rows.every((row) => row.querySelector('.codicon-beaker') &&
+          last.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING) &&
+          rows.map((row) => row.dataset.scheme).join() ===
+          synapse.standard.filter((item) => item.group === 'test').map((item) => item.name).join() &&
+          rows.some((row) => row.dataset.scheme === 'Fourier Filter');
+      }, 'the last group is Test with every test scheme, each with a beaker')) },
+  { group: 'Scheme', name: 'scheme-schemes-test-hint', title: 'Schemes: the hint of a test scheme names its blocks and its file',
+    run: steps(side('schemes'), async (page) => {
+      const row = schemeRow('Fourier Filter', 'standard')(page);
+      await row.scrollIntoViewIfNeeded();
+      const box = await row.boundingBox();
+      await rest(page, { x: box.x + 80, y: box.y + box.height / 2 });
+    }, hintShown('Fourier Filter', 'Test scheme', 'read-only', 'Blocks: Bid, History, Fourier',
+      'docs/scheme_samples/fourier-filter.msh')) },
+  { group: 'Scheme', name: 'scheme-test', title: 'Test scheme Fourier Filter: read-only, Copy to My Schemes in the toolbar',
+    run: steps(side('schemes'), standard('Fourier Filter'), keysExpect(() => {
+      const view = views.get('standard:Fourier Filter');
+      return view.readOnly && !view.copyButton.hidden && view.program() === 'standard:fourier-filter' &&
+        [...document.querySelectorAll('.dv-tab')].some((tab) => tab.textContent.includes('Fourier Filter · Test'));
+    }, 'the test scheme must open read-only in a tab "Fourier Filter · Test"')) },
+  { group: 'Scheme', name: 'scheme-test-copy', title: 'Copy Scheme: the test scheme Fourier Filter becomes "Fourier Filter copy"',
+    run: steps(side('schemes'), standard('Fourier Filter'), (page) => page.locator('.scheme-view .text-button',
+      { hasText: 'Copy to My Schemes' }).click(), (page) => page.waitForSelector('dialog[open]'), keysExpect(() =>
+      document.querySelector('dialog[open]').innerText.includes('Test scheme "Fourier Filter"') &&
+      document.querySelector('dialog[open] input').value === 'Fourier Filter copy' &&
+      [...document.querySelectorAll('.dv-tab')].some((tab) => tab.textContent.includes('Fourier Filter · Test')),
+    'the copy dialog must name the test scheme and offer "Fourier Filter copy"')) },
   { group: 'Scheme', name: 'scheme-schemes-rename', title: 'Schemes: F2 renames a scheme in place',
     run: steps(side('schemes'), (page) => schemeRow('Minimax')(page).focus(), press('F2'), type('Minimax 2'),
       keysExpect(() => document.activeElement.classList.contains('scheme-rename') &&

@@ -6,6 +6,48 @@ The running plan of the current work: every request and every remark found
 on the way goes here first. Done items stay until the next commit, then
 move to the sections below.
 
+### Now: test schemes in the Schemes view (2026-12-03)
+
+Asked (2026-12-03 12:07): put our test schemes into the side view Schemes, in a new group
+Test at the bottom.
+
+- [x] `pkg/synapse/standard` lists the files of `docs/scheme_samples` (embedded by
+      `docs/scheme_samples/samples.go`) after the standard schemes, group `test`, name from
+      the file (`fourier-filter.msh` is "Fourier Filter"), description = blocks and file.
+      They open read-only, are copied to My Schemes and run as robots
+      (`standard:fourier-filter`).
+- [x] Side view Schemes: section Test at the bottom (beaker mark); tab "<name> · Test";
+      copy dialog and hints say "test scheme". Stand: scenes `scheme-schemes-test`,
+      `scheme-schemes-test-hint`, `scheme-test`, `scheme-test-copy`; the mock reads the
+      folder like the server.
+- [ ] Remark: a chart chip of a running test scheme robot still says "standard scheme" and
+      shows the library mark (chart.js `robotIndicator`, chip mark).
+- [ ] Remark: the beaker of the group Test is the same picture as the tester in the
+      activity bar.
+- [ ] Remark: the mock list of robots (`/api/desk/robots`) has no test scheme robots.
+
+### Now: main menu in order (2026-12-03)
+
+Asked (2026-12-03 12:01): the main menu is a mess, nothing can be found; make it as in normal
+programs.
+
+- [x] Ten menus File, Edit, View, Chart, Trade, Robots, Tester, Tools, Window, Help; a command
+  stands in one menu only (eight commands stood in two or three menus).
+- [x] New menus Edit (scheme: Undo, Redo, Delete, Rename, Select All, Arrange), Chart (was a
+  submenu of View) and the replay commands in Tester (were in no menu); Terminals went to Trade.
+- [x] Settings, Keyboard Shortcuts and Theme at the end of Tools; Demo Mode with a check mark.
+- [x] Commands that need a scheme or a replay are disabled, not hidden.
+- [x] Stand: scenes of every menu and `menu-rules` (order, repeats, commands with keys).
+- [x] Rules in docs/ui-guidelines.md section 1 and docs/ui-development.md.
+
+Remarks found on the way:
+
+- F2 is both Restart Replay and Rename Block (different `when`); on a scheme page next to a
+  replay chart the scheme wins only by focus.
+- No Exit command in File: the window closes by its button only.
+- No Cut, Copy, Paste of blocks in the scheme editor: Edit has no such items yet.
+- `chart.smoothing` and `chart.marks` are only in the palette (the Chart menu has the full lists).
+
 ### Now: restored price over the price chart (2026-12-03)
 
 Asked (2026-12-03 05:00-05:11): the restored price "does not look like the chart at all";

@@ -2095,6 +2095,21 @@ const SYNAPSE_STANDARD_MINIMAX = {
 const SYNAPSE_FOURIER_FILTER = JSON.parse(require('fs').readFileSync(require('path').join(__dirname, '..', '..',
   'docs', 'scheme_samples', 'fourier-filter.msh'), 'utf8'));
 
+// NOTE: The test schemes are the files of docs/scheme_samples: pkg/synapse/standard names each after its file
+// ("fourier-filter.msh" is "Fourier Filter") and tells it by its blocks and its file.
+const SAMPLES_FOLDER = require('path').join(__dirname, '..', '..', 'docs', 'scheme_samples');
+const SYNAPSE_TESTS = require('fs').readdirSync(SAMPLES_FOLDER).filter((file) => file.endsWith('.msh')).sort()
+  .map((file) => {
+    const key = file.slice(0, -'.msh'.length);
+    const scheme = JSON.parse(require('fs').readFileSync(require('path').join(SAMPLES_FOLDER, file), 'utf8'));
+    const names = [...new Set(scheme.blocks.map((block) => block.block.slice(block.block.lastIndexOf('.') + 1)))];
+    const name = key.split(/[-_ ]+/).filter(Boolean).map((word) => word[0].toUpperCase() + word.slice(1)).join(' ');
+    return { name, key, robot: '', description: `Blocks: ${names.join(', ')}. File docs/scheme_samples/${file}.`,
+      blocks: scheme.blocks.length, group: 'test', scheme };
+  });
+const SYNAPSE_BUILTIN = SYNAPSE_STANDARD.map((info) => Object.assign({ group: 'standard' }, info))
+  .concat(SYNAPSE_TESTS.map(({ scheme, ...info }) => info));
+
 // NOTE: A scheme that draws one pane of two spectra and two curves (the price of its history and the price restored
 // from the filtered waves): the layout the sample wavelet-filter had before its restored price went over the prices.
 // The scenes of a pane with many elements use it.
@@ -2133,9 +2148,10 @@ const ROUTES = [
   ['PUT', /^\/api\/synapse\/schemes\/[^/]+$/, () => ({ blocks: [], links: [] })],
   ['DELETE', /^\/api\/synapse\/schemes\/[^/]+$/, () => ({})],
   ['POST', /^\/api\/synapse\/parse$/, (match, query, body) => parseScheme(body)],
-  ['GET', /^\/api\/synapse\/standard$/, () => SYNAPSE_STANDARD],
+  ['GET', /^\/api\/synapse\/standard$/, () => SYNAPSE_BUILTIN],
   ['GET', /^\/api\/synapse\/standard\/([^/]+)$/, (match) => ({ 'MA Cross': SYNAPSE_MA_CROSS,
     Minimax: SYNAPSE_STANDARD_MINIMAX })[decodeURIComponent(match[1])] ||
+    (SYNAPSE_TESTS.find((info) => info.name === decodeURIComponent(match[1])) || {}).scheme ||
     { status: 404, json: { error: `standard.Read failed: unknown scheme '${match[1]}'` } }],
   ['GET', /^\/api\/desk\/terminals\/[^/]+\/plots$/, (match, query) => plots(query)],
   ['GET', /^\/api\/desk\/terminals\/[^/]+\/spectra$/, () => ({ epoch: PLOT_EPOCH, time: DESK_TIME, robots: [] })],

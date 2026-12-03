@@ -69,11 +69,14 @@ Every action starts here. Add one entry to `commands` in `pkg/gui/web/app.js`:
   run: () => desk.setAllRobots("paused") },
 ```
 
-- The id is `<menu>.<verb><Object>`. The label ends with `…` when a dialog follows. The category
+- The id is `<menu>.<verb><Object>`; it stays when the command moves to another menu (the key rules of
+  the user name it). The label ends with `…` when a dialog follows. The category
   gives the icon of the command (`COMMAND_ICONS`); a new category gets one there, or the command
   sets its own `icon`.
 - The palette shows the command at once. Put it into a menu with `commandItem("robots.pauseAll")`
   in `menubarEntries()`; context menus and buttons call `runCommand(id)` or the same function.
+  One menu only, by the list of `docs/ui-guidelines.md` section 1; a command that needs a scheme, a chart
+  or a replay goes through `unless(usable, id…)` there, which disables it.
 
 ### Keys
 
