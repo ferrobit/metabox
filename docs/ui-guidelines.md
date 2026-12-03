@@ -212,6 +212,16 @@ footer      notes and secondary buttons on the left · Cancel · primary button
 - A popover is the answer to "what is this mark?". It always offers the way further: the journal
   entry, the robot page, the dialog of the next action.
 - Context menus repeat the actions of the row or of the view, with the same labels as elsewhere.
+- A hint card (`hintCard` in `pkg/gui/web/synapse.js`) is the answer to "what is this?" for a thing
+  that has more to tell than one line: a block, a port, a link, an item of the palette. It has a
+  mark and a title, one line of what it is, the text, lists of facts and a last line that tells
+  what a click, a double click and the keys do there. It opens after the mouse rested for 450 ms,
+  never takes the mouse, goes away on a press, on the wheel and when the mouse leaves. A thing
+  with a hint card has no native `title` (two hints at once), it has an `aria-label`.
+- A value that is seen where it is used is changed there: a click puts a field over the text
+  (a list for a choice), Enter takes it, Escape leaves it, Tab goes on to the next value, a value
+  that cannot be taken stays in the field with the reason under it. The dialog with all the values
+  stays for the rest (limits, defaults, values that are not shown).
 
 ## 6. Lists, trees, tables, pages
 
@@ -246,7 +256,7 @@ One chart is one price plot with linked panes below it. The code is `ChartStudy`
   53 s`. The name is the short name of the indicator and its first `brief` inputs (`label(item)`;
   without `brief` all of them: `MACD 12, 26, 9`); the chip of a robot is the name of the robot,
   in a pane with the title of the pane (`Minimax · Fourier spectrum`), and a robot that runs a
-  scheme has the mark of the scheme before it (the icon of the scheme in the Blocks view).
+  scheme has the mark of the scheme before it (the icon of the scheme in the Schemes view).
   The note after the values (`note` of the result) is a few words without labels. Everything else
   goes into hints: the hint of the name tells the full title, every input and what is drawn
   (`Study.hint`), the hint of the values tells the details (`detail` of the result: the window of

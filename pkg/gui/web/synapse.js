@@ -64,6 +64,107 @@ const SCHEME_NAME = /^(?![. ])[A-Za-z0-9 ._-]{0,63}[A-Za-z0-9._-]$/;
 const SCHEME_PERIOD = /^(\d+(\.\d+)?(ns|us|µs|ms|s|m|h))+$/;
 const SCHEME_INTEGER = /^(int|int8|int16|int32|int64|uint|uint8|uint16|uint32|uint64|uintptr)$/;
 const SCHEME_AUTO = { "synapse.AutoCount": "count", "synapse.AutoPeriod": "period" };
+const SCHEME_BLOCK_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,31}$/;
+const SCHEME_RADIUS = 8;
+const SCHEME_SINK_RADIUS = 18;
+const SCHEME_GLYPH = 16;
+const SCHEME_CHIP_GAP = 12;
+const SCHEME_OPERATOR = { width: 92, height: 48 };
+const SCHEME_SOURCE = { width: 108, height: 32, tip: 14 };
+const SCHEME_CONST = { width: 84, height: 28 };
+const SCHEME_SHADOW = { name: "dropShadow", args: { dx: 0, dy: 2, blur: 5, color: "#000000", opacity: 0.32 } };
+const SCHEME_LINK_WIDTH = { one: 1.6, many: 2.8 };
+const SCHEME_LEGEND = 10;
+const SCHEME_OPTIONS_KEY = "metabox.scheme.options";
+const SCHEME_OPTION_DEFAULTS = { labels: false, thick: true, legend: true, shapes: true, shadows: true, hints: true };
+// NOTE: The switches of the scheme editor: [option, label, description]. The page Schemes of Settings is built from
+// this list, so a new switch is one line here.
+const SCHEME_SWITCHES = [
+  ["labels", "Types on the Links", "Every output writes the type of its data on its link. Off: the type shows on " +
+    "the link under the mouse only. The color of a link tells its type either way."],
+  ["thick", "Thick Links for Series", "A link that carries a series (Array) is drawn thicker than a link of one " +
+    "value."],
+  ["legend", "Legend of Types", "The colors of the types of the scheme in its lower left corner."],
+  ["shapes", "Shapes by the Kind of a Block", "Math and logic blocks are compact gates with their sign, sources " +
+    "are tags, the rest are cards. Off: every block is a card."],
+  ["shadows", "Shadows of Blocks", "Costs a little drawing time on large schemes."],
+  ["hints", "Hints under the Mouse", "A card that tells what a block, a port, a link or an item of the palette is."],
+];
+// NOTE: A change that only paints (colors of links, their labels, the arrow of a hover) is neither saved nor undone.
+const SCHEME_PAINT = { scheme: "hover" };
+const BLOCKS_VIEW_KEY = "metabox.blocks.view";
+const HINT_DELAY = 450;
+const SCHEME_SLOW_CLICK = 350;
+const HINT_GAP = 8;
+// NOTE: The pictogram of a block: a drawing in a box of 16 by 16 (the d of a stroked path) or a few letters. A
+// block without one shows the first letter of its name. An operator draws its letters in the middle of its gate.
+const SYNAPSE_DIP = "M1.5 4 H5 L8 12.5 L11 4 H14.5";
+const SYNAPSE_LOWPASS = "M1.5 4.5 H7 C10 4.5 9.5 11.5 14.5 11.5";
+const SYNAPSE_ICONS = {
+  "market.Bid": { text: "B" },
+  "market.Ask": { text: "A" },
+  "market.Tick": { path: "M1.5 10 L4.5 6 L7.5 11 L10.5 4 L14.5 8" },
+  "series.Bars": { path: "M4 2 V14 M2.5 5 H5.5 V11 H2.5 Z M11.5 2 V14 M10 4 H13 V9 H10 Z" },
+  "series.History": { path: "M5.5 2.5 H3 V13.5 H5.5 M10.5 2.5 H13 V13.5 H10.5 M6.2 8 H6.3 M8 8 H8.1 M9.8 8 H9.9" },
+  "average.SMA": { path: "M1.5 10 L4 5 L6.5 9.5 L9 4 L11.5 8 L14.5 3 M1.5 13 C6 11.5 10 9.5 14.5 7" },
+  "transform.Fourier": { path: "M1.5 8 C3.5 1 6 1 8 8 S12.5 15 14.5 8" },
+  "transform.Wavelet": { path: "M1 8 H3.5 L5 5.5 L6.5 11.5 L8 2.5 L9.5 13 L11 6 L12.5 8 H15" },
+  "transform.Filter": { path: SYNAPSE_LOWPASS },
+  "transform.Restore": { text: "Σ" },
+  "transform.Hann": { path: "M1.5 12.5 C5.5 12.5 5.5 3.5 8 3.5 S10.5 12.5 14.5 12.5" },
+  "transform.Dip": { path: SYNAPSE_DIP },
+  "logic.Cross": { path: "M1.5 12 C6 12 10 4 14.5 4 M1.5 4 C6 4 10 12 14.5 12" },
+  "cycles.Samples": { path: "M1.5 13.5 H14.5 M3.5 13.5 V8 M6.5 13.5 V4.5 M9.5 13.5 V7 M12.5 13.5 V3" },
+  "cycles.Dip": { path: SYNAPSE_DIP },
+  "cycles.Lowpass": { path: SYNAPSE_LOWPASS },
+  "cycles.Noise": { path: "M1.5 5 C5 2.5 9 7.5 14.5 4 M1.5 12 C5 9.5 9 14.5 14.5 11" },
+  "trade.Trade": { path: "M5 13.5 V2.5 M2.5 5 L5 2.5 L7.5 5 M11 2.5 V13.5 M8.5 11 L11 13.5 L13.5 11" },
+  "trade.Trail": { path: "M1.5 13 H5.5 V9.5 H9.5 V6 H13.5 V2.5" },
+  "trade.Swing": { path: "M1.5 11 L5.5 4 L9.5 12 L14.5 4.5" },
+  "math.Const": { text: "#" },
+  "math.Add": { text: "+" },
+  "math.Sub": { text: "−" },
+  "math.Mul": { text: "×" },
+  "math.Div": { text: "÷" },
+  "math.Mod": { text: "%" },
+  "math.Pow": { text: "xʸ" },
+  "math.Min": { text: "min" },
+  "math.Max": { text: "max" },
+  "math.Function": { text: "ƒ" },
+  "chart.Pane": { path: "M2 3 H14 V13 H2 Z M2 6 H14" },
+  "chart.Line": { path: "M2 2.5 V13.5 H14.5 M4.5 8 H13.5" },
+  "chart.Curve": { path: "M2 2.5 V13.5 H14.5 M4.5 11 C8 11 8.5 5 13.5 4.5" },
+  "chart.Spectrum": { path: "M1.5 13.5 H14.5 M4 13.5 V4 M7 13.5 V7.5 M10 13.5 V10 M13 13.5 V11.5" },
+};
+
+const schemeOptions = (() => {
+  const values = { ...SCHEME_OPTION_DEFAULTS };
+  try {
+    Object.assign(values, JSON.parse(localStorage.getItem(SCHEME_OPTIONS_KEY) || "{}"));
+  } catch (error) {
+    console.warn("metabox: scheme options ignored", error);
+  }
+  return values;
+})();
+
+// NOTE: The class stands on the root element: a theme writes the classes of the body anew.
+function applySchemeOptions() {
+  document.documentElement.classList.toggle("scheme-flat", !schemeOptions.shadows);
+}
+
+applySchemeOptions();
+
+// NOTE: The shape of the blocks is built with a scheme: a page drawn already is built again from its blocks
+// (SchemeView.syncOptions); the other switches only paint.
+function setSchemeOption(name, value) {
+  schemeOptions[name] = value;
+  storageSet(SCHEME_OPTIONS_KEY, JSON.stringify(schemeOptions));
+  applySchemeOptions();
+  if (name === "hints" && !value) {
+    hintCard.hide();
+  }
+  eachView("scheme", (view) => view.syncOptions(name));
+}
 
 const synapse = {
   catalog: [],
@@ -239,6 +340,197 @@ function synapseTone(type) {
 
 function synapseGeneric(block) {
   return block.variants.length > 1;
+}
+
+function synapseIcon(block) {
+  return SYNAPSE_ICONS[synapseBase(block)] || { text: block.name.charAt(0).toUpperCase() };
+}
+
+// NOTE: The shape of a block follows from what it is, so a new block of the catalog gets its shape by itself: a
+// block of math or logic with up to two inputs, one output and at most one value is an operator (a gate with its
+// sign); a block with no input, one output and at most one value is a source (a tag that points to the right), a
+// constant of math among them is a pill with its value; a block with no output is a sink (a card with a round
+// right side); any other one is a card.
+function synapseKind(block) {
+  const variant = block.variants[0];
+  const small = variant.out.length === 1 && variant.conf.length <= 1 &&
+    block.variants.every((item) => item.conf.length === variant.conf.length);
+  if (small && variant.in.length === 0) {
+    return block.group === "math" ? "const" : "source";
+  } else if (small && variant.in.length <= 2 && (block.group === "math" || block.group === "logic")) {
+    return "operator";
+  }
+  return variant.out.length === 0 ? "sink" : "card";
+}
+
+function synapseArray(type) {
+  return synapseShort(type).startsWith("Array[");
+}
+
+// NOTE: The pictogram of a block as a small picture of its shape: the palette, the hints and the lists show it.
+function blockIcon(block) {
+  const mark = element("span", `block-icon ${synapseKind(block)}`);
+  mark.style.setProperty("--tone", synapseGroup(block.group).tone);
+  const sign = synapseIcon(block);
+  if (sign.path) {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    svg.setAttribute("viewBox", `0 0 ${SCHEME_GLYPH} ${SCHEME_GLYPH}`);
+    path.setAttribute("d", sign.path);
+    svg.append(path);
+    mark.append(svg);
+  } else {
+    mark.append(element("span", sign.text.length > 2 ? "block-icon-text long" : "block-icon-text", sign.text));
+  }
+  return mark;
+}
+
+// NOTE: One card of hints for the whole window: it opens next to what the mouse rests on (a block, a port, a
+// link, an item of the palette) after HINT_DELAY and goes away when the mouse leaves, presses or scrolls. It
+// never takes the mouse, so it cannot stand in the way. Settings, Schemes switches the hints off.
+const hintCard = {
+  card: null,
+  timer: 0,
+  owner: null,
+
+  attach(target, build, side) {
+    target.addEventListener("pointerenter", () => this.wait(target, () => target.getBoundingClientRect(), build, side));
+    for (const name of ["pointerleave", "pointerdown", "wheel"]) {
+      target.addEventListener(name, () => this.hide(target), { passive: true });
+    }
+  },
+
+  wait(owner, place, build, side) {
+    this.hide();
+    if (!schemeOptions.hints) {
+      return;
+    }
+    this.owner = owner;
+    this.timer = setTimeout(() => {
+      this.timer = 0;
+      const content = build();
+      if (content) {
+        this.show(place(), content, side);
+      }
+    }, HINT_DELAY);
+  },
+
+  show(rect, content, side) {
+    if (!this.card) {
+      this.card = element("div", "hint-card");
+      this.card.setAttribute("role", "tooltip");
+      document.body.append(this.card);
+    }
+    this.card.replaceChildren(...content);
+    this.card.hidden = false;
+    const width = this.card.offsetWidth;
+    const height = this.card.offsetHeight;
+    let left = rect.left;
+    let top = rect.bottom + HINT_GAP;
+    if (side === "right") {
+      left = rect.right + HINT_GAP;
+      top = rect.top;
+      if (left + width > window.innerWidth - HINT_GAP) {
+        left = rect.left - width - HINT_GAP;
+      }
+    } else if (top + height > window.innerHeight - HINT_GAP) {
+      top = rect.top - height - HINT_GAP;
+    }
+    this.card.style.left = `${Math.round(Math.max(HINT_GAP, Math.min(left, window.innerWidth - width - HINT_GAP)))}px`;
+    this.card.style.top = `${Math.round(Math.max(HINT_GAP, Math.min(top, window.innerHeight - height - HINT_GAP)))}px`;
+  },
+
+  // NOTE: A list that is built again takes the hint of its own items away, not the hint of anything else.
+  leave(container) {
+    if (this.owner instanceof Element && container.contains(this.owner)) {
+      this.hide();
+    }
+  },
+
+  hide(owner) {
+    if (owner && owner !== this.owner) {
+      return;
+    }
+    clearTimeout(this.timer);
+    this.timer = 0;
+    this.owner = null;
+    if (this.card) {
+      this.card.hidden = true;
+    }
+  },
+};
+
+function hintHead(mark, title, note) {
+  const head = element("div", "hint-head");
+  const text = element("div", "hint-titles");
+  text.append(element("div", "hint-title", title));
+  if (note) {
+    text.append(element("div", "hint-note", note));
+  }
+  head.append(mark, text);
+  return head;
+}
+
+function hintText(text) {
+  return element("p", "hint-text", text);
+}
+
+// NOTE: A list of a hint: [name, value, tone, note]. A tone draws the dot of a type before the name.
+function hintList(caption, rows) {
+  const box = element("div", "hint-list");
+  box.append(element("div", "hint-caption", caption));
+  for (const [name, value, tone, note] of rows) {
+    const row = element("div", "hint-row");
+    const label = element("span", "hint-name", name);
+    if (tone) {
+      const dot = element("span", "hint-dot");
+      dot.style.background = tone;
+      label.prepend(dot);
+    }
+    row.append(label, element("span", "hint-value", value));
+    if (note) {
+      row.append(element("span", "hint-more", note));
+    }
+    box.append(row);
+  }
+  return box;
+}
+
+function hintKeys(text) {
+  return element("div", "hint-keys", text);
+}
+
+function hintPorts(variant, open, fields) {
+  return fields.map((field) => {
+    const type = open ? synapseOpenType(variant, field.type) : field.type;
+    return [field.name, synapseShort(type), synapseTone(type), field.optional ? "optional" : ""];
+  });
+}
+
+// NOTE: What a block of the catalog is: its group and name, what it does, its inputs and outputs with their types,
+// its values. A generic block names the types its links may give it.
+function blockHint(block, footer) {
+  const generic = synapseGeneric(block);
+  const variant = block.variants[0];
+  const parts = [hintHead(blockIcon(block), synapseTitle(block, generic ? "" : variant.type),
+    `${synapseGroup(block.group).title} · ${synapseBase(block)}`)];
+  if (block.description) {
+    parts.push(hintText(block.description));
+  }
+  if (variant.in.length !== 0) {
+    parts.push(hintList("Inputs", hintPorts(variant, generic, variant.in)));
+  }
+  if (variant.out.length !== 0) {
+    parts.push(hintList("Outputs", hintPorts(variant, generic, variant.out)));
+  }
+  if (variant.conf.length !== 0) {
+    parts.push(hintList("Values", variant.conf.map((item) => [item.name, String(item.default), "", confHint(item)])));
+  }
+  if (generic) {
+    parts.push(hintText(`The type comes from the links: ${block.variants.map(synapseVariantName).join(", ")}.`));
+  }
+  parts.push(hintKeys(footer));
+  return parts;
 }
 
 // NOTE: The parameters of a generic type are the parts of the type in brackets, split at the commas outside of
@@ -445,37 +737,28 @@ function openCopySchemeDialog(name) {
   });
 }
 
-function openRenameSchemeDialog(old) {
-  formDialog({
-    title: "Rename Scheme", icon: "edit", submit: "Rename",
-    build: (context) => {
-      const name = inputOf("text", old);
-      context.body.append(field("Name", name, "Letters, digits, spaces, dots, dashes and underscores."));
-      context.read = () => checkSchemeName(name.value.trim());
-      requestAnimationFrame(() => name.select());
-    },
-    onSubmit: async (context) => {
-      const name = context.read();
-      if (name === old) {
-        return;
-      } else if (synapse.schemes.some((scheme) => scheme.name === name)) {
-        throw new Error(`Name: the scheme "${name}" exists already.`);
-      }
-      const page = dock.getPanel(schemeId(old));
-      const view = page ? views.get(page.id) : null;
-      const scheme = view ? view.serialize() : await api("GET", `/api/synapse/schemes/${encodeURIComponent(old)}`);
-      if (view) {
-        view.cancelSave();
-      }
-      await api("PUT", `/api/synapse/schemes/${encodeURIComponent(name)}`, JSON.stringify(scheme));
-      await api("DELETE", `/api/synapse/schemes/${encodeURIComponent(old)}`);
-      await synapse.reloadSchemes();
-      if (page) {
-        page.api.close();
-        openScheme(name);
-      }
-    },
-  });
+// NOTE: A scheme is renamed in its row of the Schemes view: the file is written under the new name, the old one is
+// removed, and an open page of the scheme is opened again under the new name.
+async function renameScheme(old, name) {
+  checkSchemeName(name);
+  if (name === old) {
+    return;
+  } else if (synapse.schemes.some((scheme) => scheme.name === name)) {
+    throw new Error(`The scheme "${name}" exists already.`);
+  }
+  const page = dock.getPanel(schemeId(old));
+  const view = page ? views.get(page.id) : null;
+  const scheme = view ? view.serialize() : await api("GET", `/api/synapse/schemes/${encodeURIComponent(old)}`);
+  if (view) {
+    view.cancelSave();
+  }
+  await api("PUT", `/api/synapse/schemes/${encodeURIComponent(name)}`, JSON.stringify(scheme));
+  await api("DELETE", `/api/synapse/schemes/${encodeURIComponent(old)}`);
+  await synapse.reloadSchemes();
+  if (page) {
+    page.api.close();
+    openScheme(name);
+  }
 }
 
 function openDeleteSchemeDialog(name) {
@@ -652,15 +935,6 @@ function standardMenu(name) {
   ];
 }
 
-function schemeMenu(name) {
-  return [
-    { label: "Open", action: () => openScheme(name) },
-    "-",
-    { label: "Rename…", action: () => openRenameSchemeDialog(name) },
-    { label: "Delete…", action: () => openDeleteSchemeDialog(name) },
-  ];
-}
-
 // NOTE: A value of the configuration is checked here like the server checks it: integers, numbers in their
 // limits, periods of Go ("1m30s"), one of the choices. A count or a period that may be auto (SCHEME_AUTO) takes
 // "auto": the block takes it from its input then.
@@ -798,6 +1072,189 @@ function openConfDialog(view, node) {
   });
 }
 
+// NOTE: The side view Schemes lists what is drawn already: the schemes of the user, which are opened, renamed in
+// their rows and deleted, and the standard schemes of the program, which are read-only and copied to be changed.
+// The palette of blocks is another view (Blocks): a scheme is not a part to build with.
+class SchemesSide {
+  constructor() {
+    this.title = "Schemes";
+    this.element = element("div", "side-body schemes-side");
+    this.filter = element("input", "input compact");
+    this.filter.type = "search";
+    this.filter.placeholder = "Filter schemes";
+    this.filter.spellcheck = false;
+    this.filter.addEventListener("input", () => this.render());
+    const filterRow = element("div", "side-filter");
+    filterRow.append(this.filter);
+    this.list = element("div", "side-scroll");
+    this.element.append(filterRow, this.list);
+    this.renaming = "";
+    this.actions = [
+      iconButton("add", "New Scheme…", () => runCommand("robots.newScheme")),
+      iconButton("folder-opened", "Open Scheme File… (.msh)", () => runCommand("robots.openScheme")),
+      iconButton("refresh", "Reload Schemes", () => synapse.load()),
+    ];
+    this.stop = [synapse.on(() => this.render())];
+    this.render();
+    if (!synapse.loaded) {
+      synapse.load();
+    }
+  }
+
+  render() {
+    if (!synapse.loaded) {
+      this.list.replaceChildren(emptyState("Loading schemes…"));
+      return;
+    } else if (synapse.error) {
+      this.list.replaceChildren(emptyState(`The schemes were not loaded: ${synapse.error}`,
+        [["Try Again", () => synapse.load(), true]]));
+      return;
+    }
+    const filter = this.filter.value.trim().toLowerCase();
+    const parts = [];
+    const schemes = element("div", "list");
+    const shown = synapse.schemes.filter((scheme) => !filter || scheme.name.toLowerCase().includes(filter));
+    for (const scheme of shown) {
+      schemes.append(this.row(scheme));
+    }
+    if (synapse.schemes.length === 0) {
+      schemes.append(emptyState("No schemes yet. A scheme links blocks: market data in, transforms, signals out.",
+        [["New Scheme…", () => runCommand("robots.newScheme"), true],
+          ["Open Scheme File…", () => runCommand("robots.openScheme")]]));
+    }
+    if (!filter || shown.length !== 0) {
+      parts.push(sideSection("My Schemes", synapse.schemes.length, "schemes.own", schemes), schemes);
+    }
+    const standard = element("div", "list");
+    const known = synapse.standard.filter((scheme) => !filter || scheme.name.toLowerCase().includes(filter));
+    for (const scheme of known) {
+      const row = listRow({
+        mark: icon(STANDARD_ICON, "scheme-mark standard"), title: scheme.name, pills: [pill("read-only")],
+        value: String(scheme.blocks), valueClass: "muted", sub: scheme.description,
+        actions: [iconButton("copy", "Copy to My Schemes…", () => openCopySchemeDialog(scheme.name))],
+        open: () => openStandardScheme(scheme.name), menu: () => standardMenu(scheme.name),
+      });
+      row.classList.add("scheme-row", "standard");
+      row.dataset.scheme = scheme.name;
+      hintCard.attach(row, () => [hintHead(icon(STANDARD_ICON, "hint-icon"), scheme.name,
+        `Standard scheme · ${scheme.blocks} blocks · read-only`), hintText(scheme.description),
+      hintKeys("Click opens it. Copy to My Schemes makes a scheme you can change.")], "right");
+      standard.append(row);
+    }
+    if (known.length !== 0) {
+      parts.push(sideSection("Standard", known.length, "schemes.standard", standard), standard);
+    }
+    if (filter && shown.length === 0 && known.length === 0) {
+      parts.push(emptyState(`No scheme matches "${this.filter.value.trim()}".`));
+    }
+    this.list.replaceChildren(...parts);
+    const input = this.list.querySelector(".scheme-rename");
+    if (input) {
+      input.focus();
+      input.select();
+    }
+  }
+
+  row(scheme) {
+    const count = scheme.blocks === 1 ? "1 block" : `${scheme.blocks} blocks`;
+    const row = listRow({
+      mark: icon(SCHEME_ICON, "scheme-mark"), title: scheme.name, value: String(scheme.blocks), valueClass: "muted",
+      sub: `${count} · ${stamp(scheme.modified).slice(0, 16)}`,
+      actions: [iconButton("edit", "Rename (F2)", () => this.rename(scheme.name)),
+        iconButton("trash", "Delete Scheme…", () => openDeleteSchemeDialog(scheme.name))],
+      open: () => this.renaming === scheme.name ? null : openScheme(scheme.name),
+      menu: () => [
+        { label: "Open", action: () => openScheme(scheme.name) },
+        "-",
+        { label: "Rename", shortcut: "F2", action: () => this.rename(scheme.name) },
+        { label: "Delete…", action: () => openDeleteSchemeDialog(scheme.name) },
+      ],
+    });
+    row.classList.add("scheme-row");
+    row.dataset.scheme = scheme.name;
+    row.addEventListener("keydown", (event) => {
+      if (event.key === "F2" && event.target === row) {
+        event.preventDefault();
+        this.rename(scheme.name);
+      }
+    });
+    if (this.renaming === scheme.name) {
+      row.querySelector(".list-title").replaceWith(this.renameInput(scheme.name));
+    } else {
+      hintCard.attach(row, () => [hintHead(icon(SCHEME_ICON, "hint-icon"), scheme.name,
+        `Your scheme · ${count} · changed ${stamp(scheme.modified).slice(0, 16)} UTC`),
+      hintKeys("Click opens it. F2 renames it in place. It runs as the robot of the same name.")], "right");
+    }
+    return row;
+  }
+
+  rename(name) {
+    hintCard.hide();
+    this.renaming = name;
+    this.render();
+  }
+
+  // NOTE: Enter or a click elsewhere takes the new name, Escape keeps the old one; a name that cannot be taken
+  // stays in the field with the reason in its tooltip and under it.
+  renameInput(old) {
+    const box = element("span", "scheme-rename-box");
+    const input = element("input", "input compact scheme-rename");
+    const error = element("span", "scheme-rename-error");
+    input.type = "text";
+    input.value = old;
+    input.spellcheck = false;
+    input.setAttribute("aria-label", `New name of the scheme ${old}`);
+    let done = false;
+    const finish = async (take) => {
+      if (done) {
+        return;
+      }
+      const name = input.value.trim();
+      if (!take || name === old) {
+        done = true;
+        this.renaming = "";
+        this.render();
+        return;
+      }
+      try {
+        done = true;
+        await renameScheme(old, name);
+        this.renaming = "";
+        this.render();
+      } catch (reason) {
+        done = false;
+        error.textContent = reason.message;
+        input.classList.add("invalid");
+        input.focus();
+      }
+    };
+    input.addEventListener("click", (event) => event.stopPropagation());
+    input.addEventListener("keydown", (event) => {
+      event.stopPropagation();
+      if (event.key === "Enter") {
+        finish(true);
+      } else if (event.key === "Escape") {
+        finish(false);
+      }
+    });
+    input.addEventListener("input", () => {
+      error.textContent = "";
+      input.classList.remove("invalid");
+    });
+    input.addEventListener("blur", () => finish(!input.classList.contains("invalid")));
+    box.append(input, error);
+    return box;
+  }
+
+  dispose() {
+    this.stop.forEach((stop) => stop());
+  }
+}
+
+// NOTE: The side view Blocks is the palette of the scheme editor, made like the stencils of a drawing program: every
+// group of the catalog is a stencil of tiles, a tile is the pictogram of a block and its name. A tile is dragged
+// onto a scheme (a click adds it too); what the block is, its ports and its values are told by the hint under the
+// mouse. The button of the header turns the tiles into a list with the details in the rows.
 class BlocksSide {
   constructor() {
     this.title = "Blocks";
@@ -811,19 +1268,33 @@ class BlocksSide {
     filterRow.append(this.filter);
     this.list = element("div", "side-scroll");
     this.element.append(filterRow, this.list);
+    this.mode = storageGet(BLOCKS_VIEW_KEY) === "list" ? "list" : "tiles";
+    this.modeButton = iconButton("list-flat", "", () => this.setMode(this.mode === "tiles" ? "list" : "tiles"));
     this.actions = [
-      iconButton("add", "New Scheme…", () => runCommand("robots.newScheme")),
-      iconButton("folder-opened", "Open Scheme File… (.msh)", () => runCommand("robots.openScheme")),
-      iconButton("refresh", "Reload Blocks and Schemes", () => synapse.load()),
+      this.modeButton,
+      iconButton("type-hierarchy-sub", "Show Schemes", () => showSide("schemes")),
+      iconButton("refresh", "Reload Blocks", () => synapse.load()),
     ];
     this.stop = [synapse.on(() => this.render())];
-    this.render();
+    this.setMode(this.mode);
     if (!synapse.loaded) {
       synapse.load();
     }
   }
 
+  setMode(mode) {
+    this.mode = mode;
+    storageSet(BLOCKS_VIEW_KEY, mode === "list" ? "list" : null);
+    const title = mode === "tiles" ? "Show as a List with Details" : "Show as Tiles";
+    setIcon(this.modeButton, mode === "tiles" ? "list-flat" : "symbol-misc");
+    this.modeButton.title = title;
+    this.modeButton.setAttribute("aria-label", title);
+    this.element.classList.toggle("tiles", mode === "tiles");
+    this.render();
+  }
+
   render() {
+    hintCard.leave(this.list);
     if (!synapse.loaded) {
       this.list.replaceChildren(emptyState("Loading blocks…"));
       return;
@@ -834,43 +1305,9 @@ class BlocksSide {
     }
     const filter = this.filter.value.trim().toLowerCase();
     const parts = [];
-    const schemes = element("div", "list");
-    const shown = synapse.schemes.filter((scheme) => !filter || scheme.name.toLowerCase().includes(filter));
-    for (const scheme of shown) {
-      schemes.append(listRow({
-        mark: icon(SCHEME_ICON, "scheme-mark"), title: scheme.name,
-        value: String(scheme.blocks), valueClass: "muted",
-        sub: `${scheme.blocks === 1 ? "1 block" : `${scheme.blocks} blocks`} · ${stamp(scheme.modified).slice(0, 16)}`,
-        actions: [iconButton("trash", "Delete Scheme…", () => openDeleteSchemeDialog(scheme.name))],
-        open: () => openScheme(scheme.name), menu: () => schemeMenu(scheme.name),
-      }));
-    }
-    if (synapse.schemes.length === 0) {
-      schemes.append(emptyState("No schemes yet. A scheme links blocks: market data in, transforms, signals out.",
-        [["New Scheme…", () => runCommand("robots.newScheme"), true],
-          ["Open Scheme File…", () => runCommand("robots.openScheme")]]));
-    }
-    if (!filter || shown.length !== 0) {
-      parts.push(sideSection("Schemes", synapse.schemes.length, "blocks.schemes", schemes), schemes);
-    }
-    const standard = element("div", "list");
-    const known = synapse.standard.filter((scheme) => !filter || scheme.name.toLowerCase().includes(filter));
-    for (const scheme of known) {
-      const row = listRow({
-        mark: icon(STANDARD_ICON, "scheme-mark"), title: scheme.name, value: String(scheme.blocks),
-        valueClass: "muted", sub: `${scheme.blocks} blocks · read-only`,
-        actions: [iconButton("copy", "Copy to My Schemes…", () => openCopySchemeDialog(scheme.name))],
-        open: () => openStandardScheme(scheme.name), menu: () => standardMenu(scheme.name),
-      });
-      row.title = scheme.description;
-      standard.append(row);
-    }
-    if (known.length !== 0) {
-      parts.push(sideSection("Standard", known.length, "blocks.standard", standard), standard);
-    }
     const groups = new Map();
     for (const block of synapse.catalog) {
-      const text = `${block.group} ${block.name}`.toLowerCase();
+      const text = `${synapseBase(block)} ${block.description || ""}`.toLowerCase();
       if (filter && !text.includes(filter)) {
         continue;
       }
@@ -881,11 +1318,16 @@ class BlocksSide {
     }
     for (const [name, blocks] of groups) {
       const group = synapseGroup(name);
-      const list = element("div", "list");
+      const list = element("div", this.mode === "tiles" ? "block-tiles" : "list");
       for (const block of blocks) {
-        list.append(this.row(block, group));
+        list.append(this.mode === "tiles" ? this.tile(block) : this.row(block, group));
       }
-      parts.push(sideSection(group.title, blocks.length, `blocks.group.${name}`, list), list);
+      const head = sideSection(group.title, blocks.length, `blocks.group.${name}`, list);
+      const mark = icon(group.icon, "stencil-mark");
+      mark.style.color = group.tone;
+      head.classList.add("stencil");
+      head.querySelector(".chevron").after(mark);
+      parts.push(head, list);
     }
     if (synapse.catalog.length === 0) {
       parts.push(emptyState("The server has no blocks."));
@@ -895,33 +1337,58 @@ class BlocksSide {
     this.list.replaceChildren(...parts);
   }
 
-  row(block, group) {
-    const generic = synapseGeneric(block);
-    const mark = icon(group.icon, "block-mark");
-    mark.style.color = group.tone;
-    const types = block.variants.map(synapseVariantName);
-    const kinds = [...new Set(block.variants.flatMap((variant) => synapseParameters(variant.type)))]
-      .map(synapseShort);
-    const row = listRow({
-      mark, title: block.name, pills: generic ? [pill(`${block.variants.length} types`)] : [],
-      sub: synapsePorts(block.variants[0], generic) || "No ports",
-      note: generic ? kinds.join(", ") : "",
-      open: () => this.add(block),
-      menu: () => [{ label: "Add to Scheme", action: () => this.add(block) }],
-    });
-    row.classList.add("block-row");
-    row.dataset.block = synapseBase(block);
-    if (block.description) {
-      row.querySelector(".list-main").append(element("div", "list-line block-about", block.description));
-    }
-    row.title = [block.description, generic ? `The type comes from the links (${types.join(", ")}).` : "",
-      "Drag it onto a scheme."].filter(Boolean).join("\n");
-    row.addEventListener("mousedown", (event) => {
+  // NOTE: Both a tile and a row are a block of the palette (.block-row): the mouse drags it onto the scheme, a
+  // click adds it under the blocks of the scheme, the hint tells what it is.
+  arm(item, block) {
+    item.classList.add("block-row");
+    item.dataset.block = synapseBase(block);
+    item.setAttribute("aria-label", [block.name, block.description].filter(Boolean).join(": "));
+    hintCard.attach(item, () => blockHint(block, activeScheme() ? "Drag it onto the scheme, or click to add it." :
+      "Click to make a new scheme with it."), "right");
+    item.addEventListener("mousedown", (event) => {
       const view = activeScheme();
       if (event.button === 0 && view) {
         view.drag(synapseBase(block), event);
       }
     });
+    item.addEventListener("contextmenu", (event) => menus.context(event,
+      () => [{ label: "Add to Scheme", action: () => this.add(block) }]));
+  }
+
+  tile(block) {
+    const tile = element("div", "block-tile");
+    tile.tabIndex = 0;
+    const name = element("span", "block-tile-name", block.name);
+    tile.append(blockIcon(block), name);
+    if (synapseGeneric(block)) {
+      const mark = element("span", "block-tile-types", String(block.variants.length));
+      mark.setAttribute("aria-label", `${block.variants.length} types`);
+      tile.append(mark);
+    }
+    tile.addEventListener("click", () => this.add(block));
+    tile.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && event.target === tile) {
+        this.add(block);
+      }
+    });
+    this.arm(tile, block);
+    return tile;
+  }
+
+  row(block, group) {
+    const generic = synapseGeneric(block);
+    const kinds = [...new Set(block.variants.flatMap((variant) => synapseParameters(variant.type)))]
+      .map(synapseShort);
+    const row = listRow({
+      mark: blockIcon(block), title: block.name, pills: generic ? [pill(`${block.variants.length} types`)] : [],
+      sub: synapsePorts(block.variants[0], generic) || "No ports",
+      note: generic ? kinds.join(", ") : "",
+      open: () => this.add(block),
+    });
+    if (block.description) {
+      row.querySelector(".list-main").append(element("div", "list-line block-about", block.description));
+    }
+    this.arm(row, block);
     return row;
   }
 
@@ -941,6 +1408,8 @@ class BlocksSide {
 
 let schemeShapes = false;
 
+// NOTE: One shape of X6 serves every block: its drawing (the markup) and the places of its ports come with the block
+// itself (schemeLook), as a gate, a tag, a pill and a card are drawn differently.
 function registerSchemeShapes() {
   if (schemeShapes) {
     return;
@@ -948,23 +1417,8 @@ function registerSchemeShapes() {
   schemeShapes = true;
   X6.Graph.registerNode("scheme-block", {
     inherit: "rect",
-    markup: [
-      { tagName: "rect", selector: "body", className: "scheme-block-body" },
-      { tagName: "path", selector: "head", className: "scheme-block-head" },
-      { tagName: "line", selector: "rule", className: "scheme-block-rule" },
-      { tagName: "text", selector: "title", className: "scheme-block-title" },
-      { tagName: "text", selector: "name", className: "scheme-block-name" },
-      { tagName: "text", selector: "summary", className: "scheme-block-summary" },
-    ],
-    attrs: {
-      body: { refWidth: "100%", refHeight: "100%", rx: 6, ry: 6 },
-      head: { d: `M1,${SCHEME_HEAD} V6 A5,5 0 0 1 6,1 H${SCHEME_WIDTH - 6} ` +
-        `A5,5 0 0 1 ${SCHEME_WIDTH - 1},6 V${SCHEME_HEAD} Z` },
-      rule: { x1: 0, y1: SCHEME_HEAD, refX2: "100%", y2: SCHEME_HEAD },
-      title: { refX: 10, refY: SCHEME_HEAD / 2, textAnchor: "start", textVerticalAnchor: "middle" },
-      name: { refX: 10, refY: SCHEME_HEAD / 2, textAnchor: "start", textVerticalAnchor: "middle" },
-      summary: { refX: 10, textAnchor: "start", textVerticalAnchor: "top", lineHeight: SCHEME_LINE },
-    },
+    markup: [{ tagName: "path", selector: "body", className: "scheme-block-body" }],
+    attrs: { body: { refWidth: null, refHeight: null } },
     ports: {
       groups: {
         in: { position: "absolute", markup: [{ tagName: "circle", selector: "circle", className: "scheme-port" }],
@@ -989,35 +1443,224 @@ function registerSchemeShapes() {
     attrs: {
       wrap: { connection: true, strokeWidth: 12, strokeLinejoin: "round", fill: "none", stroke: "transparent",
         cursor: "pointer" },
-      line: { connection: true, strokeWidth: 1.6, strokeLinejoin: "round", fill: "none", pointerEvents: "none",
-        targetMarker: { name: "block", width: 7, height: 6 } },
+      line: { connection: true, strokeWidth: SCHEME_LINK_WIDTH.one, strokeLinejoin: "round", fill: "none",
+        pointerEvents: "none", targetMarker: { name: "block", width: 7, height: 6 } },
     },
   }, true);
 }
 
-// NOTE: The name of a block stands right after its title on one line. SVG text does not flow, so the title is
-// measured on a canvas with the fonts of the page, and a long name is cut with an ellipsis.
+// NOTE: SVG text does not flow, so the texts of a block are measured on a canvas with the fonts of the page: the
+// name after the title of a card, the values under the ports, what is cut with an ellipsis.
 const schemeMeasure = { context: null, fonts: null };
 
-function schemeTextWidth(text, bold) {
+function schemeTextWidth(text, font) {
   if (!schemeMeasure.context) {
     const style = getComputedStyle(document.body);
     const token = (name, fallback) => style.getPropertyValue(name).trim() || fallback;
     schemeMeasure.context = document.createElement("canvas").getContext("2d");
-    schemeMeasure.fonts = [`400 ${token("--font-size-caption", "11px")} ${token("--mono", "monospace")}`,
-      `600 ${token("--font-size-small", "12px")} ${token("--font", "sans-serif")}`];
+    schemeMeasure.fonts = {
+      name: `400 ${token("--font-size-caption", "11px")} ${token("--mono", "monospace")}`,
+      title: `600 ${token("--font-size-small", "12px")} ${token("--font", "sans-serif")}`,
+      chip: `400 ${token("--font-size-caption", "11px")} ${token("--font", "sans-serif")}`,
+    };
   }
-  schemeMeasure.context.font = schemeMeasure.fonts[bold ? 1 : 0];
+  schemeMeasure.context.font = schemeMeasure.fonts[font];
   return schemeMeasure.context.measureText(text).width;
 }
 
-function schemeHead(title, name) {
-  const x = Math.round(10 + schemeTextWidth(title, true) + 6);
-  let text = name;
-  while (text.length > 1 && schemeTextWidth(text, false) > SCHEME_WIDTH - 10 - x) {
-    text = `${text.slice(0, -2)}…`;
+function schemeCut(text, font, width) {
+  let result = text;
+  while (result.length > 1 && schemeTextWidth(result, font) > width) {
+    result = `${result.slice(0, -2)}…`;
   }
-  return { x, text };
+  return result;
+}
+
+function schemeHead(title, name, start, width) {
+  const x = Math.round(start + schemeTextWidth(title, "title") + 6);
+  return { x, text: schemeCut(name, "name", width - 10 - x) };
+}
+
+// NOTE: A pictogram is drawn in a box of 16 by 16; on a block it is moved to its place and, in the middle of a
+// gate, made larger. Its path has absolute commands only (M, L, H, V, C, S, Z).
+function schemeMove(path, dx, dy, scale = 1) {
+  const round = (value) => String(Math.round(value * 100) / 100);
+  return path.replace(/([MLHVCSZ])([^MLHVCSZ]*)/g, (all, command, text) => command + text.trim().split(/[ ,]+/)
+    .filter(Boolean).map((number, index) => round(Number(number) * scale +
+      (command === "H" || command !== "V" && index % 2 === 0 ? dx : dy))).join(" "));
+}
+
+function schemeCardPath(width, height, left, right) {
+  const first = Math.min(left, height / 2);
+  const second = Math.min(right, height / 2);
+  return `M${first},0 H${width - second} A${second},${second} 0 0 1 ${width},${second} V${height - second} ` +
+    `A${second},${second} 0 0 1 ${width - second},${height} H${first} A${first},${first} 0 0 1 0,${height - first} ` +
+    `V${first} A${first},${first} 0 0 1 ${first},0 Z`;
+}
+
+function schemeHeadPath(width, left, right) {
+  return `M1,${SCHEME_HEAD} V${left} A${left - 1},${left - 1} 0 0 1 ${left},1 H${width - right} ` +
+    `A${right - 1},${right - 1} 0 0 1 ${width - 1},${right} V${SCHEME_HEAD} Z`;
+}
+
+function schemeShown(item, value) {
+  return !(value === "" || value === 0 && item.default === 0);
+}
+
+// NOTE: The look of a block of a scheme: its kind (synapseKind), its size, its drawing and its ports.
+// - A card has a head with the pictogram, the type and the name of the block, a row for every port, and under the
+//   ports the values of its configuration, each one a text of its own that is changed in place by a click. A value
+//   left at zero and an empty text are not shown (zero by default means "not set"). A sink is a card with a round
+//   right side: nothing leaves it.
+// - An operator is a gate (flat on the left, round on the right) with its sign in the middle; a source is a tag
+//   that points to its output; a constant is a pill with its value. Their name and values stand under the shape.
+// The markup of a block is the same for all its variants and values, so a block that changes (its type by a link,
+// a value, its name) only takes the new attributes (SchemeView.relook).
+function schemeLook(record) {
+  const block = synapse.block(record.block);
+  const variant = block ? synapse.variant(block, record.type) || block.variants[0] : null;
+  const open = !!block && synapseGeneric(block) && !record.type;
+  const conf = Object.assign({}, variant ? synapseDefaults(variant) : {}, record.conf || {});
+  const inputs = variant ? variant.in : [];
+  const outputs = variant ? variant.out : [];
+  const kind = block && schemeOptions.shapes ? synapseKind(block) : "card";
+  const tone = block ? synapseGroup(block.group).tone : "var(--error-color)";
+  const title = block ? synapseTitle(block, record.type) : record.block;
+  const sign = block ? synapseIcon(block) : { text: "?" };
+  const fields = block ? block.variants.reduce((result, item) => item.conf.length > result.length ? item.conf : result,
+    variant.conf) : [];
+  const markup = [{ tagName: "path", selector: "body", className: kind === "card" || kind === "sink" ?
+    "scheme-block-body" : "scheme-block-body compact" }];
+  const attrs = { body: { filter: SCHEME_SHADOW, style: `--tone: ${tone}` } };
+  const ports = [];
+  const port = (group, item, x, y, label) => {
+    const type = open ? synapseOpenType(variant, item.type) : item.type;
+    ports.push({ id: `${group}:${item.name}`, group, args: { x, y }, data: { type, optional: !!item.optional },
+      attrs: { circle: { style: { fill: synapseTone(type) } }, text: { text: label ? item.name : "" } } });
+  };
+  const chip = (index, item, text, x, y, anchor) => {
+    attrs[`conf${index}`] = { text, refX: x, refY: y, textAnchor: anchor, textVerticalAnchor: "top",
+      display: text ? "inline" : "none", "data-conf": item.name };
+  };
+  const value = (item) => conf[item.name] !== undefined ? conf[item.name] : item.default;
+  fields.forEach((item, index) => {
+    markup.push({ tagName: "text", selector: `conf${index}`, className: "scheme-block-conf" });
+    attrs[`conf${index}`] = { text: "", display: "none", "data-conf": item.name };
+  });
+  const result = { kind, title, markup, attrs, ports, width: SCHEME_WIDTH, height: 0 };
+  if (kind === "card" || kind === "sink") {
+    const right = kind === "sink" ? SCHEME_SINK_RADIUS : SCHEME_RADIUS;
+    const rows = Math.max(inputs.length, outputs.length, 1);
+    const foot = SCHEME_HEAD + rows * SCHEME_ROW;
+    let x = 10;
+    let line = 0;
+    (variant ? variant.conf : []).forEach((item, index) => {
+      if (!schemeShown(item, value(item))) {
+        return;
+      }
+      const text = schemeCut(`${item.name} ${value(item)}`, "chip", SCHEME_WIDTH - 20);
+      const width = schemeTextWidth(text, "chip");
+      if (x !== 10 && x + width > SCHEME_WIDTH - 10) {
+        x = 10;
+        line++;
+      }
+      chip(index, item, text, Math.round(x), foot + 2 + line * SCHEME_LINE, "start");
+      x += width + SCHEME_CHIP_GAP;
+    });
+    const lines = !variant ? 1 : x === 10 && line === 0 ? 0 : line + 1;
+    const start = SCHEME_GAP + SCHEME_GLYPH + 6;
+    const head = schemeHead(title, record.id, start, SCHEME_WIDTH - (right - SCHEME_RADIUS));
+    result.height = foot + (lines ? lines * SCHEME_LINE + SCHEME_GAP + 2 : SCHEME_GAP);
+    markup.splice(1, 0, { tagName: "path", selector: "head", className: "scheme-block-head" },
+      { tagName: "line", selector: "rule", className: "scheme-block-rule" },
+      sign.path ? { tagName: "path", selector: "glyph", className: "scheme-block-glyph" } :
+        { tagName: "text", selector: "glyph", className: "scheme-block-sign" },
+      { tagName: "text", selector: "title", className: "scheme-block-title" },
+      { tagName: "text", selector: "name", className: "scheme-block-name" },
+      { tagName: "text", selector: "note", className: "scheme-block-conf" });
+    attrs.body.d = schemeCardPath(SCHEME_WIDTH, result.height, SCHEME_RADIUS, right);
+    attrs.head = { d: schemeHeadPath(SCHEME_WIDTH, SCHEME_RADIUS, right), style: { fill: tone } };
+    attrs.rule = { x1: 0, y1: SCHEME_HEAD, x2: SCHEME_WIDTH, y2: SCHEME_HEAD };
+    attrs.glyph = sign.path ? { d: schemeMove(sign.path, SCHEME_GAP, (SCHEME_HEAD - SCHEME_GLYPH) / 2) } :
+      { text: sign.text, refX: SCHEME_GAP + SCHEME_GLYPH / 2, refY: SCHEME_HEAD / 2, textAnchor: "middle",
+        textVerticalAnchor: "middle" };
+    attrs.title = { text: title, refX: start, refY: SCHEME_HEAD / 2, textAnchor: "start",
+      textVerticalAnchor: "middle" };
+    attrs.name = { text: head.text, refX: head.x, refY: SCHEME_HEAD / 2, textAnchor: "start",
+      textVerticalAnchor: "middle", "data-edit": "name" };
+    attrs.note = { text: variant ? "" : "missing block", refX: 10, refY: foot + 2, textAnchor: "start",
+      textVerticalAnchor: "top",
+      display: variant ? "none" : "inline" };
+    inputs.forEach((item, index) => port("in", item, 0, SCHEME_HEAD + SCHEME_ROW * index + SCHEME_ROW / 2, true));
+    outputs.forEach((item, index) => port("out", item, SCHEME_WIDTH,
+      SCHEME_HEAD + SCHEME_ROW * index + SCHEME_ROW / 2, true));
+    return result;
+  }
+  const size = kind === "operator" ? SCHEME_OPERATOR : kind === "source" ? SCHEME_SOURCE : SCHEME_CONST;
+  const middle = kind === "source" ? (size.width - size.tip) / 2 : size.width / 2;
+  const half = size.height / 2;
+  let lines = 1;
+  result.width = size.width;
+  markup.push({ tagName: "text", selector: "title", className: kind === "source" ? "scheme-block-title" :
+    "scheme-block-title hidden" }, { tagName: "text", selector: "name", className: "scheme-block-name" });
+  attrs.title = { text: title, refX: SCHEME_GAP + SCHEME_GLYPH + 6, refY: half, textAnchor: "start",
+    textVerticalAnchor: "middle" };
+  attrs.name = { text: schemeCut(record.id, "name", size.width + 24), refX: middle, refY: size.height + 4,
+    textAnchor: "middle", textVerticalAnchor: "top", "data-edit": "name" };
+  if (kind === "operator") {
+    // NOTE: A gate whose only value is a choice (the function of math.Function) shows the choice as its sign.
+    const choice = variant.conf.length === 1 && variant.conf[0].choices ? variant.conf[0] : null;
+    const center = size.width / 2 + 10;
+    attrs.body.d = `M6,0 H${size.width - half} A${half},${half} 0 0 1 ${size.width - half},${size.height} H6 ` +
+      `A6,6 0 0 1 0,${size.height - 6} V6 A6,6 0 0 1 6,0 Z`;
+    if (choice) {
+      markup.find((item) => item.selector === "conf0").className = "scheme-block-symbol long";
+      chip(0, choice, String(value(choice)), center, half, "middle");
+      attrs.conf0.textVerticalAnchor = "middle";
+    } else if (sign.path) {
+      markup.push({ tagName: "path", selector: "glyph", className: "scheme-block-glyph large" });
+      attrs.glyph = { d: schemeMove(sign.path, center - 12, half - 12, 1.5) };
+    } else {
+      markup.push({ tagName: "text", selector: "symbol", className: sign.text.length > 2 ?
+        "scheme-block-symbol long" : "scheme-block-symbol" });
+      attrs.symbol = { text: sign.text, refX: center, refY: half, textAnchor: "middle",
+        textVerticalAnchor: "middle" };
+    }
+    (choice ? [] : variant.conf).forEach((item, index) => {
+      if (schemeShown(item, value(item))) {
+        chip(index, item, schemeCut(`${item.name} ${value(item)}`, "chip", size.width + 24), middle,
+          size.height + 4 + lines * SCHEME_LINE, "middle");
+        lines++;
+      }
+    });
+    inputs.forEach((item, index) => port("in", item, 0, inputs.length === 1 ? half :
+      Math.round(size.height * (index + 1) / (inputs.length + 1) + (index === 0 ? -2 : 2)), true));
+  } else if (kind === "source") {
+    attrs.body.d = `M5,0 H${size.width - size.tip} L${size.width},${half} L${size.width - size.tip},${size.height} ` +
+      `H5 A5,5 0 0 1 0,${size.height - 5} V5 A5,5 0 0 1 5,0 Z`;
+    markup.push(sign.path ? { tagName: "path", selector: "glyph", className: "scheme-block-glyph" } :
+      { tagName: "text", selector: "glyph", className: "scheme-block-sign" });
+    attrs.glyph = sign.path ? { d: schemeMove(sign.path, SCHEME_GAP, half - SCHEME_GLYPH / 2) } :
+      { text: sign.text, refX: SCHEME_GAP + SCHEME_GLYPH / 2, refY: half, textAnchor: "middle",
+        textVerticalAnchor: "middle" };
+    variant.conf.forEach((item, index) => {
+      if (schemeShown(item, value(item))) {
+        chip(index, item, schemeCut(`${item.name} ${value(item)}`, "chip", size.width + 24), middle,
+          size.height + 4 + lines * SCHEME_LINE, "middle");
+        lines++;
+      }
+    });
+  } else {
+    attrs.body.d = `M${half},0 H${size.width - half} A${half},${half} 0 0 1 ${size.width - half},${size.height} ` +
+      `H${half} A${half},${half} 0 0 1 ${half},0 Z`;
+    markup.find((item) => item.selector === "conf0").className = "scheme-block-symbol value";
+    chip(0, variant.conf[0], schemeCut(String(value(variant.conf[0])), "title", size.width - 20), middle, half,
+      "middle");
+    attrs.conf0.textVerticalAnchor = "middle";
+  }
+  outputs.forEach((item) => port("out", item, size.width, half, false));
+  result.height = size.height + 4 + lines * SCHEME_LINE + 2;
+  return result;
 }
 
 function schemeNumber(value) {
@@ -1519,9 +2162,16 @@ function schemeLayout(blocks, links) {
       }
     });
   }
+  // NOTE: A column is as wide as its widest block; a narrower one (a gate, a tag) stands in its middle.
   const top = Math.min(...[...items.values()].map((item) => item.y));
-  return new Map([...items.values()].map((item) => [item.id, { x: item.rank * (SCHEME_WIDTH + SCHEME_COLUMN_GAP),
-    y: item.y - top }]));
+  const widths = columns.map(() => 0);
+  for (const item of items.values()) {
+    widths[item.rank] = Math.max(widths[item.rank], item.block.width);
+  }
+  const lefts = widths.map((width, rank) => widths.slice(0, rank).reduce((sum, other) =>
+    sum + other + SCHEME_COLUMN_GAP, 0));
+  return new Map([...items.values()].map((item) => [item.id, { y: item.y - top,
+    x: lefts[item.rank] + Math.round((widths[item.rank] - item.block.width) / 2) }]));
 }
 
 const schemeViews = new WeakMap();
@@ -1536,22 +2186,32 @@ class SchemeView {
     this.saveTimer = 0;
     this.saving = null;
     this.element = element("div", "view scheme-view");
-    const toolbar = element("div", "view-toolbar");
+    const toolbar = element("div", "view-toolbar scheme-toolbar");
+    const textButton = (glyph, label, title, action) => {
+      const button = element("button", "text-button");
+      button.type = "button";
+      button.title = title;
+      button.append(icon(glyph), label);
+      button.addEventListener("click", action);
+      return button;
+    };
+    const group = (title, ...items) => {
+      const box = element("div", "toolbar-group");
+      box.setAttribute("role", "group");
+      box.setAttribute("aria-label", title);
+      box.append(...items);
+      return box;
+    };
     this.undoButton = keybindings.tip(iconButton("discard", "Undo", () => this.history.undo()), "Undo", "scheme.undo");
     this.redoButton = keybindings.tip(iconButton("redo", "Redo", () => this.history.redo()), "Redo", "scheme.redo");
     this.deleteButton = keybindings.tip(iconButton("trash", "Delete Selected", () => this.removeSelected()),
       "Delete Selected", "scheme.delete");
+    this.renameButton = keybindings.tip(iconButton("edit", "Rename Block", () => this.renameSelected()),
+      "Rename the Block in Place", "scheme.rename");
     this.configButton = iconButton("settings", "Configure Block…", () => this.configureSelected());
-    const arrange = element("button", "text-button");
-    arrange.type = "button";
-    arrange.title = "Arrange the blocks from left to right by their links";
-    arrange.append(icon("type-hierarchy"), "Arrange");
-    arrange.addEventListener("click", () => this.arrange());
-    const blocks = element("button", "text-button");
-    blocks.type = "button";
-    blocks.title = "Show the palette of blocks";
-    blocks.append(icon("circuit-board"), "Blocks");
-    blocks.addEventListener("click", () => showSide("blocks"));
+    this.typesButton = iconButton("tag", "Types on the Links", () => setSchemeOption("labels", !schemeOptions.labels));
+    this.typesButton.title = "Write the type of the data on every link (off: on the link under the mouse only)";
+    this.typesButton.setAttribute("aria-pressed", String(schemeOptions.labels));
     this.status = element("span", "scheme-status");
     this.watch = element("select", "scheme-watch");
     this.watch.title = "Show what the outputs of the blocks of a running robot of this scheme hold";
@@ -1565,30 +2225,33 @@ class SchemeView {
     this.watchSignature = null;
     this.watchTimer = 0;
     this.watchBusy = false;
-    this.copyButton = element("button", "text-button");
-    this.copyButton.type = "button";
-    this.copyButton.title = "Copy the scheme to your schemes to change it";
-    this.copyButton.append(icon("copy"), "Copy to My Schemes");
+    this.values = new Map();
+    this.copyButton = textButton("copy", "Copy to My Schemes", "Copy the scheme to your schemes to change it",
+      () => openCopySchemeDialog(this.params.name));
     this.copyButton.hidden = true;
-    this.copyButton.addEventListener("click", () => openCopySchemeDialog(this.params.name));
-    this.saveButton = element("button", "text-button");
-    this.saveButton.type = "button";
-    this.saveButton.title = `Save the scheme to a file (${SCHEME_FILE_EXTENSION})`;
-    this.saveButton.append(icon("save"), "Save");
-    this.saveButton.addEventListener("click", () => this.saveFile());
-    this.loadButton = element("button", "text-button");
-    this.loadButton.type = "button";
-    this.loadButton.title = `Load a scheme file (${SCHEME_FILE_EXTENSION}) in place of these blocks: Undo brings ` +
-      "them back";
-    this.loadButton.append(icon("folder-opened"), "Load");
-    this.loadButton.addEventListener("click", () => this.loadFile());
+    this.saveButton = textButton("save", "Save", `Save the scheme to a file (${SCHEME_FILE_EXTENSION})`,
+      () => this.saveFile());
+    this.loadButton = textButton("folder-opened", "Load", `Load a scheme file (${SCHEME_FILE_EXTENSION}) in place ` +
+      "of these blocks: Undo brings them back", () => this.loadFile());
     this.notice = "";
     this.noticeTimer = 0;
     this.replacing = false;
-    toolbar.append(blocks, arrange, iconButton("screen-full", "Fit to Window", () => this.fit()), this.copyButton,
-      element("span", "toolbar-separator"), this.saveButton, this.loadButton, element("span", "toolbar-separator"),
-      this.undoButton, this.redoButton, this.configButton, this.deleteButton, element("span", "toolbar-spacer"),
-      this.watch, this.status);
+    this.editor = null;
+    this.picked = null;
+    this.nameTimer = 0;
+    this.hinted = "";
+    this.legendSignature = "";
+    // NOTE: The buttons stand in groups by what they act on, in the order of the work: the palette, the file of the
+    // scheme, the last change, the chosen block, the picture.
+    this.groups = [
+      group("Palette", textButton("circuit-board", "Blocks", "Show the palette of blocks", () => showSide("blocks"))),
+      group("File", this.copyButton, this.saveButton, this.loadButton),
+      group("Edit", this.undoButton, this.redoButton, this.deleteButton),
+      group("Block", this.renameButton, this.configButton),
+      group("View", textButton("type-hierarchy", "Arrange", "Arrange the blocks from left to right by their links",
+        () => this.arrange()), iconButton("screen-full", "Fit to Window", () => this.fit()), this.typesButton),
+    ];
+    toolbar.append(...this.groups, element("span", "toolbar-spacer"), this.watch, this.status);
     this.canvas = element("div", "scheme-canvas");
     this.surface = element("div", "scheme-surface");
     this.minimap = element("div", "scheme-minimap");
@@ -1628,7 +2291,10 @@ class SchemeView {
     show.type = "button";
     show.addEventListener("click", () => showSide("blocks"));
     this.empty.append(show);
-    this.canvas.append(this.surface, this.empty, this.bars.x.track, this.bars.y.track, this.minimap, this.controls);
+    this.legend = element("div", "scheme-legend");
+    this.legend.hidden = true;
+    this.canvas.append(this.surface, this.empty, this.bars.x.track, this.bars.y.track, this.legend, this.minimap,
+      this.controls);
     this.canvas.addEventListener("pointermove", () => this.showBars());
     this.element.append(toolbar, this.canvas);
     this.element.addEventListener("pointerdown", () => {
@@ -1643,8 +2309,12 @@ class SchemeView {
     if (this.readOnly) {
       this.element.classList.add("read-only");
       this.copyButton.hidden = false;
-      for (const button of [this.undoButton, this.redoButton, this.deleteButton, this.loadButton]) {
+      for (const button of [this.undoButton, this.redoButton, this.deleteButton, this.loadButton,
+        this.renameButton]) {
         button.hidden = true;
+      }
+      for (const box of this.groups) {
+        box.hidden = [...box.children].every((item) => item.hidden);
       }
       this.configButton.title = "Show the Block…";
     }
@@ -1736,6 +2406,7 @@ class SchemeView {
 
   showValues(state, failure) {
     const values = new Map(((state && state.ports) || []).map((item) => [item.port, item.value]));
+    this.values = values;
     for (const node of this.graph.getNodes()) {
       const block = node.getData().id;
       for (const port of node.getPorts()) {
@@ -1834,7 +2505,13 @@ class SchemeView {
     this.graph.on("translate", () => this.moved());
     this.graph.on("history:change", () => this.sync());
     this.graph.on("selection:changed", () => this.sync());
-    this.graph.on("edge:connected", ({ edge }) => this.narrow(edge));
+    this.graph.on("edge:connected", ({ edge }) => {
+      this.narrow(edge);
+      this.paintLink(edge);
+    });
+    this.graph.on("edge:added", ({ edge }) => this.paintLink(edge));
+    this.graph.on("edge:change:source", ({ edge }) => this.paintLink(edge));
+    this.graph.on("node:change:position", () => this.calm());
     this.graph.on("edge:removed", ({ edge }) => this.widen(edge));
     this.graph.on("cell:added", () => this.changed());
     this.graph.on("cell:removed", () => this.changed());
@@ -1851,7 +2528,36 @@ class SchemeView {
         this.hover(null);
       }
     });
-    this.graph.on("node:dblclick", ({ node }) => openConfDialog(this, node));
+    // NOTE: A click on a value of a block changes it in place. A click on the name of the block that is selected
+    // already renames it in place, as a second slow click does in a file manager: it waits to see that the click
+    // is not the half of a double click. A double click anywhere on a block opens Configure Block with all its
+    // values.
+    this.graph.on("node:click", ({ e, node }) => {
+      const chip = e.target.closest ? e.target.closest("[data-conf]") : null;
+      clearTimeout(this.nameTimer);
+      if (chip) {
+        this.editConf(node, chip.getAttribute("data-conf"));
+      } else if (this.picked === node && e.target.closest && e.target.closest("[data-edit]")) {
+        this.nameTimer = setTimeout(() => this.alive && this.graph.hasCell(node) ? this.editName(node) : null,
+          SCHEME_SLOW_CLICK);
+      }
+    });
+    this.graph.on("node:dblclick", ({ node }) => {
+      clearTimeout(this.nameTimer);
+      if (!this.editor) {
+        openConfDialog(this, node);
+      }
+    });
+    this.surface.addEventListener("mouseover", (event) => this.hint(event));
+    this.surface.addEventListener("mouseleave", () => {
+      this.hinted = "";
+      hintCard.hide(this);
+    });
+    this.surface.addEventListener("mousedown", () => {
+      const cells = this.selection.getSelectedCells();
+      this.picked = cells.length === 1 ? cells[0] : null;
+      hintCard.hide(this);
+    }, true);
     this.graph.on("node:contextmenu", ({ e, node }) => this.menu(e, () => this.nodeMenu(node)));
     this.graph.on("edge:contextmenu", ({ e, edge }) => this.menu(e, () => [
       { label: "Delete Link", disabled: this.readOnly, action: () => this.graph.removeCells([edge]) }]));
@@ -1888,6 +2594,8 @@ class SchemeView {
     return [
       { label: this.readOnly ? "Show Configuration…" : "Configure…",
         disabled: !variant || variant.conf.length === 0, action: () => openConfDialog(this, node) },
+      { label: "Rename", shortcut: keybindings.label("scheme.rename"), disabled: this.readOnly,
+        action: () => this.editName(node) },
       "-",
       { label: "Delete", shortcut: keybindings.label("scheme.delete"), disabled: this.readOnly,
         action: () => this.graph.removeCells(this.selection.isSelected(node) ?
@@ -1955,35 +2663,29 @@ class SchemeView {
   createNode(record) {
     const block = synapse.block(record.block);
     const variant = block ? synapse.variant(block, record.type) || block.variants[0] : null;
-    const open = !!block && synapseGeneric(block) && !record.type;
     const conf = Object.assign({}, variant ? synapseDefaults(variant) : {}, record.conf || {});
-    const inputs = variant ? variant.in : [];
-    const outputs = variant ? variant.out : [];
-    const rows = Math.max(inputs.length, outputs.length, 1);
-    const summary = variant ? synapseSummary(variant, conf) : ["missing block"];
-    const foot = SCHEME_HEAD + rows * SCHEME_ROW;
-    const height = foot + (summary.length ? summary.length * SCHEME_LINE + SCHEME_GAP + 2 : SCHEME_GAP);
-    const port = (group, item, index) => {
-      const type = open ? synapseOpenType(variant, item.type) : item.type;
-      return { id: `${group}:${item.name}`, group, args: { x: group === "in" ? 0 : SCHEME_WIDTH,
-        y: SCHEME_HEAD + SCHEME_ROW * index + SCHEME_ROW / 2 }, data: { type },
-        attrs: { circle: { style: { fill: synapseTone(type) } }, text: { text: item.name } } };
-    };
-    const tone = block ? synapseGroup(block.group).tone : "var(--error-color)";
-    const title = block ? synapseTitle(block, record.type) : record.block;
-    const head = schemeHead(title, record.id);
+    const look = schemeLook(record);
     return this.graph.createNode({
-      shape: "scheme-block", x: record.x || 0, y: record.y || 0, width: SCHEME_WIDTH, height,
-      attrs: {
-        head: { style: { fill: tone } },
-        title: { text: title },
-        name: { text: head.text, refX: head.x },
-        summary: { text: summary.join("\n"), refY: foot + 2 },
-      },
-      ports: { items: [...inputs.map((item, index) => port("in", item, index)),
-        ...outputs.map((item, index) => port("out", item, index))] },
+      shape: "scheme-block", x: record.x || 0, y: record.y || 0, width: look.width, height: look.height,
+      markup: look.markup, attrs: look.attrs, ports: { items: look.ports },
       data: { id: record.id, block: record.block, type: record.type || "", conf },
     });
+  }
+
+  // NOTE: A block that changed (its type by a link, a value, its name) keeps its node and takes the new look: the
+  // size, the texts, the types and the colors of the ports.
+  relook(node, record) {
+    const look = schemeLook(record);
+    node.setData({ id: record.id, block: record.block, type: record.type || "", conf: record.conf || {} },
+      { overwrite: true });
+    node.resize(look.width, look.height);
+    node.attr(look.attrs);
+    for (const port of look.ports) {
+      if (node.hasPort(port.id)) {
+        node.setPortProp(port.id, "data", port.data);
+        node.setPortProp(port.id, "attrs/circle/style/fill", port.attrs.circle.style.fill);
+      }
+    }
   }
 
   newRecord(base) {
@@ -2102,28 +2804,470 @@ class SchemeView {
   }
 
   retype(node, type) {
-    const record = Object.assign({}, node.getData(), { type });
-    const fresh = this.createNode(Object.assign({}, record, node.getPosition()));
     this.graph.startBatch("retype");
-    node.setData({ type }, { overwrite: false });
-    node.attr("title/text", fresh.attr("title/text"));
-    node.attr("name/text", fresh.attr("name/text"));
-    node.attr("name/refX", fresh.attr("name/refX"));
-    for (const port of fresh.getPorts()) {
-      node.setPortProp(port.id, "data", port.data);
-      node.setPortProp(port.id, "attrs/circle/style/fill", port.attrs.circle.style.fill);
-    }
+    this.relook(node, Object.assign({}, node.getData(), { type }));
     this.graph.stopBatch("retype");
+    for (const edge of this.graph.getConnectedEdges(node, { outgoing: true })) {
+      this.paintLink(edge);
+    }
   }
 
   setConf(node, conf) {
-    const record = node.getData();
-    const fresh = this.createNode(Object.assign({}, record, { conf }));
     this.graph.startBatch("conf");
-    node.setData(Object.assign({}, record, { conf }), { overwrite: true });
-    node.resize(SCHEME_WIDTH, fresh.getSize().height);
-    node.attr("summary/text", fresh.attr("summary/text"));
+    this.relook(node, Object.assign({}, node.getData(), { conf }));
     this.graph.stopBatch("conf");
+  }
+
+  // NOTE: The name of a block is its identity on the scheme: the links, the values of a watched robot and the
+  // switches of the chart name the block by it.
+  rename(node, id) {
+    const record = node.getData();
+    if (id === record.id) {
+      return;
+    } else if (!SCHEME_BLOCK_NAME.test(id)) {
+      throw new Error("A letter, then letters, digits and underscores, up to 32.");
+    } else if (this.graph.getNodes().some((other) => other !== node && other.getData().id === id)) {
+      throw new Error(`The block "${id}" is on the scheme already.`);
+    }
+    this.graph.startBatch("rename");
+    this.relook(node, Object.assign({}, record, { id }));
+    this.graph.stopBatch("rename");
+  }
+
+  // NOTE: A link has the color of the type it carries, the color of its ports; a link of a series (Array) is
+  // thicker than a link of one value. The type itself is written on the link under the mouse, or on the first link
+  // of every output when Settings, Schemes says so (relabel).
+  linkPort(edge) {
+    const source = edge.getSourceCell();
+    const id = edge.getSourcePortId();
+    return source && id && source.hasPort(id) ? source.getPort(id) : null;
+  }
+
+  paintLink(edge) {
+    const port = this.linkPort(edge);
+    if (!port || !this.graph.hasCell(edge)) {
+      return;
+    }
+    const tone = synapseTone(port.data.type);
+    edge.attr({ line: { style: `stroke: ${tone}`,
+      strokeWidth: schemeOptions.thick && synapseArray(port.data.type) ? SCHEME_LINK_WIDTH.many : SCHEME_LINK_WIDTH.one,
+      targetMarker: edge === this.hovered ? { name: "block", width: 7, height: 6, class: "scheme-marker-hover" } :
+        { name: "block", width: 7, height: 6, style: `fill: ${tone}; stroke: ${tone}` } } }, SCHEME_PAINT);
+  }
+
+  relabel() {
+    const nets = new Set();
+    for (const edge of this.graph.getEdges()) {
+      const port = this.linkPort(edge);
+      const net = `${edge.getSourceCellId()}/${edge.getSourcePortId()}`;
+      const linked = !!port && !!edge.getTargetCellId();
+      const wanted = linked && (edge === this.hovered || schemeOptions.labels && !nets.has(net));
+      const text = wanted ? synapseShort(port.data.type) : "";
+      const labels = edge.getLabels();
+      const shown = labels.length ? labels[0].attrs.text.text : "";
+      if (linked && schemeOptions.labels) {
+        nets.add(net);
+      }
+      if (text !== shown) {
+        edge.setLabels(text ? [{ position: 0.5,
+          markup: [{ tagName: "rect", selector: "box", className: "scheme-link-label-box" },
+            { tagName: "text", selector: "text", className: "scheme-link-label" }],
+          attrs: { text: { text, textAnchor: "middle", textVerticalAnchor: "middle" },
+            box: { ref: "text", refWidth: "100%", refHeight: "100%", refX: -6, refY: -3, refWidth2: 12,
+              refHeight2: 6, rx: 9, ry: 9, style: `stroke: ${synapseTone(port.data.type)}` } } }] : [], SCHEME_PAINT);
+      }
+    }
+  }
+
+  // NOTE: The legend names the types of the ports of the scheme by their colors, a series with a thick line.
+  updateLegend() {
+    const types = new Map();
+    for (const node of this.graph.getNodes()) {
+      for (const port of node.getPorts()) {
+        const short = synapseShort(port.data.type);
+        if (!/\b[TUVW]\b/.test(short) && !types.has(short)) {
+          types.set(short, port.data.type);
+        }
+      }
+    }
+    const signature = schemeOptions.legend ? [...types.keys()].join("|") + schemeOptions.thick : "";
+    this.legend.hidden = this.loading || !schemeOptions.legend || types.size === 0;
+    if (signature === this.legendSignature) {
+      return;
+    }
+    this.legendSignature = signature;
+    const items = [...types].slice(0, SCHEME_LEGEND).map(([short, type]) => {
+      const item = element("span", "scheme-legend-item");
+      const line = element("span", schemeOptions.thick && synapseArray(type) ? "scheme-legend-line many" :
+        "scheme-legend-line");
+      line.style.background = synapseTone(type);
+      item.append(line, short);
+      return item;
+    });
+    if (types.size > SCHEME_LEGEND) {
+      items.push(element("span", "scheme-legend-item", `+${types.size - SCHEME_LEGEND} more`));
+    }
+    this.legend.replaceChildren(...items);
+  }
+
+  // NOTE: A switch of Settings, Schemes: the shapes are built with the blocks, so the scheme is built again from
+  // what it holds (the steps of Undo are lost); the other switches only paint.
+  syncOptions(name) {
+    if (this.loading) {
+      return;
+    }
+    this.typesButton.setAttribute("aria-pressed", String(schemeOptions.labels));
+    if (name === "shapes") {
+      this.closeEditor();
+      const scheme = this.serialize();
+      this.loading = true;
+      this.selection.clean();
+      this.hovered = null;
+      this.build(scheme);
+      this.loading = false;
+      this.history.clean();
+      this.sync();
+      return;
+    }
+    for (const edge of this.graph.getEdges()) {
+      this.paintLink(edge);
+    }
+    this.relabel();
+    this.updateLegend();
+  }
+
+  // NOTE: The hint of the scheme: the mouse rests on a port, on a value, on a block or on a link. X6 does not tell
+  // mouseenter of cells here, so the target is found from the element under the mouse. A press hides the card and
+  // it does not come back until the mouse goes to another target.
+  hint(event) {
+    const target = event.target instanceof Element ? event.target : null;
+    const view = target && event.buttons === 0 && !this.editor ? this.graph.findViewByElem(target) : null;
+    let key = "";
+    let place = null;
+    let build = null;
+    if (view && view.cell.isNode()) {
+      const node = view.cell;
+      const port = target.closest(".x6-port");
+      const magnet = port ? port.querySelector("[port]") : null;
+      const chip = target.closest("[data-conf]");
+      if (magnet) {
+        const id = magnet.getAttribute("port");
+        key = `${node.id}/${id}`;
+        place = () => magnet.getBoundingClientRect();
+        build = () => this.portHint(node, id);
+      } else if (chip) {
+        key = `${node.id}#${chip.getAttribute("data-conf")}`;
+        place = () => chip.getBoundingClientRect();
+        build = () => this.valueHint(node, chip.getAttribute("data-conf"));
+      } else {
+        key = node.id;
+        place = () => view.container.querySelector(".scheme-block-body").getBoundingClientRect();
+        build = () => this.blockHint(node);
+      }
+    } else if (view && view.cell.isEdge()) {
+      const point = { left: event.clientX, right: event.clientX, top: event.clientY, bottom: event.clientY + 12 };
+      key = view.cell.id;
+      place = () => point;
+      build = () => this.linkHint(view.cell);
+    }
+    if (key !== this.hinted) {
+      this.hinted = key;
+      if (key) {
+        hintCard.wait(this, place, () => this.alive && this.graph.hasCell(view.cell) ? build() : null);
+      } else {
+        hintCard.hide(this);
+      }
+    }
+  }
+
+  // NOTE: Whatever moves the picture (a drag of a block, the wheel, a pan) takes the hint and the field of an edit
+  // in place away: they would stand where the block was.
+  calm() {
+    hintCard.hide(this);
+    this.closeEditor();
+  }
+
+  linkedFrom(node, id) {
+    const edge = this.graph.getConnectedEdges(node, { incoming: true }).find((item) => item.getTargetPortId() === id);
+    const source = edge ? edge.getSourceCell() : null;
+    return source ? `${source.getData().id}.${edge.getSourcePortId().slice(4)}` : "";
+  }
+
+  linkedTo(node, id) {
+    return this.graph.getConnectedEdges(node, { outgoing: true }).filter((item) => item.getSourcePortId() === id &&
+      item.getTargetCell()).map((item) => `${item.getTargetCell().getData().id}.${item.getTargetPortId().slice(3)}`);
+  }
+
+  held(node, id) {
+    const key = `${node.getData().id}.Out.${id.slice(4)}`;
+    return this.values.has(key) ? schemeValue(this.values.get(key)) : "";
+  }
+
+  blockHint(node) {
+    const record = node.getData();
+    const block = synapse.block(record.block);
+    if (!block) {
+      return [hintHead(icon("warning", "hint-icon"), record.block, record.id),
+        hintText("The program does not know this block any more. It stays on the scheme as it was saved.")];
+    }
+    const variant = synapse.variant(block, record.type) || block.variants[0];
+    const parts = [hintHead(blockIcon(block), synapseTitle(block, record.type),
+      `${record.id} · ${synapseGroup(block.group).title} · ${synapseBase(block)}`)];
+    const row = (group) => (port) => {
+      const name = port.id.slice(group.length + 1);
+      const from = group === "in" ? this.linkedFrom(node, port.id) : "";
+      const links = group === "out" ? this.linkedTo(node, port.id) : [];
+      const value = group === "out" ? this.held(node, port.id) : "";
+      const idle = port.data.optional ? "optional, not linked" : "not linked";
+      const goes = links.length === 1 ? `→ ${links[0]}` : links.length ? `→ ${links.length} links` : "not linked";
+      const note = group === "in" ? (from ? `← ${from}` : idle) :
+        [value ? `= ${value}` : "", goes].filter(Boolean).join(" · ");
+      return [name, synapseShort(port.data.type), synapseTone(port.data.type), note];
+    };
+    const ports = node.getPorts();
+    if (block.description) {
+      parts.push(hintText(block.description));
+    }
+    if (ports.some((port) => port.group === "in")) {
+      parts.push(hintList("Inputs", ports.filter((port) => port.group === "in").map(row("in"))));
+    }
+    if (ports.some((port) => port.group === "out")) {
+      parts.push(hintList("Outputs", ports.filter((port) => port.group === "out").map(row("out"))));
+    }
+    if (variant.conf.length !== 0) {
+      parts.push(hintList("Values", variant.conf.map((item) => {
+        const value = record.conf[item.name] !== undefined ? record.conf[item.name] : item.default;
+        return [item.name, String(value) === "" ? "—" : String(value), "",
+          value === item.factory ? "" : `factory ${item.factory === "" ? "—" : item.factory}`];
+      })));
+    }
+    if (synapseGeneric(block) && !record.type) {
+      parts.push(hintText(`The type comes from the first link: ${block.variants.map(synapseVariantName).join(", ")}.`));
+    }
+    parts.push(hintKeys(this.readOnly ? "A standard scheme is read-only: copy it to change it. A double click " +
+      "shows the values." : "A click on a value changes it in place, F2 renames the block. A double click " +
+      "configures it."));
+    return parts;
+  }
+
+  portHint(node, id) {
+    const record = node.getData();
+    const block = synapse.block(record.block);
+    const port = node.getPort(id);
+    const input = port.group === "in";
+    const name = id.slice(input ? 3 : 4);
+    const dot = element("span", "hint-port");
+    dot.style.background = synapseTone(port.data.type);
+    const parts = [hintHead(dot, `${record.id}.${name}`, `${input ? "Input" : "Output"} of ` +
+      `${block ? synapseTitle(block, record.type) : record.block}`)];
+    const rows = [["Type", synapseShort(port.data.type), synapseTone(port.data.type), ""]];
+    if (input) {
+      const from = this.linkedFrom(node, id);
+      rows.push(["Link", from ? `from ${from}` : port.data.optional ? "none (optional)" : "none", "", ""]);
+    } else {
+      const links = this.linkedTo(node, id);
+      rows.push(["Links", links.length ? `to ${links.join(", ")}` : "none", "", ""]);
+      if (this.held(node, id)) {
+        rows.push(["Holds", this.held(node, id), "", ""]);
+      }
+    }
+    parts.push(hintList(input ? "Input" : "Output", rows));
+    if (block && /\b[TUVW]\b/.test(synapseShort(port.data.type))) {
+      const takes = [...new Set(block.variants.map((variant) => (input ? variant.in : variant.out)
+        .find((item) => item.name === name)).filter(Boolean).map((item) => synapseShort(item.type)))];
+      parts.push(hintText(`${input ? "Takes" : "Gives"} ${takes.join(", ")}: the first link sets the type.`));
+    }
+    if (!this.readOnly) {
+      parts.push(hintKeys(input ? "An input takes one link, from an output of its type." :
+        "Drag from the output to an input of its type; it feeds any number of inputs."));
+    }
+    return parts;
+  }
+
+  valueHint(node, name) {
+    const record = node.getData();
+    const block = synapse.block(record.block);
+    const variant = block ? synapse.variant(block, record.type) || block.variants[0] : null;
+    const item = variant ? variant.conf.find((field) => field.name === name) : null;
+    if (!item) {
+      return null;
+    }
+    const value = record.conf[name] !== undefined ? record.conf[name] : item.default;
+    const parts = [hintHead(icon("settings", "hint-icon"), `${item.name} = ${String(value) === "" ? "—" : value}`,
+      `Value of ${record.id} · ${confHint(item)}`)];
+    if (item.choices) {
+      parts.push(hintText(`One of ${item.choices.join(", ")}.`));
+    }
+    if (!this.readOnly) {
+      parts.push(hintKeys(item.kind === "bool" && !item.choices ? "A click switches it." :
+        "A click changes it in place: Enter takes it, Escape leaves it, Tab goes to the next value."));
+    }
+    return parts;
+  }
+
+  linkHint(edge) {
+    const port = this.linkPort(edge);
+    const source = edge.getSourceCell();
+    const target = edge.getTargetCell();
+    if (!port || !source || !target) {
+      return null;
+    }
+    const dot = element("span", "hint-port");
+    dot.style.background = synapseTone(port.data.type);
+    const rows = [["Type", synapseShort(port.data.type), synapseTone(port.data.type),
+      synapseArray(port.data.type) ? "a series" : "one value"]];
+    if (this.held(source, edge.getSourcePortId())) {
+      rows.push(["Holds", this.held(source, edge.getSourcePortId()), "", ""]);
+    }
+    const parts = [hintHead(dot, `${source.getData().id}.${edge.getSourcePortId().slice(4)} → ` +
+      `${target.getData().id}.${edge.getTargetPortId().slice(3)}`, "Link"), hintList("Data", rows)];
+    if (!this.readOnly) {
+      parts.push(hintKeys("A click selects the link, Delete removes it."));
+    }
+    return parts;
+  }
+
+  // NOTE: The field of an edit in place stands over the text it changes: a list for a choice, a text field for the
+  // rest. Enter (or a choice, or a click elsewhere) takes the value, Escape leaves it, Tab takes it and goes on to
+  // the next one. A value that cannot be taken stays in the field with the reason under it.
+  edit(options) {
+    this.closeEditor();
+    hintCard.hide();
+    const frame = this.canvas.getBoundingClientRect();
+    const box = element("div", "scheme-edit");
+    const control = options.choices ? selectOf(options.choices, options.text) : inputOf("text", options.text);
+    const error = element("div", "scheme-edit-error");
+    const width = Math.max(Math.round(options.rect.width) + 32, options.choices ? 112 : 96);
+    control.classList.add("compact");
+    control.setAttribute("aria-label", options.label);
+    box.append(control, error);
+    box.style.left = `${Math.round(Math.max(4, Math.min(options.rect.left - frame.left - 8,
+      frame.width - width - 4)))}px`;
+    box.style.top = `${Math.round(options.rect.top - frame.top + options.rect.height / 2 - 12)}px`;
+    box.style.width = `${width}px`;
+    this.canvas.append(box);
+    let done = false;
+    const finish = (take, step, quiet) => {
+      if (done) {
+        return;
+      }
+      if (take) {
+        try {
+          options.apply(control.value);
+        } catch (reason) {
+          if (!quiet) {
+            error.textContent = reason.message;
+            control.classList.add("invalid");
+            control.focus();
+            return;
+          }
+        }
+      }
+      // NOTE: The keys of the scheme (Undo, Delete, F2) work while the focus is on it: it goes back there.
+      const focused = box.contains(document.activeElement);
+      done = true;
+      this.editor = null;
+      box.remove();
+      if (focused) {
+        this.graph.container.focus({ preventScroll: true });
+      }
+      if (take && step && options.next) {
+        options.next(step);
+      }
+    };
+    control.addEventListener("keydown", (event) => {
+      event.stopPropagation();
+      if (event.key === "Enter") {
+        event.preventDefault();
+        finish(true, 0, false);
+      } else if (event.key === "Escape") {
+        event.preventDefault();
+        finish(false, 0, true);
+      } else if (event.key === "Tab") {
+        event.preventDefault();
+        finish(true, event.shiftKey ? -1 : 1, false);
+      }
+    });
+    control.addEventListener("input", () => {
+      error.textContent = "";
+      control.classList.remove("invalid");
+    });
+    if (options.choices) {
+      control.addEventListener("change", () => finish(true, 0, false));
+    }
+    control.addEventListener("blur", () => finish(true, 0, true));
+    for (const name of ["mousedown", "dblclick", "wheel", "contextmenu"]) {
+      box.addEventListener(name, (event) => event.stopPropagation());
+    }
+    this.editor = { box, close: () => finish(false, 0, true) };
+    control.focus();
+    if (control.select) {
+      control.select();
+    }
+  }
+
+  closeEditor() {
+    if (this.editor) {
+      this.editor.close();
+    }
+  }
+
+  textOf(node, selector) {
+    const view = this.graph.findViewByCell(node);
+    return view ? view.container.querySelector(selector) : null;
+  }
+
+  editConf(node, name) {
+    const record = node.getData();
+    const block = synapse.block(record.block);
+    const variant = block ? synapse.variant(block, record.type) || block.variants[0] : null;
+    const item = variant ? variant.conf.find((field) => field.name === name) : null;
+    const chip = this.textOf(node, `[data-conf="${name}"]`);
+    if (this.readOnly || this.loading || !item || !chip) {
+      return;
+    }
+    const value = record.conf[name] !== undefined ? record.conf[name] : item.default;
+    if (item.kind === "bool" && !item.choices) {
+      this.setConf(node, Object.assign({}, record.conf, { [name]: !value }));
+      return;
+    }
+    this.edit({
+      rect: chip.getBoundingClientRect(), text: String(value), choices: item.choices || null,
+      label: `${item.name} of ${record.id}`,
+      apply: (text) => {
+        const next = confValue(item, text);
+        if (next !== value) {
+          this.setConf(node, Object.assign({}, node.getData().conf, { [name]: next }));
+        }
+      },
+      // NOTE: X6 draws the changed block on the next frame: the next value is there after it.
+      next: (step) => requestAnimationFrame(() => requestAnimationFrame(() => {
+        const conf = node.getData().conf;
+        const names = variant.conf.filter((field) => field.name === name ||
+          schemeShown(field, conf[field.name] !== undefined ? conf[field.name] : field.default))
+          .map((field) => field.name);
+        const other = names[(names.indexOf(name) + step + names.length) % names.length];
+        if (this.alive && this.graph.hasCell(node) && other !== name) {
+          this.editConf(node, other);
+        }
+      })),
+    });
+  }
+
+  editName(node) {
+    const name = this.textOf(node, "[data-edit]");
+    if (this.readOnly || this.loading || !name) {
+      return;
+    }
+    this.edit({ rect: name.getBoundingClientRect(), text: node.getData().id, choices: null,
+      label: `Name of the block ${node.getData().id}`, apply: (text) => this.rename(node, text.trim()) });
+  }
+
+  renameSelected() {
+    const nodes = this.selection.getSelectedCells().filter((cell) => cell.isNode());
+    if (nodes.length === 1) {
+      this.editName(nodes[0]);
+    }
   }
 
   refreshBlocks() {
@@ -2197,6 +3341,7 @@ class SchemeView {
             view.update();
           }
         }
+        this.relabel();
       });
     }
   }
@@ -2268,15 +3413,16 @@ class SchemeView {
     if (edge === this.hovered) {
       return;
     }
-    for (const [cell, on] of [[this.hovered, false], [edge, true]]) {
+    const old = this.hovered;
+    this.hovered = edge;
+    for (const [cell, on] of [[old, false], [edge, true]]) {
       const view = cell && this.graph.hasCell(cell) ? this.graph.findViewByCell(cell) : null;
       if (view) {
         view.container.classList.toggle("scheme-link-hover", on);
-        cell.attr("line/targetMarker", Object.assign({ name: "block", width: 7, height: 6 },
-          on ? { class: "scheme-marker-hover" } : {}), { scheme: "hover" });
+        this.paintLink(cell);
       }
     }
-    this.hovered = edge;
+    this.relabel();
   }
 
   // NOTE: X6 fits into the size it was given last: a fit asked while the canvas has no size waits for it,
@@ -2317,6 +3463,7 @@ class SchemeView {
     this.zoomOut.disabled = scale <= SCHEME_ZOOM.min + 0.001;
     this.zoomIn.disabled = scale >= SCHEME_ZOOM.max - 0.001;
     this.zoomReset.disabled = Math.abs(scale - 1) < 0.001;
+    this.calm();
     this.scheduleBars();
     this.showBars();
   }
@@ -2449,6 +3596,8 @@ class SchemeView {
     this.redoButton.disabled = !this.history.canRedo();
     this.deleteButton.disabled = selected.length === 0;
     this.configButton.disabled = selected.filter((cell) => cell.isNode()).length !== 1;
+    this.renameButton.disabled = this.configButton.disabled;
+    this.updateLegend();
     this.empty.hidden = this.loading || nodes !== 0;
     this.minimap.hidden = nodes === 0;
     this.controls.hidden = nodes === 0;
@@ -2589,8 +3738,11 @@ class SchemeView {
       this.save();
     }
     this.alive = false;
+    this.closeEditor();
+    hintCard.hide(this);
     clearInterval(this.watchTimer);
     clearTimeout(this.noticeTimer);
+    clearTimeout(this.nameTimer);
     this.stop.forEach((stop) => stop());
     if (this.subscription) {
       this.subscription.dispose();

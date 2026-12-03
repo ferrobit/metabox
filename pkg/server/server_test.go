@@ -1044,8 +1044,8 @@ func TestNewHandler_Synapse(t *testing.T) {
 		require.Contains(t, body, `{"place":"block 'abs'","text":"unknown block 'math.Abs'"}`)
 		status, body = doRequest(t, "POST", server.URL+"/api/synapse/parse", `{`)
 		require.Equal(t, http.StatusOK, status)
-		require.Equal(t, `{"scheme":null,"problems":[{"place":"line 1, column 1",`+
-			`"text":"unexpected end of JSON input"}]}`+"\n", body)
+		require.Contains(t, body, `{"scheme":null,"problems":[{"place":"line 1, column 1",`)
+		require.Contains(t, body, `"text":"invalid JSON`)
 	}
 	{
 		status, _ := doRequest(t, "PUT", schemes+"/broken", `{"blocks":[{"id":"x"}]}`)

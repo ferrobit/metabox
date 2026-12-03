@@ -3,6 +3,7 @@
 const SETTINGS_SECTIONS = [
   { id: "appearance", label: "Appearance", icon: "paintcan", build: buildAppearanceSettings },
   { id: "charts", label: "Charts", icon: "graph-line", build: buildChartSettings },
+  { id: "schemes", label: "Schemes", icon: "type-hierarchy-sub", build: buildSchemeSettings },
   { id: "providers", label: "Providers", icon: "organization", build: buildProviderSettings },
   { id: "terminals", label: "Terminals", icon: "plug", build: buildTerminalSettings },
   { id: "database", label: "Database", icon: "database", build: buildDatabaseSettings },
@@ -919,6 +920,30 @@ function settingsFacts(parts) {
 
 // NOTE: The demo is switched in the model (desk.setDemo); the workbench follows its event. The two lists
 // say what the switch takes away and what stays, because that is what it is used for: to see what works.
+// NOTE: The switches of the scheme editor (SCHEME_SWITCHES of synapse.js) are kept in this browser like the
+// options of the charts; every open scheme takes a change at once.
+function buildSchemeSettings(page) {
+  const row = (name) => {
+    const [, label, about] = SCHEME_SWITCHES.find((entry) => entry[0] === name);
+    const control = element("button", "switch");
+    control.type = "button";
+    control.dataset.option = name;
+    control.setAttribute("role", "switch");
+    control.setAttribute("aria-label", label);
+    control.setAttribute("aria-checked", String(schemeOptions[name]));
+    control.addEventListener("click", () => {
+      setSchemeOption(name, !schemeOptions[name]);
+      control.setAttribute("aria-checked", String(schemeOptions[name]));
+    });
+    return settingsRow(label, about, control);
+  };
+  page.append(element("p", "settings-description", "How the scheme editor draws the blocks and the links of every " +
+    "scheme. A change applies at once."),
+  settingsCaption("link", "Links"), row("labels"), row("thick"), row("legend"),
+  settingsCaption("circuit-board", "Blocks"), row("shapes"), row("shadows"),
+  settingsCaption("comment", "Hints"), row("hints"));
+}
+
 function buildMiscSettings(page) {
   const control = element("button", "switch");
   control.type = "button";

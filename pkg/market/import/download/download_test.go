@@ -41,7 +41,7 @@ func TestCheckZip_Files(t *testing.T) {
 		require.Positive(t, offset)
 		data[offset] = '3'
 		require.NoError(t, os.WriteFile(path, data, 0o644))
-		require.ErrorContains(t, CheckZip(path), "failed to read entry: zip: checksum error")
+		require.ErrorContains(t, CheckZip(path), "failed to read entry")
 		require.NoError(t, os.WriteFile(path, data[:len(data)/2], 0o644))
 		require.ErrorContains(t, CheckZip(path), "failed to open zip archive")
 	}

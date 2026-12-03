@@ -15,6 +15,7 @@ const workbench = (() => {
     { id: "tester", icon: "beaker", title: "Tester (Ctrl+Alt+3)", side: "tester" },
     { id: "data", icon: "database", title: "Test Data (Ctrl+Alt+4)", side: "data" },
     { id: "terminals", icon: "plug", title: "Terminals (Ctrl+Alt+5)", side: "terminals" },
+    { id: "schemes", icon: "type-hierarchy-sub", title: "Schemes (Ctrl+Alt+7)", side: "schemes" },
     { id: "blocks", icon: "circuit-board", title: "Blocks (Ctrl+Alt+6)", side: "blocks" },
     { id: "spacer" },
     { id: "theme", icon: "color-mode", title: "Color Theme", menu: true },

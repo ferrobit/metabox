@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -69,15 +71,29 @@ func jsonPlace(data []byte, err error) string {
 }
 
 func jsonText(err error) string {
+	var syntax *json.SyntaxError
 	var mismatch *json.UnmarshalTypeError
-	if !errors.As(err, &mismatch) {
+	if errors.As(err, &syntax) {
+		return fmt.Sprintf("invalid JSON: %v", strings.TrimPrefix(err.Error(), "json: "))
+	} else if !errors.As(err, &mismatch) {
 		return strings.TrimPrefix(err.Error(), "json: ")
 	}
 	value, _, _ := strings.Cut(mismatch.Value, " ")
 	if mismatch.Field == "" {
 		return fmt.Sprintf("file holds %v, not a scheme", value)
 	}
-	return fmt.Sprintf("'%v' must be %v, not %v", mismatch.Field, jsonKind(mismatch.Type), value)
+	return fmt.Sprintf("'%v' must be %v, not %v", jsonField(mismatch.Field), jsonKind(mismatch.Type),
+		value)
+}
+
+// NOTE: Go 1.27 puts the index of an element of an array into the path of a field (blocks.0.x),
+// older Go does not (blocks.x). The place of a problem tells the line and the column already, so
+// the path names the fields only and reads the same with any Go.
+func jsonField(field string) string {
+	return strings.Join(slices.DeleteFunc(strings.Split(field, "."), func(part string) bool {
+		_, err := strconv.Atoi(part)
+		return err == nil
+	}), ".")
 }
 
 func jsonKind(class reflect.Type) string {

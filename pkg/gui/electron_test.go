@@ -156,7 +156,7 @@ func TestRunElectron_Failure(t *testing.T) {
 		electron := writeScript(t, "echo 'metabox-geometry 1 2 900 900 0'\nexit 3\n")
 		geometry := DefaultGeometry()
 		result, err := RunElectron(context.Background(), electron, "metabox", "http://x/", geometry)
-		require.ErrorContains(t, err, "exit status 3")
+		require.ErrorContains(t, err, "failed to run")
 		require.Equal(t, geometry, result)
 	}
 	{

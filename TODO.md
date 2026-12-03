@@ -6,6 +6,76 @@ The running plan of the current work: every request and every remark found
 on the way goes here first. Done items stay until the next commit, then
 move to the sections below.
 
+### Now: tests without foreign error texts (2026-12-03)
+
+Asked (2026-12-03 01:51): rework all the Go tests. An error is checked by
+`require.ErrorContains` with a short piece of our own text: never a whole
+text, never a text of a library or of another level, and `ErrorIs` is not
+the replacement.
+
+- [x] All 43 test files read (21 124 lines, 206 `ErrorContains`).
+- [x] 15 test files changed (42 places). A chain of wrapped errors is cut
+      into pieces of one level each (`"series.New failed"` and `"failed to
+      read config"` in two lines). Texts of libraries are gone: `zip:
+      checksum error`, `exit status 3`, `503 Service Unavailable`,
+      `403 Forbidden`, the two texts of encoding/json.
+- [x] Lists of problems and of errors are checked by the place and by
+      pieces of the text (`testProblems` and `testCheck` with many texts
+      in pkg/synapse/blocks/blocks_test.go), not by `require.Equal`.
+- [x] `ParseScheme`: a syntax error of JSON starts with our `invalid
+      JSON:` (pkg/synapse/file.go, the mock of the stand too).
+- [x] `make test` on the device (Go 1.27.4): 29 packages of metabox and
+      3 of lib/go-series ok, 0 FAIL; lib/go-setjmp `go test ./...` ok.
+
+### Now: scheme editor and palette like Visio (2026-12-02)
+
+Asked (2026-12-02 18:41): polish the scheme editor and the palette like
+Microsoft Visio: hints everywhere, edits in place, shadows and round
+corners, the type of the data on the wires, a palette with pictograms,
+schemes apart from the palette, toolbar buttons in groups, block shapes by
+kind. Answers (18:53): schemes in a panel of their own, shapes at once,
+the type on hover plus a switch in Settings, Schemes; a double click keeps
+opening the dialogs.
+
+- [x] Side view Schemes (`Ctrl+Alt+7`): My Schemes and Standard; a scheme
+      is renamed in place (F2, the pencil, the menu). The Blocks view is
+      the palette only.
+- [x] Palette: stencils of tiles with pictograms (`SYNAPSE_ICONS`), a list
+      with details by the button of the header, the filter searches the
+      descriptions too.
+- [x] Hint card (`hintCard`): tiles, blocks, ports, values, links, rows of
+      schemes; no native titles there.
+- [x] Shapes by kind: gate (math, logic), tag (sources), pill (Const),
+      card with a round right side (no outputs), card; shadows, round
+      corners, a pictogram in the head.
+- [x] Links: color of the type, thick for a series, the type on the link
+      under the mouse or on every output (button Types), the legend.
+- [x] In place: a click on a value (field, list, switch; Enter, Escape,
+      Tab, the reason of a refusal), the name of a block (F2, the button,
+      the menu, a click on the name of the selected block).
+- [x] Toolbar in groups: Palette, File, Edit, Block, View.
+- [x] Settings, Schemes: six switches (`metabox.scheme.options`).
+- [x] Stand: 51 new scenes (palette, Schemes, hints, edits in place,
+      settings), 3 old ones rewritten; docs/synapse.md, ui-guidelines.md,
+      ui-development.md.
+- [x] `make test` on the device (2026-12-03) failed in
+      `TestParseScheme_Broken`: Go 1.27 names the index of an element in
+      the path of a JSON field (`blocks.0.x`), the test was written with
+      Go 1.24 (`blocks.x`). `jsonField` of pkg/synapse/file.go drops the
+      indexes, two more cases in the test. Go tests in the cloud run with
+      `GOTOOLCHAIN=go1.27.4` from now on.
+- [ ] Not checked: WebKitGTK and WebView2 (the cost of the shadows there
+      is not measured).
+- [ ] A value left at zero by default and an empty text are not shown on
+      a block: they are changed in Configure Block only.
+- [ ] A block without outputs is a card with a round right side, not a
+      shape of its own (its three inputs and its values need the card).
+- [ ] The name of a block: the web takes a letter or an underscore, then
+      letters, digits and underscores, up to 32; the server does not
+      check it yet (`Scheme.Check` only refuses a taken id).
+- [ ] Renaming a block does not follow into what names it elsewhere (the
+      switches of the chart kept in the browser by the id of the block).
+
 ### Now: no lag of a Filter of wavelet waves (2026-12-02)
 
 Asked (2026-12-02 00:40): take away the 15 s lag of Filter; Restore takes
@@ -582,6 +652,22 @@ Asked: do everything the review of the blocks proposed.
 
 ### Remarks found on the way
 
+- [ ] lib/go-setjmp/example_test.go prints the whole text of an error in
+      `// Output:` (`setjmp.Set failed: captured frames ...`): kept, it is
+      the documentation of the library and both levels are its own text.
+- [ ] Reasons of skipped files (`unknown file format`, `symbol is not
+      recognized`) and lines of a journal are compared as whole texts in
+      the tests: they are constants of the same package, not errors.
+- [ ] X6 (scheme editor): the shape "rect" gives every `<text>` of a node the
+      attributes of its selector `text` (refX and refY 0.5, anchor middle), so
+      the texts of a block are placed with `refX`/`refY`, never `x`/`y`; the
+      tool `node-editor` of X6 does not open here (the field of an edit in
+      place is our own HTML over the canvas); the minimap draws a copy of the
+      scheme, so a selector of a test must start at `.scheme-surface`.
+- [ ] A theme writes `document.body.className` anew: a class that is not of
+      the theme lives on the root element (`.scheme-flat`).
+- [ ] Stand: `keys-debug` failed once in a full run and passed alone three
+      times (a race under load, not looked into).
 - [ ] Keys: menus of menu.js open in the document of their target now,
       but a modal dialog (its own window or not) stays in the top layer
       above them. The keyboard editor uses buttons on the rows.

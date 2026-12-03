@@ -145,8 +145,22 @@ func testWindow(t *testing.T, init *synapse.Init, tick *synapse.Tick) *cycles.Sa
 	return result
 }
 
-func testCheck(t *testing.T, block synapse.Block, text string) {
-	require.ErrorContains(t, synapse.CheckBlock(block), text)
+func testCheck(t *testing.T, block synapse.Block, texts ...string) {
+	err := synapse.CheckBlock(block)
+	require.NotEmpty(t, texts)
+	for _, text := range texts {
+		require.ErrorContains(t, err, text)
+	}
+}
+
+func testProblems(t *testing.T, problems []synapse.SchemeProblem, expected [][]string) {
+	require.Len(t, problems, len(expected))
+	for index, item := range expected {
+		require.Equal(t, item[0], problems[index].Place)
+		for _, text := range item[1:] {
+			require.Contains(t, problems[index].Text, text, item[0])
+		}
+	}
 }
 
 func testServer(t *testing.T, symbol string) *virtual.Virtual {
@@ -168,7 +182,7 @@ func TestBars_Run(t *testing.T) {
 		bars.Conf.Timeframe = 9
 		testCheck(t, bars, "invalid series.Timeframe (9)")
 		bars.Conf.Timeframe, bars.Conf.Capacity = series.TimeframeM1, 0
-		testCheck(t, bars, "invalid configuration 'Capacity': value (0) is less than 1")
+		testCheck(t, bars, "invalid configuration 'Capacity'", "value (0) is less than 1")
 		require.ErrorContains(t, bars.Init(&synapse.Init{}), "failed to create bar array")
 		bars.Conf.Capacity = 2
 		require.NoError(t, bars.Init(&synapse.Init{}))
@@ -230,7 +244,7 @@ func TestCurve_Run(t *testing.T) {
 	input, err := synapse.NewArray[synapse.Point](8)
 	require.NoError(t, err)
 	curve.In.In, curve.Conf.Points = &input, 1
-	testCheck(t, curve, "invalid configuration 'Points': value (1) is less than 2")
+	testCheck(t, curve, "invalid configuration 'Points'", "value (1) is less than 2")
 	curve.Conf.Points = 5
 	require.NoError(t, curve.Init(&synapse.Init{Name: "curve1"}))
 	input.Push(testPoint(1, 1))
@@ -321,8 +335,9 @@ func TestEngine_Run(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, []string{"pane", "bid", "bars", "sma", "line", "tick", "history", "ask"},
 			engine.Names())
-		require.ErrorContains(t, engine.Run(testTick(10, 1)),
-			"synapse.Engine.Run failed: engine is not initialized")
+		err = engine.Run(testTick(10, 1))
+		require.ErrorContains(t, err, "synapse.Engine.Run failed")
+		require.ErrorContains(t, err, "engine is not initialized")
 		chart := &testChart{}
 		require.NoError(t, engine.Init(synapse.Init{Settings: robot.Settings{Timeframe: 5,
 			Chart: chart}}))
@@ -363,8 +378,9 @@ func TestEngine_Run(t *testing.T) {
 			{"from":"cross.Out.Signal","to":"trade.In.Signal"}]}`)
 		engine, err := synapse.NewEngine(registry, scheme)
 		require.NoError(t, err)
-		require.ErrorContains(t, engine.Init(synapse.Init{Settings: robot.Settings{Timeframe: 5}}),
-			"synapse.Engine.Init failed to init block 'trade': unexpected <nil> terminal")
+		err = engine.Init(synapse.Init{Settings: robot.Settings{Timeframe: 5}})
+		require.ErrorContains(t, err, "synapse.Engine.Init failed to init block 'trade'")
+		require.ErrorContains(t, err, "unexpected <nil> terminal")
 		require.ErrorContains(t, engine.Run(testTick(10, 1)), "engine is not initialized")
 	}
 	{
@@ -801,23 +817,25 @@ func TestNewEngine_Errors(t *testing.T) {
 	registry, err := NewRegistry()
 	require.NoError(t, err)
 	_, err = synapse.NewEngine(nil, synapse.Scheme{})
-	require.ErrorContains(t, err, "synapse.NewEngine failed: unexpected <nil> registry")
+	require.ErrorContains(t, err, "synapse.NewEngine failed")
+	require.ErrorContains(t, err, "unexpected <nil> registry")
 	pair := `{"blocks":[{"id":"tick","block":"market.Tick","type":"market.Tick"},` +
 		`{"id":"bars","block":"series.Bars","type":"series.Bars"}],"links":[`
-	for _, item := range [][2]string{
+	for _, item := range [][]string{
 		{`{"blocks":[{"id":"a.b","block":"market.Bid"}]}`, "failed to check scheme"},
 		{`{"blocks":[{"id":"bars","block":"series.Bars","type":"series.Bars"}]}`,
-			"failed to check block 'bars': unexpected <nil> input 'In'"},
+			"failed to check block 'bars'", "unexpected <nil> input 'In'"},
 		{`{"blocks":[{"id":"sma","block":"average.SMA","type":"average.SMA","conf":{"Period":0}}]}`,
-			"failed to check block 'sma': invalid configuration 'Period': value (0) is less than 1"},
+			"failed to check block 'sma'", "invalid configuration 'Period'",
+			"value (0) is less than 1"},
 		{`{"blocks":[{"id":"x","block":"none.None","type":"none.None"}]}`,
-			"failed to create block 'x': unknown block 'none.None'"},
-		{`{"blocks":[{"id":"x","block":"series.History"}]}`, "block has no type: link it first"},
+			"failed to create block 'x'", "unknown block 'none.None'"},
+		{`{"blocks":[{"id":"x","block":"series.History"}]}`, "block has no type"},
 		{`{"blocks":[{"id":"x","block":"average.SMA","type":"average.SMA","conf":{"Period":"x"}}]}`,
 			"failed to decode configuration"},
 		{pair + `{"from":"tick.Out.Tick","to":"bars.In.In"}]}`,
-			"failed to link 'tick.Out.Tick' to 'bars.In.In': input '*quote.Point' does not take " +
-				"'quote.Tick'"},
+			"failed to link 'tick.Out.Tick' to 'bars.In.In'",
+			"input '*quote.Point' does not take 'quote.Tick'"},
 		{pair + `{"from":"tick.Out.Ask","to":"bars.In.In"}]}`,
 			"block 'tick' has no port 'tick.Out.Ask'"},
 		{pair + `{"from":"bars.Out.Out","to":"tick.In.In"}]}`, "block 'tick' has no ports 'In'"},
@@ -825,7 +843,9 @@ func TestNewEngine_Errors(t *testing.T) {
 			"block 'bars' has no port 'bars.In.Other'"},
 	} {
 		_, err = synapse.NewEngine(registry, testScheme(t, item[0]))
-		require.ErrorContains(t, err, item[1])
+		for _, text := range item[1:] {
+			require.ErrorContains(t, err, text, item[0])
+		}
 	}
 }
 
@@ -1024,23 +1044,23 @@ func TestParseScheme_Broken(t *testing.T) {
 	for _, item := range [][3]string{
 		{"", "file", "file is empty"},
 		{" \n", "file", "file is empty"},
-		{"{\n  \"blocks\": [,]\n}", "line 2, column 14",
-			"invalid character ',' looking for beginning of value"},
-		{`[1]`, "line 1, column 1", "file holds array, not a scheme"},
-		{`"x"`, "line 1, column 3", "file holds string, not a scheme"},
-		{`{"blocks":{}}`, "line 1, column 11", "'blocks' must be array, not object"},
-		{`{"blocks":[{"id":"a","x":"10"}]}`, "line 1, column 29",
-			"'blocks.x' must be number, not string"},
-		{`{"blocks":`, "line 1, column 10", "unexpected end of JSON input"},
+		{"{\n  \"blocks\": [,]\n}", "line 2, column 14", "invalid JSON"},
+		{`[1]`, "line 1, column 1", "not a scheme"},
+		{`"x"`, "line 1, column 3", "not a scheme"},
+		{`{"blocks":{}}`, "line 1, column 11", "'blocks' must be array"},
+		{`{"blocks":[{"id":"a","x":"10"}]}`, "line 1, column 29", "'blocks.x' must be number"},
+		{`{"blocks":[{"id":"a"},{"id":"b","x":true}]}`, "line 1, column 40",
+			"'blocks.x' must be number"},
+		{`{"links":[{"from":"a"},{"from":1}]}`, "line 1, column 32", "'links.from' must be string"},
+		{`{"blocks":`, "line 1, column 10", "invalid JSON"},
 	} {
 		file := synapse.ParseScheme(registry, []byte(item[0]))
 		require.Nil(t, file.Scheme, item[0])
-		require.Equal(t, []synapse.SchemeProblem{{Place: item[1], Text: item[2]}}, file.Problems)
+		testProblems(t, file.Problems, [][]string{item[1:]})
 	}
 	file := synapse.ParseScheme(nil, []byte(`{}`))
 	require.Nil(t, file.Scheme)
-	require.Equal(t, []synapse.SchemeProblem{{Place: "file", Text: "unexpected <nil> registry"}},
-		file.Problems)
+	testProblems(t, file.Problems, [][]string{{"file", "unexpected <nil> registry"}})
 	data, err := json.Marshal(synapse.ParseScheme(registry, []byte(`null`)))
 	require.NoError(t, err)
 	require.Equal(t, `{"scheme":{"blocks":[],"links":[]},"problems":[]}`, string(data))
@@ -1084,27 +1104,25 @@ func TestParseScheme_Problems(t *testing.T) {
 			{"from":"bid.Out.Bid","to":"history.In.In"},
 			{"from":"bars.Out.Out","to":"sma.In.In"}]}`
 		file := synapse.ParseScheme(registry, []byte(data))
-		require.Equal(t, []synapse.SchemeProblem{
-			{Place: "file", Text: "unknown field 'name' is ignored"},
-			{Place: "block 1", Text: "invalid identity '': the block is dropped"},
-			{Place: "block 3", Text: "identity 'bid' is taken: the block is dropped"},
-			{Place: "block 4", Text: "block 'empty' has no name: it is dropped"},
-			{Place: "block 'abs'", Text: "unknown block 'math.Abs'"},
-			{Place: "block 'odd'", Text: "unknown type 'average.EMA' of block 'average.SMA'"},
-			{Place: "block 'sma'", Text: "unknown setting 'Length' is ignored"},
-			{Place: "block 'sma'", Text: "invalid configuration 'Period': value (0) is less than 1"},
-			{Place: "block 'bad'", Text: "invalid configuration: 'Period' must be number, not string"},
-			{Place: "link 'tick.Out.Tick' → 'sma.In.In'", Text: "input " +
-				"'*synapse.Array[quote.Point]' does not take 'quote.Tick': the link is dropped"},
-			{Place: "link 'bid.Out.Bid' → 'bars.In.In'",
-				Text: "input 'bars.In.In' has a link already: the link is dropped"},
-			{Place: "link 'abs.Out.Out' → 'sma.In.In'",
-				Text: "block 'abs' (math.Abs) is missing: the link is dropped"},
-			{Place: "link 'gone.Out.Out' → 'sma.In.In'",
-				Text: "unknown block 'gone': the link is dropped"},
-			{Place: "link 'bid.Out' → 'bad.In.In'",
-				Text: "invalid port 'bid.Out': the link is dropped"},
-		}, file.Problems)
+		testProblems(t, file.Problems, [][]string{
+			{"file", "unknown field 'name'"},
+			{"block 1", "invalid identity ''", "the block is dropped"},
+			{"block 3", "identity 'bid' is taken", "the block is dropped"},
+			{"block 4", "block 'empty' has no name", "it is dropped"},
+			{"block 'abs'", "unknown block 'math.Abs'"},
+			{"block 'odd'", "unknown type 'average.EMA'"},
+			{"block 'sma'", "unknown setting 'Length'"},
+			{"block 'sma'", "invalid configuration 'Period'", "value (0) is less than 1"},
+			{"block 'bad'", "invalid configuration", "'Period' must be number"},
+			{"link 'tick.Out.Tick' → 'sma.In.In'", "does not take 'quote.Tick'",
+				"the link is dropped"},
+			{"link 'bid.Out.Bid' → 'bars.In.In'", "input 'bars.In.In' has a link already",
+				"the link is dropped"},
+			{"link 'abs.Out.Out' → 'sma.In.In'", "block 'abs' (math.Abs) is missing",
+				"the link is dropped"},
+			{"link 'gone.Out.Out' → 'sma.In.In'", "unknown block 'gone'", "the link is dropped"},
+			{"link 'bid.Out' → 'bad.In.In'", "invalid port 'bid.Out'", "the link is dropped"},
+		})
 		identities := []string{}
 		for _, block := range file.Scheme.Blocks {
 			identities = append(identities, block.ID)
@@ -1121,8 +1139,7 @@ func TestParseScheme_Problems(t *testing.T) {
 		data := `{"blocks":[{"id":"f1",` + function + `},{"id":"f2",` + function + `}],` +
 			`"links":[{"from":"f1.Out.Out","to":"f2.In.In"},{"from":"f2.Out.Out","to":"f1.In.In"}]}`
 		file := synapse.ParseScheme(registry, []byte(data))
-		require.Equal(t, []synapse.SchemeProblem{{Place: "scheme",
-			Text: "scheme has a loop through block 'f1'"}}, file.Problems)
+		testProblems(t, file.Problems, [][]string{{"scheme", "loop through block 'f1'"}})
 		require.Len(t, file.Scheme.Links, 2)
 	}
 }

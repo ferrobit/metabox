@@ -214,22 +214,22 @@ func TestCheckBlock_Values(t *testing.T) {
 	value := Double(1)
 	block := &testChecked{}
 	require.NoError(t, ResetConf(block))
-	require.ErrorContains(t, CheckBlock(block),
-		"synapse.CheckBlock failed: unexpected <nil> input 'In'")
+	require.ErrorContains(t, CheckBlock(block), "synapse.CheckBlock failed")
+	require.ErrorContains(t, CheckBlock(block), "unexpected <nil> input 'In'")
 	block.In.In = &value
 	require.NoError(t, CheckBlock(block))
 	{
 		block.Conf.Count = 0
-		require.ErrorContains(t, CheckBlock(block),
-			"invalid configuration 'Count': value (0) is less than 1")
+		require.ErrorContains(t, CheckBlock(block), "invalid configuration 'Count'")
+		require.ErrorContains(t, CheckBlock(block), "value (0) is less than 1")
 		block.Conf.Count = 5
 		require.ErrorContains(t, CheckBlock(block), "value (5) is more than 4")
 		block.Conf.Count = 4
 	}
 	{
 		block.Conf.Ratio = math.NaN()
-		require.ErrorContains(t, CheckBlock(block),
-			"invalid configuration 'Ratio': value is not a number")
+		require.ErrorContains(t, CheckBlock(block), "invalid configuration 'Ratio'")
+		require.ErrorContains(t, CheckBlock(block), "value is not a number")
 		block.Conf.Ratio = 0
 	}
 	{
@@ -581,9 +581,11 @@ func TestResetConf_Kinds(t *testing.T) {
 	}
 	{
 		require.NoError(t, ResetConf(&testSource{}))
-		require.ErrorContains(t, ResetConf(&testConf[struct {
+		err := ResetConf(&testConf[struct {
 			Count uint `default:"-1"`
-		}]{}), `synapse.ResetConf failed: failed to parse default of 'Count'`)
+		}]{})
+		require.ErrorContains(t, err, "synapse.ResetConf failed")
+		require.ErrorContains(t, err, "failed to parse default of 'Count'")
 		require.ErrorContains(t, ResetConf(&testConf[struct {
 			Ratio float64 `default:"half"`
 		}]{}), `cannot parse "half" as float64`)
@@ -634,8 +636,8 @@ func TestScheme_Check(t *testing.T) {
 		scheme.Links = []SchemeLink{{From: "bid1.In.Bid", To: "history1.In.In"}}
 		require.ErrorContains(t, scheme.Check(), "unexpected port group 'In'")
 		scheme.Links = []SchemeLink{{From: "bid1.Out.Bid", To: "gone.In.In"}}
-		require.ErrorContains(t, scheme.Check(),
-			"failed to check link 'gone.In.In': unknown block 'gone'")
+		require.ErrorContains(t, scheme.Check(), "failed to check link 'gone.In.In'")
+		require.ErrorContains(t, scheme.Check(), "unknown block 'gone'")
 		scheme.Links = []SchemeLink{{From: "bid1.Out.Bid", To: "history1.In.In"},
 			{From: "bid1.Out.Bid", To: "history1.In.In"}}
 		require.ErrorContains(t, scheme.Check(), "input 'history1.In.In' has more than one link")

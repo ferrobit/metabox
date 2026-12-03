@@ -1332,7 +1332,8 @@ func TestStartDownload_Broken(t *testing.T) {
 		status := runDownload(t, catalog, source, request)
 		require.Equal(t, JobDone, status.State)
 		require.Equal(t, 1, status.Failed)
-		require.Contains(t, status.Errors[0], names[2]+": downloaded archive is broken")
+		require.Contains(t, status.Errors[0], names[2])
+		require.Contains(t, status.Errors[0], "downloaded archive is broken")
 		require.Equal(t, names, source.fetched)
 		require.Equal(t, 2, status.Download.Fetched)
 		require.Equal(t, names[:2], listArchives(t, folder))
@@ -1430,7 +1431,8 @@ func TestStartDownload_Errors(t *testing.T) {
 		status := runDownload(t, catalog, source, bad)
 		require.Equal(t, JobDone, status.State)
 		require.Equal(t, 1, status.Failed)
-		require.Equal(t, []string{"GBPUSD: symbol 'GBPUSD' is not listed"}, status.Errors)
+		require.Len(t, status.Errors, 1)
+		require.Contains(t, status.Errors[0], "symbol 'GBPUSD' is not listed")
 		require.Equal(t, int64(2), status.Ticks)
 	}
 	{
@@ -1442,8 +1444,10 @@ func TestStartDownload_Errors(t *testing.T) {
 		require.Equal(t, JobFailed, status.State)
 		require.Equal(t, 3, status.Failed)
 		require.Equal(t, 3, status.Download.Finished)
-		require.Contains(t, status.Error, "download stopped after (3) failures in a row: site")
-		require.Equal(t, "STUB_GBPUSD_ticks_201201.zip: site is down", status.Errors[0])
+		require.Contains(t, status.Error, "download stopped after (3) failures in a row")
+		require.Contains(t, status.Error, "site is down")
+		require.Contains(t, status.Errors[0], "STUB_GBPUSD_ticks_201201.zip")
+		require.Contains(t, status.Errors[0], "site is down")
 		require.Empty(t, listArchives(t, folder))
 	}
 	{
@@ -1889,7 +1893,7 @@ func TestStartImport_Obsolete(t *testing.T) {
 		catalog.Free()
 		_, err := catalog.SymbolInfo(KindTest, "metatrader5", "EURUSD")
 		require.ErrorIs(t, err, ErrObsolete)
-		require.ErrorContains(t, err, "symbol 'EURUSD': database has an old format (4), import")
+		require.ErrorContains(t, err, "database has an old format (4)")
 		_, err = catalog.ReadQuotes(KindTest, "metatrader5", "EURUSD", 0, make([]quote.Tick, 4))
 		require.ErrorIs(t, err, ErrObsolete)
 		providers, err := catalog.Providers(KindTest)

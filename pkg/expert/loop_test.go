@@ -185,7 +185,7 @@ func TestExpert_Errors(t *testing.T) {
 		endpoint := &loopEndpoint{api: api, events: makeSession(1), receiveErr: failure}
 		err := instance.Run(endpoint)
 		require.ErrorIs(t, err, failure)
-		require.Contains(t, err.Error(), "failed to receive event")
+		require.ErrorContains(t, err, "failed to receive event")
 	}
 	{
 		_, _, instance, api := makeLoopback(t)
@@ -193,7 +193,7 @@ func TestExpert_Errors(t *testing.T) {
 		endpoint := &loopEndpoint{api: api, events: makeSession(1), replyErr: failure}
 		err := instance.Run(endpoint)
 		require.ErrorIs(t, err, failure)
-		require.Contains(t, err.Error(), "failed to reply to event 1")
+		require.ErrorContains(t, err, "failed to reply to event 1")
 	}
 	{
 		target, _, instance, api := makeLoopback(t)

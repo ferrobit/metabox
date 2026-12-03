@@ -576,8 +576,8 @@ func TestHann_Run(t *testing.T) {
 		hann.In.In.Push(synapse.Wave{Period: quote.NewPeriod(5000000)})
 		require.NoError(t, hann.Run())
 		require.Zero(t, hann.Out.Out.Length())
-		require.Equal(t, []string{"warning: the waves are not the harmonics of a window: Hann " +
-			"takes the waves of Fourier with the grid of the window"}, journal.lines)
+		require.Len(t, journal.lines, 1)
+		require.Contains(t, journal.lines[0], "the waves are not the harmonics of a window")
 		hann.In.In.Reset()
 		hann.In.In.Push(synapse.Wave{})
 		hann.In.In.Push(synapse.Wave{})

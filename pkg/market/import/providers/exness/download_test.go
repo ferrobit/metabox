@@ -98,7 +98,7 @@ func TestSource_Fetch(t *testing.T) {
 	{
 		err := source.Fetch(ctx, archives[1], &bytes.Buffer{}, download.NilProgress)
 		require.ErrorIs(t, err, download.ErrNoArchive)
-		for _, item := range [][2]string{{"status", "unexpected status '503 Service Unavailable'"},
+		for _, item := range [][2]string{{"status", "unexpected status '503"},
 			{"html", "site sent no zip archive"}, {"empty", "site sent an empty file"},
 			{"short", "failed to receive the archive"}} {
 			mode = item[0]

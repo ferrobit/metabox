@@ -613,7 +613,7 @@ const watchValues = (expected) => async (page) => {
     throw new Error(`the list of robots shows '${found.watch}'`);
   }
 };
-// NOTE: The standard scheme MA Cross opens read-only from the section Standard of the Blocks view.
+// NOTE: The standard scheme MA Cross opens read-only from the section Standard of the Schemes view.
 const standard = (name) => async (page) => {
   await page.evaluate((name) => openStandardScheme(name), name);
   await page.waitForFunction((name) => {
@@ -877,6 +877,124 @@ const schemeStatus = (text) => async (page) => {
     throw new Error(`the status is '${status}', not '${text}'`);
   }
 };
+
+// NOTE: The editor of schemes tells what is under the mouse with one card of hints (.hint-card) and changes the
+// values and the names of the blocks in place (.scheme-edit). A part of a block is found by the name of the block
+// and a selector inside its drawing: '[data-conf="Span"]' is the value Span, '[data-edit]' is the name.
+const schemePart = (page, id, selector) => page.evaluate(([id, selector]) => {
+  const view = views.get(dock.activePanel.id);
+  const node = view.graph.getNodes().find((item) => item.getData().id === id);
+  const box = view.graph.findViewByCell(node).container.querySelector(selector).getBoundingClientRect();
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+}, [id, selector]);
+const schemeMiddle = (page, from, to) => page.evaluate(([from, to]) => {
+  const view = views.get(dock.activePanel.id);
+  const edge = view.graph.getEdges().find((item) => item.getSourceCell().getData().id === from &&
+    item.getTargetCell().getData().id === to);
+  const cell = view.graph.findViewByCell(edge);
+  const [first, second] = [cell.sourceAnchor, ...cell.routePoints, cell.targetAnchor].slice(-2);
+  const point = view.graph.localToClient((first.x + second.x) / 2, (first.y + second.y) / 2);
+  return { x: point.x, y: point.y };
+}, [from, to]);
+const rest = async (page, point) => {
+  await page.mouse.move(point.x - 4, point.y - 2);
+  await page.mouse.move(point.x, point.y, { steps: 3 });
+};
+const restPart = (id, selector) => async (page) => rest(page, await schemePart(page, id, selector));
+const restPort = (id, port) => async (page) => rest(page, await schemePoint(page, id, port));
+const restLink = (from, to) => async (page) => rest(page, await schemeMiddle(page, from, to));
+const restTile = (block) => async (page) => {
+  await page.locator(`.block-row[data-block="${block}"]`).scrollIntoViewIfNeeded();
+  const box = await page.locator(`.block-row[data-block="${block}"]`).boundingBox();
+  await rest(page, { x: box.x + box.width / 2, y: box.y + box.height / 2 });
+};
+const clickPart = (id, selector, double) => async (page) => {
+  const point = await schemePart(page, id, selector);
+  await (double ? page.mouse.dblclick(point.x, point.y) : page.mouse.click(point.x, point.y));
+  await page.waitForTimeout(LAYOUT_PAUSE);
+};
+const hintShown = (...texts) => async (page) => {
+  await page.waitForSelector('.hint-card:not([hidden])', { timeout: 3000 });
+  const text = (await page.locator('.hint-card').innerText()).replace(/\s+/g, ' ');
+  for (const part of texts) {
+    if (!text.toLowerCase().includes(part.toLowerCase())) {
+      throw new Error(`the hint lacks '${part}': ${text}`);
+    }
+  }
+};
+const hintHidden = async (page) => {
+  await page.waitForTimeout(700);
+  if (await page.locator('.hint-card:not([hidden])').count() !== 0) {
+    throw new Error(`no hint is expected: ${await page.locator('.hint-card').innerText()}`);
+  }
+};
+// NOTE: The field of an edit in place: what it holds, or '' when it is closed.
+const editField = (page) => page.evaluate(() => {
+  const field = document.querySelector('.scheme-view .scheme-edit .input, .scheme-view .scheme-edit select');
+  return field ? { tag: field.tagName.toLowerCase(), value: field.value,
+    error: document.querySelector('.scheme-view .scheme-edit-error').textContent } : null;
+});
+const editExpect = (check, text) => async (page) => {
+  const field = await editField(page);
+  if (!check(field)) {
+    throw new Error(`${text}: ${JSON.stringify(field)}`);
+  }
+};
+const type = (text) => async (page) => {
+  await page.keyboard.press('Control+a');
+  await page.keyboard.type(text);
+};
+// NOTE: The record of a block of the active scheme (its name, its type, its values) and the links that name it.
+const blockExpect = (id, check, text) => async (page) => {
+  const found = await page.evaluate((id) => {
+    const view = views.get(dock.activePanel.id);
+    const node = view.graph.getNodes().find((item) => item.getData().id === id);
+    const scheme = view.serialize();
+    return node ? { record: node.getData(), width: node.getSize().width, links: scheme.links.filter((link) =>
+      link.from.startsWith(`${id}.`) || link.to.startsWith(`${id}.`)).length,
+    texts: [...view.graph.findViewByCell(node).container.querySelectorAll('text')].filter((item) =>
+      getComputedStyle(item).display !== 'none').map((item) => item.textContent.replace(/\u00a0/g, ' '))
+        .filter(Boolean) } : null;
+  }, id);
+  if (!check(found)) {
+    throw new Error(`${text}: ${JSON.stringify(found)}`);
+  }
+};
+const SCHEME_LABELS = { 'metabox.scheme.options': JSON.stringify({ labels: true }) };
+const SCHEME_PLAIN = { 'metabox.scheme.options': JSON.stringify({ shapes: false, shadows: false, thick: false,
+  legend: false }) };
+const SCHEME_NO_HINTS = { 'metabox.scheme.options': JSON.stringify({ hints: false }) };
+const BLOCKS_LIST = { 'metabox.blocks.view': 'list' };
+const schemeSwitch = (label) => async (page) => {
+  await page.locator('dialog.settings-dialog[open] .settings-row', { hasText: label }).locator('button.switch').click();
+  await page.waitForTimeout(LAYOUT_PAUSE);
+};
+// NOTE: The schemes of the user after Minimax was renamed to "Minimax 2" in place: the mock keeps the list.
+const renamed = () => {
+  const list = [{ name: 'Minimax', modified: Date.UTC(2026, 10, 30, 21, 40), blocks: 8 },
+    { name: 'Waves lab', modified: Date.UTC(2026, 11, 1, 11, 20), blocks: 12 }];
+  const saved = { blocks: [], links: [] };
+  return { list, mock: {
+    'GET /api/synapse/schemes$': () => list,
+    'GET /api/synapse/schemes/Minimax%202$': () => saved,
+    'PUT /api/synapse/schemes/Minimax%202$': (query, body) => {
+      Object.assign(saved, JSON.parse(body));
+      if (!list.some((item) => item.name === 'Minimax 2')) {
+        list.push({ name: 'Minimax 2', modified: Date.UTC(2026, 11, 2, 19, 0), blocks: saved.blocks.length });
+      }
+      return saved;
+    },
+    'DELETE /api/synapse/schemes/Minimax$': () => {
+      list.splice(list.findIndex((item) => item.name === 'Minimax'), 1);
+      return {};
+    } } };
+};
+const RENAMED = renamed();
+const schemeRow = (name, kind) => (page) => page.locator(`.schemes-side .scheme-row${kind === 'standard' ?
+  '.standard' : ':not(.standard)'}[data-scheme="${name}"]`);
+// NOTE: The second click on the name of a block that is selected already renames it: the field opens after the
+// time of a double click has passed.
+const SLOW_CLICK = 600;
 
 // NOTE: The keyboard: the editor of Settings → Keyboard and the keys at work. A scene that presses a key
 // throws when the key did not do its job.
@@ -1751,6 +1869,16 @@ const scenes = [
     run: steps(minimax, schemeBlock('fourier1'), press('Delete', 'Control+z'), schemeCount(8,
       'Ctrl+Z must bring the block back'), press('Control+a'), keysExpect(() => SchemeView.last.selection
       .getSelectedCells().length === SchemeView.last.graph.getCells().length, 'Ctrl+A must select every cell')) },
+  { group: 'Settings', name: 'settings-schemes', title: 'Settings: schemes, the look of the editor',
+    run: steps(settings('schemes'), keysExpect(() => document.querySelectorAll(
+      'dialog.settings-dialog[open] button.switch[data-option]').length === 6, 'six switches')) },
+  { group: 'Settings', name: 'settings-schemes-shapes', title: 'Settings: schemes, Shapes by Kind switched off redraws the open scheme',
+    run: steps(minimax, settings('schemes'), schemeSwitch('Shapes'), keysExpect(() =>
+      JSON.parse(localStorage.getItem('metabox.scheme.options')).shapes === false &&
+      SchemeView.last.graph.getNodes().every((node) => node.getSize().width === 188) &&
+      SchemeView.last.graph.getEdges().length === 5, 'every block of the open scheme must turn into a card')) },
+  { group: 'Settings', name: 'settings-schemes-light', title: 'Settings: schemes, light theme',
+    theme: 'themeModernLight', run: steps(settings('schemes'), schemeSwitch('Types on the Links')) },
   { group: 'Settings', name: 'settings-misc', title: 'Settings: miscellaneous, the demo mode is on',
     run: settings('misc') },
   { group: 'Settings', name: 'settings-misc-off', title: 'Settings: miscellaneous, the demo mode is off',
@@ -1785,16 +1913,41 @@ const scenes = [
   { group: 'Themes', name: 'theme-modernlight-disk', title: 'Theme ModernLight: import test data',
     theme: 'themeModernLight', run: disk('Folder', '/home/user/quotes') },
 
-  { group: 'Scheme', name: 'scheme-blocks', title: 'Blocks: saved schemes and the palette of function blocks',
-    run: side('blocks') },
+  { group: 'Scheme', name: 'scheme-blocks', title: 'Blocks: the palette, a stencil of tiles with pictograms per group',
+    run: steps(side('blocks'), keysExpect(() => document.querySelectorAll('.blocks-side .block-tile').length ===
+      synapse.catalog.length && !document.querySelector('.blocks-side .scheme-row') &&
+      [...document.querySelectorAll('.blocks-side .block-tile')].every((tile) => tile.querySelector('.block-icon') &&
+        !tile.title), 'the palette must show a tile with a pictogram for every block and no schemes')) },
+  { group: 'Scheme', name: 'scheme-blocks-light', title: 'Blocks: the palette, light theme', theme: 'themeModernLight',
+    run: minimax },
+  { group: 'Scheme', name: 'scheme-blocks-list', title: 'Blocks as a list: ports, types and what the block does',
+    storage: BLOCKS_LIST, run: steps(side('blocks'), keysExpect(() => !document.querySelector('.blocks-side .block-tile') &&
+      [...document.querySelectorAll('.blocks-side .block-row')].every((row) => row.querySelector('.block-about')),
+    'the list must tell what every block does')) },
+  { group: 'Scheme', name: 'scheme-blocks-mode', title: 'Blocks: the button of the header turns the tiles into a list',
+    run: steps(side('blocks'), (page) => page.locator('button[title="Show as a List with Details"]').click(),
+      keysExpect(() => localStorage.getItem('metabox.blocks.view') === 'list' &&
+        !!document.querySelector('button[title="Show as Tiles"]') &&
+        !document.querySelector('.blocks-side .block-tile'), 'the list must be shown and remembered')) },
   { group: 'Scheme', name: 'scheme-blocks-filter', title: 'Blocks filtered by "hist": History only',
     run: steps(side('blocks'), (page) => page.locator('.blocks-side input[type=search]').fill('hist')) },
+  { group: 'Scheme', name: 'scheme-blocks-hint',
+    title: 'The hint of a tile: what Fourier does, its inputs, outputs and values',
+    run: steps(minimax, restTile('transform.Fourier'), hintShown('Fourier', 'Transform · transform.Fourier',
+      'The spectrum of a series', 'Inputs', 'In Array[Point]', 'Outputs', 'Out Array[Wave]', 'Values', 'Waves 64',
+      'Drag it onto the scheme')) },
+  { group: 'Scheme', name: 'scheme-blocks-hint-generic',
+    title: 'The hint of a generic block: Add takes its type from the links',
+    run: steps(minimax, restTile('math.Add'), hintShown('Add[T, U]', 'A T', 'B U', 'optional',
+      'The type comes from the links: (Array[Point], Double), (Double, Double), (Array[Point], Array[Point])')) },
+  { group: 'Scheme', name: 'scheme-blocks-hint-off', title: 'Settings, Schemes: the hints are switched off',
+    storage: SCHEME_NO_HINTS, run: steps(minimax, restTile('transform.Fourier'), hintHidden) },
   { group: 'Scheme', name: 'scheme-blocks-about',
-    title: 'What a block does: a line under its ports in the palette and under its title in Configure Block',
+    title: 'What a block does: in the hint of its tile and under its title in Configure Block',
     run: steps(minimax, async (page) => {
-      const missing = await page.locator('.blocks-side .block-row').evaluateAll((rows) => rows
-        .filter((row) => !row.querySelector('.block-about') || !row.title.startsWith(
-          row.querySelector('.block-about').textContent)).map((row) => row.dataset.block));
+      const missing = await page.evaluate(() => synapse.catalog.filter((block) => !block.description ||
+        !document.querySelector(`.blocks-side .block-row[data-block="${synapseBase(block)}"]`)
+          .getAttribute('aria-label').endsWith(block.description)).map((block) => block.name));
       if (missing.length !== 0) {
         throw new Error(`blocks without a description in the palette: ${missing}`);
       }
@@ -1809,25 +1962,189 @@ const scenes = [
     run: steps(minimaxStandard, (page) => page.locator('.blocks-side input[type=search]').fill('cycles'),
       async (page) => {
         const names = await page.locator('.blocks-side .block-row').evaluateAll((rows) =>
-          rows.map((row) => row.dataset.block));
+          rows.map((row) => row.dataset.block).filter((name) => name.startsWith('cycles.')));
         if (names.join() !== 'cycles.Samples,cycles.Dip,cycles.Lowpass,cycles.Noise') {
           throw new Error(`the group Cycles must list Samples, Dip, Lowpass and Noise: ${names}`);
         }
       }) },
   { group: 'Scheme', name: 'scheme-blocks-math',
     title: 'Blocks of the group Math: Const, the blocks of two operands with three variants, Function',
-    run: steps(side('blocks'), (page) => page.locator('.blocks-side input[type=search]').fill('math'),
-      async (page) => {
-        const rows = await page.locator('.blocks-side .block-row').evaluateAll((items) =>
-          items.map((row) => [row.dataset.block, row.textContent + row.title]));
-        const names = rows.map(([block]) => block.replace('math.', '')).join();
-        if (names !== 'Const,Add,Sub,Mul,Div,Mod,Pow,Min,Max,Function') {
-          throw new Error(`the group Math lists ${names}`);
-        } else if (!rows[1][1].includes('T, U → TArray[Point], Double') ||
-          !rows[1][1].includes('(Array[Point], Double), (Double, Double), (Array[Point], Array[Point])')) {
-          throw new Error(`Add must tell its ports and variants: ${rows[1][1]}`);
-        }
-      }) },
+    storage: BLOCKS_LIST, run: steps(side('blocks'), (page) => page.locator('.blocks-side input[type=search]')
+      .fill('math.'), async (page) => {
+      const rows = await page.locator('.blocks-side .block-row').evaluateAll((items) =>
+        items.map((row) => [row.dataset.block, row.textContent]));
+      const names = rows.map(([block]) => block.replace('math.', '')).join();
+      if (names !== 'Const,Add,Sub,Mul,Div,Mod,Pow,Min,Max,Function') {
+        throw new Error(`the group Math lists ${names}`);
+      } else if (!rows[1][1].includes('T, U → T') || !rows[1][1].includes('3 types') ||
+        !rows[1][1].includes('Array[Point], Double')) {
+        throw new Error(`Add must tell its ports and types: ${rows[1][1]}`);
+      }
+    }) },
+  { group: 'Scheme', name: 'scheme-schemes', title: 'Schemes: the schemes of the user and the standard ones, apart from the blocks',
+    run: steps(side('schemes'), (page) => page.waitForSelector('.schemes-side .scheme-row'), keysExpect(() =>
+      document.querySelectorAll('.schemes-side .scheme-row').length === 5 &&
+      document.querySelectorAll('.schemes-side .side-section').length === 2 &&
+      !document.querySelector('.schemes-side .block-row'), 'three schemes of the user and two standard ones')) },
+  { group: 'Scheme', name: 'scheme-schemes-hint', title: 'Schemes: the hint of a standard scheme',
+    run: steps(side('schemes'), async (page) => {
+      const box = await schemeRow('MA Cross', 'standard')(page).boundingBox();
+      await rest(page, { x: box.x + 80, y: box.y + box.height / 2 });
+    }, hintShown('MA Cross', 'Standard scheme', 'read-only', 'Copy to My Schemes')) },
+  { group: 'Scheme', name: 'scheme-schemes-rename', title: 'Schemes: F2 renames a scheme in place',
+    run: steps(side('schemes'), (page) => schemeRow('Minimax')(page).focus(), press('F2'), type('Minimax 2'),
+      keysExpect(() => document.activeElement.classList.contains('scheme-rename') &&
+        document.activeElement.value === 'Minimax 2' && !document.querySelector('dialog[open]'),
+      'F2 must put the name into a field of the row, without a dialog')) },
+  { group: 'Scheme', name: 'scheme-schemes-rename-error', title: 'Schemes: a name that is taken stays in the field',
+    run: steps(side('schemes'), (page) => schemeRow('Minimax')(page).focus(), press('F2'), type('Waves lab'),
+      press('Enter'), keysExpect(() => document.querySelector('.scheme-rename-error').textContent ===
+        'The scheme "Waves lab" exists already.' && document.activeElement.classList.contains('scheme-rename'),
+      'the reason must be told under the field')) },
+  { group: 'Scheme', name: 'scheme-schemes-renamed', title: 'Schemes: Minimax renamed to "Minimax 2", its open page follows',
+    mock: RENAMED.mock, run: steps(side('schemes'), scheme('Minimax'), (page) => schemeRow('Minimax')(page).hover(),
+      (page) => schemeRow('Minimax')(page).locator('button[title="Rename (F2)"]').click(), type('Minimax 2'),
+      press('Enter'), (page) => page.waitForFunction(() => views.get('scheme:Minimax 2') &&
+        !views.get('scheme:Minimax 2').loading && !views.get('scheme:Minimax')), wait(LAYOUT_PAUSE),
+      keysExpect(() => !!document.querySelector('.scheme-row[data-scheme="Minimax 2"]') &&
+        !document.querySelector('.scheme-row:not(.standard)[data-scheme="Minimax"]') &&
+        !document.querySelector('.scheme-rename') &&
+        views.get('scheme:Minimax 2').graph.getNodes().length === 8, 'the list and the page must show the new name')) },
+  { group: 'Scheme', name: 'scheme-schemes-rename-escape', title: 'Schemes: Escape keeps the old name',
+    run: steps(side('schemes'), (page) => schemeRow('Minimax')(page).focus(), press('F2'), type('Other'),
+      press('Escape'), keysExpect(() => !document.querySelector('.scheme-rename') &&
+        !!document.querySelector('.scheme-row:not(.standard)[data-scheme="Minimax"]'), 'Escape must close the field')) },
+  { group: 'Scheme', name: 'scheme-toolbar', title: 'The toolbar of a scheme: groups Palette, File, Edit, Block, View',
+    run: steps(minimax, keysExpect(() => {
+      const groups = [...document.querySelectorAll('.scheme-view .view-toolbar .toolbar-group')].filter((group) =>
+        !group.hidden).map((group) => `${group.getAttribute('aria-label')} ${[...group.children].filter((item) =>
+        !item.hidden).length}`);
+      return groups.join(', ') === 'Palette 1, File 2, Edit 3, Block 2, View 3';
+    }, 'the buttons must stand in their groups')) },
+  { group: 'Scheme', name: 'scheme-hint-block', title: 'The hint of a block: what it is, its links and its values',
+    run: steps(minimax, restPart('history1', '.scheme-block-head'), hintShown('History[Point]',
+      'history1 · Series · series.History', 'In Point', '← bid1.Bid', 'Out Array[Point]', '→ 2 links', 'Span 10m',
+      'A click on a value changes it in place')) },
+  { group: 'Scheme', name: 'scheme-hint-gate', title: 'The hint of a gate: Sub dropped open tells its types',
+    run: steps(minimax, schemeDrop('math.Sub', 1000, 560), restPart('sub1', '.scheme-block-body'),
+      hintShown('Sub[T, U]', 'not linked', 'The type comes from the first link')) },
+  { group: 'Scheme', name: 'scheme-hint-port', title: 'The hint of an output: its type and where it goes',
+    run: steps(minimax, restPort('history1', 'out:Out'), hintShown('history1.Out', 'Output of History[Point]',
+      'Type Array[Point]', 'to fourier1.In, wavelet1.In', 'Drag from the output')) },
+  { group: 'Scheme', name: 'scheme-hint-input', title: 'The hint of an input that is not linked',
+    run: steps(minimax, restPort('wavelet1', 'in:In'), hintShown('wavelet1.In', 'Input of Wavelet',
+      'from history1.Out')) },
+  { group: 'Scheme', name: 'scheme-hint-value', title: 'The hint of a value: its limits and how it is changed',
+    run: steps(minimax, restPart('fourier1', '[data-conf="Waves"]'), hintShown('Waves = 64', 'Value of fourier1',
+      'A click changes it in place')) },
+  { group: 'Scheme', name: 'scheme-hint-link', title: 'The hint of a link: its ends and the type it carries',
+    run: steps(minimax, restLink('history1', 'fourier1'), hintShown('history1.Out → fourier1.In', 'Type Array[Point]',
+      'a series', 'Delete removes it'), keysExpect(() => [...document.querySelectorAll(
+      '.scheme-view .scheme-surface .scheme-link-label')].map((item) => item.textContent).join() === 'Array[Point]',
+    'the link under the mouse must be labelled with its type')) },
+  { group: 'Scheme', name: 'scheme-hint-standard', title: 'Standard scheme: the hints tell that it is read-only',
+    run: steps(maCross, restPart('trade', '.scheme-block-head'), hintShown('trade · Trade · trade.Trade',
+      'A standard scheme is read-only')) },
+  { group: 'Scheme', name: 'scheme-link-types', title: 'Settings, Schemes: the type is written on the links',
+    storage: SCHEME_LABELS, run: steps(minimax, keysExpect(() => [...document.querySelectorAll(
+      '.scheme-view .scheme-surface .scheme-link-label')].map((item) => item.textContent).join() ===
+      'Point,Point,Array[Point],Array[Wave]' && document.querySelector('.scheme-view .view-toolbar ' +
+      'button[aria-pressed]').getAttribute('aria-pressed') === 'true',
+    'one label per output and the button of the toolbar is pressed')) },
+  { group: 'Scheme', name: 'scheme-link-types-button', title: 'The button Types of the toolbar writes the types on the links',
+    run: steps(minimax, (page) => page.locator('.scheme-view .view-toolbar button[aria-pressed]').click(),
+      wait(LAYOUT_PAUSE), keysExpect(() => document.querySelectorAll('.scheme-view .scheme-surface .scheme-link-label').length === 4 &&
+        JSON.parse(localStorage.getItem('metabox.scheme.options')).labels === true,
+      'the labels must show and the choice must be kept')) },
+  { group: 'Scheme', name: 'scheme-legend', title: 'The legend of a scheme: the types by their colors, a series is thick',
+    run: steps(wavesLab, keysExpect(() => {
+      const legend = document.querySelector('.scheme-view .scheme-legend');
+      return !legend.hidden && legend.textContent.includes('Array[Point]') &&
+        legend.querySelectorAll('.scheme-legend-line.many').length >= 2;
+    }, 'the legend must name the types')) },
+  { group: 'Scheme', name: 'scheme-plain', title: 'Settings, Schemes: all blocks as cards, no shadows, thin links, no legend',
+    storage: SCHEME_PLAIN, run: steps(maCross, keysExpect(() => document.documentElement.classList.contains('scheme-flat') &&
+      document.querySelector('.scheme-view .scheme-legend').hidden &&
+      !document.querySelector('.scheme-view .scheme-block-body.compact') &&
+      SchemeView.last.graph.getNodes().every((node) => node.getSize().width === 188),
+    'every block must be a card')) },
+  { group: 'Scheme', name: 'scheme-edit-value', title: 'A click on a value opens a field over it',
+    run: steps(minimax, clickPart('fourier1', '[data-conf="Waves"]'), editExpect((field) => field &&
+      field.tag === 'input' && field.value === '64', 'the field must hold 64'), type('128')) },
+  { group: 'Scheme', name: 'scheme-edit-value-taken', title: 'Enter takes the value: Waves 128 on the block, no dialog',
+    run: steps(minimax, clickPart('fourier1', '[data-conf="Waves"]'), type('128'), press('Enter'),
+      editExpect((field) => field === null, 'Enter must close the field'), blockExpect('fourier1', (found) =>
+        found.record.conf.Waves === 128 && found.texts.includes('Waves 128'), 'Waves must be 128'),
+      press('Control+z'), blockExpect('fourier1', (found) => found.record.conf.Waves === 64 &&
+        found.texts.includes('Waves 64'), 'Undo must bring 64 back'), press('Control+Shift+z')) },
+  { group: 'Scheme', name: 'scheme-edit-value-error', title: 'A value out of its limits stays in the field with the reason',
+    run: steps(minimax, clickPart('fourier1', '[data-conf="Waves"]'), type('0'), press('Enter'),
+      editExpect((field) => field && field.value === '0' && field.error !== '', 'the reason must be told'),
+      blockExpect('fourier1', (found) => found.record.conf.Waves === 64, 'Waves must stay 64')) },
+  { group: 'Scheme', name: 'scheme-edit-value-escape', title: 'Escape leaves the value as it was',
+    run: steps(minimax, clickPart('fourier1', '[data-conf="Waves"]'), type('128'), press('Escape'),
+      editExpect((field) => field === null, 'Escape must close the field'), blockExpect('fourier1', (found) =>
+        found.record.conf.Waves === 64, 'Waves must stay 64')) },
+  { group: 'Scheme', name: 'scheme-edit-value-tab', title: 'Tab takes the value and goes to the next one',
+    run: steps(minimax, clickPart('fourier1', '[data-conf="Waves"]'), type('128'), press('Tab'), wait(LAYOUT_PAUSE),
+      editExpect((field) => field && field.tag === 'select' && field.value === 'window',
+        'Tab must open the next value, Grid'), blockExpect('fourier1', (found) => found.record.conf.Waves === 128,
+        'Waves must be 128')) },
+  { group: 'Scheme', name: 'scheme-edit-choice', title: 'A value with choices opens a list in place',
+    run: steps(minimax, clickPart('wavelet1', '[data-conf="Trend"]'), editExpect((field) => field &&
+      field.tag === 'select' && field.value === 'fit', 'the list must hold fit'), async (page) => {
+      await page.locator('.scheme-view .scheme-edit select').selectOption('mean');
+      await page.waitForTimeout(LAYOUT_PAUSE);
+    }, editExpect((field) => field === null, 'a choice must close the list'), blockExpect('wavelet1', (found) =>
+      found.record.conf.Trend === 'mean' && found.texts.includes('Trend mean'), 'Trend must be mean')) },
+  { group: 'Scheme', name: 'scheme-edit-switch', title: 'A click on a switch turns it: Line of Restore',
+    run: steps(wavesLab, clickPart('restore1', '[data-conf="Line"]'), editExpect((field) => field === null,
+      'a switch needs no field'), blockExpect('restore1', (found) => found.record.conf.Line === false &&
+      found.texts.includes('Line false'), 'Line must be off')) },
+  { group: 'Scheme', name: 'scheme-edit-name', title: 'F2 renames the selected block in place',
+    run: steps(minimax, schemeBlock('history1'), press('F2'), editExpect((field) => field &&
+      field.value === 'history1', 'the field must hold the name'), keysExpect(() =>
+      !document.querySelector('dialog[open]'), 'no dialog may open'), type('bids')) },
+  { group: 'Scheme', name: 'scheme-edit-name-click',
+    title: 'A click on the name of the selected block renames it; a double click still configures the block',
+    run: steps(minimax, clickPart('history1', '[data-edit]'), wait(SLOW_CLICK), editExpect((field) => field === null,
+      'the first click only selects'), clickPart('history1', '[data-edit]'), wait(SLOW_CLICK),
+    editExpect((field) => field && field.value === 'history1', 'the second click must open the field'),
+    press('Escape'), clickPart('history1', '[data-edit]', true), wait(SLOW_CLICK), editExpect((field) => field === null,
+      'a double click must not rename'), keysExpect(() => !!document.querySelector('dialog[open] .scheme-conf-about'),
+      'a double click must open Configure Block')) },
+  { group: 'Scheme', name: 'scheme-edit-name-button', title: 'The button Rename of the toolbar renames the selected block',
+    run: steps(minimax, schemeBlock('wavelet1'), (page) => page.locator(
+      '.scheme-view .view-toolbar button[title^="Rename the Block"]').click(), editExpect((field) => field &&
+      field.value === 'wavelet1', 'the field must hold the name')) },
+  { group: 'Scheme', name: 'scheme-edit-name-taken', title: 'The new name of a block: its links follow it',
+    run: steps(minimax, schemeBlock('history1'), press('F2'), type('bids'), press('Enter'),
+      blockExpect('bids', (found) => found && found.links === 3 && found.texts.includes('bids'),
+        'the block bids must keep its three links'), blockExpect('history1', (found) => found === null,
+        'no block history1 may be left')) },
+  { group: 'Scheme', name: 'scheme-edit-name-error', title: 'A name that another block has stays in the field',
+    run: steps(minimax, schemeBlock('history1'), press('F2'), type('history2'), press('Enter'),
+      editExpect((field) => field && field.error === 'The block "history2" is on the scheme already.',
+        'the reason must be told'), blockExpect('history1', (found) => found !== null, 'the name must stay')) },
+  { group: 'Scheme', name: 'scheme-edit-name-gate', title: 'The name of a gate stands under it and is changed there',
+    run: steps(minimax, schemeDrop('math.Sub', 1000, 560), schemeBlock('sub1'), press('F2'),
+      editExpect((field) => field && field.value === 'sub1', 'the field must hold sub1'), type('spread')) },
+  { group: 'Scheme', name: 'scheme-edit-const', title: 'A constant is a pill with its value: a click changes it',
+    run: steps(minimax, schemeDrop('math.Const', 1000, 560), clickPart('const1', '[data-conf="Value"]'),
+      type('1.5'), press('Enter'), blockExpect('const1', (found) => found.record.conf.Value === 1.5 &&
+        found.texts.includes('1.5'), 'the constant must be 1.5')) },
+  { group: 'Scheme', name: 'scheme-edit-function', title: 'Function shows its function as the sign of the gate: a click chooses it',
+    run: steps(minimax, schemeDrop('math.Function', 1000, 560), clickPart('function1', '[data-conf]'),
+      editExpect((field) => field && field.tag === 'select', 'the functions must come as a list')) },
+  { group: 'Scheme', name: 'scheme-edit-standard', title: 'Standard scheme: a click on a value changes nothing',
+    run: steps(maCross, clickPart('fast', '[data-conf="Period"]'), editExpect((field) => field === null,
+      'a standard scheme has no fields'), schemeBlock('fast'), press('F2'), editExpect((field) =>
+      field === null, 'a standard scheme keeps its names')) },
+  { group: 'Scheme', name: 'scheme-edit-drag', title: 'A drag of a block by a value moves it and opens no field',
+    run: steps(minimax, async (page) => {
+      const point = await schemePart(page, 'fourier1', '[data-conf="Waves"]');
+      await mouseDrag(page, point, { x: point.x + 60, y: point.y + 200 });
+    }, editExpect((field) => field === null, 'a drag must not open the field')) },
   { group: 'Scheme', name: 'scheme-math-link',
     title: 'Sub dropped open (Sub[T, U]), linked from a series (Sub[Array, Double]), then from another one ' +
       '(Sub[Array, Array])',
@@ -1929,7 +2246,7 @@ const scenes = [
     run: steps(side('blocks'), standardBehind('MA Cross')) },
   { group: 'Scheme', name: 'scheme-file-open',
     title: 'Open Scheme File: the file becomes a scheme of the user named after it and opens',
-    mock: FILE_OPEN.mock, run: steps(side('blocks'), openFile('MA Cross lab.msh', SCHEME_FILE), async (page) => {
+    mock: FILE_OPEN.mock, run: steps(side('schemes'), openFile('MA Cross lab.msh', SCHEME_FILE), async (page) => {
       await page.waitForFunction(() => {
         const view = views.get('scheme:MA Cross lab');
         return view && !view.loading && view.graph.getNodes().length === 10;
@@ -1942,7 +2259,7 @@ const scenes = [
     }) },
   { group: 'Scheme', name: 'scheme-file-problems',
     title: 'A scheme file with a block the program does not know: the dialog lists the problems and asks',
-    mock: SCHEME_FILES, run: steps(side('blocks'), openFile('Broken.msh', SCHEME_FILE_BROKEN),
+    mock: SCHEME_FILES, run: steps(side('schemes'), openFile('Broken.msh', SCHEME_FILE_BROKEN),
       problemsDialog('Problems in the Scheme File', ["Unknown block 'math.Abs'",
         "Block 'abs1' (math.Abs) is missing: the link is dropped"])) },
   { group: 'Scheme', name: 'scheme-file-bad',

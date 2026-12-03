@@ -581,7 +581,7 @@ folder (`synapse.SchemeFileExtension`); a `.json` of that folder opens too.
 - Load on a scheme page puts the blocks of a file in place of its blocks in one step of the
   history (Undo brings them back); the scheme keeps its name and is saved as usual. A
   standard scheme has no Load.
-- Open Scheme File (Blocks view, menus File and Robots) makes the file a scheme of the user
+- Open Scheme File (Schemes view, menus File and Robots) makes the file a scheme of the user
   named after the file (letters a name cannot hold become dashes, a taken name gets a
   number) and opens it.
 - The page reads the file (an input of type file, the dialog of the system) and the server
@@ -608,18 +608,56 @@ folder (`synapse.SchemeFileExtension`); a `.json` of that folder opens too.
 
 The editor in the web UI (`pkg/gui/web/synapse.js`, AntV X6 and dagre in `vendor`):
 
-- The side view Blocks (`Ctrl+Alt+6`) lists the saved schemes and the catalog by group; a
-  block is dragged from there onto a scheme, a click adds it to the open scheme.
-- A block of the palette shows its ports and, below them, its description cut to one line;
-  the tooltip has the whole text. Configure Block shows the description under the title of
-  the block, then its ports.
+- Three things are kept apart. The side view Blocks (`Ctrl+Alt+6`) is the palette: only the
+  catalog of blocks. The side view Schemes (`Ctrl+Alt+7`) lists the schemes: the section My
+  Schemes (changed, renamed in place with F2, deleted) and the section Standard (read-only,
+  see below).
+- The palette is made like the stencils of a drawing program: every group of the catalog is
+  a stencil of tiles, a tile is the pictogram of a block (`SYNAPSE_ICONS`, drawn in the shape
+  the block has on a scheme) and its name; a generic block shows the count of its types. A
+  tile is dragged onto a scheme, a click adds it to the open scheme. The button of the header
+  turns the tiles into a list with the ports, the types and the description in every row
+  (remembered in the browser). The filter searches the names and the descriptions.
+- Hints: one card (`hintCard`) opens next to what the mouse rests on for 450 ms and never
+  takes the mouse. A tile and a block of a scheme tell what the block is, what it does, its
+  inputs and outputs with their types (and, on a scheme, what each is linked to and what a
+  watched robot holds there), its values and their factory values. A port tells its type and
+  its links, a value its limits, a link its two ends and the type it carries. Configure Block
+  shows the description under the title of the block, then its ports.
+- The shape of a block tells its kind (`synapseKind`): a math or logic block of at most two
+  inputs, one output and one value is a gate (flat on the left, round on the right) with its
+  sign in the middle; a block without inputs and with one output is a tag that points to its
+  output; `math.Const` is a pill with its value; a block without outputs is a card with a
+  round right side; the rest are cards. Every block has a shadow and round corners. A block
+  the program does not know stays a card with the note "missing block".
+- A card shows its values under the ports, each one a text of its own. A value left at zero
+  whose default is zero, and an empty text, are not shown: Configure Block has them.
+- Editing in place: a click on a value opens a field over it (a list for a value with
+  choices; a switch is turned at once). Enter takes the value, Escape leaves it, Tab takes
+  it and goes to the next value; a value that cannot be taken stays in the field with the
+  reason under it. F2, the button Rename of the toolbar, the menu of a block or a click on
+  the name of the block that is selected already renames the block in place: a name is a
+  letter or an underscore, then letters, digits and underscores, up to 32, and no two blocks
+  share one. The links follow the new name. Each of these changes is one step of Undo.
+- A link has the color of the type it carries (the color of its ports) and a link of a
+  series (`Array`) is thicker. The link under the mouse shows its type on a label; the
+  button Types of the toolbar writes the type on the first link of every output. The legend
+  in the lower left corner names the types of the scheme by their colors.
+- The toolbar of a scheme has its buttons in groups by what they act on: the palette
+  (Blocks), the file (Copy to My Schemes, Save, Load), the last change (Undo, Redo, Delete),
+  the chosen block (Rename, Configure), the picture (Arrange, Fit, Types on the Links).
+- Settings, Schemes (kept in the browser, `metabox.scheme.options`) switches: the types on
+  the links, thick links for series, the legend, the shapes by kind (off: every block is a
+  card; the open schemes are drawn again and lose their steps of Undo), the shadows, the
+  hints.
 - A link is drawn from an output to an input. It is allowed when the input type is `"*"` +
   the output type of some variant; a generic block takes the variant of its first link
   (`History[T]` becomes `History[Point]`) and is open again when its last link is removed.
 - A double click on a block opens its configuration: limits and choices of the catalog,
   Factory Values, Save as Defaults (the user layer above).
-- A block head is one line: the type in bold, the id next to it in the mono font (cut with
-  "…" when it does not fit).
+- The head of a card is one line: the pictogram, the type in bold, the name of the block
+  next to it in the mono font (cut with "…" when it does not fit). A gate, a tag and a pill
+  have their name under the shape.
 - Links use the router `scheme`: a link goes right, turns once in the gap between the
   columns and goes right again, so both ends are the same length. A long link that would
   cross a block, or a link that goes backwards, takes a detour: it turns in a gap after its
@@ -650,9 +688,9 @@ The editor in the web UI (`pkg/gui/web/synapse.js`, AntV X6 and dagre in `vendor
   `Sub[Array, Double]` (the first variant), a second series on `B` makes it
   `Sub[Array, Array]`. The title names each parameter without its own parameters; the ports
   tell the whole type by their colors. A block that lost all its links is open again.
-- The section Standard lists the standard schemes: one opens read-only (no moves, links,
-  values or saves; the configuration is shown), Copy to My Schemes writes it as a scheme of
-  the user, which opens to be changed. A new or copied scheme shows up among the robots.
+- The section Standard of the Schemes view lists the standard schemes: one opens read-only
+  (no moves, links, values, names or saves; the configuration is shown), Copy to My Schemes
+  writes it as a scheme of the user, which opens to be changed. A new or copied scheme shows up among the robots.
 
 ## State of the blocks
 

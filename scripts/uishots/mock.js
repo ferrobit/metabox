@@ -827,7 +827,7 @@ function parseScheme(text) {
   try {
     scheme = JSON.parse(text);
   } catch (error) {
-    return { scheme: null, problems: [{ place: 'line 1, column 1', text: error.message.replace(/^JSON\.parse: /, '') }] };
+    return { scheme: null, problems: [{ place: 'line 1, column 1', text: `invalid JSON: ${error.message.replace(/^JSON\.parse: /, '')}` }] };
   }
   if (!scheme || typeof scheme !== 'object' || Array.isArray(scheme)) {
     return { scheme: null, problems: [{ place: 'line 1, column 1', text: 'file holds array, not a scheme' }] };

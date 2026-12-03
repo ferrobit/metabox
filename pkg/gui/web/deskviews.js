@@ -524,6 +524,7 @@ const SIDE_VIEWS = {
   tester: { title: "Tester", icon: "beaker", create: () => new TesterSide() },
   data: { title: "Test Data", icon: "database", create: () => new NavigatorView() },
   terminals: { title: "Terminals", icon: "plug", create: () => new TerminalsSide() },
+  schemes: { title: "Schemes", icon: "type-hierarchy-sub", create: () => new SchemesSide() },
   blocks: { title: "Blocks", icon: "circuit-board", create: () => new BlocksSide() },
 };
 

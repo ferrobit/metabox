@@ -199,13 +199,15 @@ func TestSource_Fetch(t *testing.T) {
 		require.ErrorIs(t, err, download.ErrNoArchive)
 		err = source.Fetch(ctx, download.Archive{Symbol: "GBPUSD", Name: "x.zip"}, &bytes.Buffer{},
 			download.NilProgress)
-		require.ErrorContains(t, err, "download.Fetch failed for 'x.zip': symbol 'GBPUSD' is not")
+		require.ErrorContains(t, err, "download.Fetch failed for 'x.zip'")
+		require.ErrorContains(t, err, "symbol 'GBPUSD' is not listed")
 	}
 	{
 		feed.broken = "feed"
 		err := source.internalFetch(ctx, ticks, &bytes.Buffer{}, download.NilProgress, now)
-		require.ErrorContains(t, err, "failed to fetch ticks of 2012-01-01 00:00:00: failed "+
-			"after (6) attempts: unexpected status '503 Service Unavailable'")
+		require.ErrorContains(t, err, "failed to fetch ticks of 2012-01-01 00:00:00")
+		require.ErrorContains(t, err, "failed after (6) attempts")
+		require.ErrorContains(t, err, "unexpected status '503")
 		feed.broken = "packed"
 		err = source.internalFetch(ctx, ticks, &bytes.Buffer{}, download.NilProgress, now)
 		require.ErrorContains(t, err, "failed to open LZMA stream")

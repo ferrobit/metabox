@@ -3942,6 +3942,8 @@ const commands = [
   { id: "view.terminals", category: "View", label: "Show Terminals", shortcut: "Ctrl+Alt+5",
     run: () => showSide("terminals") },
   { id: "view.blocks", category: "View", label: "Show Blocks", shortcut: "Ctrl+Alt+6", run: () => showSide("blocks") },
+  { id: "view.schemes", category: "View", label: "Show Schemes", shortcut: "Ctrl+Alt+7",
+    run: () => showSide("schemes") },
   { id: "robots.newScheme", category: "Robots", label: "New Scheme…", run: () => openNewSchemeDialog() },
   { id: "robots.openScheme", category: "Robots", label: "Open Scheme File…", run: () => openSchemeFile() },
   { id: "robots.saveScheme", category: "Robots", label: "Save Scheme to File…",
@@ -4031,6 +4033,8 @@ const commands = [
     when: "schemeFocus && !inputFocus", run: () => withScheme((view) => view.history.redo()) },
   { id: "scheme.delete", category: "Scheme", label: "Delete Selected", shortcut: ["Delete", "Backspace"],
     when: "schemeFocus && !inputFocus", run: () => withScheme((view) => view.removeSelected()) },
+  { id: "scheme.rename", category: "Scheme", label: "Rename Block", shortcut: "F2",
+    when: "schemeFocus && !inputFocus", run: () => withScheme((view) => view.renameSelected()) },
   { id: "scheme.selectAll", category: "Scheme", label: "Select All", shortcut: "Ctrl+A",
     when: "schemeFocus && !inputFocus", run: () => withScheme((view) => view.selectAll()) },
 ];
@@ -4140,6 +4144,7 @@ function menubarEntries() {
       side("view.tester", "tester"),
       side("view.data", "data"),
       side("view.terminals", "terminals"),
+      side("view.schemes", "schemes"),
       side("view.blocks", "blocks"),
       "-",
       commandItem("view.home"),
@@ -4171,6 +4176,7 @@ function menubarEntries() {
       commandItem("robots.arrangeScheme"),
       "-",
       commandItem("view.robots", "Show Robots"),
+      commandItem("view.schemes", "Show Schemes"),
       commandItem("view.blocks", "Show Blocks"),
     ] },
     { label: "Tester", items: () => [

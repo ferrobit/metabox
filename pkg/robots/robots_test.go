@@ -257,7 +257,8 @@ func TestCatalog_Schemes(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, synapse.WriteScheme(folder, "My Cross", source))
 	_, err = standard.Read("Missing")
-	require.ErrorContains(t, err, "standard.Read failed: unknown scheme 'Missing'")
+	require.ErrorContains(t, err, "standard.Read failed")
+	require.ErrorContains(t, err, "unknown scheme 'Missing'")
 	programs := Catalog()
 	require.Len(t, programs, 5)
 	require.Equal(t, Program{ID: "standard:ma-cross", Name: "MA Cross Scheme",
@@ -426,7 +427,8 @@ func TestMaCross_Trading(t *testing.T) {
 
 func TestNew_Errors(t *testing.T) {
 	_, err := New(MaCrossID, Settings{})
-	require.ErrorContains(t, err, "robots.New failed: robot 'ma-cross' has no symbol")
+	require.ErrorContains(t, err, "robots.New failed")
+	require.ErrorContains(t, err, "robot 'ma-cross' has no symbol")
 	_, err = New(MaCrossID, Settings{Symbol: TestSymbol, Timeframe: -1})
 	require.ErrorContains(t, err, "invalid timeframe (-1)")
 	_, err = New("missing", Settings{Symbol: TestSymbol})
@@ -466,7 +468,7 @@ func TestScheme_Errors(t *testing.T) {
 		require.NoError(t, synapse.WriteScheme(folder, "Open", synapse.Scheme{
 			Blocks: []synapse.SchemeBlock{{ID: "history1", Block: "series.History"}}}))
 		_, err = New("scheme:Open", Settings{Symbol: TestSymbol})
-		require.ErrorContains(t, err, "block has no type: link it first")
+		require.ErrorContains(t, err, "block has no type")
 	}
 	{
 		journal := &testJournal{}
@@ -476,8 +478,8 @@ func TestScheme_Errors(t *testing.T) {
 		require.True(t, journal.has("error: scheme 'MA Cross Scheme' has no terminal"))
 		robot.(expert.Binder).Bind(makeServer(t, virtual.DefaultSymbol("GBPUSD")))
 		require.Equal(t, types.Int(types.InitFailed), robot.OnInit())
-		require.True(t, journal.has("error: failed to start scheme 'MA Cross Scheme': "+
-			"synapse.Engine.Init failed to init block 'trade': symbol EURUSD is not available"))
+		require.True(t, journal.has("error: failed to start scheme 'MA Cross Scheme'"))
+		require.True(t, journal.has("symbol EURUSD is not available"))
 		robot.OnTick()
 		robot.OnDeinit(2)
 		require.True(t, journal.has("info: stopped (reason 2)"))

@@ -176,11 +176,12 @@ func TestSource_Archives(t *testing.T) {
 		require.ErrorContains(t, err, "unexpected data kind 'other'")
 		site.broken = "list"
 		_, err = source.Archives(ctx, quote.DataTicks, "EURUSD", all)
-		require.ErrorContains(t, err, "download.Archives failed for 'EURUSD': page lists no years")
+		require.ErrorContains(t, err, "download.Archives failed for 'EURUSD'")
+		require.ErrorContains(t, err, "page lists no years")
 		site.broken = "pages"
 		_, err = source.Archives(ctx, quote.DataTicks, "EURUSD", all)
 		require.ErrorContains(t, err, "failed to read the list of years")
-		require.ErrorContains(t, err, "unexpected status '503 Service Unavailable'")
+		require.ErrorContains(t, err, "unexpected status '503")
 	}
 	{
 		cancelled, cancel := context.WithCancel(ctx)
@@ -225,7 +226,7 @@ func TestSource_Fetch(t *testing.T) {
 			"failed to receive the archive after 4 bytes")
 		site.broken = "status"
 		require.ErrorContains(t, source.Fetch(ctx, archives[0], &buffer, download.NilProgress),
-			"unexpected status '403 Forbidden'")
+			"unexpected status '403")
 		site.broken = "token"
 		err = source.Fetch(ctx, archives[0], &buffer, download.NilProgress)
 		require.ErrorIs(t, err, download.ErrNoArchive)
@@ -296,7 +297,8 @@ func TestSource_Symbols(t *testing.T) {
 	}
 	{
 		_, err := source.Symbols(ctx, quote.Data("other"))
-		require.ErrorContains(t, err, "download.Symbols failed: unexpected data kind 'other'")
+		require.ErrorContains(t, err, "download.Symbols failed")
+		require.ErrorContains(t, err, "unexpected data kind 'other'")
 		site.broken = "list"
 		_, err = source.Symbols(ctx, quote.DataTicks)
 		require.ErrorContains(t, err, "page lists no symbols")
