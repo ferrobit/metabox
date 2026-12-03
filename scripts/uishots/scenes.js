@@ -1986,6 +1986,15 @@ const scenes = [
       synapse.catalog.length && !document.querySelector('.blocks-side .scheme-row') &&
       [...document.querySelectorAll('.blocks-side .block-tile')].every((tile) => tile.querySelector('.block-icon') &&
         !tile.title), 'the palette must show a tile with a pictogram for every block and no schemes')) },
+  { group: 'Scheme', name: 'scheme-blocks-wide',
+    title: 'Blocks in a wide side bar: the filter on top, the stencils under it, both as wide as the bar',
+    run: steps(side('blocks'), (page) => page.evaluate(() => sideGroup().api.setSize({ width: 560 })),
+      keysExpect(() => {
+        const [body, filter, list] = ['', ' .side-filter', ' .side-scroll'].map((part) =>
+          document.querySelector(`.blocks-side${part}`).getBoundingClientRect());
+        return body.width > 500 && filter.width === body.width && list.width === body.width &&
+          list.top >= filter.bottom;
+      }, 'the filter and the stencils must stand one under the other and fill the width of the side bar')) },
   { group: 'Scheme', name: 'scheme-blocks-light', title: 'Blocks: the palette, light theme', theme: 'themeModernLight',
     run: minimax },
   { group: 'Scheme', name: 'scheme-blocks-list', title: 'Blocks as a list: ports, types and what the block does',

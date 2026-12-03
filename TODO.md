@@ -6,6 +6,18 @@ The running plan of the current work: every request and every remark found
 on the way goes here first. Done items stay until the next commit, then
 move to the sections below.
 
+### Now: palette of blocks in a wide side bar (2026-12-03)
+
+Asked (2026-12-03 13:12): the panel Blocks breaks its layout when the side bar is widened (the
+filter stays on the left, the stencils float to the right).
+
+- [x] The palette marked its tiles mode with the class `tiles`, which desk.css lays out as a
+      grid of cards: the filter and the stencils stood in its columns. Now the class is
+      `tiled`; the 12 px gap under the filter in a narrow bar is gone too. Stand: scene
+      `scheme-blocks-wide`.
+- [ ] Remark: desk.css styles bare classes (`.tiles`, `.tile`, `.card`) for the whole page; a
+      new component with such a class gets the desk look. Scope them to the desk pages.
+
 ### Now: test schemes in the Schemes view (2026-12-03)
 
 Asked (2026-12-03 12:07): put our test schemes into the side view Schemes, in a new group

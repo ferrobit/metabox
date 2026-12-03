@@ -1318,7 +1318,9 @@ class BlocksSide {
     setIcon(this.modeButton, mode === "tiles" ? "list-flat" : "symbol-misc");
     this.modeButton.title = title;
     this.modeButton.setAttribute("aria-label", title);
-    this.element.classList.toggle("tiles", mode === "tiles");
+    // NOTE: Not the class "tiles": desk.css lays out a box of that class as a grid of cards, and the filter and
+    // the stencils of a wide side bar stood side by side in its columns.
+    this.element.classList.toggle("tiled", mode === "tiles");
     this.render();
   }
 
