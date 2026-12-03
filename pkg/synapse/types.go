@@ -40,13 +40,16 @@ type Array[T any] struct {
 // NOTE: ArrayInfo tells the blocks that read an array what it holds: Span is the time its values
 // cover (0: not known), Size the number of values it is expected to hold (0: not known), Cycles
 // how the waves of a spectrum were measured: 0 over a window, else by wavelets that fade in Cycles
-// periods. Filtered waves tell the waves before the filters (Source) and the gain of the filters
-// for every wave of them (Gains, by the index of the wave), nil for waves that no filter changed. A
-// block sets the info of its output in Init: a block after it reads it in its own Init.
+// periods, Trend the name of the line the transform took out of the points before it measured the
+// waves ("mean", "ends", "fit"; empty: not known). Filtered waves tell the waves before the filters
+// (Source) and the gain of the filters for every wave of them (Gains, by the index of the wave), nil
+// for waves that no filter changed. A block sets the info of its output in Init: a block after it
+// reads it in its own Init.
 type ArrayInfo struct {
 	Span   Period
 	Size   int
 	Cycles Double
+	Trend  string
 	Source *Array[Wave]
 	Gains  *Array[Double]
 }
@@ -102,6 +105,13 @@ type Describer interface {
 type Historian interface {
 	History() int
 	Primed(copied int)
+}
+
+// NOTE: A block that wants the ticks of a stretch of the past before the first tick (a History of
+// a span): the engine asks it for Lookback (0: none) after Init and runs the ticks of the terminal
+// of that stretch through the whole scheme as the ones of a Historian.
+type Lookback interface {
+	Lookback() Period
 }
 
 // NOTE: The engine gives every block the terminal of its robot (API), the settings of the robot

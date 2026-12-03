@@ -28,6 +28,7 @@ type History[T Stamped] struct {
 		Out synapse.Array[T]
 	}
 	journal   robot.Journal
+	mark      robot.Area
 	stampFunc func(T) uint64
 	moveFunc  func(*T, uint64)
 	span      uint64
@@ -44,6 +45,8 @@ var (
 	_ synapse.Block     = &History[synapse.Tick]{}
 	_ synapse.Describer = &History[synapse.Point]{}
 	_ synapse.Describer = &History[synapse.Tick]{}
+	_ synapse.Lookback  = &History[synapse.Point]{}
+	_ synapse.Lookback  = &History[synapse.Tick]{}
 )
 
 func (self *History[T]) Init(init *synapse.Init) error {
@@ -59,6 +62,12 @@ func (self *History[T]) Init(init *synapse.Init) error {
 	}
 	self.Out.Out.SetInfo(synapse.ArrayInfo{Span: conf.Span, Size: capacity})
 	self.journal, self.span, self.limit = init.Journal(), conf.Span.Microsecond(), limit
+	if span, err := conf.Span.MarshalText(); err != nil {
+		return fmt.Errorf("failed to name the span: %w", err)
+	} else if self.span > 0 {
+		self.mark = init.Chart().Area(robot.Plot{Key: init.Name, Kind: robot.KindMark,
+			Title: fmt.Sprintf("%v · %v", init.Name, string(span))})
+	}
 	self.stampFunc, self.moveFunc = stampsOf[T]()
 	return nil
 }
@@ -87,17 +96,28 @@ func (self *History[T]) Run() error {
 	if first := history.First(); self.span > 0 && self.stamp(history, 0) < edge {
 		self.moveFunc(first.Get(), edge)
 	}
+	self.mark.Set(int64(now/1000), int64(self.stamp(history, 0)/1000))
 	return nil
 }
 
 func (self *History[T]) Free() {
 	self.Out.Out, self.journal, self.stampFunc, self.moveFunc = synapse.Array[T]{},
 		robot.NilJournal{}, nil, nil
+	self.mark = robot.NilArea{}
 	self.span, self.limit, self.short = 0, 0, false
 }
 
 func (self *History[T]) stamp(history *synapse.Array[T], index int) uint64 {
 	return self.stampFunc(history.Get(index))
+}
+
+// NOTE: Lookback is the Span of the past while the history is empty, so a robot fills it with the
+// ticks of the terminal before its first tick.
+func (self *History[T]) Lookback() synapse.Period {
+	if self.Out.Out.Length() > 0 {
+		return synapse.Period{}
+	}
+	return self.Conf.Span
 }
 
 func (self *History[T]) Description() string {

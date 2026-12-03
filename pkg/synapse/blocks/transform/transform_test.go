@@ -82,6 +82,7 @@ func makeRestore(t *testing.T, waves *synapse.Array[synapse.Wave],
 	source *synapse.Array[synapse.Point], trend Trend, line bool) *Restore {
 	restore := &Restore{}
 	restore.Conf.Points, restore.Conf.Trend, restore.Conf.Line = 512, trend, line
+	restore.Conf.Detail, restore.Conf.Delay = true, true
 	restore.In.Waves, restore.In.In = waves, source
 	require.NoError(t, restore.Init(&synapse.Init{}))
 	return restore
@@ -316,8 +317,11 @@ func TestFourier_Init(t *testing.T) {
 		require.NoError(t, fourier.Init(init))
 		require.Equal(t, uint64(1000000), fourier.bins.Get(0).period.Microsecond())
 		require.Equal(t, uint64(600000000), fourier.bins.Get(2).period.Microsecond())
-		require.Equal(t, synapse.ArrayInfo{Span: quote.NewPeriod(600000000), Size: 3},
-			fourier.Out.Out.Info())
+		require.Equal(t, synapse.ArrayInfo{Span: quote.NewPeriod(600000000), Size: 3,
+			Trend: "mean"}, fourier.Out.Out.Info())
+		fourier.Conf.Trend = TrendAuto
+		testCheck(t, &fourier, "'auto' is not one of 'mean,ends,fit'")
+		fourier.Conf.Trend = TrendMean
 		fourier.Conf.PeriodMin = synapse.NewAutoPeriod(60000000)
 		require.NoError(t, fourier.Init(init))
 		require.Equal(t, uint64(60000000), fourier.bins.Get(0).period.Microsecond())
@@ -326,8 +330,8 @@ func TestFourier_Init(t *testing.T) {
 		fourier.Conf.PeriodMax = synapse.NewAutoPeriod(1)
 		require.ErrorContains(t, fourier.Init(init), "invalid periods")
 		fourier.Conf.PeriodMax = synapse.NewAutoPeriod(3)
-		fourier.Conf.Waves, fourier.Conf.Trend = 1, TrendFit+1
-		testCheck(t, &fourier, "invalid transform.Trend (3)")
+		fourier.Conf.Waves, fourier.Conf.Trend = 1, TrendAuto+1
+		testCheck(t, &fourier, "invalid transform.Trend (4)")
 		fourier.Conf.Trend = TrendMean - 1
 		testCheck(t, &fourier, "invalid transform.Trend (-1)")
 		fourier.Conf.Waves, fourier.Conf.Trend = 0, TrendFit
@@ -617,8 +621,8 @@ func TestRestore_Init(t *testing.T) {
 		testCheck(t, &restore, "unexpected <nil> input 'In'")
 		restore.In.In, restore.Conf.Points = &source, 1
 		testCheck(t, &restore, "'Points': value (1) is less than 2")
-		restore.Conf.Points, restore.Conf.Trend = 4, 3
-		testCheck(t, &restore, "invalid transform.Trend (3)")
+		restore.Conf.Points, restore.Conf.Trend = 4, 4
+		testCheck(t, &restore, "invalid transform.Trend (4)")
 		restore.Conf.Trend = TrendFit
 		require.NoError(t, restore.Init(init))
 		require.Equal(t, 4, restore.Out.Out.Capacity())
@@ -630,8 +634,10 @@ func TestRestore_Init(t *testing.T) {
 		restore := &Restore{}
 		require.NoError(t, synapse.ResetConf(restore))
 		require.True(t, restore.Conf.Points.Auto())
-		require.Equal(t, TrendEnds, restore.Conf.Trend)
+		require.Equal(t, TrendAuto, restore.Conf.Trend)
 		require.True(t, restore.Conf.Line)
+		require.True(t, restore.Conf.Detail)
+		require.False(t, restore.Conf.Delay)
 		require.True(t, restore.Conf.Lag.Auto())
 		restore.In.Waves, restore.In.In = waves, &source
 		require.NoError(t, restore.Init(init))
@@ -647,6 +653,16 @@ func TestRestore_Init(t *testing.T) {
 		require.Equal(t, synapse.ArrayInfo{Span: quote.NewPeriod(60000000), Size: 5000},
 			restore.Out.Out.Info())
 		require.Equal(t, 4.0, restore.cycles)
+		require.Equal(t, TrendEnds, restore.removed)
+		waves.SetInfo(synapse.ArrayInfo{Size: 3, Cycles: 4, Trend: "mean"})
+		require.NoError(t, restore.Init(init))
+		require.Equal(t, TrendMean, restore.removed)
+		restore.Conf.Trend = TrendFit
+		require.NoError(t, restore.Init(init))
+		require.Equal(t, TrendFit, restore.removed)
+		restore.Conf.Trend = TrendAuto
+		waves.SetInfo(synapse.ArrayInfo{Size: 3, Cycles: 4, Trend: "slope"})
+		require.ErrorContains(t, restore.Init(init), "failed to take the trend of the waves")
 	}
 }
 
@@ -665,6 +681,7 @@ func TestRestore_Run(t *testing.T) {
 		require.NoError(t, err)
 		waves := makeWaves(t, 2)
 		restore := makeRestore(t, waves, &source, TrendEnds, true)
+		restore.Conf.Detail = false
 		require.NoError(t, restore.Run())
 		require.Zero(t, restore.Out.Out.Length())
 		source.Push(makePoint(0, 1))
@@ -692,14 +709,19 @@ func TestRestore_Run(t *testing.T) {
 		}
 		for _, trend := range []Trend{TrendMean, TrendEnds, TrendFit} {
 			fourier := makeFourier(t, &source, 128, 250000, 20000000, trend)
-			restore := makeRestore(t, &fourier.Out.Out, &source, trend, true)
+			restore := makeRestore(t, &fourier.Out.Out, &source, TrendAuto, true)
+			detail := makeRestore(t, &fourier.Out.Out, &source, TrendAuto, true)
+			restore.Conf.Detail = false
 			require.NoError(t, fourier.Run())
 			require.NoError(t, restore.Run())
+			require.NoError(t, detail.Run())
+			require.Equal(t, trend, restore.removed)
 			if trend == TrendMean {
 				require.Less(t, worst(restore, wobble), 0.0012)
 			} else {
 				require.Less(t, worst(restore, wobble), 0.00015)
 			}
+			require.Less(t, worst(detail, wobble), 1e-12)
 		}
 		fourier := makeFourier(t, &source, 128, 250000, 20000000, TrendFit)
 		filter := &Filter{}
@@ -709,6 +731,7 @@ func TestRestore_Run(t *testing.T) {
 		smooth := makeRestore(t, &filter.Out.Out, &source, TrendFit, true)
 		whole := makeRestore(t, &fourier.Out.Out, &source, TrendFit, true)
 		waves := makeRestore(t, &fourier.Out.Out, &source, TrendFit, false)
+		whole.Conf.Detail, waves.Conf.Detail = false, false
 		require.NoError(t, fourier.Run())
 		require.NoError(t, filter.Run())
 		require.NoError(t, smooth.Run())
@@ -731,7 +754,9 @@ func TestRestore_Run(t *testing.T) {
 		point := synapse.Point{}
 		history := makeHistory(t, &point, 120000000)
 		wavelet := makeWavelet(t, &history.Out.Out, 0, 0, 0, 4, trend)
-		restore := makeRestore(t, &wavelet.Out.Out, &history.Out.Out, trend, true)
+		restore := makeRestore(t, &wavelet.Out.Out, &history.Out.Out, TrendAuto, true)
+		restore.Conf.Detail = false
+		require.Equal(t, trend, restore.removed)
 		price := func(microsecond uint64) float64 {
 			seconds := float64(microsecond) / 1e6
 			return 1.1 + 0.0002*seconds/60 + 0.0005*math.Sin(2*math.Pi*seconds/40+0.4) +
@@ -776,6 +801,8 @@ func TestRestore_Run(t *testing.T) {
 		require.NoError(t, filter.Init(&synapse.Init{}))
 		restore := makeRestore(t, &filter.Out.Out, &history.Out.Out, TrendFit, true)
 		waves := makeRestore(t, &filter.Out.Out, &history.Out.Out, TrendFit, false)
+		instant := makeRestore(t, &filter.Out.Out, &history.Out.Out, TrendFit, true)
+		instant.Conf.Delay = false
 		gain, trend := func(period float64) float64 {
 			return 1 / math.Sqrt(1+math.Pow(10/period, 4))
 		}, 1.0
@@ -797,6 +824,9 @@ func TestRestore_Run(t *testing.T) {
 			require.NoError(t, filter.Run())
 			require.NoError(t, restore.Run())
 			require.NoError(t, waves.Run())
+			require.NoError(t, instant.Run())
+			require.Equal(t, 1700000000000000+microsecond,
+				instant.Out.Out.Last().Time.Microsecond())
 			if last := restore.Out.Out.Last(); index >= 1500 {
 				seconds := float64(last.Time.Microsecond()-1700000000000000) / 1e6
 				miss := float64(last.Price) - price(seconds, trend, gain(40), gain(7))
@@ -808,6 +838,8 @@ func TestRestore_Run(t *testing.T) {
 		require.Less(t, math.Sqrt(sum/1500), 0.000015)
 		require.InDelta(t, map[Pass]float64{PassLowpass: 2.81, PassHighpass: 4.63}[pass],
 			restore.lag, 0.01)
+		require.Zero(t, instant.lag)
+		require.Equal(t, history.Out.Out.Length(), instant.Out.Out.Length())
 		require.Equal(t, map[Pass][2]float64{PassLowpass: {0, 1}, PassHighpass: {1, -1}}[pass],
 			[2]float64{restore.floor, restore.share})
 		require.Equal(t, history.Out.Out.Last().Time.Microsecond()-
@@ -825,7 +857,7 @@ func TestRestore_Run(t *testing.T) {
 		require.NoError(t, filter.Init(&synapse.Init{}))
 		whole := makeRestore(t, &filter.Out.Out, &history.Out.Out, TrendFit, true)
 		late := makeRestore(t, &wavelet.Out.Out, &history.Out.Out, TrendFit, true)
-		late.Conf.Lag = synapse.NewAutoPeriod(5000000)
+		late.Conf.Lag, late.Conf.Detail = synapse.NewAutoPeriod(5000000), false
 		price := func(microsecond uint64) float64 {
 			seconds := float64(microsecond) / 1e6
 			return 1.1 + 0.0002*seconds/60 + 0.0005*math.Sin(2*math.Pi*seconds/40+0.4) +
@@ -899,8 +931,8 @@ func TestTrend_MarshalText(t *testing.T) {
 		require.Equal(t, TrendEnds, value.Trend)
 	}
 	{
-		_, err := Trend(3).MarshalText()
-		require.ErrorContains(t, err, "invalid transform.Trend (3)")
+		_, err := Trend(4).MarshalText()
+		require.ErrorContains(t, err, "invalid transform.Trend (4)")
 		value := TrendFit
 		require.ErrorContains(t, value.UnmarshalText([]byte("slope")),
 			"unknown transform.Trend 'slope'")
@@ -945,8 +977,8 @@ func TestWavelet_Init(t *testing.T) {
 		require.Equal(t, 82, wavelet.bins.Length())
 		require.Equal(t, uint64(1000000), wavelet.bins.Get(0).period.Microsecond())
 		require.Equal(t, uint64(600000000), wavelet.bins.Get(81).period.Microsecond())
-		require.Equal(t, synapse.ArrayInfo{Span: quote.NewPeriod(600000000), Size: 82, Cycles: 4},
-			wavelet.Out.Out.Info())
+		require.Equal(t, synapse.ArrayInfo{Span: quote.NewPeriod(600000000), Size: 82, Cycles: 4,
+			Trend: "mean"}, wavelet.Out.Out.Info())
 		wavelet.Conf.Waves = 8
 		require.NoError(t, wavelet.Init(init))
 		require.Equal(t, 8, wavelet.bins.Length())

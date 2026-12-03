@@ -322,7 +322,11 @@ One chart is one price plot with linked panes below it. The code is `ChartStudy`
   whole chart like the bands of an indicator (switch "Bands"). The window the robot works on,
   from its oldest sample to its last tick (`robot.Area`), is the stretch of that band in the
   warning color (series `<id>/<part>/window`), or a shaded stretch of the prices when the robot
-  has no band (series `<id>/zones`); never marks. Under the spectrum a thin line
+  has no band (series `<id>/zones`); never marks. The History of a scheme marks where its
+  stretch begins (`robot.KindMark`): a thin dashed vertical line in the color of its element, its
+  title (`history · 20m`) on a plate of the background near the foot of the plot, above the
+  tags of the replay (series `<id>/marks`), an
+  element of the lines of the robot with a switch of its own. Under the spectrum a thin line
   shows the prices of the window the spectrum was computed from, laid over the whole width of the
   pane and fitted to its height: the pane is a picture of the data of the robot, not of the
   screen. The legend tells the period under the cursor and the period of the filter, in time; the

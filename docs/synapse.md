@@ -114,7 +114,8 @@ after it that its data covers 20 minutes (`ArrayInfo.Span`) and how many points 
 | `Wavelet` | `Waves` | as many as cover the periods without gaps: `pi * Cycles * ln(PeriodMax / PeriodMin) + 1`, at most 256 |
 | `Fourier` | `PeriodMax`, `PeriodMin` | as for `Wavelet` (the grid `log` only) |
 | `Restore` | `Points` | the size of `In` (at most 4096 over a window; the room of the points of wavelets grows with `In`) |
-| `Restore` | `Lag` | the time the filters of wavelet waves look ahead (17 s for a low pass of 1 min, order 2); 0 without filters |
+| `Restore` | `Trend` | the line the transform took out, as its waves tell it (`ArrayInfo.Trend`); `ends` when they do not tell |
+| `Restore` | `Lag` | with `Delay` on: the time the filters of wavelet waves look ahead (17 s for a low pass of 1 min, order 2); 0 without filters. `Delay` is off by default: no shift |
 | `Curve` | `Points` | the size of `In`, at most 4096 |
 
 An auto period without a span (a `History` with `Span` 0) stops `Init` with "auto PeriodMax
@@ -193,6 +194,15 @@ points.
   tells it once.
 - The output tells the span and the room it starts with (`ArrayInfo`).
 - `Span` 0 keeps the last `Capacity` points, the room never grows.
+- It asks for its span of the past (`synapse.Lookback`) while it is empty: a scheme robot
+  copies the ticks of that stretch before its last tick (`CopyTicksRange`) and runs them through
+  the scheme before its first tick (with `Replay` set), so the history and the curves after it
+  cover the whole span from the start. When a block also asks for a number of ticks
+  (`Historian`), the robot takes whichever gives more ticks.
+- With a span it marks on the main chart where it begins (`robot.Area` of the kind
+  `robot.KindMark`, keyed by the id of the block): a thin dashed vertical line at the time of
+  its oldest point, titled by the id and the span (`history · 20m`); it moves as the history
+  slides and is an element of the lines of the robot with a switch of its own.
 - Nothing is allocated per point (the time is read by a function that takes the value).
 
 ## Fourier block
@@ -258,7 +268,8 @@ a `History` of 20 min), `PeriodMin` a 600th of it, `Waves` as many as cover the 
 without gaps (a wave stands for `1 / (pi * Cycles)` of its frequency, so `pi * Cycles` waves
 for a ratio of e of the periods: 162 for 2 s - 20 min with `Cycles` 8; at most 256, as the
 weights of `Restore` cost the cube of it). The output tells the
-span of the input and `Cycles` (`ArrayInfo`), so `Restore` knows the waves fade.
+span of the input, `Cycles` and the trend it took out (`ArrayInfo`), so `Restore` knows the
+waves fade and which line to add back. `Fourier` tells its trend the same way.
 
 - Each period is a fading complex resonator: a wavelet with a one-sided exponential
   envelope that looks only into the past, `e^(-(l + iw) s)`, `l = 1 / (Cycles * Period)`.
@@ -291,21 +302,28 @@ span of the input and `Cycles` (`ArrayInfo`), so `Restore` knows the waves fade.
   filters (`ArrayInfo.Source`) and the gains of all the filters in a row (`ArrayInfo.Gains`,
   their product, by the index of the wave; rewritten only when a gain changes).
 - `transform.Restore`: `Waves` (`Array[Wave]`) and `In` (`Array[Point]`, the points the waves
-  were computed from) in, `Array[Point]` out. How it works depends on `Cycles` of the waves
-  (`ArrayInfo`):
+  were computed from) in, `Array[Point]` out. `Conf.Trend` `auto` (the default) takes the line
+  the transform took out from the waves (`ArrayInfo.Trend`, passed on by `Filter` and `Hann`);
+  an own value wins. `Conf.Detail` (on) keeps the price faster than the shortest wave when no
+  filter cuts it (no filters, or the filters pass the shortest wave more than half): the
+  curve is then the price less only what the filters took away, not a band-limited copy.
+  How it works depends on `Cycles` of the waves (`ArrayInfo`):
   - The waves of a window (`Fourier`, `Hann`, a `Filter` of them): `Conf.Points` values (auto:
     the size of `In`, at most 4096) evenly in time from the first point to the last one. The
     value is the line of the trend of the points (`Conf.Trend` as `Fourier` removed it: `mean`,
-    `ends` or `fit`; none when `Conf.Line` is false) plus the waves, see Restored curve.
+    `ends` or `fit`; none when `Conf.Line` is false) plus the waves, see Restored curve. With
+    `Detail` the waves before the filters are taken out of the filtered ones and the price
+    held at the time stands for them, so the curve without filters is the price itself.
     Recomputed when either input changed: 512 points of 64 waves are 32 768 complex products,
     the rotation of a wave goes by one product a step.
   - The waves of `Wavelet` (`Cycles` above 0, also through a `Filter`): a fading wave knows the
     price at the last point only, so every new spectrum gives one point at the time of the
     last point of `In`; the points older than the first one of `In` leave, the room grows
     with `In`. The value is a fading line of the trend plus the waves weighed by weights
-    solved once for the periods, see Restored curve. `Conf.Trend` tells how the wavelet took
-    its trend out (`mean`, else a line). Filtered waves give the filtered price `Conf.Lag`
-    seconds before the last point, the point stands at that time (Filtered price of
+    solved once for the periods, see Restored curve. The trend tells how the wavelet took
+    its trend out (`mean`, else a line). With `Detail` and no filter the point is the price
+    itself. Filtered waves give the filtered price at the last point; with `Conf.Delay` on,
+    `Conf.Lag` seconds before it, and the point stands at that time (Filtered price of
     wavelets).
 
 ## Math blocks
@@ -482,6 +500,12 @@ and needs other weights:
 - The point of a new tick is the price held up to it: the step of the new tick has not held
   yet, so the curve is one tick behind the price.
 
+With `Detail` (the default) and no filter the curve is the price itself; the checks below
+are without `Detail`, the price from the waves alone. A `Restore` with an own `Trend` that is
+not the one of the wavelet misses by 19-21% RMS and up to 61% (a `Wavelet` of `mean` and a
+line, the old default `ends`, on the random walk below); `auto` takes the trend of the waves
+and misses by 4.4-5% as with both `mean`.
+
 Checks (the error in % of the RMS (root mean square) swing of the price, against the price of
 the tick before): `wavelet-restore.msh` (History 20 min, `Cycles` 8, all auto: 162 waves of
 2 s - 20 min; waves of 600, 90 and 20 s and a drift, a tick a second) gives 3% RMS and 7% at
@@ -499,8 +523,15 @@ price after now. Before, `Restore` weighed the filtered waves as the whole ones:
 by the period (15 s at 300 s, 12 s at 120 s, 6 s at 20 min: the shape bent, not only shifted)
 and let 25% of the wave of 20 s through (the filter: 11%).
 
-Now `Restore` takes the waves before the filters (`ArrayInfo.Source`) and their gains
-(`ArrayInfo.Gains`) and solves the weights for the filtered price `Lag` seconds back. The sine
+A filter over the waves of `Wavelet` lags by its nature: the waves keep no window, only the
+past, and the filtered price of a moment needs the price after it. A filter without a delay
+is `Fourier` over a window (`fourier-filter.msh`, Filtered price over a window): it redraws
+the whole window and its last point is the guess.
+
+`Restore` takes the waves before the filters (`ArrayInfo.Source`) and their gains
+(`ArrayInfo.Gains`) and solves the weights for the filtered price `Lag` seconds back.
+`Conf.Delay` is off by default: `Lag` is 0, the point stands at the last tick and nothing is
+held back. With `Delay` on, `Lag` is auto or an own value. The sine
 the least squares give back is `(G(f) - floor) e^(-i f Lag) - share L(f)`: `G` the gain along a
 line between the gains of the waves, `L` the answer of the line of the trend at that time
 (`level - Lag * slope`). The shares are whole, as the filters pass the shortest and the longest
@@ -508,7 +539,7 @@ periods whole or not at all: `floor` (the price itself at the time, held) is 1 w
 shortest wave passes more than half (high pass, band stop), the line 1 when the longest one
 does, less the floor (low pass 1, high pass -1, band pass and band stop 0).
 
-- `Lag` auto is the time after which 1% of the energy of the response of `G - G(shortest wave)`
+- With `Delay`, `Lag` auto is the time after which 1% of the energy of the response of `G - G(shortest wave)`
   is left: the response is a sum of a cosine per wave (exact for a gain along lines), summed
   every eighth of the shortest period; 0 without filters or when they pass all; at most
   `Cycles` times the longest period.
@@ -519,9 +550,15 @@ does, less the floor (low pass 1, high pass -1, band pass and band stop 0).
   equations stay, the sines and the right side are new, about 5 ms for 162 waves (the first
   solve 32 ms, a tick 1-2 us).
 
-Checks: `wavelet-filter.msh` (162 waves of 1 s - 10 min, `Cycles` 8): `Lag` 16.85 s, the miss
-against the price filtered without shift at that time is 0.9% RMS and 1.7% at worst of the
-slow amplitude (before: 38% at worst at the same time, 10% against the price 15 s back).
+Checks: `wavelet-filter.msh` (162 waves of 1 s - 10 min, `Cycles` 8), `Delay` on: `Lag`
+16.85 s, the miss against the price filtered without shift at that time is 0.9% RMS and 1.7%
+at worst of the slow amplitude (before: 38% at worst at the same time, 10% against the price
+15 s back). `Delay` off (the default, the point at the last tick): 15% RMS and 32% at worst.
+On a random walk (ticks every 0.1-0.4 s, steps of a point, 3.5 hours) against the price
+filtered without shift (a low pass at 1 min of order 2): `Delay` off 5.1 points RMS at the
+time of the point, the best match 6.75 s behind with 4.3 points; `Delay` on 0.42 points at
+16.85 s back. The price itself is 2.7 points from its low pass: without `Delay` the filtered
+waves of `Wavelet` are farther from the filtered price than the price is.
 `TestRestore_Run` (History 2 min, `Cycles` 4, 82 waves, filters at 10 s of order 2): low pass
 `Lag` 2.8 s, 2% RMS; high pass `Lag` 4.6 s, 2.5% RMS of the wave of 40 s.
 The prototype (numpy, 162 waves of 1 s - 10 min, `Cycles` 8, RMS miss for a price whose swing
@@ -538,10 +575,30 @@ falls as `1 / f`; before: at the shift that suits it best):
 | band pass 60-300 s | 79 s | - | 10% |
 | band stop 60-300 s | 79 s | - | 6% |
 
-Lag 0 with the gains (tried) misses by 10-40%: a causal filter that keeps the phase of the
+Lag 0 with the gains (the default now) misses by 10-40%: a causal filter that keeps the phase of the
 slow waves lifts the waves at the edge of the band 1.3-10 times. A high pass at a large `Lag`
 is limited by `Cycles`: a wave of period `T` remembers `Cycles * T`, shorter than `Lag` for the
 short waves.
+
+### Filtered price over a window
+
+`fourier-filter.msh`: History (10 min), `Fourier` (grid `window`, 64 harmonics, trend `ends`),
+a low pass at 1 min of order 2, `Restore` (trend from the waves, line, `Detail`), the curve
+"Filtered price" over the prices at its own times and both spectra in the pane Spectrum. Every
+tick the whole window is restored: inside it the curve is the price less only the waves the
+filter cut, the last point is the guess the window allows and moves with the next ticks.
+
+- The curve reaches the last tick (no `Lag`).
+- Random walk (ticks every 0.1-0.4 s, steps of a point, 3.5 hours; the RMS swing over 10
+  min is 19.6 points), against the price filtered without shift: the middle of the window
+  0.02 points RMS (0.1%), 0.08 at worst; the inner half the same; the last point 2.70 points
+  RMS (13.7%), 9.1 at worst (46%). The price itself is 2.72 points RMS from its low pass: at the
+  last point the filter cannot tell the short waves from a turn that has begun. 256 harmonics
+  change nothing; trend `fit` makes the last point four times worse (10.8 points RMS).
+- `TestParseScheme_Samples`: on waves of 300 and 20 s and a drift (a tick a second) the
+  curve keeps the filtered price within 0.00002 in the middle and at the last point; with the
+  filter passing everything it is the price itself (`Detail`), without `Detail` the 64
+  harmonics keep it within 0.00007.
 
 ## Schemes and the editor
 
@@ -599,12 +656,15 @@ folder (`synapse.SchemeFileExtension`); a `.json` of that folder opens too.
   - A scheme with problems opens the dialog Problems in the Scheme File: the list, then
     Open Anyway (Load Anyway) or Cancel.
 - Sample files lie in `docs/scheme_samples/`; `TestParseScheme_Samples` opens and runs each
-  of them. `wavelet-filter.msh`: Bid, History (1 min), Wavelet (1 s - 10 min, `Cycles` 8,
-  `Waves` auto), a low pass at 1 min, Restore; one pane Waves holds the spectra of the wavelet
-  and of the filter, the price of the history and the restored price, each switched on and off
-  by its `Shown`. `wavelet-restore.msh`: Bid, History (20 min), Wavelet (`Cycles` 8, periods
-  and waves auto: 2 s - 20 min, 162 waves), Restore without a filter; one pane Wavelet holds
-  the spectrum and the restored price, the price is there switched off (`Shown` false).
+  of them. The restored price of each lies over the prices of the main chart at its own times,
+  the spectra stand in a pane. `fourier-filter.msh`: Bid, History (10 min), Fourier (window,
+  64 harmonics), a low pass at 1 min, Restore; the pane Spectrum holds the spectra before and
+  after the filter (Filtered price over a window). `wavelet-filter.msh`: Bid, History (1
+  min), Wavelet (1 s - 10 min, `Cycles` 8, `Waves` auto), the same low pass, Restore with
+  `Delay` off; the pane Waves holds both spectra. `wavelet-restore.msh`: Bid, History (20
+  min), Wavelet (`Cycles` 8, periods and waves auto: 2 s - 20 min, 162 waves), Restore
+  without a filter and without `Detail` (the price from the waves alone, "Price from the
+  waves"); the pane Wavelet holds the spectrum.
 
 The editor in the web UI (`pkg/gui/web/synapse.js`, AntV X6 and dagre in `vendor`):
 
@@ -742,12 +802,14 @@ position as side, volume and price; the tooltip has the whole value.
   clock, the average of spectra, the noise band and the Schmitt trigger as separate small
   blocks (now inside `cycles`).
 - `History` does not tell whether it covers its span yet: a block after it computes from the
-  first points (Minimax waited for a whole window), a trade should wait.
+  first points (Minimax waited for a whole window), a trade should wait. A scheme robot fills
+  it from the terminal at the start (`Lookback`); a terminal without the ticks of the past
+  leaves it to the ticks to come.
 - The restored price bends at the ends of the window (Restored curve): the last point, the
   one a trade uses, is off by 10-20% of a slow wave that is not a harmonic.
-- The filtered price of wavelets ends `Lag` seconds before the price (17 s for a low pass at
-  1 min): a trade on it sees the filter of `Lag` seconds ago; a prediction of the last seconds
-  (the waves running on) is not tried.
+- The filtered price of wavelets at the last tick (`Delay` off) misses the filtered price by
+  more than the price itself; with `Delay` it ends `Lag` seconds before the price (17 s for a
+  low pass at 1 min). A prediction of the last seconds (the waves running on) is not tried.
 - `Waves` auto stops at 256 (`Cycles` above 12 over a ratio of 600 leaves gaps): the weights of
   `Restore` cost the cube of the waves once (19 s for 1024 waves). A faster solve would use
   that the waves on a log grid are copies of one another.

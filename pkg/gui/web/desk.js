@@ -1570,7 +1570,9 @@ const desk = (() => {
   // of the robot (`spectrum` is the first one). A curve (kind "curve") is a line the robot draws anew as a
   // whole: it joins the lines of its pane (over the prices without one) as `curves`, `last` is the last one. An area (kind "area") is the stretch of time the robot
   // works on: it joins the group over the prices as `zones`, each a line of its length in seconds at
-  // every moment it ends at. A line with `fill` (the key of another line) makes a band with that line.
+  // every moment it ends at. A mark (kind "mark", the oldest point of a History of a scheme) is kept the same
+  // way and joins the group as `marks`: the chart draws where its stretch begins. A line with `fill` (the key
+  // of another line) makes a band with that line.
   // The chart shows what the robot has at its last tick, not at a moment of the screen: the earlier
   // pictures stay with the terminal (GET .../spectra?at=).
   // NOTE: What the outputs of the blocks of a scheme robot of the server hold after its last tick; a demo robot
@@ -1604,11 +1606,11 @@ const desk = (() => {
       const id = `robot:${holder.id}/${line.robot}/${line.pane}`;
       if (!groups.has(id)) {
         groups.set(id, { id, saved: `${line.program}/${line.pane}`, name: line.name, program: line.program,
-          pane: line.pane, format: line.format, clock: state.clock, lines: [], zones: [] });
+          pane: line.pane, format: line.format, clock: state.clock, lines: [], zones: [], marks: [] });
       }
       const group = groups.get(id);
-      group[line.kind === "area" ? "zones" : "lines"].push(line);
-      if (line.kind !== "area" && group.lines.length === 1) {
+      group[{ area: "zones", mark: "marks" }[line.kind] || "lines"].push(line);
+      if (line.kind !== "area" && line.kind !== "mark" && group.lines.length === 1) {
         group.format = line.format;
       }
     }
@@ -1632,7 +1634,7 @@ const desk = (() => {
     }
     // NOTE: Two robots of one program on a chart are told apart by their magic numbers.
     for (const group of groups.values()) {
-      const first = group.lines[0] || (group.curves ? group.curves[0].last : group.zones[0]);
+      const first = group.lines[0] || (group.curves ? group.curves[0].last : group.zones[0] || group.marks[0]);
       const worker = instance(first.robot);
       if (worker && [...state.lines.values(), ...state.spectra.values()].some((line) => line.robot !== first.robot &&
         line.program === first.program && String(line.symbol).toLowerCase() === symbol)) {

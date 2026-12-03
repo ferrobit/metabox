@@ -43,4 +43,5 @@ const (
 	KindSpectrum = robot.KindSpectrum
 	KindCurve    = robot.KindCurve
 	KindArea     = robot.KindArea
+	KindMark     = robot.KindMark
 )

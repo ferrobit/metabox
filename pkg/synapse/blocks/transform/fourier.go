@@ -23,7 +23,7 @@ type Fourier struct {
 		Grid      Grid               `default:"window"`
 		PeriodMin synapse.AutoPeriod `default:"auto"`
 		PeriodMax synapse.AutoPeriod `default:"auto"`
-		Trend     Trend              `default:"ends"`
+		Trend     Trend              `default:"ends" choices:"mean,ends,fit"`
 	}
 	In struct {
 		In *synapse.Array[synapse.Point]
@@ -74,7 +74,12 @@ func (self *Fourier) Init(init *synapse.Init) error {
 	} else if self.bins, err = synapse.NewArray[fourierBin](conf.Waves); err != nil {
 		return fmt.Errorf("failed to create fourier bins: %w", err)
 	}
-	self.Out.Out.SetInfo(synapse.ArrayInfo{Span: self.In.In.Info().Span, Size: conf.Waves})
+	trend, err := conf.Trend.MarshalText()
+	if err != nil {
+		return fmt.Errorf("failed to name the trend: %w", err)
+	}
+	self.Out.Out.SetInfo(synapse.ArrayInfo{Span: self.In.In.Info().Span, Size: conf.Waves,
+		Trend: string(trend)})
 	ratio := longest.Seconds() / shortest.Seconds()
 	for index := range conf.Waves {
 		if conf.Grid == GridWindow {

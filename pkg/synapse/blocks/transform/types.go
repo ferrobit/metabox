@@ -17,6 +17,7 @@ const (
 	TrendMean Trend = iota
 	TrendEnds
 	TrendFit
+	TrendAuto
 )
 
 const (
@@ -60,7 +61,7 @@ func periodsOf(periodMin, periodMax synapse.AutoPeriod,
 }
 
 func (self Trend) Choices() []string {
-	return []string{"mean", "ends", "fit"}
+	return []string{"mean", "ends", "fit", "auto"}
 }
 
 func (self Trend) MarshalText() ([]byte, error) {

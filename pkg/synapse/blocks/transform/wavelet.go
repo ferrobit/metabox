@@ -71,8 +71,12 @@ func (self *Wavelet) Init(init *synapse.Init) error {
 	} else if self.bins, err = synapse.NewArray[waveletBin](waves); err != nil {
 		return fmt.Errorf("failed to create wavelet bins: %w", err)
 	}
+	trend, err := conf.Trend.MarshalText()
+	if err != nil {
+		return fmt.Errorf("failed to name the trend: %w", err)
+	}
 	self.Out.Out.SetInfo(synapse.ArrayInfo{Span: self.In.In.Info().Span, Size: waves,
-		Cycles: conf.Cycles})
+		Cycles: conf.Cycles, Trend: string(trend)})
 	for index := range waves {
 		seconds := shortest.Seconds() * math.Pow(ratio, float64(index)/float64(max(waves-1, 1)))
 		decay := 1 / (float64(conf.Cycles) * seconds)

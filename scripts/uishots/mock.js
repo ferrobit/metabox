@@ -676,7 +676,7 @@ function waiting(wait) {
 }
 
 // NOTE: The same bench with a robot of a scheme next to Minimax: spectra-apart draws in three panes of its own
-// (see schemeSpectra), wavelet-filter in one (see wavesSpectra).
+// (see schemeSpectra), waves-pane in one (see wavesSpectra), fourier-filter over the prices (see overlaySpectra).
 function schemePanes(name) {
   const base = pair();
   const program = name || 'spectra-apart';
@@ -699,14 +699,37 @@ function schemeSpectra() {
   return [spectrum, filtered, Object.assign(curveAt(DESK_TIME), { title: 'Restored', pane: 'Restored price' })];
 }
 
-// NOTE: What the scheme of docs/scheme_samples/wavelet-filter.msh draws: the same two spectra, the price of its
-// history and the price restored from the filtered waves, all in its pane Waves. The keys are the ids of its chart
-// blocks.
+// NOTE: What the scheme waves-pane (SYNAPSE_WAVES_PANE) draws: the same two spectra, the price of its history and
+// the price restored from the filtered waves, all in its pane Waves. The keys are the ids of its chart blocks.
 function wavesSpectra() {
   const [spectrum, filtered] = schemeSpectra();
   return [Object.assign(spectrum, { pane: 'Waves' }), Object.assign(filtered, { pane: 'Waves' }),
     Object.assign(windowAt(DESK_TIME), { key: 'price', title: 'Price', pane: 'Waves' }),
     Object.assign(curveAt(DESK_TIME), { title: 'Restored price', pane: 'Waves' })];
+}
+
+// NOTE: What the scheme of docs/scheme_samples/fourier-filter.msh draws: its two spectra in its pane Spectrum and
+// the filtered price over the prices at its own times. Its History marks where the window begins (overlayMark).
+function overlaySpectra() {
+  const [spectrum, filtered] = schemeSpectra();
+  return [Object.assign(spectrum, { title: 'Fourier spectrum', pane: 'Spectrum' }),
+    Object.assign(filtered, { pane: 'Spectrum' }), Object.assign(curveAt(DESK_TIME), { title: 'Filtered price' })];
+}
+
+// NOTE: The mark of the History of fourier-filter: an area of the kind mark that ends at each tick, its length in
+// seconds the stretch of the restored curve.
+function overlayMark(after) {
+  const ticks = ticksOf('EURUSD');
+  const length = round(curveAt(DESK_TIME).span / 1000, 3);
+  const time = [];
+  const value = [];
+  for (let index = 0; index < TICK_COUNT && ticks[index * 3] <= DESK_TIME; index++) {
+    if (ticks[index * 3] >= after) {
+      time.push(Math.floor(ticks[index * 3]));
+      value.push(length);
+    }
+  }
+  return { key: 'history', title: 'history · 10m', pane: '', format: '', kind: 'mark', time, value };
 }
 
 // NOTE: The Fourier spectrum Minimax had at a moment, with the period it picked at the first dip: the
@@ -913,8 +936,10 @@ function plots(query, programs) {
   minimax: minimax(true), 'minimax-turns': minimax(false),
   'spectra-apart': { robot: 'bot-5006', program: 'scheme:spectra-apart', name: 'spectra-apart', symbol: 'EURUSD',
     plots: [], spectra: schemeSpectra() },
-  'wavelet-filter': { robot: 'bot-5007', program: 'scheme:wavelet-filter', name: 'wavelet-filter', symbol: 'EURUSD',
-    plots: [], spectra: wavesSpectra() } };
+  'waves-pane': { robot: 'bot-5007', program: 'scheme:waves-pane', name: 'waves-pane', symbol: 'EURUSD',
+    plots: [], spectra: wavesSpectra() },
+  'fourier-filter': { robot: 'bot-5007', program: 'scheme:fourier-filter', name: 'fourier-filter', symbol: 'EURUSD',
+    plots: [overlayMark(after)], spectra: overlaySpectra() } };
   return { epoch: PLOT_EPOCH, time: DESK_TIME, robots: (programs || ['ma-cross']).map((name) => all[name]) };
 }
 
@@ -2067,8 +2092,34 @@ const SYNAPSE_STANDARD_MINIMAX = {
 };
 
 // NOTE: The scheme of the sample file, as the server reads it.
-const SYNAPSE_WAVELET_FILTER = JSON.parse(require('fs').readFileSync(require('path').join(__dirname, '..', '..',
-  'docs', 'scheme_samples', 'wavelet-filter.msh'), 'utf8'));
+const SYNAPSE_FOURIER_FILTER = JSON.parse(require('fs').readFileSync(require('path').join(__dirname, '..', '..',
+  'docs', 'scheme_samples', 'fourier-filter.msh'), 'utf8'));
+
+// NOTE: A scheme that draws one pane of two spectra and two curves (the price of its history and the price restored
+// from the filtered waves): the layout the sample wavelet-filter had before its restored price went over the prices.
+// The scenes of a pane with many elements use it.
+const paneBlock = (id, block, conf, x, y, type) => ({ id, block, type: type || block, conf, x, y });
+const SYNAPSE_WAVES_PANE = {
+  blocks: [
+    paneBlock('bid', 'market.Bid', {}, 0, 233),
+    paneBlock('history', 'series.History', { Span: '1m', Capacity: 'auto', Limit: 'auto' }, 284, 233,
+      'series.History[quote.Point]'),
+    paneBlock('wavelet', 'transform.Wavelet', { Waves: 'auto', PeriodMin: '1s', PeriodMax: '10m', Cycles: 8,
+      Trend: 'fit' }, 568, 233),
+    paneBlock('filter', 'transform.Filter', { Pass: 'lowpass', Period: '1m', Upper: '5m', Order: 2 }, 852, 297),
+    paneBlock('restore', 'transform.Restore', { Points: 'auto', Trend: 'fit', Line: true, Lag: 'auto' }, 1136, 446),
+    paneBlock('pane', 'chart.Pane', { Title: 'Waves' }, 852, 199),
+    paneBlock('price', 'chart.Curve', { Title: 'Price', Points: 'auto', Shown: true }, 1136, 0),
+    paneBlock('restored', 'chart.Curve', { Title: 'Restored price', Points: 'auto', Shown: true }, 1420, 332),
+    paneBlock('spectrum', 'chart.Spectrum', { Title: 'Wavelet spectrum', Shown: true }, 1136, 134),
+    paneBlock('filtered', 'chart.Spectrum', { Title: 'Filtered spectrum', Shown: true }, 1136, 290),
+  ],
+  links: [['bid.Out.Bid', 'history.In.In'], ['history.Out.Out', 'wavelet.In.In'], ['wavelet.Out.Out', 'filter.In.In'],
+    ['filter.Out.Out', 'restore.In.Waves'], ['history.Out.Out', 'restore.In.In'], ['history.Out.Out', 'price.In.In'],
+    ['restore.Out.Out', 'restored.In.In'], ['wavelet.Out.Out', 'spectrum.In.In'], ['filter.Out.Out', 'filtered.In.In'],
+    ['pane.Out.Pane', 'price.In.Pane'], ['pane.Out.Pane', 'restored.In.Pane'], ['pane.Out.Pane', 'spectrum.In.Pane'],
+    ['pane.Out.Pane', 'filtered.In.Pane']].map(([from, to]) => ({ from, to })),
+};
 
 const ROUTES = [
   ['GET', /^\/api\/synapse\/blocks$/, () => SYNAPSE_BLOCKS],
@@ -2077,7 +2128,7 @@ const ROUTES = [
   ['GET', /^\/api\/synapse\/schemes$/, () => SYNAPSE_SCHEMES],
   ['GET', /^\/api\/synapse\/schemes\/([^/]+)$/, (match) =>
     ({ Minimax: SYNAPSE_MINIMAX, 'Waves lab': SYNAPSE_WAVES,
-      'wavelet-filter': SYNAPSE_WAVELET_FILTER })[decodeURIComponent(match[1])] ||
+      'waves-pane': SYNAPSE_WAVES_PANE, 'fourier-filter': SYNAPSE_FOURIER_FILTER })[decodeURIComponent(match[1])] ||
     { blocks: [], links: [] }],
   ['PUT', /^\/api\/synapse\/schemes\/[^/]+$/, () => ({ blocks: [], links: [] })],
   ['DELETE', /^\/api\/synapse\/schemes\/[^/]+$/, () => ({})],
@@ -2185,6 +2236,6 @@ function respond(method, url, overrides, delivered, body) {
   return { status: UNKNOWN_STATUS, json: { error: `no mock for ${key}` } };
 }
 
-module.exports = { respond, SYNAPSE_MA_CROSS, SYNAPSE_STANDARD_MINIMAX, UNKNOWN_STATUS, benchmarkStatus, jobStatus, webStatus, emulator, bench, broke, stopped, pair, waiting, schemePanes, plots, SYNAPSE_WAVELET_FILTER, spectra, planFor,
+module.exports = { respond, SYNAPSE_MA_CROSS, SYNAPSE_STANDARD_MINIMAX, UNKNOWN_STATUS, benchmarkStatus, jobStatus, webStatus, emulator, bench, broke, stopped, pair, waiting, schemePanes, plots, SYNAPSE_WAVES_PANE, SYNAPSE_FOURIER_FILTER, spectra, planFor,
   schemeRobot, schemeState, parseScheme,
   MESSAGES, PROVIDERS, PLAN, SETTINGS };

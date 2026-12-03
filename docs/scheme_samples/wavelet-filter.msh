@@ -53,8 +53,10 @@
 			"type": "transform.Restore",
 			"conf": {
 				"Points": "auto",
-				"Trend": "fit",
+				"Trend": "auto",
 				"Line": true,
+				"Detail": true,
+				"Delay": false,
 				"Lag": "auto"
 			},
 			"x": 1136,
@@ -71,28 +73,16 @@
 			"y": 199
 		},
 		{
-			"id": "price",
-			"block": "chart.Curve",
-			"type": "chart.Curve",
-			"conf": {
-				"Title": "Price",
-				"Points": "auto",
-				"Shown": true
-			},
-			"x": 1136,
-			"y": 0
-		},
-		{
 			"id": "restored",
 			"block": "chart.Curve",
 			"type": "chart.Curve",
 			"conf": {
-				"Title": "Restored price",
+				"Title": "Filtered price",
 				"Points": "auto",
 				"Shown": true
 			},
 			"x": 1420,
-			"y": 332
+			"y": 446
 		},
 		{
 			"id": "spectrum",
@@ -139,10 +129,6 @@
 			"to": "restore.In.In"
 		},
 		{
-			"from": "history.Out.Out",
-			"to": "price.In.In"
-		},
-		{
 			"from": "restore.Out.Out",
 			"to": "restored.In.In"
 		},
@@ -153,14 +139,6 @@
 		{
 			"from": "filter.Out.Out",
 			"to": "filtered.In.In"
-		},
-		{
-			"from": "pane.Out.Pane",
-			"to": "price.In.Pane"
-		},
-		{
-			"from": "pane.Out.Pane",
-			"to": "restored.In.Pane"
 		},
 		{
 			"from": "pane.Out.Pane",

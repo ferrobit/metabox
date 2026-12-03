@@ -22,6 +22,7 @@ type Robot struct {
 	name     string
 	past     []types.MqlTick
 	tick     types.MqlTick
+	last     types.MqlTick
 	stamp    int64
 	attempts int
 	ready    bool
@@ -82,7 +83,7 @@ func (self *Robot) OnInit() types.Int {
 	self.ready = true
 	self.settings.Journal.Record(robot.LevelInfo, fmt.Sprintf("started on %v: scheme '%v', %v blocks",
 		self.settings.Symbol, self.name, len(self.engine.Names())))
-	if self.attempts = 0; self.engine.History() > 0 && !self.prime() {
+	if self.attempts = 0; self.wants() && !self.prime() {
 		self.attempts = Attempts
 		self.settings.Journal.Record(robot.LevelWarning, fmt.Sprintf("the terminal gave no ticks of "+
 			"the history (error %v): the window fills with the ticks to come", self.GetLastError()))
@@ -108,12 +109,24 @@ func (self *Robot) OnTick() {
 	}
 }
 
-// NOTE: prime runs the last ticks of the history through the scheme, as many as its blocks want:
-// NOTE: they take them as if they had come one by one, but do not trade. It is false when the
-// NOTE: terminal has refused.
+func (self *Robot) wants() bool {
+	return self.engine.History() > 0 || self.engine.Lookback().Microsecond() > 0
+}
+
+// NOTE: prime runs the last ticks of the history through the scheme, as many as its blocks want
+// NOTE: (the ticks of the stretch of Lookback before the last tick, or the last History ticks,
+// NOTE: whichever are more): they take them as if they had come one by one, but do not trade. It is
+// NOTE: false when the terminal has refused.
 func (self *Robot) prime() bool {
-	copied := int(self.CopyTicks(self.settings.Symbol, &self.past, types.Uint(types.CopyTicksInfo),
-		0, types.Uint(self.engine.History())))
+	symbol, flags, copied := self.settings.Symbol, types.Uint(types.CopyTicksInfo), -1
+	if span := self.engine.Lookback().Microsecond() / 1000; span > 0 &&
+		self.SymbolInfoTick(symbol, &self.last) {
+		from := uint64(self.last.TimeMsc) - min(span, uint64(self.last.TimeMsc))
+		copied = int(self.CopyTicksRange(symbol, &self.past, flags, types.Ulong(from), 0))
+	}
+	if count := self.engine.History(); count > 0 && count > copied {
+		copied = int(self.CopyTicks(symbol, &self.past, flags, 0, types.Uint(count)))
+	}
 	if copied < 0 {
 		return false
 	}
@@ -136,7 +149,7 @@ func (self *Robot) prime() bool {
 // NOTE: retry asks for the history once more on a tick. The history ends with that very tick then,
 // NOTE: so it is true when the tick has been taken already.
 func (self *Robot) retry() bool {
-	if self.attempts--; self.engine.History() == 0 || !self.prime() {
+	if self.attempts--; !self.wants() || !self.prime() {
 		return false
 	}
 	self.attempts = 0

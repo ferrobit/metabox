@@ -848,7 +848,7 @@ function robotElements(group) {
       title: `${fills.get(plot.key).title} – ${plot.title}`, kind: "band" } :
       { key: plot.key, title: plot.title, kind: "line" });
   return [...lines, ...(group.curves || []).map((curve) => ({ key: curve.last.key, title: curve.title,
-    kind: "curve" }))];
+    kind: "curve" })), ...(group.marks || []).map((plot) => ({ key: plot.key, title: plot.title, kind: "mark" }))];
 }
 
 // NOTE: Which elements of a robot are on. A chart block of a scheme keeps its switch in the scheme (its setting
@@ -897,6 +897,10 @@ function robotLines(source, plots) {
   const lines = plots.lines.filter((plot) => !plot.fill);
   const single = lines.filter((plot) => !fills.has(plot.key)).length === 1;
   const zones = (plots.zones || []).map(robotZone);
+  // NOTE: A mark keeps the color of its element (see robotElements): after the lines and the curves.
+  const marks = (plots.marks || []).map((plot, index) => [robotZone(plot), plot.title, plots.lines.filter((line) =>
+    !line.fill).length + (plots.curves || []).length + index, plot.key])
+    .filter(([stretch, title, color, key]) => stretch && shown(key));
   const values = (plot) => robotValues(source, plot, plots.clock);
   const parts = [];
   lines.forEach((plot, index) => {
@@ -912,7 +916,7 @@ function robotLines(source, plots) {
         style: { type: "dashed", width: 1.25 } }));
     }
   });
-  return { parts, zones };
+  return { parts, zones, marks };
 }
 
 // NOTE: A curve of a robot is a whole line for one moment: its values lie evenly in time over the `span`
@@ -2531,6 +2535,20 @@ class ChartStudy {
           .filter(([start, end]) => Number.isFinite(start) && end > start)
           .map(([start, end]) => [{ xAxis: start }, { xAxis: end }]) } });
     }
+    // NOTE: A mark of a robot is where a stretch it keeps begins (the oldest point of a History of a scheme): a
+    // thin dashed vertical line in the color of its element with its title on a plate of the background near the
+    // foot of the plot, above the rows of the tags of the replay (clear of the legend at the top).
+    if (result.marks && result.marks.length > 0) {
+      list.push({ ...base, id: `${item.id}/marks`, type: "line", data: [], animation: false,
+        markLine: { silent: true, symbol: "none", animation: false,
+          data: result.marks.map(([stretch, title, index]) => {
+            const color = this.partColor(item, { color: index }, 0, colors);
+            return { xAxis: this.placeOf(stretch[0]), lineStyle: { color, type: "dashed", width: 1, opacity: 0.8 },
+              label: { show: true, position: "start", distance: -CURSOR_LABEL * 4, formatter: title, color,
+                backgroundColor: colors.background, padding: [1, 3], borderRadius: 2, fontFamily: colors.font,
+                fontSize: 11 } };
+          }).filter((mark) => Number.isFinite(mark.xAxis)) } });
+    }
     const levels = indicator.levels || [];
     if (levels.length || indicator.zone) {
       list.push({ ...base, id: `${item.id}/levels`, type: "line", data: [], animation: false,
@@ -3564,7 +3582,7 @@ function openElementsPopover(item, anchor) {
   const indicator = indicatorOf(item.key);
   const group = indicator.plots;
   const shown = robotFilter(group);
-  const kinds = { line: "Line", band: "Band", spectrum: "Spectrum", curve: "Curve" };
+  const kinds = { line: "Line", band: "Band", spectrum: "Spectrum", curve: "Curve", mark: "Mark" };
   const scheme = indicator.elements.some((entry) => robotKept(group, entry.key));
   const standard = indicator.scheme === "standard" ? ": the standard scheme does not change" : "";
   popover.open({ anchor, className: "elements-popover", icon: "layers", title: indicator.short,

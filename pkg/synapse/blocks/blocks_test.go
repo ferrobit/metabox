@@ -38,6 +38,12 @@ type testChart struct {
 	values []float64
 }
 
+type testArea struct {
+	robot.NilChart
+	plots  []robot.Plot
+	values [][2]int64
+}
+
 type testPicture struct {
 	robot.NilChart
 	plots    []robot.Plot
@@ -53,6 +59,8 @@ var (
 	_ robot.Chart    = &testPicture{}
 	_ robot.Spectrum = &testPicture{}
 	_ robot.Curve    = &testPicture{}
+	_ robot.Chart    = &testArea{}
+	_ robot.Area     = &testArea{}
 )
 
 func (self *testJournal) Record(level robot.Level, text string) {
@@ -66,6 +74,15 @@ func (self *testChart) Line(plot robot.Plot) robot.Line {
 
 func (self *testChart) Add(time int64, value float64) {
 	self.times, self.values = append(self.times, time), append(self.values, value)
+}
+
+func (self *testArea) Area(plot robot.Plot) robot.Area {
+	self.plots = append(self.plots, plot)
+	return self
+}
+
+func (self *testArea) Set(time int64, start int64) {
+	self.values = append(self.values, [2]int64{time, start})
 }
 
 func (self *testPicture) Spectrum(plot robot.Plot) robot.Spectrum {
@@ -129,6 +146,23 @@ func testPoint(seconds uint64, price synapse.Double) synapse.Point {
 func testTick(seconds uint64, bid synapse.Double) synapse.Tick {
 	return synapse.Tick{Time: quote.NewTime(seconds*quote.MaxMicrosecond, 0),
 		Price: synapse.Price{Ask: bid + 0.0001, Bid: bid}}
+}
+
+// NOTE: testConf sets the fields of the configuration of a block of a scheme.
+func testConf(t *testing.T, scheme synapse.Scheme, id, text string) synapse.Scheme {
+	blocks := slices.Clone(scheme.Blocks)
+	for index := range blocks {
+		if blocks[index].ID == id {
+			conf := map[string]any{}
+			require.NoError(t, json.Unmarshal(blocks[index].Conf, &conf))
+			require.NoError(t, json.Unmarshal([]byte(text), &conf))
+			data, err := json.Marshal(conf)
+			require.NoError(t, err)
+			blocks[index].Conf = data
+		}
+	}
+	scheme.Blocks = blocks
+	return scheme
 }
 
 func testScheme(t *testing.T, text string) synapse.Scheme {
@@ -506,6 +540,34 @@ func TestHistory_Init(t *testing.T) {
 
 func TestHistory_Run(t *testing.T) {
 	init := &synapse.Init{}
+	{
+		history, point, chart := &series.History[synapse.Point]{}, synapse.Point{}, &testArea{}
+		second := uint64(0)
+		require.NoError(t, synapse.ResetConf(history))
+		history.In.In, history.Conf.Span = &point, quote.NewPeriod(20*60*quote.MaxMicrosecond)
+		require.NoError(t, history.Init(&synapse.Init{Name: "history1",
+			Settings: robot.Settings{Chart: chart}}))
+		require.Equal(t, []robot.Plot{{Key: "history1", Title: "history1 · 20m",
+			Kind: robot.KindMark}}, chart.plots)
+		for _, second := range []uint64{100, 700, 1500} {
+			point = testPoint(second, 1)
+			require.NoError(t, history.Run())
+		}
+		require.Equal(t, [][2]int64{{100000, 100000}, {700000, 100000}, {1500000, 300000}},
+			chart.values)
+		chart.values, second = make([][2]int64, 0, 1024), uint64(1500)
+		require.Zero(t, testing.AllocsPerRun(1000, func() {
+			second++
+			point = testPoint(second, 1)
+			_ = history.Run()
+		}))
+		history.Conf.Span = quote.NewPeriod(0)
+		chart.plots = nil
+		require.NoError(t, history.Init(&synapse.Init{Settings: robot.Settings{Chart: chart}}))
+		require.Empty(t, chart.plots)
+		require.NoError(t, history.Run())
+		require.Len(t, chart.values, 1001)
+	}
 	{
 		history, point := &series.History[synapse.Point]{}, synapse.Point{}
 		require.NoError(t, synapse.ResetConf(history))
@@ -1165,10 +1227,21 @@ func TestParseScheme_Samples(t *testing.T) {
 		}
 		engine.Free()
 	}
-	{
+	price := func(seconds float64, slow, fast float64) float64 {
+		return 1.1 + 0.0002*seconds/600 + slow*0.001*math.Sin(2*math.Pi*seconds/300+0.7) +
+			fast*0.0003*math.Sin(2*math.Pi*seconds/20+1.3)
+	}
+	gain := func(period float64) float64 {
+		return 1 / math.Sqrt(1+math.Pow(60/period, 4))
+	}
+	for _, delay := range []bool{false, true} {
 		data, err := os.ReadFile("../../../docs/scheme_samples/wavelet-filter.msh")
 		require.NoError(t, err)
-		engine, err := synapse.NewEngine(registry, *synapse.ParseScheme(registry, data).Scheme)
+		scheme := *synapse.ParseScheme(registry, data).Scheme
+		if delay {
+			scheme = testConf(t, scheme, "restore", `{"Delay":true}`)
+		}
+		engine, err := synapse.NewEngine(registry, scheme)
 		require.NoError(t, err)
 		picture := &testPicture{}
 		require.NoError(t, engine.Init(synapse.Init{Settings: robot.Settings{Timeframe: 5,
@@ -1178,29 +1251,71 @@ func TestParseScheme_Samples(t *testing.T) {
 		for _, plot := range picture.plots {
 			panes = append(panes, plot.Pane)
 		}
-		require.Equal(t, []string{"Waves", "Waves", "Waves", "Waves"}, panes)
+		require.ElementsMatch(t, []string{"", "Waves", "Waves"}, panes)
 		block, _ := engine.Find("restore")
 		restored := &block.(*transform.Restore).Out.Out
-		gain := func(period float64) float64 {
-			return 1 / math.Sqrt(1+math.Pow(60/period, 4))
-		}
-		price := func(seconds float64, slow, fast float64) float64 {
-			return 1.1 + 0.0002*seconds/600 + slow*0.001*math.Sin(2*math.Pi*seconds/300+0.7) +
-				fast*0.0003*math.Sin(2*math.Pi*seconds/20+1.3)
-		}
 		worst, sum, count := 0.0, 0.0, 0
 		for second := range uint64(3600) {
 			require.NoError(t, engine.Run(testTick(second, synapse.Double(price(float64(second), 1,
 				1)))))
 			if last := restored.Last(); second >= 1800 {
 				seconds := float64(last.Time.Microsecond()) / 1e6
-				require.InDelta(t, float64(second)-16.85, seconds, 0.01)
+				lag := map[bool]float64{false: 0, true: 16.85}[delay]
+				require.InDelta(t, float64(second)-lag, seconds, 0.01)
 				miss := float64(last.Price) - price(seconds, gain(300), gain(20))
 				worst, sum, count = max(worst, math.Abs(miss)), sum+miss*miss, count+1
 			}
 		}
-		require.Less(t, worst, 0.00002)
-		require.Less(t, math.Sqrt(sum/float64(count)), 0.00001)
+		limits := map[bool][2]float64{false: {0.00035, 0.00017}, true: {0.00002, 0.00001}}[delay]
+		require.Less(t, worst, limits[0])
+		require.Less(t, math.Sqrt(sum/float64(count)), limits[1])
+	}
+	for _, pass := range []string{`{"Period":"1m"}`, `{"Period":"0s"}`,
+		`{"Period":"0s","Detail":false}`} {
+		data, err := os.ReadFile("../../../docs/scheme_samples/fourier-filter.msh")
+		require.NoError(t, err)
+		scheme := *synapse.ParseScheme(registry, data).Scheme
+		scheme = testConf(t, scheme, "filter", pass)
+		if strings.Contains(pass, "Detail") {
+			scheme = testConf(t, scheme, "restore", `{"Detail":false}`)
+		}
+		engine, err := synapse.NewEngine(registry, scheme)
+		require.NoError(t, err)
+		picture := &testPicture{}
+		require.NoError(t, engine.Init(synapse.Init{Settings: robot.Settings{Timeframe: 5,
+			Chart: picture}}))
+		defer engine.Free()
+		panes := make([]string, 0, len(picture.plots))
+		for _, plot := range picture.plots {
+			panes = append(panes, plot.Pane)
+		}
+		require.ElementsMatch(t, []string{"", "Spectrum", "Spectrum"}, panes)
+		block, _ := engine.Find("restore")
+		restored := &block.(*transform.Restore).Out.Out
+		for second := range uint64(1800) {
+			require.NoError(t, engine.Run(testTick(second, synapse.Double(price(float64(second), 1,
+				1)))))
+		}
+		require.Equal(t, uint64(1799), restored.Last().Time.Microsecond()/quote.MaxMicrosecond)
+		require.Equal(t, uint64(1199), restored.Get(0).Time.Microsecond()/quote.MaxMicrosecond)
+		middle, last := 0.0, 0.0
+		for index := range restored.Length() {
+			point := restored.Get(index)
+			seconds := float64(point.Time.Microsecond()) / 1e6
+			truth := price(math.Floor(seconds), 1, 1)
+			if strings.Contains(pass, "1m") {
+				truth = price(seconds, gain(300), gain(20))
+			}
+			if miss := math.Abs(float64(point.Price) - truth); seconds > 1300 && seconds < 1700 {
+				middle = max(middle, miss)
+			} else if index == restored.Length()-1 {
+				last = miss
+			}
+		}
+		limits := map[string][2]float64{`{"Period":"1m"}`: {0.00002, 0.00002},
+			`{"Period":"0s"}`: {1e-12, 1e-12}, `{"Period":"0s","Detail":false}`: {0.00007, 0.00005}}
+		require.Less(t, middle, limits[pass][0])
+		require.Less(t, last, limits[pass][1])
 	}
 	{
 		data, err := os.ReadFile("../../../docs/scheme_samples/wavelet-restore.msh")
@@ -1215,7 +1330,7 @@ func TestParseScheme_Samples(t *testing.T) {
 		for _, plot := range picture.plots {
 			panes = append(panes, plot.Pane)
 		}
-		require.Equal(t, []string{"Wavelet", "Wavelet", "Wavelet"}, panes)
+		require.ElementsMatch(t, []string{"Wavelet", ""}, panes)
 		block, _ := engine.Find("restore")
 		restored := &block.(*transform.Restore).Out.Out
 		price := func(second uint64) float64 {

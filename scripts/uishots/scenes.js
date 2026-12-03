@@ -121,16 +121,16 @@ const PANES = Object.assign({}, PAIR, { 'GET /api/desk/terminals$': [mock.scheme
   'GET /api/desk/terminals/[^/]+/plots$': (query) => mock.plots(query, ['ma-cross', 'minimax', 'spectra-apart']) });
 const PANE_NAMES = ['RSI 14', 'Minimax · Fourier spectrum', 'spectra-apart · Wavelet spectrum',
   'spectra-apart · Filtered spectrum', 'spectra-apart · Restored price'];
-// NOTE: Minimax and a robot of the scheme of docs/scheme_samples/wavelet-filter.msh: its two spectra, its price and
+// NOTE: Minimax and a robot of the scheme waves-pane (mock.SYNAPSE_WAVES_PANE): its two spectra, its price and
 // the restored price in one pane Waves. The mock answers with what the chart wrote last (puts) or with the given
 // scheme.
 const waves = (scheme) => {
   const puts = [];
-  return { puts, mock: Object.assign({}, PAIR, { 'GET /api/desk/terminals$': [mock.schemePanes('wavelet-filter')],
-    'GET /api/desk/terminals/[^/]+/plots$': (query) => mock.plots(query, ['ma-cross', 'minimax', 'wavelet-filter']),
-    'GET /api/synapse/schemes/wavelet-filter$': () => puts.length ? puts[puts.length - 1] :
-      scheme || mock.SYNAPSE_WAVELET_FILTER,
-    'PUT /api/synapse/schemes/wavelet-filter$': (query, body) => {
+  return { puts, mock: Object.assign({}, PAIR, { 'GET /api/desk/terminals$': [mock.schemePanes('waves-pane')],
+    'GET /api/desk/terminals/[^/]+/plots$': (query) => mock.plots(query, ['ma-cross', 'minimax', 'waves-pane']),
+    'GET /api/synapse/schemes/waves-pane$': () => puts.length ? puts[puts.length - 1] :
+      scheme || mock.SYNAPSE_WAVES_PANE,
+    'PUT /api/synapse/schemes/waves-pane$': (query, body) => {
       puts.push(JSON.parse(body));
       return { blocks: [], links: [] };
     } }) };
@@ -138,12 +138,16 @@ const waves = (scheme) => {
 const WAVES = waves();
 const WAVES_OFF = waves();
 const WAVES_PAGE = waves();
-const wavesOff = (...ids) => waves(Object.assign({}, mock.SYNAPSE_WAVELET_FILTER, {
-  blocks: mock.SYNAPSE_WAVELET_FILTER.blocks.map((block) => ids.includes(block.id) ?
+const wavesOff = (...ids) => waves(Object.assign({}, mock.SYNAPSE_WAVES_PANE, {
+  blocks: mock.SYNAPSE_WAVES_PANE.blocks.map((block) => ids.includes(block.id) ?
     Object.assign({}, block, { conf: Object.assign({}, block.conf, { Shown: false }) }) : block) }));
 const WAVES_PRICES = wavesOff('spectrum', 'filtered');
 const WAVES_NONE = wavesOff('spectrum', 'filtered', 'price', 'restored');
-const WAVE_PANES = ['RSI 14', 'Minimax · Fourier spectrum', 'wavelet-filter · Waves'];
+const WAVE_PANES = ['RSI 14', 'Minimax · Fourier spectrum', 'waves-pane · Waves'];
+// NOTE: A robot of the scheme of docs/scheme_samples/fourier-filter.msh: its filtered price over the prices at its
+// own times, the mark of its History where the window begins and both spectra in its pane Spectrum.
+const OVERLAY = Object.assign({}, PAIR, { 'GET /api/desk/terminals$': [mock.schemePanes('fourier-filter')],
+  'GET /api/desk/terminals/[^/]+/plots$': (query) => mock.plots(query, ['ma-cross', 'fourier-filter']) });
 // NOTE: Minimax that trades the turns of its line has no band: its window is a shaded stretch.
 const TURNS = Object.assign({}, PAIR, { 'GET /api/desk/terminals/[^/]+/plots$': (query) =>
   mock.plots(query, ['ma-cross', 'minimax-turns']) });
@@ -374,6 +378,23 @@ const paneDrawn = (pane, format, names) => async (page) => {
     await page.waitForTimeout(100);
   }
   throw new Error(`the pane ${pane} must be ${format} with ${JSON.stringify(names)}: ${JSON.stringify(found)}`);
+};
+// NOTE: The lines over the prices of the robot of a program must have the mark of this title at the start of its
+// stretch, inside the chart, and the curve of this title over the prices.
+const markDrawn = (program, title, curve) => async (page) => {
+  const found = await page.evaluate(([program, title, curve]) => {
+    const study = [...views.values()].find((view) => view.study && view.study.items).study;
+    const item = study.items.find((entry) => entry.guest && (indicatorOf(entry.key).plots || {}).program === program &&
+      !indicatorOf(entry.key).plots.pane);
+    const result = item && study.results.get(item.id);
+    const mark = result && (result.marks || []).find((entry) => entry[1] === title);
+    const series = study.chart.getOption().series.find((entry) => entry.id === `${item.id}/marks`);
+    return { mark: mark && mark[0], place: series && series.markLine.data.map((entry) => entry.xAxis),
+      curve: !!result && result.parts.some((part) => part.name === curve) };
+  }, [program, title, curve]);
+  if (!found.mark || !found.place || !found.place.every(Number.isFinite) || !found.curve) {
+    throw new Error(`the mark ${title} and the curve ${curve} of ${program} must be drawn: ${JSON.stringify(found)}`);
+  }
 };
 // NOTE: Clicks the switch of an element in the open popover of the elements.
 const toggleElement = (title) => async (page) => {
@@ -1198,12 +1219,12 @@ const scenes = [
     run: steps(emulated, chart(EURUSD), robotLines(6),
       paneOrder([PANE_NAMES[4], PANE_NAMES[0], PANE_NAMES[1], PANE_NAMES[2], PANE_NAMES[3]])) },
   { group: 'Chart', name: 'chart-pane-waves',
-    title: 'One pane of the scheme wavelet-filter: both spectra in dB, the price and the restored price across the ' +
+    title: 'One pane of the scheme waves-pane: both spectra in dB, the price and the restored price across the ' +
       'whole width; the chip has the button of the elements',
     mock: WAVES.mock, size: TALL, run: steps(emulated, chart(EURUSD), robotLines(4), paneOrder(WAVE_PANES),
       acrossPane('Waves', ['Price', 'Restored price']), paneDrawn('Waves', 'decibel', ['Wavelet spectrum',
         'Filtered spectrum', 'Price', 'Restored price']), chipOf('Waves')) },
-  { group: 'Chart', name: 'chart-pane-waves-light', title: 'One pane of the scheme wavelet-filter, light theme',
+  { group: 'Chart', name: 'chart-pane-waves-light', title: 'One pane of the scheme waves-pane, light theme',
     theme: 'themeModernLight', mock: WAVES.mock, size: TALL,
     run: steps(emulated, chart(EURUSD), robotLines(4), paneOrder(WAVE_PANES)) },
   { group: 'Chart', name: 'chart-pane-elements',
@@ -1240,12 +1261,25 @@ const scenes = [
   { group: 'Chart', name: 'chart-pane-elements-page',
     title: 'With the scheme open on its page the switch goes through the page: the block changes there and the ' +
       'page saves the scheme',
-    mock: WAVES_PAGE.mock, size: TALL, run: steps(emulated, scheme('wavelet-filter'), chart(EURUSD), robotLines(4),
+    mock: WAVES_PAGE.mock, size: TALL, run: steps(emulated, scheme('waves-pane'), chart(EURUSD), robotLines(4),
       chipButton('Waves', 'Elements of the pane…'), toggleElement('Restored price'),
-      (page) => page.waitForFunction(() => views.get('scheme:wavelet-filter').graph.getNodes()
+      (page) => page.waitForFunction(() => views.get('scheme:waves-pane').graph.getNodes()
         .find((node) => node.getData().id === 'restored').getData().conf.Shown === false),
       (page) => page.waitForTimeout(800), shownWritten(WAVES_PAGE.puts, { spectrum: true, filtered: true,
         price: true, restored: false })) },
+  { group: 'Chart', name: 'chart-test-scheme-overlay',
+    title: 'Test data: the price a scheme filtered over its window lies over the prices at its own times; the ' +
+      'dashed line named after its History is where the window begins',
+    mock: OVERLAY, size: TALL, run: steps(emulated, chart(EURUSD), robotLines(3),
+      markDrawn('scheme:fourier-filter', 'history · 10m', 'Filtered price')) },
+  { group: 'Chart', name: 'chart-test-scheme-overlay-light', title: 'Test data: a filtered price over the prices ' +
+    'and the mark of the History, light theme', theme: 'themeModernLight', mock: OVERLAY, size: TALL,
+    run: steps(emulated, chart(EURUSD), robotLines(3)) },
+  { group: 'Chart', name: 'chart-test-scheme-overlay-elements',
+    title: 'Test data: the mark of the History is an element of the lines of the scheme with its own switch',
+    mock: OVERLAY, size: TALL, run: steps(emulated, chart(EURUSD), robotLines(3),
+      chipButton(/^\s*fourier-filter\s*$/, 'Elements of the lines…'),
+      switchesAre({ 'Filtered price': true, 'history · 10m': true }, 'kept')) },
   { group: 'Chart', name: 'chart-test-robot-spectrum-past',
     title: 'Test data: a chart scrolled back still shows the last window and spectrum of the robot',
     mock: PAIR, run: steps(emulated, chart(EURUSD), earlier(0.3)) },

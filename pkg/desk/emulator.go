@@ -1401,9 +1401,12 @@ func (self *worker) Curve(plot robots.Plot) robots.Curve {
 	return created
 }
 
-// NOTE: An area is kept as a line: its length at every moment the robot has told it.
+// NOTE: An area is kept as a line: its length at every moment the robot has told it. A mark
+// (robots.KindMark) stays a mark.
 func (self *worker) Area(plot robots.Plot) robots.Area {
-	plot.Kind = robots.KindArea
+	if plot.Kind != robots.KindMark {
+		plot.Kind = robots.KindArea
+	}
 	for _, line := range self.traces {
 		if line.plot.Key == plot.Key {
 			line.plot = plot

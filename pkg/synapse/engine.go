@@ -192,6 +192,19 @@ func (self *Engine) History() int {
 	return result
 }
 
+// NOTE: Lookback is the stretch of the past the blocks want before the first tick: the longest
+// stretch any of them asks for.
+func (self *Engine) Lookback() Period {
+	result := Period{}
+	for _, entry := range self.blocks {
+		if lookback, ok := entry.block.(Lookback); ok &&
+			lookback.Lookback().Microsecond() > result.Microsecond() {
+			result = lookback.Lookback()
+		}
+	}
+	return result
+}
+
 // NOTE: Replay runs a tick of the history: the blocks take it as a tick that has come, but they
 // do not trade.
 func (self *Engine) Replay(tick Tick) error {

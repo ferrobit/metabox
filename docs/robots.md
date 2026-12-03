@@ -245,7 +245,9 @@ them as the replay goes; several robots on one chart draw each its own.
    under the cursor. So the pane shows what the robot had, not what the screen holds.
 7. An area is a stretch of time the robot works on, shaded on the chart: `settings.Chart.Area(
    robot.Plot{Key: "zone", Title: "Window"})`, then `Set(time, start)` on every tick: the
-   stretch from `start` to `time`, both in milliseconds. The chart shades the last one.
+   stretch from `start` to `time`, both in milliseconds. The chart shades the last one. An area
+   of `Kind: robot.KindMark` is drawn as the place where its stretch begins: a thin dashed
+   vertical line with its title (the History of a scheme marks its oldest point so).
    A band is two lines, one of them names the other: `robot.Plot{Key: "upper", ..., Fill:
    "lower"}`. The chart fills the space between them along the whole chart; a robot with a band
    and an area has its area as the stretch of the band in another color, not as a shaded

@@ -16,25 +16,29 @@ import (
 // NOTE: Restore draws the price back from its waves. The waves of a window (Fourier, the Cycles
 // of ArrayInfo 0) give the price of that window: Points values (auto: as many as In is expected to
 // hold, at most 4096) evenly in time from the first point of In to the last one, the waves plus the
-// line of the trend of the points (Trend, as the transform removed it; none without Line). A wave
-// stands for the stretch of frequencies about it, so the waves of the harmonics of the window
-// count once, as in a Fourier series, and filtered waves give the filtered price. In are the points
-// the waves were computed from: the phase of a wave is taken at the last of them. The waves of
-// fading wavelets (Wavelet, Cycles above 0) know the price at the last point only: every new
-// spectrum gives a point, the points of the span of In stay and the room grows with In. The waves
-// and a fading line of the trend give the price back by weights solved by least squares once for
-// the periods of the waves (Trend mean or a line, as the wavelet removed it): (2 * waves)^3 / 6
-// steps, once. Filtered waves of wavelets are taken before the filters with the gains of the
-// filters (ArrayInfo): the weights give the filtered price Lag seconds before the last point, the
-// point stands at that time. A filter that shifts no phase needs the price after the time it
-// gives, so the filtered price of the last Lag seconds is not known; Lag "auto" is the time the
-// filter looks ahead (99% of the energy of its response), 17s for a lowpass of 1m of order 2, 0
-// without filters. The weights are solved again when the gains change: 5 ms for 162 waves.
+// line of the trend of the points (Trend: auto takes the one the transform removed, as its waves
+// tell; none without Line). A wave stands for the stretch of frequencies about it, so the waves of
+// the harmonics of the window count once, as in a Fourier series, and filtered waves give the
+// filtered price. Detail keeps the price faster than the shortest wave when no filter cuts it: the
+// curve is the price less only what the filters took. In are the points the waves were computed
+// from: the phase of a wave is taken at the last of them. The waves of fading wavelets (Wavelet,
+// Cycles above 0) know the price at the last point only: every new spectrum gives a point, the
+// points of the span of In stay and the room grows with In. The waves and a fading line of the
+// trend give the price back by weights solved by least squares once for the periods of the waves
+// (Trend mean or a line, as the wavelet removed it): (2 * waves)^3 / 6 steps, once. Filtered waves
+// of wavelets are taken before the filters with the gains of the filters (ArrayInfo): the weights
+// give the filtered price at the last point. A filter that shifts no phase needs the price after
+// the time it gives: with Delay the weights give it Lag seconds before the last point and the
+// point stands at that time; Lag "auto" is the time the filter looks ahead (99% of the energy of
+// its response), 17s for a lowpass of 1m of order 2, 0 without filters. The weights are solved
+// again when the gains change: 5 ms for 162 waves.
 type Restore struct {
 	Conf struct {
 		Points synapse.AutoCount  `default:"auto" min:"2" max:"4096"`
-		Trend  Trend              `default:"ends"`
+		Trend  Trend              `default:"auto"`
 		Line   bool               `default:"true"`
+		Detail bool               `default:"true"`
+		Delay  bool               `default:"false"`
 		Lag    synapse.AutoPeriod `default:"auto"`
 	}
 	In struct {
@@ -50,6 +54,7 @@ type Restore struct {
 	factor  []float64
 	nodes   []restoreNode
 	line    restoreLine
+	removed Trend
 	cycles  float64
 	floor   float64
 	share   float64
@@ -91,7 +96,15 @@ func (self *Restore) Init(init *synapse.Init) error {
 	var err error
 	self.Free()
 	info := self.In.In.Info()
-	self.cycles = float64(self.In.Waves.Info().Cycles)
+	self.cycles, self.removed = float64(self.In.Waves.Info().Cycles), self.Conf.Trend
+	if self.removed == TrendAuto {
+		self.removed = TrendEnds
+		if text := self.In.Waves.Info().Trend; text != "" {
+			if err := self.removed.UnmarshalText([]byte(text)); err != nil {
+				return fmt.Errorf("failed to take the trend of the waves: %w", err)
+			}
+		}
+	}
 	points := self.Conf.Points.Resolve(info.Size, 512)
 	if self.cycles == 0 {
 		points = min(points, 4096)
@@ -124,7 +137,9 @@ func (self *Restore) Run() error {
 	span, count := float64(end-start)/1e6, output.Capacity()
 	step := span / float64(count-1)
 	mean, slope := self.trend(span)
-	self.prepare(span, step)
+	floor := self.edge()
+	self.prepare(span, step, floor)
+	iterator, held := input.First(), 0.0
 	for index := range count {
 		seconds, value := step*float64(index), 0.0
 		for offset := range self.terms {
@@ -132,19 +147,43 @@ func (self *Restore) Run() error {
 			value += real(term.value)
 			term.value *= term.turn
 		}
+		line, moment := mean+slope*(seconds-span/2), start+uint64(math.Round(seconds*1e6))
 		if self.Conf.Line {
-			value += mean + slope*(seconds-span/2)
+			value += line
 		}
-		output.Push(synapse.Point{Time: quote.NewTime(start+uint64(math.Round(seconds*1e6)), 0),
-			Price: synapse.Double(value)})
+		for floor != 0 && iterator.Valid() && iterator.Get().Time.Microsecond() <= moment {
+			held = float64(iterator.Get().Price)
+			iterator.Next()
+		}
+		output.Push(synapse.Point{Time: quote.NewTime(moment, 0),
+			Price: synapse.Double(value + floor*(held-line))})
 	}
 	return nil
+}
+
+// NOTE: edge is the share of the price faster than the shortest wave of a window that the curve
+// keeps (Detail): 1 when the filters pass the shortest wave more than half or there are none.
+func (self *Restore) edge() float64 {
+	waves, gains := self.In.Waves, self.In.Waves.Info().Gains
+	shortest, gain := 0, 1.0
+	for index := range waves.Length() {
+		if waves.Get(index).Period.Microsecond() < waves.Get(shortest).Period.Microsecond() {
+			shortest = index
+		}
+	}
+	if !self.Conf.Detail || waves.Length() == 0 {
+		return 0
+	} else if gains != nil && shortest < gains.Length() {
+		gain = float64(gains.Get(shortest))
+	}
+	return math.Round(min(max(gain, 0), 1))
 }
 
 func (self *Restore) Free() {
 	self.Out.Out, self.terms, self.weights, self.periods = synapse.Array[synapse.Point]{}, nil,
 		nil, nil
 	self.factor, self.nodes, self.line, self.cycles = nil, nil, restoreLine{}, 0
+	self.removed = TrendEnds
 	self.floor, self.share, self.lag, self.aimed = 0, 0, 0, false
 	self.waves, self.points, self.gains = 0, 0, 0
 }
@@ -164,7 +203,7 @@ func (self *Restore) trend(span float64) (float64, float64) {
 		moment += float64(previous.Price) * (end*end - start*start) / 2
 		previous = point
 	}
-	switch self.Conf.Trend {
+	switch self.removed {
 	case TrendEnds:
 		return area / span, float64(input.Last().Price-input.Get(0).Price) / span
 	case TrendFit:
@@ -176,9 +215,13 @@ func (self *Restore) trend(span float64) (float64, float64) {
 // NOTE: prepare turns every wave into a term that starts at the first point and turns by one step:
 // a wave counts span / 2 pi times the stretch of frequencies it stands for (half the way to each
 // neighbour, the whole way to the only one at the ends), so that the waves of the harmonics of the
-// window count once, as in a Fourier series.
-func (self *Restore) prepare(span, step float64) {
-	waves := self.In.Waves
+// window count once, as in a Fourier series. The share floor of the waves before the filters is
+// taken out of every wave: the price itself stands for it (Detail).
+func (self *Restore) prepare(span, step, floor float64) {
+	waves, source := self.In.Waves, self.In.Waves.Info().Source
+	if source == nil || source.Length() != waves.Length() {
+		source = waves
+	}
 	self.terms = self.terms[:0]
 	count := waves.Length()
 	omega := func(index int) float64 {
@@ -198,8 +241,9 @@ func (self *Restore) prepare(span, step float64) {
 		sin, cos := math.Sincos(-speed * span)
 		turnSin, turnCos := math.Sincos(speed * step)
 		self.terms = append(self.terms, restoreTerm{
-			value: wave.Value * complex(span*width/(2*math.Pi), 0) * complex(cos, sin),
-			turn:  complex(turnCos, turnSin)})
+			value: (wave.Value - complex(floor, 0)*source.Get(index).Value) *
+				complex(span*width/(2*math.Pi), 0) * complex(cos, sin),
+			turn: complex(turnCos, turnSin)})
 	}
 }
 
@@ -337,14 +381,14 @@ func (self *Restore) aim(gains *synapse.Array[synapse.Double]) {
 	slices.SortFunc(self.nodes, func(left, right restoreNode) int {
 		return cmp.Compare(left.frequency, right.frequency)
 	})
-	self.floor, self.share, self.lag = 0, 1, 0
-	if gains != nil {
+	self.floor, self.lag = 0, 0
+	if self.Conf.Detail {
 		self.floor = math.Round(min(max(self.nodes[len(self.nodes)-1].gain, 0), 1))
-		self.share = math.Round(min(max(self.nodes[0].gain, 0), 1)) - self.floor
 	}
-	if !self.Conf.Lag.Auto() {
+	self.share = math.Round(min(max(self.nodes[0].gain, 0), 1)) - self.floor
+	if self.Conf.Delay && !self.Conf.Lag.Auto() {
 		self.lag = self.Conf.Lag.Seconds()
-	} else if gains != nil {
+	} else if self.Conf.Delay && gains != nil {
 		self.lag = self.delay()
 	}
 	count := len(self.periods)
@@ -468,7 +512,7 @@ func (self *Restore) answer(seconds, frequency float64) complex128 {
 	speed, rate := complex(decay, 2*math.Pi/seconds), complex(0, frequency)
 	first := complex(decay, 0) / (complex(decay, 0) + rate)
 	level, slope := first, complex(0, 0)
-	if self.Conf.Trend != TrendMean {
+	if self.removed != TrendMean {
 		level, slope = 2*first-first*first, complex(decay, 0)*(first-first*first)
 	}
 	return complex(2*decay, 0) * (1/(speed+rate) - (level-slope/speed)/speed)

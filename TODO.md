@@ -6,6 +6,47 @@ The running plan of the current work: every request and every remark found
 on the way goes here first. Done items stay until the next commit, then
 move to the sections below.
 
+### Now: restored price over the price chart (2026-12-03)
+
+Asked (2026-12-03 05:00-05:11): the restored price "does not look like the chart at all";
+a spectrum is computed all the time, the garbage is taken out, the price is restored and
+laid over the price chart, and the two must differ only by the high frequencies that were
+dropped. No shift by `Lag` that nobody asked for; History marks on the chart where it
+begins. Then commit.
+
+- [x] Diagnosis (probe on a random walk, 3.5 hours): the engine follows the price within
+      0.6-0.9 points; the curve looked wrong because a curve in a pane with a spectrum is a
+      still picture stretched across the pane, and by traps of the configuration.
+- [x] `Restore.Conf.Trend` `auto` (default): the trend from the waves (`ArrayInfo.Trend`, set
+      by Wavelet and Fourier, passed on by Filter and Hann). Wavelet `mean` with the old
+      default: 19-21% RMS of the swing, now 4.4-5% as with both `mean`.
+- [x] `Restore.Conf.Delay` (off by default): the point of filtered wavelet waves stands at
+      the last tick; `Lag` only with `Delay` on.
+- [x] `Restore.Conf.Detail` (on): the price faster than the shortest wave stays when no
+      filter cuts it (floor term; the window path too): without filters the curve is the
+      price.
+- [x] `series.History` asks for its span of the past (`synapse.Lookback`): a scheme robot
+      replays the ticks of that stretch (`CopyTicksRange`) before its first tick.
+- [x] `series.History` marks its oldest point on the main chart (`robot.KindMark`): a dashed
+      vertical line titled `history · 20m`, an element with a switch.
+- [x] Samples: the restored price over the prices at its own times, the spectra in a pane;
+      new `fourier-filter.msh` (window, low pass 1 min, no delay). The stand keeps the old
+      layout of one pane as the mock scheme `waves-pane`; new scenes
+      `chart-test-scheme-overlay` (also `-light`, `-elements`).
+- [ ] Remark: without `Delay` the filtered wavelet price at the last tick is farther from
+      the filtered price (5.1 points RMS) than the price itself (2.7): a filter of fading
+      waves can not give the filtered price of now. Fourier over a window gives it inside
+      the window (0.02 points), its last point is a guess (2.7 points) that later ticks move.
+- [ ] Remark: a warning in the journal when an own `Waves` of Wavelet leaves gaps (64 waves
+      over 2 s - 20 min miss by 12-16%, 32 by 16-20%).
+- [ ] Remark: the schemes of the owner were not on the build machine; the probe ran the
+      samples only. The probe (a random walk through a sample, the miss by the time since the
+      start, the shift by cross-correlation) is not a stand yet: it belongs in `scripts/` or
+      behind a switch of `go test`.
+- [ ] Remark: `node scripts/deskcheck.js` with all robots stops on main too: it gives
+      `lots=0.01` to every robot and `standard:ma-cross` has no inputs ("robot
+      'standard:ma-cross' has no input 'lots'"); `--robots minimax,ma-cross` passes.
+
 ### Now: tests without foreign error texts (2026-12-03)
 
 Asked (2026-12-03 01:51): rework all the Go tests. An error is checked by

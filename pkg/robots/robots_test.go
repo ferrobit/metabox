@@ -18,6 +18,7 @@ import (
 	"orion.io/tools/metabox/pkg/robots/minimax"
 	"orion.io/tools/metabox/pkg/robots/scheme"
 	"orion.io/tools/metabox/pkg/synapse"
+	"orion.io/tools/metabox/pkg/synapse/blocks/series"
 	"orion.io/tools/metabox/pkg/synapse/standard"
 )
 
@@ -501,6 +502,45 @@ func TestScheme_Errors(t *testing.T) {
 		tick = scheme.Convert(&types.MqlTick{Time: 5, TimeMsc: 5123, Bid: 1.1, Ask: 1.2})
 		require.Equal(t, uint64(5123000), tick.Time.Microsecond())
 		require.Equal(t, synapse.Price{Ask: 1.2, Bid: 1.1}, tick.Price)
+	}
+}
+
+func TestScheme_Lookback(t *testing.T) {
+	folder := t.TempDir()
+	SetSchemeFolder(folder)
+	defer SetSchemeFolder("")
+	var spanned synapse.Scheme
+	require.NoError(t, json.Unmarshal([]byte(`{"blocks":[
+		{"id":"bid","block":"market.Bid","type":"market.Bid"},
+		{"id":"history","block":"series.History","type":"series.History[quote.Point]",
+		"conf":{"Span":"1m"}}],"links":[{"from":"bid.Out.Bid","to":"history.In.In"}]}`), &spanned))
+	require.NoError(t, synapse.WriteScheme(folder, "Spanned", spanned))
+	for _, kept := range []bool{true, false} {
+		server, tape := makeServer(t, virtual.DefaultSymbol(TestSymbol)), virtual.NewTape()
+		if kept {
+			server.SetHistory(tape)
+		}
+		playTape(t, server, tape, nil, 0, 200)
+		journal := &testJournal{}
+		robot, err := New("scheme:Spanned", Settings{Symbol: TestSymbol, Journal: journal})
+		require.NoError(t, err)
+		robot.(expert.Binder).Bind(server)
+		require.Equal(t, types.Int(types.InitSucceeded), robot.OnInit())
+		engine := robot.(*scheme.Robot).Engine()
+		block, _ := engine.Find("history")
+		history := &block.(*series.History[synapse.Point]).Out.Out
+		if !kept {
+			require.True(t, journal.has("warning: the terminal gave no ticks of the history"))
+			require.Zero(t, history.Length())
+			require.Equal(t, uint64(60000000), engine.Lookback().Microsecond())
+			continue
+		}
+		require.Equal(t, 61, history.Length())
+		require.Equal(t, uint64(TestStart+139)*1000000, history.Get(0).Time.Microsecond())
+		require.Equal(t, uint64(TestStart+199)*1000000, history.Last().Time.Microsecond())
+		require.Zero(t, engine.Lookback().Microsecond())
+		playTape(t, server, tape, robot, 200, 5)
+		require.Equal(t, uint64(TestStart+144)*1000000, history.Get(0).Time.Microsecond())
 	}
 }
 
