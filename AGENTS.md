@@ -240,7 +240,7 @@
   `deskcheck`, `lint`) and long runs (`stress`, `profile`) stay separate. `make lint` runs
   golangci-lint (built with a Go not older than go.mod's) and shows every issue as a yellow remark;
   `.golangci.yml` turns off staticcheck ST1006, the receivers are named `self`.
-- The user makes commits through `make`: the phony target `commit`, the last step of `all`, runs
+- Commits are made through `make`: the phony target `commit`, the last step of `all`, runs
   after `metabox`, `metabox.exe` and `mt5expert` are built. If `scripts/commit.txt` exists, it runs
   `git add -A`, `git commit -F scripts/commit.txt`, deletes the file; after a new commit it runs
   `make push` (a failed push stays pending in `../metabox-build/push.pending` for the next `make
@@ -257,6 +257,12 @@
 - After every change, show the commit message in your reply and write the
   same text to `scripts/commit.txt`. Keep a single file: if it already
   exists, overwrite it.
+- Commit your changes yourself as soon as the work is done; do not wait for the user and do not
+  ask. Write the message to `scripts/commit.txt` (and `scripts/commit.run`,
+  `scripts/commit.<library>.txt` when needed), then run `make` in the project root on the user's
+  computer (for example, in a Remote Control session); its target `commit` makes the commit.
+  Running `make test` before it is not required. If `make` cannot run or stops with an error, say
+  so in your reply in one line; the files stay for the next `make`.
 - Format: a subject line of at most 65 characters, an empty line, then a
   body wrapped at 74 characters, in English.
 - A change inside a library of `lib/` (`lib/go-series`, `lib/go-setjmp`, each its own git
