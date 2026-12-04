@@ -97,6 +97,11 @@ func makeWaves(t *testing.T, count int) *synapse.Array[synapse.Wave] {
 	return &waves
 }
 
+func peakOuts(peak *Peak) [6]synapse.Double {
+	return [6]synapse.Double{peak.Out.Max, peak.Out.Min, peak.Out.Mean, peak.Out.Rise,
+		peak.Out.Fall, peak.Out.Level}
+}
+
 func testCheck(t *testing.T, block synapse.Block, text string) {
 	require.ErrorContains(t, synapse.CheckBlock(block), text)
 }
@@ -618,28 +623,33 @@ func TestPeak_Run(t *testing.T) {
 		peak.In.In = &points
 		require.NoError(t, peak.Init(&synapse.Init{}))
 		require.NoError(t, peak.Run())
-		require.True(t, math.IsNaN(float64(peak.Out.Mean)))
-		require.True(t, math.IsNaN(float64(peak.Out.Rise)))
-		require.True(t, math.IsNaN(float64(peak.Out.Fall)))
+		for _, value := range peakOuts(peak) {
+			require.True(t, math.IsNaN(float64(value)))
+		}
 		points.Push(makePoint(5000000, 1.5))
 		require.NoError(t, peak.Run())
-		require.Equal(t, [3]synapse.Double{1.5, 0, 0},
-			[3]synapse.Double{peak.Out.Mean, peak.Out.Rise, peak.Out.Fall})
+		require.Equal(t, [6]synapse.Double{1.5, 1.5, 1.5, 0, 0, 0}, peakOuts(peak))
 		for _, point := range []synapse.Point{makePoint(6000000, 3.5), makePoint(8000000, 0.5),
 			makePoint(9000000, 2.5)} {
 			points.Push(point)
 		}
 		require.NoError(t, peak.Run())
-		require.Equal(t, [3]synapse.Double{2.25, 1.25, 1.75},
-			[3]synapse.Double{peak.Out.Mean, peak.Out.Rise, peak.Out.Fall})
+		require.Equal(t, [6]synapse.Double{3.5, 0.5, 2.25, 1.25, 1.75, 1.75}, peakOuts(peak))
 		peak.Out.Rise = 0
 		require.NoError(t, peak.Run())
 		require.Equal(t, synapse.Double(0), peak.Out.Rise)
 		points.Reset()
 		require.NoError(t, peak.Run())
-		require.True(t, math.IsNaN(float64(peak.Out.Mean)))
+		for _, value := range peakOuts(peak) {
+			require.True(t, math.IsNaN(float64(value)))
+		}
+		points.Push(makePoint(1000000, 2))
+		require.NoError(t, peak.Run())
+		require.Equal(t, synapse.Double(2), peak.Out.Max)
 		peak.Free()
-		require.True(t, math.IsNaN(float64(peak.Out.Fall)))
+		for _, value := range peakOuts(peak) {
+			require.True(t, math.IsNaN(float64(value)))
+		}
 		require.Equal(t, uint64(0), peak.version)
 	}
 	{
@@ -651,8 +661,7 @@ func TestPeak_Run(t *testing.T) {
 		peak.In.In = &points
 		require.NoError(t, peak.Init(&synapse.Init{}))
 		require.NoError(t, peak.Run())
-		require.Equal(t, [3]synapse.Double{2.5, 1.5, 1.5},
-			[3]synapse.Double{peak.Out.Mean, peak.Out.Rise, peak.Out.Fall})
+		require.Equal(t, [6]synapse.Double{4, 1, 2.5, 1.5, 1.5, 1.5}, peakOuts(peak))
 	}
 	{
 		points, err := synapse.NewArray[synapse.Point](600)
@@ -664,9 +673,54 @@ func TestPeak_Run(t *testing.T) {
 		peak.In.In = &points
 		require.NoError(t, peak.Init(&synapse.Init{}))
 		require.NoError(t, peak.Run())
+		require.InDelta(t, 0.0004, float64(peak.Out.Max), 0.000002)
+		require.InDelta(t, -0.0002, float64(peak.Out.Min), 0.000002)
 		require.InDelta(t, 0.0001, float64(peak.Out.Mean), 0.000002)
 		require.InDelta(t, 0.0003, float64(peak.Out.Rise), 0.000002)
 		require.InDelta(t, 0.0003, float64(peak.Out.Fall), 0.000002)
+		require.InDelta(t, 0.0003, float64(peak.Out.Level), 0.000002)
+	}
+}
+
+func TestPeak_Span(t *testing.T) {
+	points, err := synapse.NewArray[synapse.Point](8)
+	require.NoError(t, err)
+	for _, point := range []synapse.Point{makePoint(1000000, 9), makePoint(4000000, 1),
+		makePoint(6000000, 2), makePoint(8000000, 5), makePoint(10000000, 3)} {
+		points.Push(point)
+	}
+	{
+		peak := &Peak{}
+		require.NoError(t, json.Unmarshal([]byte(`{"Span": "4s"}`), &peak.Conf))
+		peak.In.In = &points
+		require.NoError(t, synapse.CheckBlock(peak))
+		require.NoError(t, peak.Init(&synapse.Init{}))
+		require.NoError(t, peak.Run())
+		require.Equal(t, [6]synapse.Double{5, 2, 3.5, 1.5, 1.5, 1.5}, peakOuts(peak))
+		points.Push(makePoint(12000000, 0))
+		require.NoError(t, peak.Run())
+		require.Equal(t, [6]synapse.Double{5, 0, 4, 1, 4, 4}, peakOuts(peak))
+	}
+	{
+		peak := &Peak{}
+		peak.Conf.Span = synapse.NewAutoPeriod(1)
+		peak.In.In = &points
+		require.NoError(t, peak.Init(&synapse.Init{}))
+		require.NoError(t, peak.Run())
+		require.Equal(t, [6]synapse.Double{0, 0, 0, 0, 0, 0}, peakOuts(peak))
+	}
+	{
+		peak := &Peak{}
+		peak.Conf.Span = synapse.NewAutoPeriod(3600000000)
+		peak.In.In = &points
+		require.NoError(t, peak.Init(&synapse.Init{}))
+		require.NoError(t, peak.Run())
+		whole := &Peak{}
+		whole.In.In = &points
+		require.NoError(t, whole.Init(&synapse.Init{}))
+		require.NoError(t, whole.Run())
+		require.Equal(t, peakOuts(whole), peakOuts(peak))
+		require.Equal(t, synapse.Double(9), peak.Out.Max)
 	}
 }
 

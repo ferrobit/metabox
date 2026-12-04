@@ -52,7 +52,7 @@ LIVE := $(if $(filter 1,$(V)),,$(TERMINAL))
 SAY := MAKE_VERBOSE=$(V) MAKE_COLOR=$(COLOR) MAKE_LIVE=$(LIVE) MAKE_BUILD_NAME=$(BUILD_NAME) \
 	MAKE_REPO_LIST=$(REPO_LIST) && source scripts/makefile.sh &&
 
-all: prepare mql5 samples metabox metabox.exe mt5expert ex5 commit
+all: prepare mql5 samples metabox metabox.exe mt5expert ex5 textwidth commit
 	@$(SAY) ok "Everything is built in $(BUILD_NAME)"
 
 prepare:
@@ -79,7 +79,7 @@ metabox.exe: prepare mql5 samples
 		-o $(METABOX_EXE) ./cmd/metabox
 
 # NOTE: A push follows only a new commit; a failed push stays pending for the next `make commit`.
-commit: metabox metabox.exe mt5expert ex5
+commit: metabox metabox.exe mt5expert ex5 textwidth
 	@mkdir -p $(BUILD_DIR)
 	@$(SAY) for library in $(LIBRARIES); do \
 		file=scripts/commit.$$library.txt; \
@@ -227,6 +227,11 @@ lint:
 	stream "Lint the Go packages" $(GOLANGCI_LINT) run --issues-exit-code=0 --output.text.path=stderr \
 		--output.text.colors=false --max-issues-per-linter=0 --max-same-issues=0 ./...
 
+# NOTE: No line of a Markdown file of the project or of a library of lib/ may be longer than 100
+# characters; a longer one fails the step and so stops the commit.
+textwidth:
+	@$(SAY) run "Check the width of the text files" textwidth 100 . $(addprefix lib/,$(LIBRARIES))
+
 tidy:
 	@$(SAY) run "Tidy go.mod" $(GO) mod tidy
 
@@ -234,5 +239,5 @@ vendor:
 	@$(SAY) run "Vendor the modules" $(GO) mod vendor
 
 .PHONY: all prepare metabox metabox.exe commit push run serve mql5 format ex5 mt5expert dist lint \
-	test shots deskcheck samples \
+	test shots deskcheck samples textwidth \
 	stress profile clean tidy vendor

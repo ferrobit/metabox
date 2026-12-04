@@ -107,16 +107,20 @@ after it that its data covers 20 minutes (`ArrayInfo.Span`) and how many points 
   their input; `Filter` adds its gains, `Hann` drops them. `Bars` tells the span of `Capacity`
   bars.
 
-| Block | Value | Auto |
-|---|---|---|
-| `History` | `Capacity`, `Limit` | 1024 points to start with (at most `Limit`); no limit but 16 777 216 |
-| `Wavelet` | `PeriodMax`, `PeriodMin` | the span of `In`; a 600th of `PeriodMax` (1 s for 10 min) |
-| `Wavelet` | `Waves` | as many as cover the periods without gaps: `pi * Cycles * ln(PeriodMax / PeriodMin) + 1`, at most 256 |
-| `Fourier` | `PeriodMax`, `PeriodMin` | as for `Wavelet` (the grid `log` only) |
-| `Restore` | `Points` | the size of `In` (at most 4096 over a window; the room of the points of wavelets grows with `In`) |
-| `Restore` | `Trend` | the line the transform took out, as its waves tell it (`ArrayInfo.Trend`); `ends` when they do not tell |
-| `Restore` | `Lag` | with `Delay` on: the time the filters of wavelet waves look ahead (17 s for a low pass of 1 min, order 2); 0 without filters. `Delay` is off by default: no shift |
-| `Curve` | `Points` | the size of `In`, at most 4096 |
+- `Capacity`, `Limit` of `History`, auto: 1024 points to start with (at most `Limit`); no limit but
+  16 777 216
+- `PeriodMax`, `PeriodMin` of `Wavelet`, auto: the span of `In`; a 600th of `PeriodMax` (1 s for 10
+  min)
+- `Waves` of `Wavelet`, auto: as many as cover the periods without gaps:
+  `pi * Cycles * ln(PeriodMax / PeriodMin) + 1`, at most 256
+- `PeriodMax`, `PeriodMin` of `Fourier`, auto: as for `Wavelet` (the grid `log` only)
+- `Points` of `Restore`, auto: the size of `In` (at most 4096 over a window; the room of the points
+  of wavelets grows with `In`)
+- `Trend` of `Restore`, auto: the line the transform took out, as its waves tell it
+  (`ArrayInfo.Trend`); `ends` when they do not tell
+- `Lag` of `Restore`, auto: with `Delay` on: the time the filters of wavelet waves look ahead (17 s
+  for a low pass of 1 min, order 2); 0 without filters. `Delay` is off by default: no shift
+- `Points` of `Curve`, auto: the size of `In`, at most 4096
 
 An auto period without a span (a `History` with `Span` 0) stops `Init` with "auto PeriodMax
 needs the span of the input": set the period then. Saved schemes keep their own values.
@@ -258,14 +262,16 @@ points.
   by `Conf.Depth` dB at least (0: any fall and rise). NaN while there is none, so `Filter`
   passes every wave then. The logic of `minimax.Spectrum.FirstDip`, on any grid and in
   seconds always (`cycles.Dip` gives samples without the clock).
-- `transform.Peak`: a series in (`Array[Point]`), `Mean`, `Rise` and `Fall` (`Double`) out:
-  the mean of the series by time (a point holds its price until the next one, as in
-  `Fourier`; the plain mean when all points have one time), its largest rise over the mean
-  and its largest fall under it (0 or more). NaN while the series is empty; counted again
-  when the series changes. The price less its filtered and restored line (`Sub` of two
-  series) is the noise, and its peaks are the width of the noise around the line: the levels
-  `Restore + Rise` and `Restore - Fall` hold the price between them (as the band of Minimax
-  without its multiplier; `Mul` gives one).
+- `transform.Peak`: a series in (`Array[Point]`), `Max`, `Min`, `Mean`, `Rise`, `Fall` and
+  `Level` (`Double`) out, measured over the last `Conf.Span` of the series: the points not
+  older than `Span` before its last point (`auto`: the whole series). `Max` and `Min` are the
+  largest and the smallest price, `Mean` the mean by time (a point holds its price until the
+  next one, as in `Fourier`; the plain mean when all points have one time), `Rise` the
+  largest rise over the mean, `Fall` the largest fall under it (0 or more), `Level` the
+  larger of the two. NaN while the series is empty; counted again when the series changes.
+  The price less its filtered and restored line (`Sub` of two series) is the noise: `Level`
+  is the level of the noise, and the levels `Restore + Rise` and `Restore - Fall` hold the
+  price between them (as the band of Minimax without its multiplier; `Mul` gives one).
 
 ## Wavelet block
 
@@ -554,10 +560,10 @@ periods whole or not at all: `floor` (the price itself at the time, held) is 1 w
 shortest wave passes more than half (high pass, band stop), the line 1 when the longest one
 does, less the floor (low pass 1, high pass -1, band pass and band stop 0).
 
-- With `Delay`, `Lag` auto is the time after which 1% of the energy of the response of `G - G(shortest wave)`
-  is left: the response is a sum of a cosine per wave (exact for a gain along lines), summed
-  every eighth of the shortest period; 0 without filters or when they pass all; at most
-  `Cycles` times the longest period.
+- With `Delay`, `Lag` auto is the time after which 1% of the energy of the response of
+  `G - G(shortest wave)` is left: the response is a sum of a cosine per wave (exact for a gain along
+  lines), summed every eighth of the shortest period; 0 without filters or when they pass all; at
+  most `Cycles` times the longest period.
 - The point stands at `t - Lag`: the curve ends `Lag` seconds before the price. The filtered
   price of the last `Lag` seconds is not known without the price after it; an own `Lag`
   shorter than auto bends the curve and lets more of the cut waves through.
@@ -605,6 +611,12 @@ price and `Rise` / `Fall` are the curves "Upper peak of noise" and "Lower peak o
 the prices. On a slow wave of 5 min and a fast one of 20 s (0.3 points) the noise mean is 0
 and both peaks are 0.27-0.29 points: the part of the fast wave the filter cut, a little more
 at the ends of the window.
+
+The line "Noise level" in the pane of that name is `Level` of `Peak` tick by tick: unlike the
+curves, which are pictures of the last window, it runs along the time of the chart. `Span` of
+`Peak` is `auto` there (the 10 min of the History); an own period measures only the end of the
+series. The level is a maximum, so it falls in a step when the largest swing leaves the
+window.
 
 ### Filtered price over a window
 
@@ -691,8 +703,8 @@ folder (`synapse.SchemeFileExtension`); a `.json` of that folder opens too.
   min), Wavelet (`Cycles` 8, periods and waves auto: 2 s - 20 min, 162 waves), Restore
   without a filter and without `Detail` (the price from the waves alone, "Price from the
   waves"); the pane Wavelet holds the spectrum. `noise-peaks.msh`: the chain of
-  `fourier-filter.msh`, the noise (History less Restore), its `Peak` and the band of the
-  peaks around the restored price (Peaks of the noise).
+  `fourier-filter.msh`, the noise (History less Restore), its `Peak`, the band of the peaks
+  around the restored price and the line of the level of the noise (Peaks of the noise).
 
 The editor in the web UI (`pkg/gui/web/synapse.js`, AntV X6 and dagre in `vendor`):
 
@@ -779,25 +791,42 @@ The editor in the web UI (`pkg/gui/web/synapse.js`, AntV X6 and dagre in `vendor
   tell the whole type by their colors. A block that lost all its links is open again.
 - The section Standard of the Schemes view lists the standard schemes: one opens read-only
   (no moves, links, values, names or saves; the configuration is shown), Copy to My Schemes
-  writes it as a scheme of the user, which opens to be changed. A new or copied scheme shows up among the robots.
+  writes it as a scheme of the user, which opens to be changed. A new or copied scheme shows up
+  among the robots.
 
 ## State of the blocks
 
 The web reads what the outputs of a running scheme robot hold:
 `GET /api/desk/terminals/{id}/robots/{robot}/state` (emulators only) answers
-`{"ready": true, "time": 1704164398500, "ports": [{"port": "sma.Out.Out", "value": 1.0843}]}`.
-`Engine.State()` makes it by reflection over the `Out` group of every block in run order: a
-number (null when it is NaN or infinite), a time in milliseconds, a period in seconds, a wave
-by its amplitude, an array by `length`, `capacity`, `pushed` and `last`, a structure by its
-exported fields (three levels deep). The emulator runs its robots under its mutex, so the
-state is read between two ticks (`Emulator.State`, `Manager.State`, `robots.State`). A robot
-that is not a scheme answers 400, an unknown one 404.
+`{"ready": true, "time": 1704164398500, "ports": [{"port": "sma.Out.Out", "value": 1.0843}],`
+`"blocks": [{"name": "sma", "class": "average.SMA", "conf": [{"name": "Period", "value": 2}],`
+`"inputs": [{"port": "In", "from": "bars.Out.Out"}]}]}`.
+`Engine.State()` makes it by reflection over every block in run order. `ports` are the
+values of the `Out` group: a number (null when it is NaN or infinite), a time in
+milliseconds, a period in seconds, a wave by its amplitude, an array by `length`, `capacity`,
+`pushed`, `first` and `last`, a structure by its exported fields (three levels deep).
+`blocks` are the blocks themselves: the name on the scheme, the class, the configuration as a
+scheme file writes it (`"10m"`, `"auto"`) and the output every input takes its value from
+(empty: not linked). The emulator runs its robots under its mutex, so the state is read
+between two ticks (`Emulator.State`, `Manager.State`, `robots.State`). A robot that is not a
+scheme answers 400, an unknown one 404.
 
 The scheme page watches a running robot of its scheme (`scheme:<name>`, or `standard:<key>`
 for a standard scheme) by itself: the list Watch in the toolbar names the robots of the
 scheme, Not Watched stops it. Once a second it writes the values next to the output ports,
 over their links: a number as it is, an array as `[length] last`, a tick as bid/ask, a
 position as side, volume and price; the tooltip has the whole value.
+
+The side view Inspector (`Ctrl+Alt+8`, class `InspectorSide`) shows the same state as the
+Object Inspector of Delphi shows a form. It stands at the right edge of the window and
+follows the chart in front: the robots of schemes that work on its symbol (the chip of such
+a robot on the chart opens the view with that robot). The blocks come in run order, every
+block a table of names and values: its settings, its inputs (the output an input takes, as a
+link to that block, and its value) and its outputs. The dot of an input or an output has the
+color of its type, as the port on the scheme. An array of points tells the stretch of time
+between its first and last value (`[1024] 1.09427 · 10m`), an array of waves its shortest and
+longest period. The list at the top leaves one block; a head folds its block. The values are
+read once a second while the view is shown.
 
 ## Packages
 

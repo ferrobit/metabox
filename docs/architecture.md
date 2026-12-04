@@ -8,18 +8,29 @@ next to a MetaTrader 5 terminal. The terminal side is a small MQL5 expert; the G
 
 ### Packages
 
-| Path | Role |
-|---|---|
-| `pkg/market/providers/mt5` | Package `mt5`: the `API` and `Handler` interfaces and their stubs. |
-| `pkg/market/providers/mt5/types` | Package `types`: types, constants and group interfaces generated from the MetaTrader 5 API. |
-| `pkg/market/providers/mt5/proxy` | Wire format, call packing and unpacking, deferred results, event dispatch. The single source of truth for everything shared with MQL5. |
-| `pkg/market/providers/mt5/direct` | Transport for a DLL loaded by the terminal. Switches between the terminal call and the Go handler with `go-setjmp`. |
-| `pkg/market/providers/mt5/remote` | Transport over UDP. Go is the server and answers the terminal's datagrams. |
-| `pkg/market/providers/mt5/terminal` | Go emulator of the MQL5 side on top of any `mt5.API` (normally `virtual.Virtual`), with direct, UDP and loopback links. Used by tests and by the terminal emulators of `pkg/desk`. `functions.go`, `trading.go`, `account.go`, `environment.go`, `symbols.go` and `events.go` are generated; `terminal.go`, `links.go`, `types.go` and `ticks.go` (the manual functions) are hand-written. |
-| `cmd/mql5gen` | Generator: reads the Go sources with `go/ast` and writes the MQL5 side, the Go handlers of `terminal` and `proxy/hash.go`. |
-| `cmd/mt5expert` | Example DLL (`-buildmode=c-shared`) that exports `MetaboxEntry`. |
-| `pkg/ports/mql5/include/metabox` | MQL5 includes: generated `wire.mqh` (ids, header structs, enum converters), `structs.mqh`, `trading.mqh`, `account.mqh`, `environment.mqh`, `symbols.mqh`, `timeseries.mqh` (one per `proxy` file), `functions.mqh` (`MetaboxExecute` dispatcher) and `events.mqh`, hand-written `packet.mqh`, `bridge.mqh`, `direct.mqh`, `remote.mqh`, `expert.mqh`, `ticks.mqh` (the manual functions). |
-| `pkg/ports/mql5/experts/metabox` | Example experts: `direct.mq5` (DLL) and `remote.mq5` (UDP). |
+- `pkg/market/providers/mt5`: Package `mt5`: the `API` and `Handler` interfaces and their stubs.
+- `pkg/market/providers/mt5/types`: Package `types`: types, constants and group interfaces generated
+  from the MetaTrader 5 API.
+- `pkg/market/providers/mt5/proxy`: Wire format, call packing and unpacking, deferred results, event
+  dispatch. The single source of truth for everything shared with MQL5.
+- `pkg/market/providers/mt5/direct`: Transport for a DLL loaded by the terminal. Switches between
+  the terminal call and the Go handler with `go-setjmp`.
+- `pkg/market/providers/mt5/remote`: Transport over UDP. Go is the server and answers the terminal's
+  datagrams.
+- `pkg/market/providers/mt5/terminal`: Go emulator of the MQL5 side on top of any `mt5.API`
+  (normally `virtual.Virtual`), with direct, UDP and loopback links. Used by tests and by the
+  terminal emulators of `pkg/desk`. `functions.go`, `trading.go`, `account.go`, `environment.go`,
+  `symbols.go` and `events.go` are generated; `terminal.go`, `links.go`, `types.go` and `ticks.go`
+  (the manual functions) are hand-written.
+- `cmd/mql5gen`: Generator: reads the Go sources with `go/ast` and writes the MQL5 side, the Go
+  handlers of `terminal` and `proxy/hash.go`.
+- `cmd/mt5expert`: Example DLL (`-buildmode=c-shared`) that exports `MetaboxEntry`.
+- `pkg/ports/mql5/include/metabox`: MQL5 includes: generated `wire.mqh` (ids, header structs, enum
+  converters), `structs.mqh`, `trading.mqh`, `account.mqh`, `environment.mqh`, `symbols.mqh`,
+  `timeseries.mqh` (one per `proxy` file), `functions.mqh` (`MetaboxExecute` dispatcher) and
+  `events.mqh`, hand-written `packet.mqh`, `bridge.mqh`, `direct.mqh`, `remote.mqh`, `expert.mqh`,
+  `ticks.mqh` (the manual functions).
+- `pkg/ports/mql5/experts/metabox`: Example experts: `direct.mq5` (DLL) and `remote.mq5` (UDP).
 
 ### Source of truth and generation
 
@@ -70,7 +81,7 @@ Each record has a 16-byte header, then the fixed part (one wire struct), then th
 | 0 | `Function` | uint32 | Function or event id. |
 | 4 | `Size` | uint32 | Record size, header included, multiple of 8. |
 | 8 | `Sequence` | uint32 | Index of the call in its batch; a result repeats it. |
-| 12 | `Status` | int32 | `GetLastError()` right after the call (Results), error of the event (Done). |
+| 12 | `Status` | int32 | `GetLastError()` after the call (Results), error of the event (Done). |
 
 ### Packing rules
 
@@ -174,11 +185,13 @@ it runs in a real MetaTrader 5 terminal or in an emulator: in both cases it sits
 
 ### Packages
 
-| Path | Role |
-|---|---|
-| `pkg/robots` | Library of robots. `Catalog()` lists the programs (`Program`: id, name, version, style, inputs), `New(id, settings)` builds an `mt5.Handler`. `Settings` carries the symbol, the timeframe in seconds, the magic number, the inputs and a `Journal`. `macross.go` is the first robot. |
-| `pkg/desk` | Terminal emulators and their manager. `Emulator` is one virtual terminal, `Manager` keeps several of them and stores them in `terminals.toml` next to `config.toml`. |
-| `pkg/server/desk.go` | HTTP API of the manager under `/api/desk`. |
+- `pkg/robots`: Library of robots. `Catalog()` lists the programs (`Program`: id, name, version,
+  style, inputs), `New(id, settings)` builds an `mt5.Handler`. `Settings` carries the symbol, the
+  timeframe in seconds, the magic number, the inputs and a `Journal`. `macross.go` is the first
+  robot.
+- `pkg/desk`: Terminal emulators and their manager. `Emulator` is one virtual terminal, `Manager`
+  keeps several of them and stores them in `terminals.toml` next to `config.toml`.
+- `pkg/server/desk.go`: HTTP API of the manager under `/api/desk`.
 
 ### Robot MA Cross
 
@@ -224,20 +237,26 @@ of metabox the replay starts from the beginning.
 
 ### HTTP API
 
-| Method and path | Action |
-|---|---|
-| `GET /api/desk/kinds` | Kinds of terminals the server can create (`emulator`). |
-| `GET /api/desk/robots` | Programs of `pkg/robots`. |
-| `GET /api/desk/terminals` | Snapshots of all terminals. |
-| `POST /api/desk/terminals` | Create a terminal from `desk.Settings` (name, sources, balance, currency, leverage, hedging, speed, from). |
-| `GET`, `PUT`, `DELETE /api/desk/terminals/{id}` | Read, change, remove. The name and the speed change on the fly; anything else rebuilds the emulator and restarts the replay. |
-| `POST /api/desk/terminals/{id}/start`, `/pause`, `/restart` | Run the clock, stop it, drop the account and replay from the beginning. |
-| `POST /api/desk/terminals/{id}/trade` | Manual trade (`desk.TradeRequest`: `open`, `close`, `modify`, `cancel`). A rejected request answers 409 with the return code. |
-| `POST /api/desk/terminals/{id}/robots` | Attach a robot (`desk.Robot`: program, symbol, timeframe, inputs). |
-| `DELETE /api/desk/terminals/{id}/robots/{robot}`, `POST .../start`, `.../stop` | Remove, start, stop a robot. |
-| `PUT /api/desk/terminals/{id}/robots/{robot}` | Give a robot other inputs (`{"inputs": {...}}`): it starts again with them in its place. |
-| `PUT /api/desk/terminals/{id}/breaks` | Set the breakpoints (`{"breaks": [ms, ...]}`): the replay stops before the first tick at or after each. |
-| `POST /api/desk/terminals/{id}/step?ticks=N` | Pause the replay and play N ticks (1 by default). |
+- `GET /api/desk/kinds`: Kinds of terminals the server can create (`emulator`).
+- `GET /api/desk/robots`: Programs of `pkg/robots`.
+- `GET /api/desk/terminals`: Snapshots of all terminals.
+- `POST /api/desk/terminals`: Create a terminal from `desk.Settings` (name, sources, balance,
+  currency, leverage, hedging, speed, from).
+- `GET`, `PUT`, `DELETE /api/desk/terminals/{id}`: Read, change, remove. The name and the speed
+  change on the fly; anything else rebuilds the emulator and restarts the replay.
+- `POST /api/desk/terminals/{id}/start`, `/pause`, `/restart`: Run the clock, stop it, drop the
+  account and replay from the beginning.
+- `POST /api/desk/terminals/{id}/trade`: Manual trade (`desk.TradeRequest`: `open`, `close`,
+  `modify`, `cancel`). A rejected request answers 409 with the return code.
+- `POST /api/desk/terminals/{id}/robots`: Attach a robot (`desk.Robot`: program, symbol, timeframe,
+  inputs).
+- `DELETE /api/desk/terminals/{id}/robots/{robot}`, `POST .../start`, `.../stop`: Remove, start,
+  stop a robot.
+- `PUT /api/desk/terminals/{id}/robots/{robot}`: Give a robot other inputs (`{"inputs": {...}}`): it
+  starts again with them in its place.
+- `PUT /api/desk/terminals/{id}/breaks`: Set the breakpoints (`{"breaks": [ms, ...]}`): the replay
+  stops before the first tick at or after each.
+- `POST /api/desk/terminals/{id}/step?ticks=N`: Pause the replay and play N ticks (1 by default).
 
 A snapshot (`desk.Snapshot`) is the settings plus the state: clock, account, symbols with the last
 quote, positions, orders, the last 200 deals and journal lines, robots with their statistics and
@@ -249,14 +268,20 @@ the curve of the closed profit. The web interface asks for the snapshots once a 
 `File → Import from Web…` downloads archives of a provider's site and imports them one by one
 (the card `Web` of the dialog `Import Test Data`).
 
-| Package | Role |
-|---|---|
-| `pkg/market/import/providers` | `NewFactory` lists the importers of all providers, `NewSources` the sites of the web import. |
-| `pkg/market/import/providers/<id>` | One folder per provider (`histdata`, `dukascopy`, `exness`, `metatrader5`, `generic`, …): `ticks.go` imports ticks, `bars.go` imports bars, `download.go` is the `download.Source` of the provider's site. |
-| `pkg/market/import/decode` | Shared code of the importers: `Decoder` (fields, symbol, time zone), `HeaderDecoder` (columns by header), parsing of prices, times and file names. |
-| `pkg/market/import/download` | `Source`: the symbols of a site, the archives of a symbol, the fetch of one archive. `CheckZip` checks a downloaded archive, `Buffer` checks the first bytes and reports progress, `ErrNoArchive` marks a period without archive. |
-| `pkg/catalog` (`download.go`) | `StartDownload` runs one job: list, download, check, import, mark, delete or keep. `DownloadSymbols` adds what the databases hold. |
-| `pkg/server` (`download.go`) | `GET /api/import/web`, `GET /api/import/web/{source}/symbols`, `POST /api/import/web/{source}`; the job is read and cancelled like an import job. |
+- `pkg/market/import/providers`: `NewFactory` lists the importers of all providers, `NewSources` the
+  sites of the web import.
+- `pkg/market/import/providers/<id>`: One folder per provider (`histdata`, `dukascopy`, `exness`,
+  `metatrader5`, `generic`, …): `ticks.go` imports ticks, `bars.go` imports bars, `download.go` is
+  the `download.Source` of the provider's site.
+- `pkg/market/import/decode`: Shared code of the importers: `Decoder` (fields, symbol, time zone),
+  `HeaderDecoder` (columns by header), parsing of prices, times and file names.
+- `pkg/market/import/download`: `Source`: the symbols of a site, the archives of a symbol, the fetch
+  of one archive. `CheckZip` checks a downloaded archive, `Buffer` checks the first bytes and
+  reports progress, `ErrNoArchive` marks a period without archive.
+- `pkg/catalog` (`download.go`): `StartDownload` runs one job: list, download, check, import, mark,
+  delete or keep. `DownloadSymbols` adds what the databases hold.
+- `pkg/server` (`download.go`): `GET /api/import/web`, `GET /api/import/web/{source}/symbols`,
+  `POST /api/import/web/{source}`; the job is read and cancelled like an import job.
 
 HistData.com is a chain of pages: symbols, years of a symbol, months of a year, the page of one
 archive. That page holds a form with a token; a `POST` of the form to `/get.php` with the page

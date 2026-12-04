@@ -76,7 +76,9 @@
 			"id": "peak",
 			"block": "transform.Peak",
 			"type": "transform.Peak",
-			"conf": {},
+			"conf": {
+				"Span": "auto"
+			},
 			"x": 1704,
 			"y": 446
 		},
@@ -108,7 +110,7 @@
 				"Title": "Noise"
 			},
 			"x": 1420,
-			"y": 640
+			"y": 700
 		},
 		{
 			"id": "restored",
@@ -156,7 +158,28 @@
 				"Shown": true
 			},
 			"x": 1704,
-			"y": 640
+			"y": 700
+		},
+		{
+			"id": "gauge",
+			"block": "chart.Pane",
+			"type": "chart.Pane",
+			"conf": {
+				"Title": "Noise level"
+			},
+			"x": 1704,
+			"y": 855
+		},
+		{
+			"id": "level",
+			"block": "chart.Line",
+			"type": "chart.Line",
+			"conf": {
+				"Title": "Noise level",
+				"Shown": true
+			},
+			"x": 1988,
+			"y": 700
 		}
 	],
 	"links": [
@@ -227,6 +250,14 @@
 		{
 			"from": "pane.Out.Pane",
 			"to": "noisy.In.Pane"
+		},
+		{
+			"from": "peak.Out.Level",
+			"to": "level.In.In"
+		},
+		{
+			"from": "gauge.Out.Pane",
+			"to": "level.In.Pane"
 		}
 	]
 }

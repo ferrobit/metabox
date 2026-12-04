@@ -508,3 +508,34 @@ mql5compile() {
 	echo "${result:-MetaEditor wrote no result}"
 	return 1
 }
+
+# textwidth <limit> <folder>...: checks the Markdown files that git sees in the repository of each
+# <folder> (tracked or new, not ignored). Prints `<file>:<line>: <length> characters` for every
+# line longer than <limit> characters and fails then; prints the number of files otherwise.
+# NOTE: The locale C.UTF-8 makes grep and ${#text} count characters, not bytes; a CR is not counted.
+textwidth() {
+	local limit=$1 folder file path number text files=0 found=0
+	local -x LC_ALL=C.UTF-8
+	shift
+	for folder in "$@"; do
+		while IFS= read -r file; do
+			path=$file
+			if [ "$folder" != . ]; then
+				path=$folder/$file
+			fi
+			if [ ! -f "$path" ]; then
+				continue
+			fi
+			files=$((files + 1))
+			while IFS=: read -r number text; do
+				text=${text%$'\r'}
+				printf '%s:%s: %s characters\n' "$path" "$number" "${#text}"
+				found=1
+			done < <(grep -nE "^[^"$'\r'"]{$((limit + 1))}" "$path")
+		done < <(git -C "$folder" ls-files --cached --others --exclude-standard -- '*.md')
+	done
+	if [ "$found" = 0 ]; then
+		echo "$files files, no line over $limit characters"
+	fi
+	return $found
+}

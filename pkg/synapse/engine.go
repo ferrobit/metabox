@@ -18,9 +18,13 @@ type Engine struct {
 	ready  bool
 }
 
+// NOTE: sources names the output every linked input of the block takes its value from, by the
+// name of the input ("In": "history.Out.Out"): the state of the engine tells it.
 type engineBlock struct {
-	name  string
-	block Block
+	name    string
+	class   string
+	block   Block
+	sources map[string]string
 }
 
 type freer interface {
@@ -63,9 +67,20 @@ func internalNewEngine(registry *Registry, scheme Scheme) (*Engine, error) {
 	if err != nil {
 		return nil, err
 	}
+	classes := make(map[string]string, len(scheme.Blocks))
+	for _, record := range scheme.Blocks {
+		classes[record.ID] = record.Type
+	}
 	result := &Engine{blocks: make([]engineBlock, 0, len(order))}
 	for _, name := range order {
-		result.blocks = append(result.blocks, engineBlock{name: name, block: blocks[name]})
+		entry := engineBlock{name: name, class: classes[name], block: blocks[name],
+			sources: map[string]string{}}
+		for _, link := range scheme.Links {
+			if port, ok := strings.CutPrefix(link.To, name+".In."); ok {
+				entry.sources[port] = link.From
+			}
+		}
+		result.blocks = append(result.blocks, entry)
 	}
 	return result, nil
 }

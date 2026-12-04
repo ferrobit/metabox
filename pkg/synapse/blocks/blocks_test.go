@@ -477,6 +477,21 @@ func TestEngine_State(t *testing.T) {
 	require.False(t, state.Ready)
 	require.Nil(t, state.Time)
 	require.Len(t, state.Ports, 5)
+	require.Len(t, state.Blocks, 5)
+	require.Equal(t, synapse.BlockState{Name: "bid", Class: "market.Bid",
+		Conf: []synapse.ConfState{}, Inputs: []synapse.InputState{}}, state.Blocks[0])
+	require.Equal(t, []string{"bars", "series.Bars"},
+		[]string{state.Blocks[1].Name, state.Blocks[1].Class})
+	require.Equal(t, []synapse.InputState{{Port: "In", From: "bid.Out.Bid"}},
+		state.Blocks[1].Inputs)
+	require.Contains(t, state.Blocks[1].Conf, synapse.ConfState{Name: "Capacity",
+		Value: json.RawMessage("4")})
+	require.Equal(t, []synapse.ConfState{{Name: "Title", Value: json.RawMessage(`"Average"`)}},
+		state.Blocks[3].Conf)
+	require.Contains(t, state.Blocks[4].Conf, synapse.ConfState{Name: "PeriodMin",
+		Value: json.RawMessage(`"auto"`)})
+	require.Equal(t, []synapse.InputState{{Port: "In", From: "bars.Out.Out"}},
+		state.Blocks[4].Inputs)
 	require.NoError(t, engine.Init(synapse.Init{Settings: robot.Settings{Timeframe: 5}}))
 	require.NoError(t, engine.Run(testTick(10, 1)))
 	ports := map[string]any{}
@@ -484,8 +499,8 @@ func TestEngine_State(t *testing.T) {
 		ports[port.Port] = port.Value
 	}
 	require.Equal(t, map[string]any{"Time": 10000.0, "Price": 1.0}, ports["bid.Out.Bid"])
-	require.Equal(t, map[string]any{"length": 0, "capacity": 4, "pushed": uint64(0), "last": nil},
-		ports["bars.Out.Out"])
+	require.Equal(t, map[string]any{"length": 0, "capacity": 4, "pushed": uint64(0), "first": nil,
+		"last": nil}, ports["bars.Out.Out"])
 	require.Nil(t, ports["sma.Out.Out"])
 	require.Equal(t, map[string]any{"Title": "Average"}, ports["pane.Out.Pane"])
 	for index, second := range []uint64{15, 16, 20} {
@@ -498,7 +513,8 @@ func TestEngine_State(t *testing.T) {
 		ports[port.Port] = port.Value
 	}
 	require.Equal(t, map[string]any{"length": 2, "capacity": 4, "pushed": uint64(2),
-		"last": map[string]any{"Time": 15000.0, "Price": 1.2}}, ports["bars.Out.Out"])
+		"first": map[string]any{"Time": 10000.0, "Price": 1.0},
+		"last":  map[string]any{"Time": 15000.0, "Price": 1.2}}, ports["bars.Out.Out"])
 	require.InDelta(t, 1.1, ports["sma.Out.Out"], 1e-12)
 	waves := ports["fourier.Out.Out"].(map[string]any)
 	require.Equal(t, 4, waves["length"])
@@ -506,6 +522,8 @@ func TestEngine_State(t *testing.T) {
 	data, err := json.Marshal(state)
 	require.NoError(t, err)
 	require.Contains(t, string(data), `{"port":"bid.Out.Bid","value":{"Price":1.3,"Time":20000}}`)
+	require.Contains(t, string(data), `{"name":"sma","class":"average.SMA","conf":[{"name":"Period",`+
+		`"value":2}],"inputs":[{"port":"In","from":"bars.Out.Out"}]}`)
 	engine.Free()
 	require.Equal(t, 0, engine.State().Ports[1].Value.(map[string]any)["capacity"])
 }
@@ -979,9 +997,13 @@ func TestNewRegistry_Blocks(t *testing.T) {
 		require.Equal(t, "*"+catalog[10].Variants[0].Out[0].Type, catalog[11].Variants[0].In[0].Type)
 		require.Equal(t, []string{"transform", "Peak"}, []string{catalog[12].Group, catalog[12].Name})
 		require.Equal(t, "*"+catalog[4].Variants[0].Out[0].Type, catalog[12].Variants[0].In[0].Type)
-		require.Empty(t, catalog[12].Variants[0].Conf)
-		require.Equal(t, []string{"Mean", "Rise", "Fall"}, []string{catalog[12].Variants[0].Out[0].Name,
-			catalog[12].Variants[0].Out[1].Name, catalog[12].Variants[0].Out[2].Name})
+		require.Equal(t, []synapse.CatalogField{{Name: "Span", Type: "synapse.AutoPeriod",
+			Kind: "struct", Default: []byte(`"auto"`), Factory: []byte(`"auto"`)}},
+			catalog[12].Variants[0].Conf)
+		require.Len(t, catalog[12].Variants[0].Out, 6)
+		for index, name := range []string{"Max", "Min", "Mean", "Rise", "Fall", "Level"} {
+			require.Equal(t, name, catalog[12].Variants[0].Out[index].Name)
+		}
 		require.Equal(t, "*"+catalog[11].Variants[0].Out[0].Type, catalog[8].Variants[0].In[1].Type)
 		require.Equal(t, []string{"logic", "Cross"}, []string{catalog[13].Group, catalog[13].Name})
 		require.Equal(t, "*"+catalog[5].Variants[0].Out[0].Type, catalog[13].Variants[0].In[1].Type)
@@ -1388,6 +1410,9 @@ func TestParseScheme_Samples(t *testing.T) {
 		require.InDelta(t, 0, float64(peak.Out.Mean), 0.000002)
 		require.InDelta(t, noise, float64(peak.Out.Rise), 0.00003)
 		require.InDelta(t, noise, float64(peak.Out.Fall), 0.00003)
+		require.Equal(t, max(peak.Out.Rise, peak.Out.Fall), peak.Out.Level)
+		require.InDelta(t, float64(peak.Out.Max-peak.Out.Min), float64(peak.Out.Rise+peak.Out.Fall),
+			1e-12)
 		require.InDelta(t, float64(restored.Last().Price+peak.Out.Rise), float64(upper.Last().Price),
 			1e-12)
 		require.InDelta(t, float64(restored.Last().Price-peak.Out.Fall), float64(lower.Last().Price),

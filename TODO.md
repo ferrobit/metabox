@@ -6,6 +6,47 @@ The running plan of the current work: every request and every remark found
 on the way goes here first. Done items stay until the next commit, then
 move to the sections below.
 
+### Now: the noise itself, its level and the inspector of a scheme (2026-12-04)
+
+Asked (2026-12-04 02:59): "I want to see the noise between what was made and what was
+restored, that very noise", and a block that rates it: "the maximum, the minimum over a
+period; an array in, the level of the noise out". Asked (03:00): how the values of a running
+scheme reach the window; and the scheme of a chart at the right side, "as in Delphi 1.0, so
+that one sees where which data is".
+
+- [x] `transform.Peak`: `Conf.Span` (the last stretch of the series, `auto`: all of it) and
+      the outputs `Max`, `Min`, `Level` (the larger of `Rise` and `Fall`).
+- [x] `noise-peaks.msh`: the line "Noise level" (`Level` tick by tick) in its own pane; the
+      noise itself is the curve of the pane Noise. Small numbers of a pane keep two digits
+      (the axis showed 0.0).
+- [x] The state of a scheme tells its blocks: class, settings, the output of every input;
+      an array tells its first value too.
+- [x] Side view Inspector (`Ctrl+Alt+8`) at the right edge: the blocks of the scheme of the
+      chart in front, their settings, inputs and outputs, read once a second. Stand: scenes
+      `chart-inspector`, `-light`, `-block`, `-folded`, `-empty`.
+- [x] `scripts/deskcheck.js` runs robots of schemes (`--robots standard:noise-peaks`): no
+      input `lots` for them, a curve of a pane is not held against the prices.
+- [ ] Remark: the inspector shows values, it does not change them; a click on a block does
+      not show it on the scheme page or on the chart yet.
+- [ ] Remark: the level of the noise jitters from tick to tick (the restored line is fitted
+      anew every tick, its ends move); a mean or a median of `Level` would be calmer.
+
+### Now: no text line over 100 characters (2026-12-04)
+
+Asked (2026-12-04 03:12): no line of a text document (README, AGENTS.md, docs and the like) may
+be longer than 100 characters, under any conditions. Asked (03:12): write the rule into AGENTS.md
+and shorten AGENTS.md: much of it does not concern us.
+
+- [x] 152 long lines in 13 Markdown files: paragraphs rewrapped; table rows shortened or split,
+      wide tables turned into lists; long links made reference links or shorter URLs.
+- [x] Rule "Text width" in AGENTS.md; `make textwidth` (in `all`, before `commit`) fails on a
+      line over 100 characters of any `.md` file of the project and of `lib/`.
+- [x] AGENTS.md from 364 to 122 lines: the descriptions moved to `docs/build.md`,
+      `docs/desktop.md` and `docs/stands.md`, the examples of "Questions" dropped.
+- [ ] Remark: two NinjaTrader forum threads have no URL under 100 characters (112 and 115; no
+      shorter working form found); `docs/tick_samples/README.md` names them by number and links
+      the help guide instead.
+
 ### Now: peaks of the noise and the stretch of a block on the chart (2026-12-03)
 
 Asked (2026-12-03 22:03): a block "Pick" that counts the peaks of the noise against its mean:

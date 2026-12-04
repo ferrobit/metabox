@@ -136,11 +136,11 @@ func (self *Array[T]) position(index int) int {
 	return index
 }
 
-func (self *Array[T]) summary() (int, int, uint64, any) {
+func (self *Array[T]) summary() (int, int, uint64, any, any) {
 	if self.length == 0 {
-		return 0, len(self.buffer), self.pushed, nil
+		return 0, len(self.buffer), self.pushed, nil, nil
 	}
-	return self.length, len(self.buffer), self.pushed, self.Last()
+	return self.length, len(self.buffer), self.pushed, self.Get(0), self.Last()
 }
 
 func (self *ArrayIterator[T]) Valid() bool {

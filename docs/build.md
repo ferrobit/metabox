@@ -1,0 +1,95 @@
+# Build and commits
+
+How `make` builds, checks, commits and pushes the project. The rules for agents are in
+`AGENTS.md`; the programs the build needs are in `docs/prerequisites.md`.
+
+## Targets
+
+- `make` (`all`) builds everything, so one run shows whether the whole project builds: `prepare`,
+  `mql5` (generators and `format`), `samples`, `metabox`, `metabox.exe`, `mt5expert`, `ex5`,
+  `textwidth`, `commit`. A new generator or build target goes into `all` too.
+- Checks (`test`, `shots`, `deskcheck`, `lint`, `textwidth`) and long runs (`stress`, `profile`)
+  are targets of their own; `textwidth` also runs in `all`, before `commit`.
+- `make lint` runs golangci-lint (built with a Go not older than go.mod's) and shows every issue
+  as a yellow remark; `.golangci.yml` turns off staticcheck ST1006, the receivers are named `self`.
+- `make textwidth` fails when a line of a Markdown file is longer than 100 characters and prints
+  `<file>:<line>: <length> characters` for each; it checks the files of the project and of every
+  library of `lib/` that git sees (`textwidth` in `scripts/makefile.sh`).
+
+## Build folder
+
+- Everything the build downloads or produces lives in `../metabox-build` (`BUILD_DIR` in
+  `scripts/makefile.mk`), next to the project folder, never inside it: the binaries `metabox`,
+  `metabox.exe`, `metabox.dll` (with `metabox.h`), `metabox.log` of `make run` and `make serve`,
+  the Windows resources `windows/metabox.syso` (linked by the external linker because Go takes a
+  `.syso` only from the package folder). The make rules create the folder. Generated sources
+  (`mql5`, `samples`) stay in the project.
+
+## MetaEditor (`make ex5`)
+
+- `make ex5` (part of `make all`) compiles every `.mq5` of `pkg/ports/mql5` with MetaEditor under
+  wine when both are installed (`METAEDITOR`, default
+  `~/.wine/drive_c/Program Files/MetaTrader 5/MetaEditor64.exe`); otherwise it only says so.
+- It compiles a copy in `../metabox-build/mql5` with `/include` set to that copy, reads the UTF-16
+  log and ignores the exit code of MetaEditor (the number of compiled files). Errors fail the
+  step, warnings make it yellow.
+- MetaEditor is not run when every EX5 is in place and the fingerprint (MD5 of the name, size and
+  modification time that find prints for each file of the globs of `scripts/mql.depends`, plus
+  MetaEditor itself) equals `../metabox-build/mql5/mql.md5` of the last successful build. A new
+  kind of file an MQL program reads at compile time (`#resource`, an include outside
+  `pkg/ports/mql5`) goes into `scripts/mql.depends`.
+
+## Distribution (`make dist`)
+
+- `make dist` (not part of `make all`) builds like `all` without the commit and fills
+  `../metabox-build/dist` anew: `metabox`, `metabox.exe` and `metabox.dll` packed by UPX (`UPX`,
+  `UPX_FLAGS`, default `--best --lzma`), each packed file tested with `upx -t`, and the EX5 files
+  of `../metabox-build/mql5` copied as they are under `dist/mql5`.
+- NRV `--best` takes minutes and packs worse; UPX 5.2.0 fails its own test with NRV on metabox, a
+  checksum bug fixed in 5.2.1.
+- UPX packs a file in one thread, so the files are packed at once, `UPX_JOBS` at a time (default
+  `nproc`). Some antivirus programs on Windows flag files packed by UPX.
+
+## Output of make
+
+- `make` prints one line per step. On a terminal it is the same line: a blue `▶ <step> …` while
+  the step runs, then `✔ <step> · <N>s · <result>` in the default color in its place: the result
+  (the built file and its size, or the one-line summary a generator prints) is gray.
+- A step that wrote to the standard error is a yellow `⚠` with those remarks under it; a failed
+  one is a red `✘` with its output.
+- A new target calls the functions of `scripts/makefile.sh` (`run`, `stream`, `start`, `stop`)
+  after `$(SAY)`; keep shell code there, not in `scripts/makefile.mk`.
+- `make V=1` also prints the commands; colors are off when the output is not a terminal, with
+  `make COLOR=0` or with `NO_COLOR` set.
+
+## Commits
+
+- The phony target `commit`, the last step of `all`, runs after `metabox`, `metabox.exe`,
+  `mt5expert` and `textwidth`. If `scripts/commit.txt` exists, it runs `git add -A`,
+  `git commit -F scripts/commit.txt` and deletes the file.
+- A change inside a library of `lib/` (`lib/go-series`, `lib/go-setjmp`, each its own git
+  repository) has its message in `scripts/commit.<library>.txt`. `commit` commits each library in
+  its own repository first (`git -C lib/<library>`), then metabox with `scripts/commit.txt`, which
+  also picks up the new library commits. If `lib/<library>` is not a git repository yet, its file
+  is kept.
+- `scripts/commit.run` is a bash script of commands an agent cannot run itself (removing or moving
+  files and folders). The target `prepare`, the first dependency of `all` and of every build,
+  generator and `test` target, runs it with `bash -e` from the project root and deletes it; the
+  build starts only after that. A failed command stops `make` and keeps the file.
+
+## Pushes
+
+- After a new commit `commit` runs `make push`; a failed push stays pending in
+  `../metabox-build/push.pending` for the next `make commit`.
+- `make push` goes through every library of `lib/`, then the project. It pushes the current branch
+  to `origin`, then to every other remote of `git remote`, with `GIT_TERMINAL_PROMPT=0`, to each
+  push URL of a remote (`git remote get-url --push --all`) that `scripts/repo.list` allows: one URL
+  a line, a new URL is added and pushed, `#<url>` is not pushed (`push` in `scripts/makefile.sh`; a
+  detached HEAD is not pushed).
+- A remote whose branch, as git keeps it locally in `refs/remotes`, already has the HEAD is not
+  pushed (`✔ … · nothing new`).
+- When git needs a password and make runs on a terminal, `signin` installs git-credential-libsecret
+  (pacman, dnf, zypper, or a build from the git sources with apt-get into `~/.local/bin`, with
+  sudo), sets `credential.helper` when none is set and pushes again with the prompts. For GitHub
+  the owner of the remote is the user name, so only the token is asked and the link to make it is
+  printed.

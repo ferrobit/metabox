@@ -59,9 +59,9 @@ status bar    terminals · robots · equity · last message · demo mark · them
   - Tools: dictionaries and catalogs, Demo Mode, then Theme, Keyboard Shortcuts and Settings last.
   - Window: splits, floating, color and closing of the pages. Help: Home, references, About.
 - A command stands in one menu only. A command that cannot run now is disabled, not hidden. At most
-  25 items in a menu, groups of up to seven between separators, a submenu only for a list of choices.
-  The scene `menu-rules` of the stand checks the order, the repeats and that a command with keys is
-  in a menu.
+  25 items in a menu, groups of up to seven between separators, a submenu only for a list of
+  choices. The scene `menu-rules` of the stand checks the order, the repeats and that a command with
+  keys is in a menu.
 
 ## 2. Tokens
 
@@ -122,14 +122,14 @@ Colors come from the theme: use the derived tokens of `body` (`--background`, `-
 in a component style is a bug; the palette of indicator lines in `pkg/gui/web/chart.js` is the only
 exception.
 
-| Meaning | Token | Where |
-| --- | --- | --- |
-| price went up, buy, profit | `--up` (`--up-soft` as a background) | quotes, candles, order buttons, results |
-| price went down, sell, loss | `--down` (`--down-soft`) | the same |
-| primary action, selection, focus | `--mb-accent` | one primary button per view, active tab line, focus ring |
-| needs attention | `--warning-color` | pills, notes on a chart |
-| failed | `--error-color` | messages, pills, notes on a chart |
-| done, running | `--success-color` | state dots and pills |
+- `--up` (`--up-soft` as a background): price went up, buy, profit; in quotes, candles,
+  order buttons, results.
+- `--down` (`--down-soft`): price went down, sell, loss; in the same places.
+- `--mb-accent`: primary action, selection, focus; one primary button per view, active tab
+  line, focus ring.
+- `--warning-color`: needs attention; pills, notes on a chart.
+- `--error-color`: failed; messages, pills, notes on a chart.
+- `--success-color`: done, running; state dots and pills.
 
 - Two own themes: Dark Modern (default) and Light Modern. Eight dockview themes stay as a
   choice; a screen must be readable in all ten.
@@ -327,31 +327,31 @@ One chart is one price plot with linked panes below it. The code is `ChartStudy`
 - **Lines of robots.** A robot attached to the chart draws what it decides by (`desk.chartPlots`):
   its lines over the prices are one chip of the legend named after the robot, every pane of it is
   another. The chart adds and removes them by itself; a chip has an eye, settings and a trash
-  button that removes the robot after a question. A single line over the prices is colored by its direction. A line ends at the place
-  of the replay and breaks where the robot was stopped. A spectrum of a robot is a pane drawn like
-  the indicator FT (dB over a log frequency scale across the pane, periods at the bottom); the
-  period the robot picked has a marked label and a dashed line. It is the last spectrum of the
-  robot. Two lines of a robot that make a band (`Plot.Fill`) are filled between them along the
-  whole chart like the bands of an indicator (switch "Bands"). The window the robot works on,
-  from its oldest sample to its last tick (`robot.Area`), is the stretch of that band in the
-  warning color (series `<id>/<part>/window`), or a shaded stretch of the prices when the robot
-  has no band (series `<id>/zones`); never marks. The History of a scheme marks where its
-  stretch begins (`robot.KindMark`): a thin dashed vertical line in the color of its element, its
-  title (`history · 20m`) on a plate of the background near the foot of the plot, above the
-  tags of the replay (series `<id>/marks`), an
-  element of the lines of the robot with a switch of its own. Under the spectrum a thin line
-  shows the prices of the window the spectrum was computed from, laid over the whole width of the
-  pane and fitted to its height: the pane is a picture of the data of the robot, not of the
-  screen. The legend tells the period under the cursor and the period of the filter, in time; the
-  hint of the values tells the window (from, to, length, samples). The switch "Lines of Robots" takes all of them away.
+  button that removes the robot after a question. A single line over the prices is colored by its
+  direction. A line ends at the place of the replay and breaks where the robot was stopped. A
+  spectrum of a robot is a pane drawn like the indicator FT (dB over a log frequency scale across
+  the pane, periods at the bottom); the period the robot picked has a marked label and a dashed
+  line. It is the last spectrum of the robot. Two lines of a robot that make a band (`Plot.Fill`)
+  are filled between them along the whole chart like the bands of an indicator (switch "Bands"). The
+  window the robot works on, from its oldest sample to its last tick (`robot.Area`), is the stretch
+  of that band in the warning color (series `<id>/<part>/window`), or a shaded stretch of the prices
+  when the robot has no band (series `<id>/zones`); never marks. The History of a scheme marks where
+  its stretch begins (`robot.KindMark`): a thin dashed vertical line in the color of its element,
+  its title (`history · 20m`) on a plate of the background near the foot of the plot, above the tags
+  of the replay (series `<id>/marks`), an element of the lines of the robot with a switch of its
+  own. Under the spectrum a thin line shows the prices of the window the spectrum was computed from,
+  laid over the whole width of the pane and fitted to its height: the pane is a picture of the data
+  of the robot, not of the screen. The legend tells the period under the cursor and the period of
+  the filter, in time; the hint of the values tells the window (from, to, length, samples). The
+  switch "Lines of Robots" takes all of them away.
 - **A pane of a robot holds many elements** (`robotPicture`): spectra in dB below the loudest of
   them on the scale of the first one, curves across the whole width by their times (fitted to the
   height under a spectrum, in prices with the times at the bottom without one). An element that is
   off keeps its color, the series of a part is named by the part (`<id>/<index>/<name>`), so a part
   that takes another's place does not keep its area.
 - **Elements are switched, not removed.** A chip with two elements or more has the button
-  Elements (icon layers): a popover with a switch per line, band, spectrum and curve, a swatch of its
-  color and a hint of where the switch is kept: in the scheme (`Conf.Shown` of a chart block,
+  Elements (icon layers): a popover with a switch per line, band, spectrum and curve, a swatch of
+  its color and a hint of where the switch is kept: in the scheme (`Conf.Shown` of a chart block,
   written through the open scheme page or by a read and a write of the file) or in this browser
   (`off` of the choices of the robot). A pane with every element off stays and says so.
 - **Still pictures.** A picture that is not a line over time (the spectrum of FT, the pane of a

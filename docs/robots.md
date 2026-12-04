@@ -1,7 +1,8 @@
 # Robots: how to change MA Cross or add your own
 
-A robot is a Go file in `pkg/robots` or a package of its own in `pkg/robots/<name>`. It trades only through the MetaTrader 5 API (`mt5.API`),
-so the same code runs on a terminal emulator and on a real terminal.
+A robot is a Go file in `pkg/robots` or a package of its own in `pkg/robots/<name>`. It trades only
+through the MetaTrader 5 API (`mt5.API`), so the same code runs on a terminal emulator and on a real
+terminal.
 
 ## Where things are
 
@@ -10,7 +11,8 @@ so the same code runs on a terminal emulator and on a real terminal.
 | The robot MA Cross | `pkg/robots/macross.go` |
 | The robot Minimax | `pkg/robots/minimax` |
 | List of robots (`registry`) | `pkg/robots/robots.go` |
-| `Program`, `Settings`, `Journal`, `Chart`, `Line`, `Plot` (aliases in `pkg/robots/types.go`) | `pkg/robots/robot` |
+| `Program`, `Settings`, `Journal`, `Chart`, `Line`, `Plot` | `pkg/robots/robot` |
+| Their aliases in package `robots` | `pkg/robots/types.go` |
 | Tests of the robot | `pkg/robots/robots_test.go` |
 | Terminal emulator that runs robots on test data | `pkg/desk` |
 | Check stand: robots on the real server, their lines on the chart | `scripts/deskcheck.js` |
@@ -89,11 +91,12 @@ takes them as if they had come one by one: the window is full, the filter stands
 is on the chart before the first tick of the trading. No turn of the past is traded. With ticks
 as samples it asks for `samples` x `ticks` ticks (all the window can hold), with bars for as
 many as the input `history` allows (100000 by default, 0 switches the history off); the journal
-tells what came: "4096 ticks of the history taken: the window covers 600 of 600 s, 1873 samples". A real terminal may still be loading its
-history at the start and refuse: Minimax then asks again on the next three ticks. In an emulator
-the history is the test data before the place of the replay, so a robot attached at the very
-beginning of the data has none and waits for its window: `window` seconds of the data, or less
-with a smaller `least` (50: it begins with a half of the window and a spectrum of that half).
+tells what came: "4096 ticks of the history taken: the window covers 600 of 600 s, 1873 samples". A
+real terminal may still be loading its history at the start and refuse: Minimax then asks again on
+the next three ticks. In an emulator the history is the test data before the place of the replay, so
+a robot attached at the very beginning of the data has none and waits for its window: `window`
+seconds of the data, or less with a smaller `least` (50: it begins with a half of the window and a
+spectrum of that half).
 
 The filter runs forward only: a live robot cannot look ahead, so the line lags by about 0.22 of
 the period (Bessel of order 2). No setting removes that lag: a shorter period lags less and
@@ -107,10 +110,10 @@ and the band of the noise: two lines, the upper level and the lower one, a point
 sample, so they run with the trading. The space between them is filled along the whole chart;
 the window of the robot, from its oldest sample to the tick it works on, is the stretch of the
 band in another color. Without a band (`band` 0, no smoothing, no filter yet) the window is a
-shaded stretch of the prices. It moves with every tick and grows while the window fills. In a pane: its last spectrum, in dB, long waves on
-the left, with a dashed line and a label at the period of its filter. The periods are told in
-time (the window of the robot is the last `window` seconds, not the screen), so they compare
-with the indicator FT.
+shaded stretch of the prices. It moves with every tick and grows while the window fills. In a pane:
+its last spectrum, in dB, long waves on the left, with a dashed line and a label at the period of
+its filter. The periods are told in time (the window of the robot is the last `window` seconds, not
+the screen), so they compare with the indicator FT.
 
 Why Minimax does not trade at once. It tells what it waits for (`robot.Status`, the amber pill
 "Waits for ..." in its strip): "its window to fill" (no history, so `window` seconds of ticks
@@ -269,8 +272,7 @@ takes all of them away; the eye of a chip in the legend hides one.
 
 1. `go test ./pkg/robots/... ./pkg/desk/`
 2. `node scripts/deskcheck.js` plays every robot on the real server with synthetic ticks, checks
-   states, journal errors and lines and shoots the chart (see AGENTS.md, "Check stand of the
-   robots").
+   states, journal errors and lines and shoots the chart (see `docs/stands.md`).
 3. `make run`, then Terminals → Add Terminal… → Terminal emulator: choose the test data and the
    speed, then Robots → Attach Robot….
 4. Watch the page of the robot (balance and equity of the run, profit, trades, log), the tabs

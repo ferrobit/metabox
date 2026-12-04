@@ -1,4 +1,5 @@
-dagre 3.1.4 (https://github.com/dagrejs/dagre), file dagre.min.js, with graphlib (https://github.com/dagrejs/graphlib).
+dagre 3.1.4 (https://github.com/dagrejs/dagre), file dagre.min.js, with graphlib
+(https://github.com/dagrejs/graphlib).
 
 Copyright (c) 2012-2014 Chris Pettitt
 

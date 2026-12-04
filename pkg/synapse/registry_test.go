@@ -680,7 +680,9 @@ func TestStateOf_Kinds(t *testing.T) {
 	require.NoError(t, err)
 	array.Push(Wave{Period: quote.NewPeriod(2000000), Value: -1})
 	require.Equal(t, map[string]any{"length": 1, "capacity": 2, "pushed": uint64(1),
-		"last": map[string]any{"Period": 2.0, "Value": 1.0}}, stateOf(reflect.ValueOf(&array).Elem(), 0))
+		"first": map[string]any{"Period": 2.0, "Value": 1.0},
+		"last":  map[string]any{"Period": 2.0, "Value": 1.0}},
+		stateOf(reflect.ValueOf(&array).Elem(), 0))
 	require.Nil(t, stateOf(reflect.Value{}, 0))
 }
 

@@ -55,19 +55,20 @@ Compiled: 2026-11-25.
 
 ### 1.1 Data types
 
-| Type in tables | Meaning | Suggested Go type |
-|---|---|---|
-| `int` | Signed integer, decimal digits only | `int64` |
-| `uint` | Unsigned integer | `uint64` |
-| `decimal` | Decimal number with `.` as separator, variable number of digits | fixed-point `int64` with a per-instrument scale, or `float64` |
-| `fixed(N)` | Integer that encodes a decimal: real value = raw / 10^N | `int64` |
-| `string` | Free text, no quoting unless stated | `string` |
-| `char` | Exactly one character from an enumerated set | `byte` |
-| `bool` | Literal `True`/`False`, `true`/`false` or `0`/`1` as stated | `bool` |
-| `enum` | One of a closed set of string values | named string or `uint8` constant |
-| `bitmask` | Integer whose bits carry independent flags | `uint32` |
-| `ts:<unit>` | Unix epoch timestamp in the given unit (`s`, `ms`, `us`, `ns`) | `int64` nanoseconds after normalization |
-| `date:<layout>` / `time:<layout>` | Text date/time with the given layout | parse into `time.Time` |
+- `int`: Signed integer, decimal digits only; in Go `int64`.
+- `uint`: Unsigned integer; in Go `uint64`.
+- `decimal`: Decimal number with `.` as separator, variable number of digits; in Go fixed-point
+  `int64` with a per-instrument scale, or `float64`.
+- `fixed(N)`: Integer that encodes a decimal: real value = raw / 10^N; in Go `int64`.
+- `string`: Free text, no quoting unless stated; in Go `string`.
+- `char`: Exactly one character from an enumerated set; in Go `byte`.
+- `bool`: Literal `True`/`False`, `true`/`false` or `0`/`1` as stated; in Go `bool`.
+- `enum`: One of a closed set of string values; in Go named string or `uint8` constant.
+- `bitmask`: Integer whose bits carry independent flags; in Go `uint32`.
+- `ts:<unit>`: Unix epoch timestamp in the given unit (`s`, `ms`, `us`, `ns`); in Go `int64`
+  nanoseconds after normalization.
+- `date:<layout>` / `time:<layout>`: Text date/time with the given layout; in Go parse into
+  `time.Time`.
 
 ### 1.2 Layout tokens
 
@@ -99,27 +100,71 @@ Compiled: 2026-11-25.
 
 ## 2. Summary table
 
-| # | Sample file | Source | Market | Kind | Delim | Header | Time format | Time zone |
-|---|---|---|---|---|---|---|---|---|
-| 01 | [01_dukascopy_EURUSD_Ticks.csv](./01_dukascopy_EURUSD_Ticks.csv) | Dukascopy | FX, CFD | quotes | `,` | yes | `dd.MM.yyyy HH:mm:ss.SSS` | GMT |
-| 02 | [02_histdata_DAT_ASCII_EURUSD_T_201202.csv](./02_histdata_DAT_ASCII_EURUSD_T_201202.csv) | HistData.com | FX | quotes | `,` | no | `yyyyMMdd HHmmssSSS` | EST, no DST |
-| 03 | [03_truefx_EURUSD-2024-10.csv](./03_truefx_EURUSD-2024-10.csv) | TrueFX | FX | quotes | `,` | no | `yyyyMMdd HH:mm:ss.SSS` | UTC (see notes) |
-| 04 | [04_metatrader5_EURUSD_ticks.csv](./04_metatrader5_EURUSD_ticks.csv) | MetaTrader 5 | any broker symbol | quotes + trades | TAB | yes | `yyyy.MM.dd` + `HH:mm:ss.SSS` | broker server |
-| 05 | [05_ninjatrader_ES 12-25.Last.txt](./05_ninjatrader_ES%2012-25.Last.txt) | NinjaTrader 8 | futures, FX, stocks | trades + bid/ask | `;` | no | `yyyyMMdd HHmmss fffffff` | chosen at import/export |
-| 06 | [06_kibot_IBM_tickbidask.txt](./06_kibot_IBM_tickbidask.txt) | Kibot | US stocks, ETFs, futures, FX | trades + NBBO | `,` | no | `MM/dd/yyyy`, `HH:mm:ss[.SSS]` | US Eastern |
-| 07 | [07_binance_BTCUSDT-trades-2025-01-01.csv](./07_binance_BTCUSDT-trades-2025-01-01.csv) | Binance | crypto spot, futures | trades | `,` | spot: no | `ts:us` (spot from 2025), `ts:ms` | UTC |
-| 08 | [08_bybit_BTCUSD2021-01-01.csv](./08_bybit_BTCUSD2021-01-01.csv) | Bybit | crypto derivatives | trades | `,` | yes | `ts:s` with fraction | UTC |
-| 09 | [09_kraken_XBTUSD.csv](./09_kraken_XBTUSD.csv) | Kraken | crypto spot | trades | `,` | yes | Unix epoch (unit not documented) | UTC |
-| 10 | [10_tardis_trades.csv](./10_tardis_trades.csv) | Tardis.dev | crypto, 40+ venues | trades | `,` | yes | `ts:us` | UTC |
-| 11 | [11_tardis_quotes.csv](./11_tardis_quotes.csv) | Tardis.dev | crypto | quotes | `,` | yes | `ts:us` | UTC |
-| 12 | [12_databento_GLBX_trades.csv](./12_databento_GLBX_trades.csv) | Databento | US equities, CME futures, options | trades | `,` | yes | `ts:ns` | UTC |
-| 13 | [13_polygon_massive_us_stocks_trades.csv](./13_polygon_massive_us_stocks_trades.csv) | Polygon.io / Massive | US stocks, options, crypto, FX, futures | trades | `,` | yes | `ts:ns` | UTC |
-| 14 | [14_polygon_massive_us_stocks_quotes.csv](./14_polygon_massive_us_stocks_quotes.csv) | Polygon.io / Massive | US stocks | NBBO quotes | `,` | yes | `ts:ns` | UTC |
-| 15 | [15_finam_SBER_ticks_default.txt](./15_finam_SBER_ticks_default.txt) | Finam | MOEX stocks, futures, FX | trades | `,` (selectable) | yes (optional) | `yyyyMMdd`, `HHmmss` | Moscow |
-| 16 | [16_finam_SBER_ticks_id_oper.txt](./16_finam_SBER_ticks_id_oper.txt) | Finam | MOEX | trades + id + side | `,` (selectable) | yes (optional) | `yyyyMMdd`, `HHmmss` | Moscow |
-| 17 | [17_quantconnect_lean_20140501_spy_Trade_Tick.csv](./17_quantconnect_lean_20140501_spy_Trade_Tick.csv) | QuantConnect LEAN | US equities and others | trades | `,` | no | ms since midnight | America/New_York |
-| 18 | [18_moex_orderlog_typeA.txt](./18_moex_orderlog_typeA.txt) | Moscow Exchange | MOEX stocks, bonds, FX | full order log | `,` | see notes | `HHMMSSZZZ[XXX]` | Moscow |
-| 19 | [19_exness_Exness_EURUSD_2024_01.csv](./19_exness_Exness_EURUSD_2024_01.csv) | Exness | FX, metals, indices | quotes | `,` | yes | `yyyy-MM-dd HH:mm:ss.SSSZ` | UTC |
+| # | Sample file | Source | Kind |
+|---|---|---|---|
+| 01 | [01_dukascopy_EURUSD_Ticks.csv][s01] | Dukascopy | quotes |
+| 02 | [02_histdata_DAT_ASCII_EURUSD_T_201202.csv][s02] | HistData.com | quotes |
+| 03 | [03_truefx_EURUSD-2024-10.csv][s03] | TrueFX | quotes |
+| 04 | [04_metatrader5_EURUSD_ticks.csv][s04] | MetaTrader 5 | quotes + trades |
+| 05 | [05_ninjatrader_ES 12-25.Last.txt][s05] | NinjaTrader 8 | trades + bid/ask |
+| 06 | [06_kibot_IBM_tickbidask.txt][s06] | Kibot | trades + NBBO |
+| 07 | [07_binance_BTCUSDT-trades-2025-01-01.csv][s07] | Binance | trades |
+| 08 | [08_bybit_BTCUSD2021-01-01.csv][s08] | Bybit | trades |
+| 09 | [09_kraken_XBTUSD.csv][s09] | Kraken | trades |
+| 10 | [10_tardis_trades.csv][s10] | Tardis.dev | trades |
+| 11 | [11_tardis_quotes.csv][s11] | Tardis.dev | quotes |
+| 12 | [12_databento_GLBX_trades.csv][s12] | Databento | trades |
+| 13 | [13_polygon_massive_us_stocks_trades.csv][s13] | Polygon.io / Massive | trades |
+| 14 | [14_polygon_massive_us_stocks_quotes.csv][s14] | Polygon.io / Massive | NBBO quotes |
+| 15 | [15_finam_SBER_ticks_default.txt][s15] | Finam | trades |
+| 16 | [16_finam_SBER_ticks_id_oper.txt][s16] | Finam | trades + id + side |
+| 17 | [17_quantconnect_lean_20140501_spy_Trade_Tick.csv][s17] | QuantConnect LEAN | trades |
+| 18 | [18_moex_orderlog_typeA.txt][s18] | Moscow Exchange | full order log |
+| 19 | [19_exness_Exness_EURUSD_2024_01.csv][s19] | Exness | quotes |
+
+Market, delimiter, header and time of each sample:
+
+| # | Market | Delim | Header | Time format | Time zone |
+|---|---|---|---|---|---|
+| 01 | FX, CFD | `,` | yes | `dd.MM.yyyy HH:mm:ss.SSS` | GMT |
+| 02 | FX | `,` | no | `yyyyMMdd HHmmssSSS` | EST, no DST |
+| 03 | FX | `,` | no | `yyyyMMdd HH:mm:ss.SSS` | UTC (see notes) |
+| 04 | any broker symbol | TAB | yes | `yyyy.MM.dd` + `HH:mm:ss.SSS` | broker server |
+| 05 | futures, FX, stocks | `;` | no | `yyyyMMdd HHmmss fffffff` | chosen at import/export |
+| 06 | US stocks, ETFs, futures, FX | `,` | no | `MM/dd/yyyy`, `HH:mm:ss[.SSS]` | US Eastern |
+| 07 | crypto spot, futures | `,` | spot: no | `ts:us` (spot from 2025), `ts:ms` | UTC |
+| 08 | crypto derivatives | `,` | yes | `ts:s` with fraction | UTC |
+| 09 | crypto spot | `,` | yes | Unix epoch (unit not documented) | UTC |
+| 10 | crypto, 40+ venues | `,` | yes | `ts:us` | UTC |
+| 11 | crypto | `,` | yes | `ts:us` | UTC |
+| 12 | US equities, CME futures, options | `,` | yes | `ts:ns` | UTC |
+| 13 | US stocks, options, crypto, FX, futures | `,` | yes | `ts:ns` | UTC |
+| 14 | US stocks | `,` | yes | `ts:ns` | UTC |
+| 15 | MOEX stocks, futures, FX | `,` (selectable) | optional | `yyyyMMdd`, `HHmmss` | Moscow |
+| 16 | MOEX | `,` (selectable) | optional | `yyyyMMdd`, `HHmmss` | Moscow |
+| 17 | US equities and others | `,` | no | ms since midnight | America/New_York |
+| 18 | MOEX stocks, bonds, FX | `,` | see notes | `HHMMSSZZZ[XXX]` | Moscow |
+| 19 | FX, metals, indices | `,` | yes | `yyyy-MM-dd HH:mm:ss.SSSZ` | UTC |
+
+[s01]: ./01_dukascopy_EURUSD_Ticks.csv
+[s02]: ./02_histdata_DAT_ASCII_EURUSD_T_201202.csv
+[s03]: ./03_truefx_EURUSD-2024-10.csv
+[s04]: ./04_metatrader5_EURUSD_ticks.csv
+[s05]: ./05_ninjatrader_ES%2012-25.Last.txt
+[s06]: ./06_kibot_IBM_tickbidask.txt
+[s07]: ./07_binance_BTCUSDT-trades-2025-01-01.csv
+[s08]: ./08_bybit_BTCUSD2021-01-01.csv
+[s09]: ./09_kraken_XBTUSD.csv
+[s10]: ./10_tardis_trades.csv
+[s11]: ./11_tardis_quotes.csv
+[s12]: ./12_databento_GLBX_trades.csv
+[s13]: ./13_polygon_massive_us_stocks_trades.csv
+[s14]: ./14_polygon_massive_us_stocks_quotes.csv
+[s15]: ./15_finam_SBER_ticks_default.txt
+[s16]: ./16_finam_SBER_ticks_id_oper.txt
+[s17]: ./17_quantconnect_lean_20140501_spy_Trade_Tick.csv
+[s18]: ./18_moex_orderlog_typeA.txt
+[s19]: ./19_exness_Exness_EURUSD_2024_01.csv
 
 ---
 
@@ -151,7 +196,8 @@ indices, stocks, commodities and some crypto.
 | Property | Value |
 |---|---|
 | Delimiter | `,` |
-| Header | yes: `Time,Ask,Bid,AskVolume,BidVolume` (JForex); web export may use `Gmt time` or `Local time` as first column name |
+| Header | yes: `Time,Ask,Bid,AskVolume,BidVolume` (JForex) |
+| Header of a web export | first column `Gmt time` or `Local time` |
 | Quoting | none |
 | Order | ascending time |
 | One row | one change of best bid and/or best ask |
@@ -160,14 +206,16 @@ indices, stocks, commodities and some crypto.
 
 | # | Name | Type | Unit | Values / notes |
 |---|---|---|---|---|
-| 1 | `Time` | `date:dd.MM.yyyy HH:mm:ss.SSS` | ms precision | GMT. Web download also offers local time; check the column name |
+| 1 | `Time` | `date:dd.MM.yyyy HH:mm:ss.SSS` | ms precision | GMT, see the notes |
 | 2 | `Ask` | `decimal` | quote currency | Best ask. 5 decimals for most pairs, 3 for JPY pairs |
 | 3 | `Bid` | `decimal` | quote currency | Best bid |
-| 4 | `AskVolume` | `decimal` | millions of base currency (JForex) | Liquidity available at best ask. Not traded volume |
-| 5 | `BidVolume` | `decimal` | millions of base currency (JForex) | Liquidity available at best bid |
+| 4 | `AskVolume` | `decimal` | millions of base currency (JForex) | Liquidity at best ask |
+| 5 | `BidVolume` | `decimal` | millions of base currency (JForex) | Liquidity at best bid |
 
 **Parser notes.**
 
+- Web download also offers local time in `Time`; check the name of the column.
+- `AskVolume` and `BidVolume` are the liquidity at the best quotes, not traded volume.
 - Column order is **Ask before Bid**, unlike most other vendors.
 - Volume is in millions in JForex export, but the web export has shown
   units (for example `1500000.00`) instead of millions. The JForex team
@@ -211,7 +259,7 @@ ASCII, MetaStock, MetaTrader, NinjaTrader and Excel formats.
 
 | # | Name | Type | Unit | Values / notes |
 |---|---|---|---|---|
-| 1 | DateTime | `date:yyyyMMdd HHmmssSSS` | ms | One space between date and time. Time has 9 digits: `HHmmss` + milliseconds |
+| 1 | DateTime | `date:yyyyMMdd HHmmssSSS` | ms | One space, then time in 9 digits: `HHmmss` + ms |
 | 2 | Bid | `decimal` | quote currency | 6 decimals (e.g. `1.306600`) |
 | 3 | Ask | `decimal` | quote currency | 6 decimals |
 | 4 | Volume | `int` | - | Always `0` in practice |
@@ -231,7 +279,8 @@ bid side, seconds always `00`.
 **Sources.**
 
 - Detailed specification: <https://www.histdata.com/f-a-q/data-files-detailed-specification/>
-- Sample rows quoted on MultiCharts forum: <https://www.multicharts.com/discussion/viewtopic.php?p=124086>
+- Sample rows quoted on MultiCharts forum:
+  <https://www.multicharts.com/discussion/viewtopic.php?p=124086>
 
 ---
 
@@ -272,7 +321,8 @@ Free registration is required. Files are monthly ZIPs per pair.
 
 **Sources.**
 
-- QuestDB tutorial with real `head` output: <https://questdb.com/blog/exploring-high-resolution-fx-data/>
+- QuestDB tutorial with real `head` output:
+  <https://questdb.com/blog/exploring-high-resolution-fx-data/>
 - Import guide: <https://forexsb.com/wiki/fsb/manual/truefx_data>
 
 ### 3.4 Exness
@@ -379,7 +429,8 @@ flags at once (occurs on some exchange feeds).
 
 - MQL5 article with export example: <https://www.mql5.com/en/articles/3540>
 - `MqlTick` structure: <https://www.mql5.com/en/docs/constants/structures/mqltick>
-- Flag values (MQL5 book): <https://mql5.com/en/book/applications/timeseries/timeseries_ticks_mqltick>
+- Flag values (MQL5 book):
+  <https://mql5.com/en/book/applications/timeseries/timeseries_ticks_mqltick>
 - Python API flags: <https://www.mql5.com/en/docs/python_metatrader5/mt5copyticksfrom_py>
 
 ---
@@ -395,7 +446,8 @@ via Tools → Historical Data.
 
 | Property | Value |
 |---|---|
-| File name | `<instrument>.<DataType>.txt`, where DataType is `Last`, `Bid` or `Ask`. Examples: `ES 12-25.Last.txt`, `EURUSD.Ask.txt`, `MSFT.Last.txt` |
+| File name | `<instrument>.<DataType>.txt`, DataType is `Last`, `Bid` or `Ask` |
+| File name examples | `ES 12-25.Last.txt`, `EURUSD.Ask.txt`, `MSFT.Last.txt` |
 | Delimiter | `;` |
 | Header | no |
 | Time zone | selected in the import dialog (and by the platform when exporting) |
@@ -414,11 +466,11 @@ number of space-separated parts in field 1.
 
 | # | Name | Type | Unit | Values / notes |
 |---|---|---|---|---|
-| 1 | Timestamp | `date:yyyyMMdd HHmmss fffffff` | 100 ns | Two spaces split date, time and 7-digit fraction |
-| 2 | Price | `decimal` | price | Meaning depends on file DataType: last trade (`.Last`), bid (`.Bid`) or ask (`.Ask`) |
+| 1 | Timestamp | `date:yyyyMMdd HHmmss fffffff` | 100 ns | A space after the date and the time |
+| 2 | Price | `decimal` | price | By DataType: last trade (`.Last`), bid (`.Bid`) or ask (`.Ask`) |
 | 3 | Bid | `decimal` | price | Best bid at the moment of the tick |
 | 4 | Ask | `decimal` | price | Best ask at the moment of the tick |
-| 5 | Volume | `int` | contracts/shares | Trade size (`.Last`) or size at the quote (`.Bid`/`.Ask`) |
+| 5 | Volume | `int` | contracts/shares | Trade size (`.Last`) or quote size (`.Bid`/`.Ask`) |
 
 **Parser notes.**
 
@@ -431,9 +483,10 @@ number of space-separated parts in field 1.
 
 **Sources.**
 
-- NinjaTrader support answers quoting the help guide format:
-  <https://forum.ninjatrader.com/forum/ninjatrader-8/platform-technical-support-aa/1270368-columns-exported-in-tick>,
-  <https://forum.ninjatrader.com/forum/ninjatrader-8/platform-technical-support-aa/94196-historical-data-export-formats>
+- NinjaTrader support answers quoting the help guide format: forum threads 1270368 "Columns
+  exported in tick" and 94196 "Historical Data Export Formats" of forum.ninjatrader.com
+  (NinjaTrader 8, Platform Technical Support).
+- Help guide, exporting: <https://ninjatrader.com/support/helpguides/nt8/exporting.htm>
 - Help guide, importing: <https://ninjatrader.com/support/helpGuides/nt8/importing.htm>
 
 ---
@@ -462,7 +515,7 @@ Futures: `future/<market>/tick/<ticker>/<date>_<tickType>.zip`, one CSV per cont
 | Delimiter | `,` |
 | Header | no |
 | Date | in the file name only |
-| Time zone | data time zone of the market: `America/New_York` for US equity; UTC for CME/COMEX futures |
+| Time zone | time zone of the market: `America/New_York` for US equity; UTC for CME/COMEX futures |
 
 **Fields: US equity trade tick.**
 
@@ -485,7 +538,7 @@ Each quote row has one side only; the other side has price and size `0`.
   CFD and futures store actual prices. Choose scale by asset class.
 - The condition column is hexadecimal text: parse with base 16.
 
-**Sample:** [17_quantconnect_lean_20140501_spy_Trade_Tick.csv](./17_quantconnect_lean_20140501_spy_Trade_Tick.csv)
+**Sample:** [17_quantconnect_lean_20140501_spy_Trade_Tick.csv][s17]
 
 **Sources.**
 
@@ -563,16 +616,16 @@ delivered via an S3-compatible endpoint, one file per day per data type
 | # | Name | Type | Unit | Values / notes |
 |---|---|---|---|---|
 | 1 | `ticker` | `string` | - | Exchange symbol, e.g. `AAPL`, `BRK.A` |
-| 2 | `conditions` | list of `int` | - | Trade condition codes. Empty, single `37`, or quoted list `"12,37"` |
+| 2 | `conditions` | list of `int` | - | Condition codes: empty, `37`, or a quoted list `"12,37"` |
 | 3 | `correction` | `int` | - | Trade correction indicator; `0` = normal |
-| 4 | `exchange` | `int` | - | Exchange ID; map with the Massive exchanges endpoint (`/v3/reference/exchanges`) |
+| 4 | `exchange` | `int` | - | Exchange ID; names from `/v3/reference/exchanges` of Massive |
 | 5 | `id` | `string` | - | Trade ID; unique per (ticker, exchange, TRF), not globally |
 | 6 | `participant_timestamp` | `ts:ns` | ns | Time the trade was generated at the exchange |
 | 7 | `price` | `decimal` | USD per share | |
 | 8 | `sequence_number` | `int` | - | Increasing per ticker, resets each day, may have gaps |
 | 9 | `sip_timestamp` | `ts:ns` | ns | Time the SIP received the trade |
 | 10 | `size` | `decimal` | shares | Can be fractional on newer data |
-| 11 | `tape` | `int` | - | `1` = Tape A (NYSE-listed), `2` = Tape B (NYSE Arca / American), `3` = Tape C (Nasdaq) |
+| 11 | `tape` | `int` | - | `1` = A (NYSE-listed), `2` = B (NYSE Arca, American), `3` = C (Nasdaq) |
 | 12 | `trf_id` | `int` | - | TRF identifier; `0` when not a TRF trade |
 | 13 | `trf_timestamp` | `ts:ns` | ns | Time TRF received the trade; `0` when absent |
 
@@ -628,13 +681,13 @@ CSV and JSON are export encodings with identical fields.
 
 | # | Name | Type | Unit | Values / notes |
 |---|---|---|---|---|
-| 1 | `ts_recv` | `ts:ns` (uint64) | ns | Databento capture server receive time; monotonic per symbol |
+| 1 | `ts_recv` | `ts:ns` (uint64) | ns | Receive time of Databento capture; monotonic per symbol |
 | 2 | `ts_event` | `ts:ns` (uint64) | ns | Matching-engine receive time (FIX tag 60) |
 | 3 | `rtype` | `uint8` | - | Record type; always `0` (MBP-0) in trades |
 | 4 | `publisher_id` | `uint16` | - | Dataset + venue ID, e.g. `1` = GLBX.MDP3 on CME |
 | 5 | `instrument_id` | `uint32` | - | Numeric instrument ID assigned by the venue |
 | 6 | `action` | `char` | - | Always `T` (trade) in this schema |
-| 7 | `side` | `char` | - | Aggressor: `A` = sell aggressor, `B` = buy aggressor, `N` = not specified |
+| 7 | `side` | `char` | - | Aggressor: `A` = seller, `B` = buyer, `N` = not specified |
 | 8 | `depth` | `uint8` | - | Book level; `0` for trades |
 | 9 | `price` | `fixed(9)` int64 | price | `6712250000000` = 6712.25 |
 | 10 | `size` | `uint32` | contracts/shares | |
@@ -672,7 +725,8 @@ CSV and JSON are export encodings with identical fields.
 **Sources.**
 
 - Trades schema: <https://databento.com/docs/schemas/trades>
-- Common fields, enums and flags: <https://databento.com/docs/standards-and-conventions/common-fields-enums-types>
+- Common fields, enums and flags:
+  <https://databento.com/docs/standards-and-conventions/common-fields-enums-types>
 
 ---
 
@@ -721,12 +775,12 @@ Every ZIP has a sibling `.CHECKSUM` file with SHA-256 for verification.
 
 **Other Binance trade files.**
 
-| File | Columns |
-|---|---|
-| Spot `aggTrades` | `agg_trade_id, price, quantity, first_trade_id, last_trade_id, transact_time, is_buyer_maker, is_best_match` |
-| USD-M futures `trades` | `id, price, qty, quote_qty, time, is_buyer_maker` |
-| COIN-M futures `trades` | `id, price, qty, base_qty, time, is_buyer_maker` |
-| Futures `aggTrades` | `agg_trade_id, price, quantity, first_trade_id, last_trade_id, transact_time, is_buyer_maker` |
+- Spot `aggTrades`: `agg_trade_id`, `price`, `quantity`, `first_trade_id`, `last_trade_id`,
+  `transact_time`, `is_buyer_maker`, `is_best_match`
+- USD-M futures `trades`: `id`, `price`, `qty`, `quote_qty`, `time`, `is_buyer_maker`
+- COIN-M futures `trades`: `id`, `price`, `qty`, `base_qty`, `time`, `is_buyer_maker`
+- Futures `aggTrades`: `agg_trade_id`, `price`, `quantity`, `first_trade_id`, `last_trade_id`,
+  `transact_time`, `is_buyer_maker`
 
 **Parser notes.**
 
@@ -763,20 +817,21 @@ https://public.bybit.com/trading/<SYMBOL>/<SYMBOL><yyyy-MM-dd>.csv.gz
 | Compression | gzip |
 | Delimiter | `,` |
 | Header | yes |
-| Order | ascending time in current files; some old inverse files (before about 2021-12) are in **descending** order |
+| Order | ascending time in current files |
+| Order of old files | some old inverse files (before about 2021-12) are in **descending** order |
 
 **Fields.**
 
 | # | Name | Type | Unit | Values / notes |
 |---|---|---|---|---|
-| 1 | `timestamp` | `ts:s` decimal | s with µs fraction | `1609545599.766732`. Some old files used whole seconds |
+| 1 | `timestamp` | `ts:s` decimal | s with µs fraction | `1609545599.766732`, see the notes |
 | 2 | `symbol` | `string` | - | `BTCUSD`, `BTCUSDT`, ... |
 | 3 | `side` | `enum` | - | `Buy` / `Sell`: taker (aggressor) side |
 | 4 | `size` | `decimal` | contracts | Inverse: USD contracts; linear: base coin |
 | 5 | `price` | `decimal` | quote | |
 | 6 | `tickDirection` | `enum` | - | `PlusTick`, `ZeroPlusTick`, `MinusTick`, `ZeroMinusTick` |
 | 7 | `trdMatchID` | `string` | - | UUID of the match |
-| 8 | `grossValue` | `decimal` | - | Trade value in the smallest settlement units (in the sample: 1e-8 BTC, so `foreignNotional = grossValue / 1e8`) |
+| 8 | `grossValue` | `decimal` | - | Trade value in the smallest settlement units, see the notes |
 | 9 | `homeNotional` | `decimal` | base/contract units | |
 | 10 | `foreignNotional` | `decimal` | quote/coin units | |
 
@@ -786,6 +841,9 @@ https://public.bybit.com/trading/<SYMBOL>/<SYMBOL><yyyy-MM-dd>.csv.gz
 
 **Parser notes.**
 
+- Some old files have whole seconds in `timestamp`.
+- `grossValue` is in the smallest settlement units: in the sample 1e-8 BTC, so
+  `foreignNotional = grossValue / 1e8`.
 - Sort or reverse when the first timestamp is larger than the last.
 - The layout is inherited from BitMEX public dumps; a parser for one
   works for the other.
@@ -797,7 +855,8 @@ https://public.bybit.com/trading/<SYMBOL>/<SYMBOL><yyyy-MM-dd>.csv.gz
 
 - Real header and rows: <https://note.com/bot_mac/n/ne9d07026fd48>
 - `tickDirection` enum: <https://bybit-exchange.github.io/docs/v5/enum>
-- Order/timestamp change note: <https://cljdoc.org/d/io.github.bortexz/bybit/0.0.2/api/bortexz.bybit.public-data>
+- Order/timestamp change note:
+  <https://cljdoc.org/d/io.github.bortexz/bybit/0.0.2/api/bortexz.bybit.public-data>
 
 ---
 
@@ -825,7 +884,7 @@ archive includes `MANIFEST.json`.
 
 | # | Name | Type | Unit | Values / notes |
 |---|---|---|---|---|
-| 1 | `timestamp` | Unix epoch | not documented | Treat as seconds, possibly with fraction; detect by magnitude |
+| 1 | `timestamp` | Unix epoch | not documented | Seconds, maybe a fraction; detect by magnitude |
 | 2 | `price` | `decimal` | quote currency | |
 | 3 | `volume` | `decimal` | base currency | |
 | 4 | `type` | `char` | - | `b` = buy, `s` = sell (aggressor side) |
@@ -841,7 +900,7 @@ archive includes `MANIFEST.json`.
 
 **Sample:** [09_kraken_XBTUSD.csv](./09_kraken_XBTUSD.csv)
 
-**Source.** <https://support.kraken.com/hc/en-us/articles/360047543791-Downloadable-historical-market-data-time-and-sales->
+**Source.** <https://support.kraken.com/hc/en-us/articles/360047543791>
 
 ---
 
@@ -875,7 +934,7 @@ https://datasets.tardis.dev/v1/<exchange>/<data_type>/<yyyy>/<MM>/<dd>/<SYMBOL>.
 |---|---|---|---|---|
 | 1 | `exchange` | `string` | - | Tardis exchange ID: `binance`, `bitmex`, `deribit`, ... |
 | 2 | `symbol` | `string` | - | Exchange symbol, upper case |
-| 3 | `timestamp` | `ts:us` | µs | Exchange time; falls back to `local_timestamp` if exchange gives none |
+| 3 | `timestamp` | `ts:us` | µs | Exchange time; `local_timestamp` when the exchange gives none |
 | 4 | `local_timestamp` | `ts:us` | µs | Time Tardis received the message |
 | 5 | `id` | `string` | - | Exchange trade ID; may be empty |
 | 6 | `side` | `enum` | - | Taker side: `buy`, `sell`, `unknown` |
@@ -997,7 +1056,7 @@ Free samples are on the product page.
 | 1 | `NO` | `int` | - | Record number |
 | 2 | `SECCODE` | `string` | - | Security code: `SBER`, `GAZP`, ... |
 | 3 | `BUYSELL` | `char` | - | `B` = buy order, `S` = sell order |
-| 4 | `TIME` | `int` | - | `HHMMSSZZZ` (ms) in the English spec; Russian spec samples have 12 digits `HHMMSSZZZXXX` (µs). Leading zero is dropped before 10:00 (`70007846089` = 07:00:07.846089) |
+| 4 | `TIME` | `int` | - | `HHMMSSZZZ` (ms) or `HHMMSSZZZXXX` (µs), see the notes |
 | 5 | `ORDERNO` | `int` | - | Order number |
 | 6 | `ACTION` | `int` | - | `0` = cancel, `1` = add, `2` = trade |
 | 7 | `PRICE` | `decimal` | RUB | Order price; `0` for market orders |
@@ -1007,6 +1066,9 @@ Free samples are on the product page.
 
 **Parser notes.**
 
+- `TIME` is `HHMMSSZZZ` (ms) in the English spec; samples of the Russian spec have 12 digits
+  `HHMMSSZZZXXX` (µs). The leading zero is dropped before 10:00 (`70007846089` =
+  07:00:07.846089).
 - `TIME` is an integer without leading zeros: left-pad to 9 or 12 digits
   depending on the file before splitting.
 - `TRADENO` and `TRADEPRICE` are empty for `ACTION` 0 and 1.
@@ -1205,7 +1267,7 @@ All importers are `v1` now.
 | 14 | `polygon-quotes` | `v1` | quotes | `ticker` column; only rows of one ticker are imported |
 | 15, 16 | `finam` | `v1` | trades | `<TICKER>` column, when present |
 | 17 | `lean` | `v1` | trades | file name (`<yyyyMMdd>_<ticker>_Trade_Tick`) |
-| 18 | `moex-orderlog` | `v1` | orders, trades | `SECCODE` column; only rows of one security are imported |
+| 18 | `moex-orderlog` | `v1` | orders, trades | `SECCODE` column; rows of one security only |
 
 How metabox stores the rows:
 
@@ -1223,8 +1285,8 @@ Format changes that may need a new version later:
 
 | Source | Change | Handling in `v1` |
 |---|---|---|
-| Binance spot | Time stamps in µs from 2025-01-01, ms before | Unit detected by digit count (13 = ms, 16 = µs) |
-| Bybit | Some old inverse files (before about 2021-12) are in descending order | Not supported yet |
+| Binance spot | µs from 2025-01-01, ms before | Unit by digit count (13 = ms, 16 = µs) |
+| Bybit | Old inverse files (before about 2021-12) are in descending order | Not supported yet |
 | Kraken | Old archives with 3 columns, no header | Not supported yet |
 | Dukascopy | Web export may show volume in units, JForex in millions | Volume is not stored |
 | Databento | Pretty prices and ISO 8601 time stamps are export options | Both are accepted |
@@ -1242,7 +1304,7 @@ Incremental updates come "at the end of each quarter as single ZIP files"
 "through 30 September 2026" as `Kraken_Trades_Full.zip` parts `.part00` to
 `.part13`, each archive with a `MANIFEST.json`. The time stamp unit is
 still not stated; the importer reads seconds with an optional fraction.
-Source: <https://support.kraken.com/hc/articles/360047543791-downloadable-historical-market-data-time-and-sales->
+Source: <https://support.kraken.com/hc/en-us/articles/360047543791>
 
 **Binance.** The README of binance-public-data says: "The timestamp for
 SPOT Data from January 1st 2025 onwards will be in microseconds." Futures

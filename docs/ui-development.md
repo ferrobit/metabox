@@ -23,36 +23,42 @@ before the first change.
 
 Style sheets, in this order (a later file may refine an earlier one, never the other way):
 
-| File | What it holds |
-| --- | --- |
-| `vendor/codicon.css` | the icon font |
-| `workbench.css` | tokens, themes, window chrome, buttons, inputs, pills, menus, palette |
-| `dialogs.css` | the dialog kit: title bar, lead, groups, option cards, split pane, footer |
-| `style.css` | side bar, trees, tables, import and dictionary parts |
-| `desk.css` | lists, pages, tiles, cards of the trading desk, the order dialog |
-| `chart.css` | chart overlay, legend, popovers, switches, indicator picker |
-| `synapse.css` | the scheme editor: blocks, ports and links drawn by X6, the Blocks view (the palette), the Schemes view, the card of hints |
-| `settings.css` | settings pages |
-| `messages.css` | server messages |
+- `vendor/codicon.css`: the icon font
+- `workbench.css`: tokens, themes, window chrome, buttons, inputs, pills, menus, palette
+- `dialogs.css`: the dialog kit: title bar, lead, groups, option cards, split pane, footer
+- `style.css`: side bar, trees, tables, import and dictionary parts
+- `desk.css`: lists, pages, tiles, cards of the trading desk, the order dialog
+- `chart.css`: chart overlay, legend, popovers, switches, indicator picker
+- `synapse.css`: the scheme editor: blocks, ports and links drawn by X6, the Blocks view (the
+  palette), the Schemes view, the card of hints
+- `settings.css`: settings pages
+- `messages.css`: server messages
 
 Scripts, in this order:
 
-| File | What it holds |
-| --- | --- |
-| `menu.js` | menu engine: `menus.context`, `menus.dropdown` |
-| `keybindings.js` | `keybindings`: the keys of the commands, the rules of the user, the contexts of `when`, the dispatcher of key presses |
-| `workbench.js` | own dockview themes, activity bar, window buttons of the desktop window |
-| `themes.js` | `themes`: the list of color themes, the loader of VS Code theme files |
-| `desk.js` | `desk`: the model of the trading desk (a demo plus the terminal emulators of the server) and its events |
-| `deskviews.js` | helpers (`icon`, `pill`, `money`, `listRow`, `emptyState`), side views, bottom tables, pages |
-| `dialogs.js` | the dialog kit: `dialogs`, `formDialog`, `confirmDialog`, `group`, `field`, `optionCards`, … |
-| `deskdialogs.js` | dialogs of the desk: order, robot, test run, terminal, provider |
-| `chart.js` | `ChartStudy`, indicators, popovers, `switchControl`, chart options |
-| `series.js` | `seriesCache` (answers of the server kept in the browser), `TimeGaps`: the time axis without the pauses of the market, `TickDetail`: the level of detail of a tick chart |
-| `synapse.js` | `synapse` (the catalog of blocks and the list of schemes of the server), the side views `BlocksSide` (the palette of blocks) and `SchemesSide` (the schemes), the card of hints `hintCard`, the look of a block `schemeLook`, the page `SchemeView` (an AntV X6 graph), dialogs of schemes and of the configuration of a block |
-| `app.js` | `element`, `api`, `state`, dock layout, `SymbolView`, commands, menus, import, dictionary |
-| `settings.js` | the Settings dialog and its pages |
-| `messages.js` | long poll of server messages |
+- `menu.js`: menu engine: `menus.context`, `menus.dropdown`
+- `keybindings.js`: `keybindings`: the keys of the commands, the rules of the user, the contexts of
+  `when`, the dispatcher of key presses
+- `workbench.js`: own dockview themes, activity bar, window buttons of the desktop window
+- `themes.js`: `themes`: the list of color themes, the loader of VS Code theme files
+- `desk.js`: `desk`: the model of the trading desk (a demo plus the terminal emulators of the
+  server) and its events
+- `deskviews.js`: helpers (`icon`, `pill`, `money`, `listRow`, `emptyState`), side views, bottom
+  tables, pages
+- `dialogs.js`: the dialog kit: `dialogs`, `formDialog`, `confirmDialog`, `group`, `field`,
+  `optionCards`, …
+- `deskdialogs.js`: dialogs of the desk: order, robot, test run, terminal, provider
+- `chart.js`: `ChartStudy`, indicators, popovers, `switchControl`, chart options
+- `series.js`: `seriesCache` (answers of the server kept in the browser), `TimeGaps`: the time axis
+  without the pauses of the market, `TickDetail`: the level of detail of a tick chart
+- `synapse.js`: `synapse` (the catalog of blocks and the list of schemes of the server), the side
+  views `BlocksSide` (the palette of blocks) and `SchemesSide` (the schemes), the card of hints
+  `hintCard`, the look of a block `schemeLook`, the page `SchemeView` (an AntV X6 graph), dialogs of
+  schemes and of the configuration of a block
+- `app.js`: `element`, `api`, `state`, dock layout, `SymbolView`, commands, menus, import,
+  dictionary
+- `settings.js`: the Settings dialog and its pages
+- `messages.js`: long poll of server messages
 
 The folder `themes/` holds the VS Code color themes shipped with the program (`*.json`) and
 their license; it is embedded as a whole.
@@ -69,14 +75,14 @@ Every action starts here. Add one entry to `commands` in `pkg/gui/web/app.js`:
   run: () => desk.setAllRobots("paused") },
 ```
 
-- The id is `<menu>.<verb><Object>`; it stays when the command moves to another menu (the key rules of
-  the user name it). The label ends with `…` when a dialog follows. The category
-  gives the icon of the command (`COMMAND_ICONS`); a new category gets one there, or the command
-  sets its own `icon`.
+- The id is `<menu>.<verb><Object>`; it stays when the command moves to another menu (the key rules
+  of the user name it). The label ends with `…` when a dialog follows. The category gives the icon
+  of the command (`COMMAND_ICONS`); a new category gets one there, or the command sets its own
+  `icon`.
 - The palette shows the command at once. Put it into a menu with `commandItem("robots.pauseAll")`
   in `menubarEntries()`; context menus and buttons call `runCommand(id)` or the same function.
-  One menu only, by the list of `docs/ui-guidelines.md` section 1; a command that needs a scheme, a chart
-  or a replay goes through `unless(usable, id…)` there, which disables it.
+  One menu only, by the list of `docs/ui-guidelines.md` section 1; a command that needs a scheme, a
+  chart or a replay goes through `unless(usable, id…)` there, which disables it.
 
 ### Keys
 
@@ -139,19 +145,26 @@ function openPauseDialog(id) {
 
 What the builders give:
 
-| Builder | Result |
-| --- | --- |
-| `formDialog(options)` | the window: title bar, lead, body, error band, footer. `onSubmit` may throw: the text of the error is shown in the band and the dialog stays open. It may return a promise (a request to the server): the dialog waits with a disabled button, closes when the promise resolves and shows the reason when it rejects |
-| `confirmDialog({ title, icon, tone, question, text, label, danger, action })` | one question with an icon tile |
-| `dialogLead({ icon, title, text, tone, aside })` | the lead; `lead.set({...})` changes it later |
-| `group(icon, title, note?, ...nodes)` | a caption with an icon and the nodes under it; `{ collapsed }` instead of the note makes it foldable |
-| `field(label, control, hint?)`, `fieldRow(...fields)` | a labeled control; two or three of them in a row |
-| `inputOf(type, value, attributes)`, `selectOf(options, value)`, `inputWithIcon(icon, input)` | controls with the shared classes |
-| `optionCards(options, value, onChange)` | a choice of cards; `.value`, `.select(key)`, `.enable(key, on)` |
-| `stepList(labels)` | the steps of a dialog; `.set(index)` |
-| `splitPane(first, second, key)` | two panes with a dragged line; the width is stored under `key` |
-| `sideNavItem(icon, label, count?)` | an item of the navigation of a split dialog |
-| `alertBox(tone, text)`, `menuNote(icon, text)`, `buttonIcon(button, icon)`, `iconTile(icon, tone)` | small parts |
+- `formDialog(options)`: the window: title bar, lead, body, error band, footer. `onSubmit` may
+  throw: the text of the error is shown in the band and the dialog stays open. It may return a
+  promise (a request to the server): the dialog waits with a disabled button, closes when the
+  promise resolves and shows the reason when it rejects
+- `confirmDialog({ title, icon, tone, question, text, label, danger, action })`: one question with
+  an icon tile
+- `dialogLead({ icon, title, text, tone, aside })`: the lead; `lead.set({...})` changes it later
+- `group(icon, title, note?, ...nodes)`: a caption with an icon and the nodes under it;
+  `{ collapsed }` instead of the note makes it foldable
+- `field(label, control, hint?)`, `fieldRow(...fields)`: a labeled control; two or three of them in
+  a row
+- `inputOf(type, value, attributes)`, `selectOf(options, value)`, `inputWithIcon(icon, input)`:
+  controls with the shared classes
+- `optionCards(options, value, onChange)`: a choice of cards; `.value`, `.select(key)`,
+  `.enable(key, on)`
+- `stepList(labels)`: the steps of a dialog; `.set(index)`
+- `splitPane(first, second, key)`: two panes with a dragged line; the width is stored under `key`
+- `sideNavItem(icon, label, count?)`: an item of the navigation of a split dialog
+- `alertBox(tone, text)`, `menuNote(icon, text)`, `buttonIcon(button, icon)`,
+  `iconTile(icon, tone)`: small parts
 
 Rules of the code:
 
@@ -347,30 +360,38 @@ A page of Settings is `{ id, label, icon, build }` in `SETTINGS_SECTIONS` of
 `themes` (`pkg/gui/web/themes.js`) knows three kinds of themes; `themes.list()` returns them in this
 order.
 
-| Origin | Where it lives | Key |
-| --- | --- | --- |
-| `builtin` | a dockview theme object and CSS classes (`pkg/gui/web/workbench.css`, the vendor file) | `themeModernDark`, … |
-| `bundled` | a VS Code color theme in `pkg/gui/web/themes/*.json`, named in `BUNDLED_FILES` | `vscode:bundled/<id>` |
-| `user` | a VS Code color theme added in Settings → Appearance, kept in the storage of the browser (`metabox.themes.user`) | `vscode:user/<id>` |
+- `builtin`: a dockview theme object and CSS classes (`pkg/gui/web/workbench.css`, the vendor file);
+  key `themeModernDark`, …
+- `bundled`: a VS Code color theme in `pkg/gui/web/themes/*.json`, named in `BUNDLED_FILES`; key
+  `vscode:bundled/<id>`
+- `user`: a VS Code color theme added in Settings → Appearance, kept in the storage of the browser
+  (`metabox.themes.user`); key `vscode:user/<id>`
 
 - A VS Code theme is JSON with `name`, `type` (`dark` or `light`) and `colors`; comments and
   trailing commas are allowed. `tokenColors` (syntax colors) are not used. The id is made from
   the name: a theme added again under the same name replaces the old one.
 - `compile(record)` maps `colors` to the tokens: it starts from Dark Modern or Light Modern (by
-  `type`) and overrides what the file sets. The main pairs:
+  `type`) and overrides what the file sets. The main pairs (a token: its VS Code colors,
+  the first found wins):
 
-  | Token | VS Code colors, first found wins |
-  | --- | --- |
-  | content (`--dv-group-view-background-color`) | `editor.background` |
-  | tab strip (`--bar`) | `editorGroupHeader.tabsBackground`, `tab.inactiveBackground`, `sideBar.background` |
-  | `--mb-sidebar`, `--mb-chrome`, `--mb-panel` | `sideBar.background`; `titleBar.activeBackground`, `activityBar.background`; `panel.background` |
-  | `--text` | `foreground`, `sideBar.foreground`, else a softened `editor.foreground` |
-  | `--border` | `editorGroup.border`, `panel.border`, `sideBar.border`, `tab.border`, else derived from the text |
-  | `--mb-accent` | the first saturated one of `focusBorder`, `textLink.foreground`, `button.background`, `tab.activeBorderTop`, `progressBar.background`, `statusBar.background` |
-  | `--mb-input`, `--mb-card`, `--dialog-background`, `--mb-menu` | `input.background`; `editorWidget.background`; `quickInput.background`; `menu.background`, `dropdown.background` |
-  | `--hover`, `--selected` | `list.hoverBackground`; `list.activeSelectionBackground`, `list.focusBackground`, `editor.selectionBackground` (the first one that is seen on the side bar) |
-  | `--status-background`, `--status-text` | `statusBar.background`, `statusBar.foreground` |
-  | `--up`, `--down`, `--bid`, `--ask` | `charts.green`, `charts.red`, `charts.blue`, `charts.orange`, else the `terminal.ansi*` colors, else the base theme |
+  - content (`--dv-group-view-background-color`): `editor.background`
+  - tab strip (`--bar`): `editorGroupHeader.tabsBackground`, `tab.inactiveBackground`,
+    `sideBar.background`
+  - `--mb-sidebar`, `--mb-chrome`, `--mb-panel`: `sideBar.background`; `titleBar.activeBackground`,
+    `activityBar.background`; `panel.background`
+  - `--text`: `foreground`, `sideBar.foreground`, else a softened `editor.foreground`
+  - `--border`: `editorGroup.border`, `panel.border`, `sideBar.border`, `tab.border`, else derived
+    from the text
+  - `--mb-accent`: the first saturated one of `focusBorder`, `textLink.foreground`,
+    `button.background`, `tab.activeBorderTop`, `progressBar.background`, `statusBar.background`
+  - `--mb-input`, `--mb-card`, `--dialog-background`, `--mb-menu`: `input.background`;
+    `editorWidget.background`; `quickInput.background`; `menu.background`, `dropdown.background`
+  - `--hover`, `--selected`: `list.hoverBackground`; `list.activeSelectionBackground`,
+    `list.focusBackground`, `editor.selectionBackground` (the first one that is seen on the side
+    bar)
+  - `--status-background`, `--status-text`: `statusBar.background`, `statusBar.foreground`
+  - `--up`, `--down`, `--bid`, `--ask`: `charts.green`, `charts.red`, `charts.blue`,
+    `charts.orange`, else the `terminal.ansi*` colors, else the base theme
 
   A color that would not be seen (a border equal to the surface, a gray "accent") is skipped and
   derived instead. A new token of `workbench.css` that depends on the theme gets a line in
