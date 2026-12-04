@@ -60,8 +60,19 @@ stripes"); several variants to choose from.
 - [x] Test scheme `docs/scheme_samples/noise-peaks.msh`: the price without noise over the
       prices, the noise (History less Restore) in the pane Noise, the levels of its peaks
       around the restored price. Stand: scene `scheme-test-noise`.
-- [ ] The stretch of a pane on the main chart: four mock-ups shown (frame, band, lanes, lanes
-      with a frame and a link on hover; the last one advised), the user picks.
+- [x] The stretch of a pane on the main chart: four mock-ups shown (frame, band, lanes, lanes
+      with a frame and a link on hover). No pick came, the advised last one is built
+      (2026-12-04): a lane at the foot of the prices for every still pane of a robot and for a
+      History (it replaces the dashed mark), the same stripe along the top of the pane; the
+      pointer in the pane, on its chip or on its lane shows a dashed frame around the prices
+      with the name in the corner and a funnel down to the pane. Switch "Stretches of Robot
+      Panes". Stand: scenes `chart-stretch-lanes`, `-pane`, `-pane-light`, `-history`, `-lane`,
+      `-edge`, `-two`, `-off`.
+- [ ] Remark: a block without a pane and without a History (Fourier, Filter, Peak) has no
+      lane of its own: its stretch is the one of the pane or of the History it feeds.
+- [ ] Remark: the lane of a spectrum is as long as its longest wave (what `Spectrum` tells as
+      its span): the span of the history by default, shorter when the longest period of the
+      transform is set shorter than the history.
 - [ ] Remark: no switch hides the price itself on a chart (only the restored line is wanted
       there); asked, no answer yet.
 - [ ] Remark: the main chart of the stand scene `chart-pane-waves` is 211 px high with three

@@ -10,9 +10,9 @@ const CHART_ROBOT_KEY = "metabox.chart.robots";
 const CHART_OPTION_DEFAULTS = { smoothing: 0, animation: true, follow: true, tooltip: true, ask: true, area: true,
   gradient: true, spread: true, bands: true, zones: true, grid: true, crosshair: true, slider: true,
   trades: true, signals: true, notes: true, lines: true, last: true, flashHold: 0.1, flashFade: 0.25, muted: [],
-  pauses: true, pauseMarks: true, calm: true, robotLines: true, prices: "quotes", shape: "steps", bidColor: "",
-  askColor: "", midColor: "", upColor: "", downColor: "", animationSpeed: "normal", animationAppear: 225,
-  animationMove: 60, animationScale: 80, animationEasing: "cubicOut", flashSpeed: "normal" };
+  pauses: true, pauseMarks: true, calm: true, robotLines: true, stretches: true, prices: "quotes", shape: "steps",
+  bidColor: "", askColor: "", midColor: "", upColor: "", downColor: "", animationSpeed: "normal",
+  animationAppear: 225, animationMove: 60, animationScale: 80, animationEasing: "cubicOut", flashSpeed: "normal" };
 // NOTE: Everything a chart draws beyond the price itself has its own switch: [option, label, description].
 // Settings and the chart menu are built from this list, so a new decoration is one line here.
 const CHART_DECORATIONS = [
@@ -74,7 +74,8 @@ const AREA_FLAT = 0.1;
 const SPREAD_TONE = 0.14;
 const FLASH_LEAST = 0.001;
 const CHART_OPTION_LABELS = [["trades", "Trades"], ["signals", "Signals"], ["notes", "Robot Notes"],
-  ["lines", "Position and Order Lines"], ["last", "Last Price Line"], ["robotLines", "Lines of Robots"]];
+  ["lines", "Position and Order Lines"], ["last", "Last Price Line"], ["robotLines", "Lines of Robots"],
+  ["stretches", "Stretches of Robot Panes"]];
 const SMOOTHING_LABELS = ["No smoothing", "Light smoothing", "Strong smoothing"];
 const SMOOTHING_TICKS = [0, 6, 24];
 const DEFAULT_STUDY = [{ key: "sma", inputs: { period: 20 } }, { key: "rsi", inputs: { period: 14 } }];
@@ -138,6 +139,14 @@ const ROBOT_LABEL_GAP = 0.06;
 const ZONE_TONE = 0.1;
 const ZONE_EDGE = 0.45;
 const WINDOW_TONE = 0.22;
+const STRETCH_ROW = 14;
+const STRETCH_LANE = 4;
+const STRETCH_EDGE = 2;
+const STRETCH_TAG = 6;
+const STRETCH_REACH = 3;
+const STRETCH_PAD = 4;
+const STRETCH_TONE = 0.08;
+const STRETCH_LINK = 0.55;
 const SPECTRUM_SAME = 0.04;
 const SPECTRUM_FLOOR = -60;
 const WINDOW_EDGE = 0.08;
@@ -956,15 +965,16 @@ function robotPicture(plots) {
   if (spectra.length === 0 && curves.length === 0) {
     return { still: true, parts: [], labels: [], note: () => "every element is off" };
   }
+  const stretch = pictureStretch([...spectra, ...curves].map(([entry]) => entry));
   const windows = robotCurves(curves, spectra.length > 0);
   const inside = (place) => place >= 0 && place <= 1;
   if (spectra.length === 0) {
-    return { still: true, parts: windows.parts, labels: windows.labels,
+    return { still: true, stretch, parts: windows.parts, labels: windows.labels,
       note: (place) => inside(place) ? windows.clock(windows.at(place)) : "", detail: () => windows.about };
   }
   const usable = spectra.filter(([entry]) => entry.levels.length > 1 && entry.top > 1);
   if (usable.length === 0) {
-    return { still: true, parts: windows.parts, labels: [], note: () => "no spectrum yet" };
+    return { still: true, stretch, parts: windows.parts, labels: [], note: () => "no spectrum yet" };
   }
   const main = usable[0][0];
   let loudest = 0;
@@ -1007,10 +1017,24 @@ function robotPicture(plots) {
   const picked = main.picked > 0 ? `filter ${text(main.picked)}` : "no filter";
   const whole = `${main.picked > 0 ? `filter at the period of ${text(main.picked)}` :
     "no filter: no dip in the spectrum yet, or the smoothing is off"}${window}`;
-  return { still: true, parts: [...parts, ...windows.parts], labels,
+  return { still: true, stretch, parts: [...parts, ...windows.parts], labels,
     note: (place) => inside(place) ? `${text(main.window / frequencyAt(place))} · ${picked}` : picked,
     detail: (place) => inside(place) ? `Period under the cursor: ${text(main.window / frequencyAt(place))} · ` +
       `${whole}` : whole };
+}
+
+// NOTE: The stretch of the prices a still pane is a picture of: from the earliest start of its spectra and curves
+// that are on to their latest end ([start, end] in milliseconds), null when none of them tells its span.
+function pictureStretch(entries) {
+  let start = Infinity;
+  let end = -Infinity;
+  for (const entry of entries) {
+    if (entry.span > 0) {
+      start = Math.min(start, entry.time - entry.span);
+      end = Math.max(end, entry.time);
+    }
+  }
+  return end > start ? [start, end] : null;
 }
 
 // NOTE: The places of the points of a spectrum on the scale of the first one (`main`): by their periods in
@@ -1580,6 +1604,9 @@ class ChartStudy {
     this.placed = new Map();
     this.stills = new Map();
     this.atop = new Map();
+    this.stretches = [];
+    this.linked = null;
+    this.legend = null;
     this.plot = element("div", "chart-plot");
     // NOTE: The tooltip of ECharts sets `position: relative` on a plot whose computed position is not
     // absolute. A plot of a hidden tab is out of the document and has no computed style, so an update
@@ -1786,7 +1813,10 @@ class ChartStudy {
       const axis = (event.axesInfo || []).find((item) => item.axisDim === "x");
       this.setHover(axis ? this.indexAt(axis.value) : -1);
     });
-    this.chart.on("globalout", () => this.setHover(-1));
+    this.chart.on("globalout", () => {
+      this.setHover(-1);
+      this.link(null);
+    });
     const zr = this.chart.getZr();
     zr.on("mousedown", (event) => {
       this.origin = [event.offsetX, event.offsetY];
@@ -1811,6 +1841,7 @@ class ChartStudy {
         this.pan(this.pressed && (this.panning ||
           Math.hypot(event.offsetX - this.origin[0], event.offsetY - this.origin[1]) >= PAN_START));
       }
+      this.link(this.panning ? null : this.stretchUnder(event.offsetX, event.offsetY));
     });
     this.chart.on("click", (event) => {
       const native = event.event && event.event.event;
@@ -2540,20 +2571,6 @@ class ChartStudy {
           .filter(([start, end]) => Number.isFinite(start) && end > start)
           .map(([start, end]) => [{ xAxis: start }, { xAxis: end }]) } });
     }
-    // NOTE: A mark of a robot is where a stretch it keeps begins (the oldest point of a History of a scheme): a
-    // thin dashed vertical line in the color of its element with its title on a plate of the background near the
-    // foot of the plot, above the rows of the tags of the replay (clear of the legend at the top).
-    if (result.marks && result.marks.length > 0) {
-      list.push({ ...base, id: `${item.id}/marks`, type: "line", data: [], animation: false,
-        markLine: { silent: true, symbol: "none", animation: false,
-          data: result.marks.map(([stretch, title, index]) => {
-            const color = this.partColor(item, { color: index }, 0, colors);
-            return { xAxis: this.placeOf(stretch[0]), lineStyle: { color, type: "dashed", width: 1, opacity: 0.8 },
-              label: { show: true, position: "start", distance: -CURSOR_LABEL * 4, formatter: title, color,
-                backgroundColor: colors.background, padding: [1, 3], borderRadius: 2, fontFamily: colors.font,
-                fontSize: 11 } };
-          }).filter((mark) => Number.isFinite(mark.xAxis)) } });
-    }
     const levels = indicator.levels || [];
     if (levels.length || indicator.zone) {
       list.push({ ...base, id: `${item.id}/levels`, type: "line", data: [], animation: false,
@@ -2565,6 +2582,166 @@ class ChartStudy {
           data: [[{ yAxis: indicator.zone[0] }, { yAxis: indicator.zone[1] }]] } : undefined });
     }
     return list;
+  }
+
+  // NOTE: A pane of a robot that is a still picture (a spectrum, a curve) is made from a stretch of the prices,
+  // and the History of a scheme keeps one (its mark, robot.KindMark): each is a row here, with the color of its
+  // pane or of its element. `grid` is the pane of the row, 0 for a History: it has none. The rows of the panes
+  // come first: their lanes are the lowest ones, so a funnel does not cross the lane of a History.
+  stretchRows(colors, info) {
+    const rows = [];
+    const marks = [];
+    if (!chartOptions.stretches || !this.source || this.source.count === 0) {
+      return rows;
+    }
+    for (const item of this.items.filter((entry) => !entry.hidden)) {
+      const result = this.results.get(item.id);
+      const grid = info.grids.findIndex((entry) => entry.item === item);
+      for (const [stretch, title, color, key] of result.marks || []) {
+        marks.push({ id: `${item.id}/${key}`, stretch, title, grid: 0,
+          color: this.partColor(item, { color }, 0, colors) });
+      }
+      if (result.still && result.stretch && grid > 0 && result.parts.length !== 0) {
+        rows.push({ id: item.id, stretch: result.stretch, grid,
+          color: this.partColor(item, result.parts[0], 0, colors),
+          title: `${indicatorOf(item.key).plots.pane} · ${formatDuration(result.stretch[1] - result.stretch[0])}` });
+      }
+    }
+    return [...rows, ...marks];
+  }
+
+  // NOTE: The legend of the prices is a part of the page over the corner of the plot, not of the picture: where
+  // it ends ([right, bottom] in pixels of the plot), so that the name of a frame keeps clear of it.
+  legendEdge() {
+    const legend = this.overlay.querySelector(".chart-legend");
+    let right = 0;
+    for (const child of legend ? legend.children : []) {
+      right = Math.max(right, child.offsetLeft + child.offsetWidth);
+    }
+    return legend ? [legend.offsetLeft + right, legend.offsetTop + legend.offsetHeight] : [0, 0];
+  }
+
+  stretchData() {
+    return this.stretches.map((row, index) => [0, 0, index, row.id === this.linked ? 1 : 0]);
+  }
+
+  // NOTE: The lowest and the highest price the chart holds in a stretch of time, null when it holds none.
+  stretchPrices(stretch) {
+    const source = this.source;
+    let low = Infinity;
+    let high = -Infinity;
+    for (let index = TimeGaps.below(source.time, stretch[0]); index < source.count &&
+      source.time[index] <= stretch[1]; index++) {
+      low = Math.min(low, source.bottom[index]);
+      high = Math.max(high, source.top[index]);
+    }
+    return high >= low ? [low, high] : null;
+  }
+
+  // NOTE: A stretch is a lane at the foot of the prices, above the rows of the cursors: a stripe from its start
+  // to its end in the color of its row, with its title on a plate before it (over it when there is no room); a
+  // pane has the same stripe along its top edge, so the eye joins the two. The row under the pointer (`linked`,
+  // see stretchUnder) is shown whole: a dashed frame around its prices with the title in the corner and, for a
+  // pane, a funnel from the lane down to the pane and an outline of the pane. All is drawn in pixels by one
+  // series that is not clipped: the funnel crosses the panes between. The name of the frame stands on its top
+  // edge at its start, under the legend of the prices when the corner is there.
+  stretchShape(row, area, colors) {
+    const pixel = (time) => this.chart.convertToPixel({ xAxisIndex: 0 }, this.placeOf(time));
+    const left = area.x;
+    const right = area.x + area.width;
+    const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
+    if (!row) {
+      return null;
+    }
+    const from = pixel(row.stretch[0]);
+    const till = pixel(row.stretch[1]);
+    row.box = null;
+    if (!Number.isFinite(till)) {
+      return null;
+    }
+    const start = Number.isFinite(from) ? clamp(from, left, right) : left;
+    const end = clamp(till, left, right);
+    const cursors = (this.cursors.some((cursor) => cursor.flat) ? 1 : 0) +
+      this.cursors.filter((cursor) => !cursor.flat).length;
+    const middle = area.y + area.height - CURSOR_LABEL * cursors - STRETCH_EDGE -
+      STRETCH_ROW * (this.stretches.indexOf(row) + 0.5);
+    const probe = ChartStudy.probe || (ChartStudy.probe = document.createElement("canvas").getContext("2d"));
+    const font = `10px ${colors.font}`;
+    probe.font = font;
+    const width = Math.ceil(probe.measureText(row.title).width) + 8;
+    const before = start - STRETCH_TAG - width >= left;
+    const tag = before ? start - STRETCH_TAG - width : Math.min(start + STRETCH_TAG, right - width);
+    const plate = (x, y) => ({ type: "text", silent: true, x, y, style: { text: row.title, fill: colors.strong, font,
+      verticalAlign: "middle", backgroundColor: colors.background, borderColor: alphaColor(row.color, STRETCH_LINK),
+      borderWidth: 1, borderRadius: 2, padding: [1, 4] } });
+    const children = [{ type: "rect", silent: true, shape: { x: start, y: middle - STRETCH_LANE / 2,
+      width: Math.max(end - start, 1), height: STRETCH_LANE, r: 1 }, style: { fill: row.color } },
+    plate(tag + 4, middle)];
+    row.box = [Math.min(tag, start) - STRETCH_REACH, middle - STRETCH_ROW / 2,
+      Math.max(end, tag + width) - Math.min(tag, start) + 2 * STRETCH_REACH, STRETCH_ROW];
+    const pane = row.grid > 0 ? this.info.grids[row.grid] : null;
+    if (pane) {
+      children.push({ type: "rect", silent: true, shape: { x: left, y: pane.top, width: area.width,
+        height: STRETCH_EDGE }, style: { fill: row.color } });
+    }
+    if (row.id !== this.linked) {
+      return { type: "group", silent: true, children };
+    }
+    const prices = this.stretchPrices(row.stretch);
+    if (prices && end > start) {
+      const edge = (price) => clamp(this.chart.convertToPixel({ yAxisIndex: 0 }, price), area.y,
+        area.y + area.height);
+      const top = Math.max(area.y, edge(prices[1]) - STRETCH_PAD);
+      const bottom = Math.min(area.y + area.height, edge(prices[0]) + STRETCH_PAD);
+      const corner = Math.min(start + STRETCH_TAG, right - width);
+      const legend = this.legend || [0, 0];
+      const under = corner < legend[0] + STRETCH_TAG && top - STRETCH_ROW / 2 < legend[1];
+      children.push({ type: "rect", name: "stretch-frame", silent: true, shape: { x: start, y: top,
+        width: end - start, height: Math.max(bottom - top, 1) }, style: { fill: alphaColor(row.color, STRETCH_TONE),
+        stroke: row.color, lineWidth: 1, lineDash: [4, 3] } },
+      plate(corner + 4, under ? legend[1] + STRETCH_ROW : Math.max(top, area.y + STRETCH_ROW / 2)));
+    }
+    if (pane) {
+      const foot = middle + STRETCH_LANE / 2;
+      children.push({ type: "polygon", name: "stretch-funnel", silent: true, shape: { points: [[start, foot],
+        [end, foot], [right, pane.top], [left, pane.top]] }, style: { fill: alphaColor(row.color, STRETCH_TONE) } },
+      { type: "polyline", silent: true, shape: { points: [[start, foot], [left, pane.top]] },
+        style: { stroke: alphaColor(row.color, STRETCH_LINK), lineWidth: 1, fill: "none" } },
+      { type: "polyline", silent: true, shape: { points: [[end, foot], [right, pane.top]] },
+        style: { stroke: alphaColor(row.color, STRETCH_LINK), lineWidth: 1, fill: "none" } },
+      { type: "rect", silent: true, shape: { x: left + 0.5, y: pane.top + 0.5, width: area.width - 1,
+        height: pane.height - 1 }, style: { fill: "none", stroke: row.color, lineWidth: 1 } });
+    }
+    return { type: "group", silent: true, children };
+  }
+
+  // NOTE: The row of the stretches a point of the plot belongs to: the pane of the row or its lane; null: none.
+  stretchUnder(x, y) {
+    const info = this.info;
+    if (!info || x < info.left || x > this.plot.clientWidth - info.right) {
+      return null;
+    }
+    for (const row of this.stretches) {
+      const pane = row.grid > 0 ? info.grids[row.grid] : null;
+      const box = row.box;
+      if ((pane && y >= pane.top && y <= pane.top + pane.height) ||
+        (box && x >= box[0] && x <= box[0] + box[2] && y >= box[1] && y <= box[1] + box[3])) {
+        return row.id;
+      }
+    }
+    return null;
+  }
+
+  // NOTE: The row under the pointer is drawn anew with its frame and funnel, the one before without them.
+  link(id) {
+    if (id === this.linked || (id !== null && !this.stretches.some((row) => row.id === id))) {
+      return;
+    }
+    this.linked = id;
+    this.legend = id === null ? null : this.legendEdge();
+    if (this.chart && this.stretches.length !== 0) {
+      this.chart.setOption({ series: [{ id: "stretches", data: this.stretchData() }] }, { lazyUpdate: true });
+    }
   }
 
   priceLines(colors) {
@@ -2710,6 +2887,11 @@ class ChartStudy {
       xAxis.push({ id: `x/${item.id}`, gridIndex: Math.max(0, info.grids.findIndex((grid) => grid.item === item)),
         type: "value", min: 0, max: 1, show: false, axisPointer: { show: false } });
     }
+    // NOTE: The stretches have such an axis over the prices: a zoom filters the records out of the window, and a
+    // stretch that begins before the window would go with them.
+    const lanes = xAxis.length;
+    xAxis.push({ id: "x/stretches", gridIndex: 0, type: "value", min: 0, max: 1, show: false,
+      axisPointer: { show: false } });
     // NOTE: The scale stretches to the lines of positions and orders that are near the visible prices,
     // far lines stay out of sight instead of flattening the candles.
     const prices = this.lines.flatMap((entry) => [[entry.price, 1.1], [entry.stop, 0.75], [entry.take, 0.75]])
@@ -2796,6 +2978,14 @@ class ChartStudy {
       series.push(...this.atopSeries(item, colors));
     }
     series.push(this.markSeries(colors));
+    this.stretches = this.stretchRows(colors, info);
+    this.linked = this.stretches.some((row) => row.id === this.linked) ? this.linked : null;
+    if (this.stretches.length !== 0) {
+      series.push({ id: "stretches", type: "custom", xAxisIndex: lanes, yAxisIndex: 1, silent: true, clip: false,
+        animation: false, z: 6, tooltip: { show: false }, dimensions: ["x", "y", "row", "linked"],
+        encode: { x: "x", y: "y" }, data: this.stretchData(),
+        renderItem: (params, api) => this.stretchShape(this.stretches[api.value(2)], params.coordSys, colors) });
+    }
     if (this.pauses.length !== 0) {
       series.push({ id: "pauses", type: "custom", xAxisIndex: 0, yAxisIndex: 1, silent: true,
         dimensions: ["x", "span", "near"], encode: { x: "x" }, data: this.pauses, clip: true,
@@ -3230,6 +3420,7 @@ class ChartStudy {
           }
         } else {
           legend.append(this.chip(grid.item, colors));
+          legend.addEventListener("mousemove", () => this.link(grid.item.id));
           const splitter = element("div", "chart-splitter");
           splitter.style.top = `${grid.top - PANE_GAP}px`;
           splitter.title = "Drag to resize the pane";

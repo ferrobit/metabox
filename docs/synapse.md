@@ -203,10 +203,13 @@ points.
   the scheme before its first tick (with `Replay` set), so the history and the curves after it
   cover the whole span from the start. When a block also asks for a number of ticks
   (`Historian`), the robot takes whichever gives more ticks.
-- With a span it marks on the main chart where it begins (`robot.Area` of the kind
-  `robot.KindMark`, keyed by the id of the block): a thin dashed vertical line at the time of
-  its oldest point, titled by the id and the span (`history · 20m`); it moves as the history
-  slides and is an element of the lines of the robot with a switch of its own.
+- With a span it tells the main chart the stretch it keeps (`robot.Area` of the kind
+  `robot.KindMark`, keyed by the id of the block): a lane at the foot of the prices from the
+  time of its oldest point to its last one, titled by the id and the span (`history · 20m`); it
+  moves as the history slides and is an element of the lines of the robot with a switch of its
+  own. The pointer on the lane frames the prices of the stretch. A pane of chart blocks that is
+  a still picture (Spectrum, Curve) has such a lane too, and the pointer in the pane shows the
+  stretch it is made from (`docs/ui-guidelines.md`, "Stretches").
 - Nothing is allocated per point (the time is read by a function that takes the value).
 
 ## Fourier block

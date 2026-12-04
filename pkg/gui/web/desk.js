@@ -1571,7 +1571,7 @@ const desk = (() => {
   // whole: it joins the lines of its pane (over the prices without one) as `curves`, `last` is the last one. An area (kind "area") is the stretch of time the robot
   // works on: it joins the group over the prices as `zones`, each a line of its length in seconds at
   // every moment it ends at. A mark (kind "mark", the oldest point of a History of a scheme) is kept the same
-  // way and joins the group as `marks`: the chart draws where its stretch begins. A line with `fill` (the key
+  // way and joins the group as `marks`: the chart draws its stretch as a lane. A line with `fill` (the key
   // of another line) makes a band with that line.
   // The chart shows what the robot has at its last tick, not at a moment of the screen: the earlier
   // pictures stay with the terminal (GET .../spectra?at=).

@@ -120,8 +120,8 @@ const (
 	FormatPoints = "points"
 )
 
-// NOTE: An area of the kind KindMark (Plot.Kind given to Chart.Area) is drawn as the place where
-// NOTE: its stretch begins: a thin dashed vertical line with the title, not a shaded stretch.
+// NOTE: An area of the kind KindMark (Plot.Kind given to Chart.Area) is drawn as a lane at the
+// NOTE: foot of the prices: a stripe as long as its stretch with the title, not a shaded stretch.
 const (
 	KindLine     = ""
 	KindSpectrum = "spectrum"

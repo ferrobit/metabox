@@ -335,11 +335,10 @@ One chart is one price plot with linked panes below it. The code is `ChartStudy`
   are filled between them along the whole chart like the bands of an indicator (switch "Bands"). The
   window the robot works on, from its oldest sample to its last tick (`robot.Area`), is the stretch
   of that band in the warning color (series `<id>/<part>/window`), or a shaded stretch of the prices
-  when the robot has no band (series `<id>/zones`); never marks. The History of a scheme marks where
-  its stretch begins (`robot.KindMark`): a thin dashed vertical line in the color of its element,
-  its title (`history · 20m`) on a plate of the background near the foot of the plot, above the tags
-  of the replay (series `<id>/marks`), an element of the lines of the robot with a switch of its
-  own. Under the spectrum a thin line shows the prices of the window the spectrum was computed from,
+  when the robot has no band (series `<id>/zones`); never marks. The History of a scheme tells the
+  stretch it keeps (`robot.KindMark`): a lane of the stretches (see below) titled by it
+  (`history · 20m`), an element of the lines of the robot with a switch of its own. Under the
+  spectrum a thin line shows the prices of the window the spectrum was computed from,
   laid over the whole width of the pane and fitted to its height: the pane is a picture of the data
   of the robot, not of the screen. The legend tells the period under the cursor and the period of
   the filter, in time; the hint of the values tells the window (from, to, length, samples). The
@@ -349,6 +348,18 @@ One chart is one price plot with linked panes below it. The code is `ChartStudy`
   height under a spectrum, in prices with the times at the bottom without one). An element that is
   off keeps its color, the series of a part is named by the part (`<id>/<index>/<name>`), so a part
   that takes another's place does not keep its area.
+- **Stretches.** A pane of a robot that is a still picture is made from a stretch of the prices,
+  and a History of a scheme keeps one: the chart shows which (`Study.stretchRows`, the series
+  `stretches`). Each is a lane at the foot of the prices, above the rows of the cursors: a stripe
+  4 px high from the start of the stretch to its end in the color of the pane (of the element for
+  a History), its title and length on a plate before it (`Spectrum · 8.1 min`), over it when
+  there is no room. The pane has the same stripe along its top edge. The lanes of the panes are
+  the lowest ones, in the order of the panes. The pointer in the pane, on its chip or on its lane
+  links the two (`Study.link`): a dashed frame around the prices of the stretch with the name in
+  its corner (under the legend when the corner is there), a funnel from the lane down to the pane
+  and an outline of the pane; a History has only the frame. A stretch that begins before the
+  window is cut at the edge of the plot. Nothing here takes the mouse: the plot is dragged and
+  zoomed through a lane. The switch "Stretches of Robot Panes" takes all of it away.
 - **Elements are switched, not removed.** A chip with two elements or more has the button
   Elements (icon layers): a popover with a switch per line, band, spectrum and curve, a swatch of
   its color and a hint of where the switch is kept: in the scheme (`Conf.Shown` of a chart block,

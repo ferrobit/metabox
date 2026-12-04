@@ -149,6 +149,8 @@ const WAVE_PANES = ['RSI 14', 'Minimax · Fourier spectrum', 'waves-pane · Wave
 const OVERLAY = Object.assign({}, PAIR, { 'GET /api/desk/terminals$': [mock.schemePanes('fourier-filter')],
   'GET /api/desk/terminals/[^/]+/plots$': (query) => mock.plots(query, ['ma-cross', 'fourier-filter']) });
 const WIDE_TALL = [1720, 1000];
+// NOTE: The tooltip near the cursor is off: a scene with the pointer on the chart shows what is under it.
+const QUIET = { 'metabox.chart.options': JSON.stringify({ tooltip: false }) };
 // NOTE: The same robot of fourier-filter tells the state of its scheme: the inspector shows its blocks.
 const INSPECTED = Object.assign({}, OVERLAY, {
   'GET /api/desk/terminals/[^/]+/robots/[^/]+/state$': mock.stateOf(mock.SYNAPSE_FOURIER_FILTER) });
@@ -421,8 +423,8 @@ const paneDrawn = (pane, format, names) => async (page) => {
   }
   throw new Error(`the pane ${pane} must be ${format} with ${JSON.stringify(names)}: ${JSON.stringify(found)}`);
 };
-// NOTE: The lines over the prices of the robot of a program must have the mark of this title at the start of its
-// stretch, inside the chart, and the curve of this title over the prices.
+// NOTE: The lines over the prices of the robot of a program must have the mark of this title as a lane of the
+// stretches at the foot of the prices, inside the chart, and the curve of this title over the prices.
 const markDrawn = (program, title, curve) => async (page) => {
   const found = await page.evaluate(([program, title, curve]) => {
     const study = [...views.values()].find((view) => view.study && view.study.items).study;
@@ -430,12 +432,74 @@ const markDrawn = (program, title, curve) => async (page) => {
       !indicatorOf(entry.key).plots.pane);
     const result = item && study.results.get(item.id);
     const mark = result && (result.marks || []).find((entry) => entry[1] === title);
-    const series = study.chart.getOption().series.find((entry) => entry.id === `${item.id}/marks`);
-    return { mark: mark && mark[0], place: series && series.markLine.data.map((entry) => entry.xAxis),
+    const row = study.stretches.find((entry) => entry.title === title && entry.grid === 0);
+    return { mark: mark && mark[0], box: row && row.box, width: study.plot.clientWidth,
       curve: !!result && result.parts.some((part) => part.name === curve) };
   }, [program, title, curve]);
-  if (!found.mark || !found.place || !found.place.every(Number.isFinite) || !found.curve) {
-    throw new Error(`the mark ${title} and the curve ${curve} of ${program} must be drawn: ${JSON.stringify(found)}`);
+  if (!found.mark || !found.box || !found.box.every(Number.isFinite) || found.box[0] < 0 ||
+    found.box[0] + found.box[2] > found.width || !found.curve) {
+    throw new Error(`the lane ${title} and the curve ${curve} of ${program} must be drawn: ${JSON.stringify(found)}`);
+  }
+};
+// NOTE: The stretches of the chart must be these, from the lowest lane up: [title, pane] (pane: true for a row of
+// a pane, false for a History), each with a lane inside the plot that is as long as its stretch on the time axis.
+const stretchesAre = (wanted) => async (page) => {
+  await page.waitForTimeout(LAYOUT_PAUSE);
+  const found = await page.evaluate(() => {
+    const study = [...views.values()].find((view) => view.study && view.study.items).study;
+    const series = study.chart.getOption().series.find((entry) => entry.id === 'stretches');
+    return { drawn: !!series, left: study.info.left, width: study.plot.clientWidth - study.info.right,
+      rows: study.stretches.map((row) => ({ title: row.title,
+      pane: row.grid > 0, box: row.box, ends: row.stretch.map((time) =>
+        study.chart.convertToPixel({ xAxisIndex: 0 }, study.placeOf(time))) })) };
+  });
+  const fine = found.rows.length === wanted.length && found.drawn === (wanted.length > 0) &&
+    found.rows.every((row, index) => row.title === wanted[index][0] && row.pane === wanted[index][1] && row.box &&
+      row.box.every(Number.isFinite) && row.box[0] >= 0 && row.box[0] + row.box[2] <= found.width + 4 &&
+      row.box[2] >= Math.min(found.width, row.ends[1]) - Math.max(found.left, row.ends[0]));
+  if (!fine) {
+    throw new Error(`the stretches must be ${JSON.stringify(wanted)}: ${JSON.stringify(found)}`);
+  }
+};
+// NOTE: Rests the pointer in the pane of the stretch of this title (on its lane at the foot of the prices with
+// `lane`, and always for a History, which has no pane): the row must get its frame, and its funnel when it has a
+// pane. No title: the pointer leaves for the prices and no row may stay linked.
+const restStretch = (title, lane) => async (page) => {
+  await page.waitForTimeout(LAYOUT_PAUSE);
+  const point = await page.evaluate(([title, lane]) => {
+    const study = [...views.values()].find((view) => view.study && view.study.items).study;
+    const box = study.chart.getDom().getBoundingClientRect();
+    const row = study.stretches.find((entry) => entry.title === title);
+    if (!title) {
+      return [box.left + study.info.left + 40, box.top + study.info.grids[0].top + 120];
+    } else if (!row || !row.box) {
+      return null;
+    }
+    const pane = study.info.grids[row.grid];
+    return lane || row.grid === 0 ? [box.left + row.box[0] + row.box[2] - 6, box.top + row.box[1] + row.box[3] / 2] :
+      [box.left + study.info.left + 240, box.top + pane.top + pane.height * 0.6];
+  }, [title || '', !!lane]);
+  if (!point) {
+    throw new Error(`no stretch ${title} on the chart`);
+  }
+  await page.mouse.move(point[0] - 3, point[1] - 3);
+  await page.mouse.move(point[0], point[1]);
+  await page.waitForFunction((title) => {
+    const study = [...views.values()].find((view) => view.study && view.study.items).study;
+    const row = study.stretches.find((entry) => entry.title === title);
+    return title ? !!row && study.linked === row.id : study.linked === null;
+  }, title || '');
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const shapes = await page.evaluate(() => {
+    const study = [...views.values()].find((view) => view.study && view.study.items).study;
+    const list = study.chart.getZr().storage.getDisplayList(true);
+    return { frames: list.filter((shape) => shape.name === 'stretch-frame').length,
+      funnels: list.filter((shape) => shape.name === 'stretch-funnel').length,
+      pane: study.linked !== null && study.stretches.find((row) => row.id === study.linked).grid > 0 };
+  });
+  if (shapes.frames !== (title ? 1 : 0) || shapes.funnels !== (shapes.pane ? 1 : 0)) {
+    throw new Error(`the stretch ${title || 'of no row'} must have its frame${shapes.pane ? ' and funnel' : ''}: ` +
+      JSON.stringify(shapes));
   }
 };
 // NOTE: Clicks the switch of an element in the open popover of the elements.
@@ -1311,17 +1375,56 @@ const scenes = [
         price: true, restored: false })) },
   { group: 'Chart', name: 'chart-test-scheme-overlay',
     title: 'Test data: the price a scheme filtered over its window lies over the prices at its own times; the ' +
-      'dashed line named after its History is where the window begins',
+      'lane named after its History at the foot of the prices is the stretch it keeps',
     mock: OVERLAY, size: TALL, run: steps(emulated, chart(EURUSD), robotLines(3),
       markDrawn('scheme:fourier-filter', 'history · 10m', 'Filtered price')) },
   { group: 'Chart', name: 'chart-test-scheme-overlay-light', title: 'Test data: a filtered price over the prices ' +
-    'and the mark of the History, light theme', theme: 'themeModernLight', mock: OVERLAY, size: TALL,
+    'and the lane of the History, light theme', theme: 'themeModernLight', mock: OVERLAY, size: TALL,
     run: steps(emulated, chart(EURUSD), robotLines(3)) },
   { group: 'Chart', name: 'chart-test-scheme-overlay-elements',
     title: 'Test data: the mark of the History is an element of the lines of the scheme with its own switch',
     mock: OVERLAY, size: TALL, run: steps(emulated, chart(EURUSD), robotLines(3),
       chipButton(/^\s*fourier-filter\s*$/, 'Elements of the lines…'),
       switchesAre({ 'Filtered price': true, 'history · 10m': true }, 'kept')) },
+  { group: 'Chart', name: 'chart-stretch-lanes',
+    title: 'Stretches: the History of a scheme and its pane Spectrum are lanes at the foot of the prices, each as ' +
+      'long as the prices it is made from; the pane has the stripe of its lane along its top',
+    mock: OVERLAY, size: TALL, run: steps(emulated, chart(EURUSD), replayed(26, 6), robotLines(3),
+      stretchesAre([['Spectrum · 8.1 min', true], ['history · 10m', false]])) },
+  { group: 'Chart', name: 'chart-stretch-pane',
+    title: 'Stretches: the pointer in the pane Spectrum shows what it is a picture of: a dashed frame around the ' +
+      'prices of its stretch with its name in the corner and a funnel from its lane down to the pane',
+    storage: QUIET, mock: OVERLAY, size: TALL, run: steps(emulated, chart(EURUSD), replayed(26, 6), robotLines(3),
+      restStretch('Spectrum · 8.1 min')) },
+  { group: 'Chart', name: 'chart-stretch-pane-light', title: 'Stretches: the frame and the funnel of a pane, light ' +
+    'theme', theme: 'themeModernLight', storage: QUIET, mock: OVERLAY, size: TALL, run: steps(emulated,
+    chart(EURUSD), replayed(26, 6), robotLines(3), restStretch('Spectrum · 8.1 min')) },
+  { group: 'Chart', name: 'chart-stretch-history',
+    title: 'Stretches: the pointer on the lane of the History frames the prices it keeps; a History has no pane, ' +
+      'so there is no funnel',
+    storage: QUIET, mock: OVERLAY, size: TALL, run: steps(emulated, chart(EURUSD), replayed(26, 6), robotLines(3),
+      restStretch('history · 10m', true)) },
+  { group: 'Chart', name: 'chart-stretch-lane',
+    title: 'Stretches: the pointer on the lane of a pane links the pane too; the pointer back over the prices ' +
+      'takes the frame and the funnel away',
+    mock: OVERLAY, size: TALL, run: steps(emulated, chart(EURUSD), replayed(26, 6), robotLines(3),
+      restStretch('Spectrum · 8.1 min'), restStretch(), restStretch('Spectrum · 8.1 min', true)) },
+  { group: 'Chart', name: 'chart-stretch-edge',
+    title: 'Stretches: a stretch that begins before the window is cut at the edge of the plot, its name stands ' +
+      'over its lane and the name of its frame under the legend of the prices',
+    storage: QUIET, mock: OVERLAY, size: TALL, run: steps(emulated, chart(EURUSD), replayed(5, 3), robotLines(3),
+      stretchesAre([['Spectrum · 8.1 min', true], ['history · 10m', false]]), restStretch('Spectrum · 8.1 min')) },
+  { group: 'Chart', name: 'chart-stretch-two',
+    title: 'Stretches: the panes of two robots have a lane each in the color of the pane; the funnel of the lower ' +
+      'pane crosses the panes above it',
+    storage: QUIET, mock: WAVES.mock, size: TALL, run: steps(emulated, chart(EURUSD), replayed(26, 6),
+      robotLines(4), paneOrder(WAVE_PANES), stretchesAre([['Fourier spectrum · 8.1 min', true], ['Waves · 8.1 min', true]]),
+      restStretch('Waves · 8.1 min')) },
+  { group: 'Chart', name: 'chart-stretch-off',
+    title: 'Stretches: the switch "Stretches of Robot Panes" takes the lanes away, the pane keeps no stripe',
+    storage: { 'metabox.chart.options': JSON.stringify({ stretches: false }) },
+    mock: OVERLAY, size: TALL, run: steps(emulated, chart(EURUSD), replayed(26, 6), robotLines(3),
+      stretchesAre([])) },
   { group: 'Chart', name: 'chart-inspector',
     title: 'The chip of a robot of a scheme opens the inspector at the right edge: the blocks of the scheme, their ' +
       'settings, where every input comes from and what the outputs hold',
