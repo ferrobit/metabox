@@ -887,3 +887,212 @@ dialog.scheme-problems-dialog {
 .scheme-conf-dialog .field {
   min-width: 0;
 }
+
+/* The inspector of a scheme at work: every block is a table of names and values, as the Object Inspector of
+   Delphi. A name keeps its column, a value takes the rest; an input and an output carry the dot of their port
+   in the color of its type. */
+.inspector-top {
+  flex: none;
+  display: grid;
+  gap: var(--space-6);
+  padding: 0 var(--space-12) var(--space-8) var(--space-16);
+}
+
+.inspector-top .select {
+  width: 100%;
+  min-width: 0;
+}
+
+.inspector-top .select[hidden] {
+  display: none;
+}
+
+.inspector-note {
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: var(--font-size-caption);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.inspector-note:empty {
+  display: none;
+}
+
+.inspector-note.error {
+  color: var(--error-color);
+}
+
+.inspector-block {
+  border-top: 1px solid var(--border);
+}
+
+.inspector-block.flash > .inspector-head {
+  background: var(--selected);
+}
+
+.inspector-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+  box-sizing: border-box;
+  width: 100%;
+  height: calc(var(--row-height) + var(--space-6));
+  padding: 0 var(--space-8) 0 var(--space-4);
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.inspector-head:hover {
+  background: var(--row-hover);
+}
+
+.inspector-block.folded .chevron {
+  transform: none;
+}
+
+.inspector-head .block-icon {
+  width: 24px;
+  height: 18px;
+}
+
+.inspector-head .block-icon svg {
+  width: 12px;
+  height: 12px;
+}
+
+.inspector-head .block-icon-text {
+  font-size: var(--font-size-caption);
+}
+
+.inspector-title {
+  flex: none;
+  max-width: 60%;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.inspector-class {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: var(--font-size-caption);
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.inspector-rows[hidden] {
+  display: none;
+}
+
+.inspector-row {
+  display: grid;
+  grid-template-columns: minmax(72px, 34%) minmax(0, 1fr);
+  align-items: center;
+  min-height: var(--row-height);
+  border-top: 1px solid var(--border);
+  font-size: var(--font-size-small);
+}
+
+.inspector-row.none {
+  display: block;
+  padding: 0 var(--space-8) 0 var(--space-24);
+  color: var(--text-secondary);
+  line-height: var(--row-height);
+}
+
+.inspector-row:hover {
+  background: var(--row-hover);
+}
+
+.inspector-name {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+  box-sizing: border-box;
+  min-width: 0;
+  height: 100%;
+  padding: 0 var(--space-6) 0 var(--space-24);
+  border-right: 1px solid var(--border);
+}
+
+.inspector-row.conf .inspector-name {
+  color: var(--text-secondary);
+}
+
+.inspector-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.inspector-dot {
+  --tone: var(--muted);
+  flex: none;
+  box-sizing: border-box;
+  width: 8px;
+  height: 8px;
+  margin-left: calc(-1 * var(--space-12));
+  border: 2px solid var(--tone);
+  border-radius: 50%;
+}
+
+.inspector-dot.out {
+  background: var(--tone);
+}
+
+.inspector-value {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+  min-width: 0;
+  padding: 0 var(--space-8);
+  overflow: hidden;
+  font-family: var(--mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.inspector-cell {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-strong);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.inspector-cell.none {
+  color: var(--text-secondary);
+}
+
+.inspector-from {
+  flex: none;
+  max-width: 55%;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  background: transparent;
+  color: var(--link);
+  font: inherit;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.inspector-from::before {
+  content: "← ";
+  color: var(--text-secondary);
+}
+
+.inspector-from:hover {
+  text-decoration: underline;
+}

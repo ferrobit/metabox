@@ -248,9 +248,12 @@ function checkPlots(report, plots, robots, range) {
       }
       report.check(values.length >= 2 && values.length === shown.levels.length && shown.span > 0,
         `${record.name} (${robot.id}) curve "${shown.title}": ${values.length} points over ${shown.span / 1000} s`);
-      report.check(low >= range.low * (1 - PRICE_MARGIN) && high <= range.high * (1 + PRICE_MARGIN) &&
-        step <= (range.high - range.low) * STEP_SHARE, `${record.name} curve "${shown.title}" stays near the ` +
-        `prices and has no jumps: ${low} .. ${high}, largest step ${step.toPrecision(3)}`);
+      // NOTE: A curve in a pane of its own is not a price: the noise of a scheme lies around zero.
+      report.check(shown.pane ? Number.isFinite(low) && Number.isFinite(high) :
+        low >= range.low * (1 - PRICE_MARGIN) && high <= range.high * (1 + PRICE_MARGIN) &&
+        step <= (range.high - range.low) * STEP_SHARE, `${record.name} curve "${shown.title}" ` +
+        `${shown.pane ? `of the pane "${shown.pane}" is drawn` : 'stays near the prices and has no jumps'}: ` +
+        `${low} .. ${high}, largest step ${step.toPrecision(3)}`);
       report.check(shown.time >= range.from && shown.time <= plots.time,
         `${record.name} curve "${shown.title}" is of a moment inside the replay`);
     }
@@ -314,7 +317,7 @@ async function checkSpectra(report, call, terminal, plots) {
 // NOTE: The inputs of a robot that works are changed in place: the robot starts again with them, keeps
 // its place and its id, and the journal tells it. A wrong value is refused and the robot goes on as it was.
 async function checkInputs(report, call, terminal) {
-  const robot = terminal.instances[0];
+  const robot = terminal.instances.find((item) => 'lots' in (item.inputs || {}));
   if (!robot) {
     return;
   }
@@ -322,7 +325,7 @@ async function checkInputs(report, call, terminal) {
   const changed = await call('PUT', address, { inputs: { ...robot.inputs, lots: 0.02 } });
   const after = changed.instances.find((item) => item.id === robot.id);
   report.check(!!after && after.inputs.lots === 0.02 && changed.instances.length === terminal.instances.length &&
-    changed.instances[0].id === robot.id, `${robot.name} (${robot.id}) took other inputs in place: lots ` +
+    changed.instances[terminal.instances.indexOf(robot)].id === robot.id, `${robot.name} (${robot.id}) took other inputs in place: lots ` +
     `${robot.inputs.lots} became ${after ? after.inputs.lots : 'none'}`);
   report.check(changed.journal.some((line) => line.text.includes('other inputs')),
     'the journal tells that the robot started again with other inputs');
@@ -483,7 +486,13 @@ async function shoot(report, options, origin, plots, folder) {
     }
     await page.waitForTimeout(1500);
     await page.screenshot({ path: path.join(folder, 'chart-zoom.png') });
-    if (spectra > 0) {
+    // NOTE: A scheme that draws curves without an area has no window to tell.
+    const windowed = plots.robots.some((robot) => robot.plots.some((plot) => plot.kind === 'area' || plot.fill));
+    if (spectra > 0 && !windowed) {
+      const moved = await still();
+      report.check(calm.count > 0 && moved.points === calm.points, `the ${calm.count} lines of the pane stay ` +
+        'point for point where they were');
+    } else if (spectra > 0) {
       const after = await notes();
       const moved = await still();
       report.check(before !== '' && after === before, 'a zoom of the prices leaves the window of the robot in ' +
@@ -680,7 +689,9 @@ async function run(options, call, report) {
     sources: [{ provider: PROVIDER, symbols: [imported.name] }] });
   const symbol = terminal.symbols[0].name;
   for (const name of programs) {
-    const inputs = { lots: 0.01 };
+    // NOTE: A robot of a scheme may have no input of the volume.
+    const inputs = catalog.find((program) => program.id === name).inputs.some((input) => input.key === 'lots') ?
+      { lots: 0.01 } : {};
     for (const [robot, key, value] of options.inputs) {
       if (robot === name) {
         inputs[key] = value;

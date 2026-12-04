@@ -148,6 +148,10 @@ const WAVE_PANES = ['RSI 14', 'Minimax · Fourier spectrum', 'waves-pane · Wave
 // own times, the mark of its History where the window begins and both spectra in its pane Spectrum.
 const OVERLAY = Object.assign({}, PAIR, { 'GET /api/desk/terminals$': [mock.schemePanes('fourier-filter')],
   'GET /api/desk/terminals/[^/]+/plots$': (query) => mock.plots(query, ['ma-cross', 'fourier-filter']) });
+const WIDE_TALL = [1720, 1000];
+// NOTE: The same robot of fourier-filter tells the state of its scheme: the inspector shows its blocks.
+const INSPECTED = Object.assign({}, OVERLAY, {
+  'GET /api/desk/terminals/[^/]+/robots/[^/]+/state$': mock.stateOf(mock.SYNAPSE_FOURIER_FILTER) });
 // NOTE: Minimax that trades the turns of its line has no band: its window is a shaded stretch.
 const TURNS = Object.assign({}, PAIR, { 'GET /api/desk/terminals/[^/]+/plots$': (query) =>
   mock.plots(query, ['ma-cross', 'minimax-turns']) });
@@ -301,6 +305,44 @@ const choose = (label, value) => (page) => page.locator('dialog[open] .field', {
 const chipOf = (text) => async (page) => {
   const chip = page.locator('.chart-chip', { has: page.locator('.chart-chip-name', { hasText: text }) }).last();
   await chip.hover();
+};
+
+// NOTE: The inspector must stand at the right edge of the dock with these blocks in its list and these values in
+// its rows (a row is named block.Conf|In|Out.name), and tell the tick the values are of.
+const inspected = (blocks, rows) => async (page) => {
+  await page.waitForFunction((count) => document.querySelectorAll('.inspector-block').length === count &&
+    [...document.querySelectorAll('.inspector-cell')].every((cell) => cell.textContent !== ''), blocks.length);
+  const found = await page.evaluate(() => {
+    const frame = document.getElementById('dock').getBoundingClientRect();
+    const rect = dock.getPanel('side:inspector').group.element.getBoundingClientRect();
+    const rows = {};
+    for (const box of document.querySelectorAll('.inspector-block')) {
+      for (const row of box.querySelectorAll('.inspector-row:not(.none)')) {
+        const kind = row.classList.contains('conf') ? 'Conf' : row.classList.contains('in') ? 'In' : 'Out';
+        rows[`${box.dataset.block}.${kind}.${row.querySelector('.inspector-label').textContent}`] =
+          [...row.querySelector('.inspector-value').childNodes].map((node) => node.textContent).join(' ');
+      }
+    }
+    return { right: Math.abs(frame.right - rect.right) < 2 && rect.left > frame.left + frame.width / 2, rows,
+      blocks: [...document.querySelectorAll('.inspector-block')].map((box) => box.dataset.block),
+      note: document.querySelector('.inspector-note').textContent,
+      wide: [...document.querySelectorAll('.inspector-row')].filter((row) => row.scrollWidth > row.clientWidth).length };
+  });
+  if (!found.right) {
+    throw new Error('the inspector must stand at the right edge of the window');
+  } else if (JSON.stringify(found.blocks) !== JSON.stringify(blocks)) {
+    throw new Error(`the inspector must show the blocks ${JSON.stringify(blocks)}: ${JSON.stringify(found.blocks)}`);
+  } else if (!/^After the tick at \d\d:\d\d:\d\d\.\d{3} UTC$/.test(found.note)) {
+    throw new Error(`the inspector must tell the tick of its values: '${found.note}'`);
+  } else if (found.wide !== 0) {
+    throw new Error(`${found.wide} rows of the inspector are wider than the view`);
+  }
+  for (const [key, text] of Object.entries(rows || {})) {
+    if (found.rows[key] !== text) {
+      throw new Error(`the row ${key} shows '${found.rows[key]}', not '${text}'`);
+    }
+  }
+  await page.waitForTimeout(LAYOUT_PAUSE);
 };
 
 // NOTE: The panes under the prices must stand in this order: the names of their chips from the top down.
@@ -1280,6 +1322,44 @@ const scenes = [
     mock: OVERLAY, size: TALL, run: steps(emulated, chart(EURUSD), robotLines(3),
       chipButton(/^\s*fourier-filter\s*$/, 'Elements of the lines…'),
       switchesAre({ 'Filtered price': true, 'history · 10m': true }, 'kept')) },
+  { group: 'Chart', name: 'chart-inspector',
+    title: 'The chip of a robot of a scheme opens the inspector at the right edge: the blocks of the scheme, their ' +
+      'settings, where every input comes from and what the outputs hold',
+    mock: INSPECTED, size: WIDE_TALL, run: steps(emulated, chart(EURUSD), robotLines(3),
+      chipButton(/^\s*fourier-filter\s*$/, 'Inspect the blocks of the scheme'),
+      inspected(mock.SYNAPSE_FOURIER_FILTER.blocks.map((block) => block.id), { 'history.Conf.Span': '10m',
+        'history.In.In': 'bid.Bid 1.08436', 'history.Out.Out': '[1024] 1.08435 · 10m',
+        'fourier.In.In': 'history.Out [1024] 1.08435 · 10m', 'fourier.Out.Out': '[64] waves 9.38s…10m',
+        'filter.Conf.Pass': 'lowpass', 'filter.In.Period': 'not linked' })) },
+  { group: 'Chart', name: 'chart-inspector-light', title: 'The inspector of a scheme, light theme',
+    theme: 'themeModernLight', mock: INSPECTED, size: WIDE_TALL, run: steps(emulated, chart(EURUSD), robotLines(3),
+      call('showInspector'), inspected(mock.SYNAPSE_FOURIER_FILTER.blocks.map((block) => block.id))) },
+  { group: 'Chart', name: 'chart-inspector-block',
+    title: 'The list of blocks of the inspector leaves one block; the link of an input goes to the block it comes from',
+    mock: INSPECTED, size: WIDE_TALL, run: steps(emulated, chart(EURUSD), robotLines(3), call('showInspector'),
+      inspected(mock.SYNAPSE_FOURIER_FILTER.blocks.map((block) => block.id)),
+      (page) => page.locator('.inspector-blocks').selectOption('restore'), inspected(['restore']),
+      (page) => page.locator('.inspector-from', { hasText: 'history.Out' }).click(),
+      inspected(mock.SYNAPSE_FOURIER_FILTER.blocks.map((block) => block.id)), keysExpect(() =>
+        document.querySelector('.inspector-block[data-block="history"]').classList.contains('flash') &&
+        document.querySelector('.inspector-blocks').value === '',
+      'the link of the input must bring all blocks back and mark the block history')) },
+  { group: 'Chart', name: 'chart-inspector-folded',
+    title: 'Fold All Blocks of the inspector leaves the heads of the blocks, a click on a head opens its block',
+    mock: INSPECTED, size: WIDE_TALL, run: steps(emulated, chart(EURUSD), robotLines(3), call('showInspector'),
+      inspected(mock.SYNAPSE_FOURIER_FILTER.blocks.map((block) => block.id)),
+      (page) => page.locator('.header-actions button[title="Fold All Blocks"]').click(),
+      (page) => page.locator('.inspector-block[data-block="filter"] .inspector-head').click(), keysExpect(() =>
+        [...document.querySelectorAll('.inspector-block:not(.folded)')].map((box) => box.dataset.block).join() ===
+        'filter' && document.querySelectorAll('.inspector-rows:not([hidden])').length === 1,
+      'only the block filter must be open'), wait(LAYOUT_PAUSE)) },
+  { group: 'Chart', name: 'chart-inspector-empty',
+    title: 'A chart without a robot of a scheme: the inspector tells what it is for and offers to attach a robot',
+    mock: PAIR, run: steps(emulated, chart(EURUSD), robotLines(2), side('inspector'),
+      (page) => page.waitForSelector('.inspector-side .empty-state'), keysExpect(() =>
+      document.querySelector('.inspector-side .empty-state').textContent.includes('No scheme works on the chart') &&
+      document.querySelector('.inspector-blocks').hidden && document.querySelector('.inspector-robots').hidden,
+    'the inspector must tell that no scheme works on the chart'), wait(LAYOUT_PAUSE)) },
   { group: 'Chart', name: 'chart-test-robot-spectrum-past',
     title: 'Test data: a chart scrolled back still shows the last window and spectrum of the robot',
     mock: PAIR, run: steps(emulated, chart(EURUSD), earlier(0.3)) },
@@ -2104,8 +2184,9 @@ const scenes = [
     run: steps(side('schemes'), standard('Noise Peaks'), keysExpect(() => {
       const view = views.get('standard:Noise Peaks');
       const ids = view.graph.getNodes().map((node) => node.getData().id);
-      return view.readOnly && ids.length === 14 && ids.includes('peak') && view.graph.getEdges().length === 17;
-    }, 'the test scheme Noise Peaks must open with its 14 blocks and 17 links')) },
+      return view.readOnly && ids.length === 16 && ids.includes('peak') && ids.includes('level') &&
+        view.graph.getEdges().length === 19;
+    }, 'the test scheme Noise Peaks must open with its 16 blocks and 19 links')) },
   { group: 'Scheme', name: 'scheme-test-copy', title: 'Copy Scheme: the test scheme Fourier Filter becomes "Fourier Filter copy"',
     run: steps(side('schemes'), standard('Fourier Filter'), (page) => page.locator('.scheme-view .text-button',
       { hasText: 'Copy to My Schemes' }).click(), (page) => page.waitForSelector('dialog[open]'), keysExpect(() =>

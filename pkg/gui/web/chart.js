@@ -78,6 +78,7 @@ const CHART_OPTION_LABELS = [["trades", "Trades"], ["signals", "Signals"], ["not
 const SMOOTHING_LABELS = ["No smoothing", "Light smoothing", "Strong smoothing"];
 const SMOOTHING_TICKS = [0, 6, 24];
 const DEFAULT_STUDY = [{ key: "sma", inputs: { period: 20 } }, { key: "rsi", inputs: { period: 14 } }];
+const NUMBER_DIGITS = 8;
 const STUDY_COLORS = ["#e2b93d", "#b388ff", "#4fc1ff", "#ff8a65", "#4dd0b1", "#f06292"];
 const SCALE_PAD = 0.06;
 const SCALE_TAIL = 5;
@@ -2392,8 +2393,12 @@ class ChartStudy {
     if (Number.isNaN(value) || value === undefined) {
       return "–";
     }
+    // NOTE: A number under a tenth keeps the two digits that tell it: the level of the noise of a scheme is
+    // a few points of the price, and one digit after the point made it 0.0.
+    const size = Math.abs(value);
+    const digits = size > 0 && size < 0.1 ? Math.min(NUMBER_DIGITS, Math.ceil(-Math.log10(size)) + 1) : 1;
     return format === "price" ? value.toFixed(this.view.digits) : format === "points" ? value.toFixed(0) :
-      format === "decibel" ? `${value.toFixed(0)} dB` : value.toFixed(1);
+      format === "decibel" ? `${value.toFixed(0)} dB` : value.toFixed(digits);
   }
 
   partColor(item, part, index, colors) {
@@ -3285,6 +3290,10 @@ class ChartStudy {
       () => this.change(item.id, { hidden: !item.hidden })),
     iconButton("settings-gear", item.guest ? "Settings of the lines" : "Settings",
       () => openIndicatorPopover(this, item.id, name)));
+    if (item.guest && indicator.scheme) {
+      actions.append(iconButton("list-tree", "Inspect the blocks of the scheme",
+        () => showInspector(indicator.plots.robot)));
+    }
     if (item.guest) {
       actions.append(iconButton("settings", "Inputs of the robot…",
         () => openInputsDialog(indicatorOf(item.key).plots.robot)));

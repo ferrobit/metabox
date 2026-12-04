@@ -1900,8 +1900,12 @@ function sideGroups() {
   return dock.groups.filter(isSideGroup);
 }
 
-function sideGroup() {
-  const groups = sideGroups();
+// NOTE: With a view: the side bar that view joins when it is shown anew. The inspector of a scheme stands at
+// the right edge of the window, across the charts from the other views: it does not join their side bar, and
+// they do not join its one.
+function sideGroup(view) {
+  const apart = (group) => group.panels.some((panel) => panel.id === sideId(INSPECTOR_VIEW));
+  const groups = sideGroups().filter((group) => view === undefined || apart(group) === (view === INSPECTOR_VIEW));
   return groups.find((group) => group.api.isVisible) || groups[0] || null;
 }
 
@@ -2053,15 +2057,29 @@ function showSide(name) {
     existing.api.setActive();
     return existing;
   }
-  storageSet(SIDE_VIEW_KEY, view);
-  const group = sideGroup();
+  if (view !== INSPECTOR_VIEW) {
+    storageSet(SIDE_VIEW_KEY, view);
+  }
+  const group = sideGroup(view);
   if (group) {
     setGroupVisible(group, true);
     return addSidePanel(view, { referenceGroup: group });
   }
-  const panel = addSidePanel(view, dock.groups.length === 0 ? undefined : { direction: "left" });
+  const panel = addSidePanel(view, dock.groups.length === 0 ? undefined :
+    { direction: view === INSPECTOR_VIEW ? "right" : "left" });
   panel.api.group.api.setSize({ width: SIDEBAR_WIDTH });
   syncGroups();
+  return panel;
+}
+
+// NOTE: The inspector comes up with the scheme of that robot: the chips of the robots of schemes on a chart
+// open it.
+function showInspector(robot) {
+  const panel = showSide(INSPECTOR_VIEW);
+  const view = views.get(panel.id);
+  if (view && robot) {
+    view.choose(robot);
+  }
   return panel;
 }
 
@@ -3944,6 +3962,8 @@ const commands = [
   { id: "view.blocks", category: "View", label: "Show Blocks", shortcut: "Ctrl+Alt+6", run: () => showSide("blocks") },
   { id: "view.schemes", category: "View", label: "Show Schemes", shortcut: "Ctrl+Alt+7",
     run: () => showSide("schemes") },
+  { id: "view.inspector", category: "View", label: "Show Inspector", shortcut: "Ctrl+Alt+8",
+    run: () => showSide(INSPECTOR_VIEW) },
   { id: "robots.newScheme", category: "Scheme", label: "New Scheme…", run: () => openNewSchemeDialog() },
   { id: "robots.openScheme", category: "Scheme", label: "Open Scheme File…", run: () => openSchemeFile() },
   { id: "robots.saveScheme", category: "Scheme", label: "Save Scheme to File…",
@@ -4156,6 +4176,7 @@ function menubarEntries() {
       side("view.terminals", "terminals"),
       side("view.schemes", "schemes"),
       side("view.blocks", "blocks"),
+      side("view.inspector", INSPECTOR_VIEW),
       "-",
       ...BOTTOM_PANELS.map(([id, title]) => ({ label: title, shortcut: keybindings.label(`view.${id}`),
         checked: !!dock.getPanel(id), action: () => showBottom(id) })),

@@ -526,6 +526,7 @@ const SIDE_VIEWS = {
   terminals: { title: "Terminals", icon: "plug", create: () => new TerminalsSide() },
   schemes: { title: "Schemes", icon: "type-hierarchy-sub", create: () => new SchemesSide() },
   blocks: { title: "Blocks", icon: "circuit-board", create: () => new BlocksSide() },
+  inspector: { title: "Inspector", icon: "list-tree", create: () => new InspectorSide() },
 };
 
 // NOTE: A view of the side bar is a panel of the workbench like the panels at the bottom: its tab is

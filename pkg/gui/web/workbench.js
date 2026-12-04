@@ -17,6 +17,7 @@ const workbench = (() => {
     { id: "terminals", icon: "plug", title: "Terminals (Ctrl+Alt+5)", side: "terminals" },
     { id: "schemes", icon: "type-hierarchy-sub", title: "Schemes (Ctrl+Alt+7)", side: "schemes" },
     { id: "blocks", icon: "circuit-board", title: "Blocks (Ctrl+Alt+6)", side: "blocks" },
+    { id: "inspector", icon: "list-tree", title: "Inspector (Ctrl+Alt+8)", side: "inspector" },
     { id: "spacer" },
     { id: "theme", icon: "color-mode", title: "Color Theme", menu: true },
     { id: "settings", icon: "settings-gear", title: "Settings (Ctrl+,)", command: "file.settings" },

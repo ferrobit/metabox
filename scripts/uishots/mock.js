@@ -842,6 +842,47 @@ function schemeState() {
       Tp: 1.08942 } }] };
 }
 
+// NOTE: What GET /api/desk/terminals/{id}/robots/{robot}/state answers for a robot of a scheme of the stand: its
+// blocks as the engine tells them (class, settings, the output every input takes) and values of its outputs made
+// up by their types.
+function stateOf(scheme) {
+  const time = DESK_TIME - 1500;
+  const variantOf = (type) => SYNAPSE_BLOCKS.flatMap((block) => block.variants).find((item) => item.type === type);
+  const point = (age, price) => ({ Time: time - age, Price: price });
+  const valueOf = (block, port, order) => {
+    const type = port.type.replace(/^\*/, '');
+    if (type === 'quote.Point') {
+      return point(0, 1.08436);
+    } else if (type === 'quote.Tick') {
+      return { Time: time, Price: { Ask: 1.08441, Bid: 1.08436 } };
+    } else if (type === 'synapse.Array[quote.Point]') {
+      return { length: 1024, capacity: 1024, pushed: 5321 + order, first: point(600000, 1.08391),
+        last: point(0, 1.08436 - order * 0.00001) };
+    } else if (type === 'synapse.Array[synapse.Wave]') {
+      return { length: 64, capacity: 64, pushed: 64, first: { Period: 600, Value: 0.00212 },
+        last: { Period: 9.375, Value: 0.00002 } };
+    } else if (type === 'synapse.Pane') {
+      return { Title: (block.conf || {}).Title || '' };
+    } else if (type === 'quote.Double') {
+      return port.name === 'Mean' ? null : 0.00003 + order * 0.00001;
+    }
+    return null;
+  };
+  const ports = [];
+  const blocks = scheme.blocks.map((block, order) => {
+    const variant = variantOf(block.type) || { conf: [], in: [], out: [] };
+    for (const port of variant.out) {
+      ports.push({ port: `${block.id}.Out.${port.name}`, value: valueOf(block, port, order) });
+    }
+    return { name: block.id, class: block.type,
+      conf: variant.conf.map((item) => ({ name: item.name, value: (block.conf || {})[item.name] === undefined ?
+        item.default : block.conf[item.name] })),
+      inputs: variant.in.map((item) => ({ port: item.name, from: (scheme.links.find((link) =>
+        link.to === `${block.id}.In.${item.name}`) || { from: '' }).from })) };
+  });
+  return { ready: true, time, ports, blocks };
+}
+
 // NOTE: What GET /api/desk/terminals/{id}/spectra?at= answers for the bench with Minimax.
 // NOTE: What synapse.ParseScheme answers (POST /api/synapse/parse) for the files of the scenes: the JSON, blocks the
 // catalog knows and links between blocks of the file. The server checks much more (types, ports, configurations).
@@ -1235,16 +1276,19 @@ const SYNAPSE_BLOCKS = [
   {
     group: 'transform',
     name: 'Peak',
-    description: 'The largest rise of a series over its mean and its largest fall under it: the peaks of the noise.',
+    description: 'The largest and the smallest price of the last span of a series, its rise over and fall under its mean: the level of the noise.',
     variants: [
       {
         type: 'transform.Peak',
-        conf: [],
+        conf: [{ name: 'Span', type: 'synapse.AutoPeriod', kind: 'struct', default: 'auto', factory: 'auto' }],
         in: [{ name: 'In', type: '*synapse.Array[quote.Point]', kind: 'ptr' }],
         out: [
+          { name: 'Max', type: 'quote.Double', kind: 'float64' },
+          { name: 'Min', type: 'quote.Double', kind: 'float64' },
           { name: 'Mean', type: 'quote.Double', kind: 'float64' },
           { name: 'Rise', type: 'quote.Double', kind: 'float64' },
           { name: 'Fall', type: 'quote.Double', kind: 'float64' },
+          { name: 'Level', type: 'quote.Double', kind: 'float64' },
         ],
       },
     ],
@@ -2270,5 +2314,5 @@ function respond(method, url, overrides, delivered, body) {
 }
 
 module.exports = { respond, SYNAPSE_MA_CROSS, SYNAPSE_STANDARD_MINIMAX, UNKNOWN_STATUS, benchmarkStatus, jobStatus, webStatus, emulator, bench, broke, stopped, pair, waiting, schemePanes, plots, SYNAPSE_WAVES_PANE, SYNAPSE_FOURIER_FILTER, spectra, planFor,
-  schemeRobot, schemeState, parseScheme,
+  schemeRobot, schemeState, stateOf, parseScheme,
   MESSAGES, PROVIDERS, PLAN, SETTINGS };

@@ -95,6 +95,9 @@ const SCHEME_SWITCHES = [
 // NOTE: A change that only paints (colors of links, their labels, the arrow of a hover) is neither saved nor undone.
 const SCHEME_PAINT = { scheme: "hover" };
 const BLOCKS_VIEW_KEY = "metabox.blocks.view";
+const INSPECTOR_VIEW = "inspector";
+const INSPECTOR_SCHEME = /^(scheme|standard):/;
+const INSPECTOR_FLASH = 900;
 const HINT_DELAY = 450;
 const SCHEME_SLOW_CLICK = 350;
 const HINT_GAP = 8;
@@ -1434,6 +1437,418 @@ class BlocksSide {
   }
 
   dispose() {
+    this.stop.forEach((stop) => stop());
+  }
+}
+
+// NOTE: The robots of schemes that work on the symbol of a chart: the ones of its test terminal or, on a live
+// chart, of the terminal of its provider.
+function chartSchemeRobots(view) {
+  const params = view && view.params;
+  const stand = params ? desk.bench(params) : null;
+  const holder = stand || (params && params.kind === "live" ? desk.terminal(params.provider) : null);
+  if (!holder || !holder.remote) {
+    return [];
+  }
+  const symbol = String(stand ? stand.symbols[0] || "" : params.symbol).toLowerCase();
+  return desk.model.instances.filter((item) => item.remote && item.terminal === holder.id &&
+    String(item.symbol).toLowerCase() === symbol && INSPECTOR_SCHEME.test(item.robot));
+}
+
+// NOTE: A stretch of time in a few letters: 10m, 9m 59s, 1h 5m, 0.3s.
+function inspectorSpan(milliseconds) {
+  const seconds = Math.abs(milliseconds) / 1000;
+  if (seconds >= 3600) {
+    const minutes = Math.round(seconds / 60);
+    return minutes % 60 ? `${Math.floor(minutes / 60)}h ${minutes % 60}m` : `${minutes / 60}h`;
+  } else if (seconds >= 60) {
+    const whole = Math.round(seconds);
+    return whole % 60 ? `${Math.floor(whole / 60)}m ${whole % 60}s` : `${whole / 60}m`;
+  }
+  return `${Number(seconds.toPrecision(3))}s`;
+}
+
+function inspectorClock(milliseconds) {
+  return new Date(milliseconds).toISOString().slice(11, 23);
+}
+
+// NOTE: A value in a cell of the inspector: as next to a port of the scheme, a text whole. An array tells after
+// its last value what it covers: points and ticks the stretch of time between its first and last value, waves
+// their shortest and longest period.
+function inspectorValue(value) {
+  if (typeof value === "string") {
+    return value;
+  } else if (!value || typeof value !== "object" || !("capacity" in value) || !value.first || !value.last) {
+    return schemeValue(value);
+  }
+  const text = schemeValue(value);
+  if (typeof value.first.Time === "number" && typeof value.last.Time === "number") {
+    return `${text} · ${inspectorSpan(value.last.Time - value.first.Time)}`;
+  } else if (typeof value.first.Period === "number" && typeof value.last.Period === "number") {
+    const periods = [value.first.Period, value.last.Period].sort((first, second) => first - second);
+    return `[${value.length}] waves ${inspectorSpan(periods[0] * 1000)}…${inspectorSpan(periods[1] * 1000)}`;
+  }
+  return text;
+}
+
+function inspectorTip(name, value) {
+  const stretch = value && typeof value === "object" && value.first && value.last &&
+    typeof value.first.Time === "number" && typeof value.last.Time === "number" ?
+    `\nfrom ${inspectorClock(value.first.Time)} to ${inspectorClock(value.last.Time)} UTC` : "";
+  return `${schemeTip(name, value)}${stretch}`;
+}
+
+// NOTE: The side view Inspector shows a scheme at work, as the Object Inspector of Delphi shows a form: the scheme
+// of a robot of the chart in front, block by block in the order the blocks run, every block a table of names and
+// values. The rows of a block are its settings (as the scheme file writes them), its inputs (the output an input
+// takes its value from and that value) and its outputs (what they hold after the last tick). The values are read
+// once a second (desk.robotState); the list of blocks at the top leaves one block. The view stands at the right
+// edge of the window (showSide in app.js).
+class InspectorSide {
+  constructor() {
+    this.title = "Inspector";
+    this.element = element("div", "side-body inspector-side");
+    this.robots = element("select", "select compact inspector-robots");
+    this.robots.title = "The robot of a scheme on the chart in front";
+    this.robots.addEventListener("change", () => this.choose(this.robots.value));
+    this.blocks = element("select", "select compact inspector-blocks");
+    this.blocks.title = "Show one block or all of them";
+    this.blocks.addEventListener("change", () => this.setOnly(this.blocks.value));
+    this.note = element("div", "inspector-note");
+    const top = element("div", "inspector-top");
+    top.append(this.robots, this.blocks, this.note);
+    this.list = element("div", "side-scroll inspector-list");
+    this.element.append(top, this.list);
+    this.actions = [
+      iconButton(SCHEME_ICON, "Open the Scheme of the Robot", () => this.openScheme()),
+      iconButton("collapse-all", "Fold All Blocks", () => this.foldAll(true)),
+      iconButton("expand-all", "Unfold All Blocks", () => this.foldAll(false)),
+    ];
+    this.robot = "";
+    this.only = "";
+    this.signature = "";
+    this.shape = "";
+    this.folded = new Set();
+    this.cells = new Map();
+    this.sections = new Map();
+    this.busy = false;
+    this.alive = true;
+    this.last = null;
+    this.stop = [desk.on("robots", () => this.refresh()), desk.on("terminals", () => this.refresh()),
+      synapse.on(() => this.reshape())];
+    this.timer = setInterval(() => this.refresh(), SCHEME_WATCH);
+    if (!synapse.loaded) {
+      synapse.load();
+    }
+    this.first = setTimeout(() => this.refresh(), 0);
+  }
+
+  // NOTE: The chart in front names the robots: the active page when it is a chart, else the first chart.
+  refresh() {
+    if (!this.alive || document.hidden || this.element.offsetParent === null) {
+      return;
+    }
+    const chart = typeof activeChart === "function" && typeof dock !== "undefined" && dock ? activeChart() : null;
+    const robots = chartSchemeRobots(chart);
+    const signature = `${chart ? chart.id : ""}|${robots.map((item) => `${item.id}/${item.status}`).join("|")}`;
+    if (signature !== this.signature) {
+      this.signature = signature;
+      this.robots.replaceChildren(...robots.map((item) => {
+        const option = element("option", "", desk.instanceTitle(item) +
+          (item.status === "running" ? "" : ` (${item.status})`));
+        option.value = item.id;
+        return option;
+      }));
+      if (!robots.some((item) => item.id === this.robot)) {
+        this.robot = (robots.find((item) => item.status === "running") || robots[0] || { id: "" }).id;
+        this.only = "";
+        this.shape = "";
+      }
+      this.robots.value = this.robot;
+      this.robots.hidden = robots.length < 2;
+      if (!this.robot) {
+        this.showEmpty(chart);
+      }
+    }
+    if (this.robot) {
+      this.read();
+    }
+  }
+
+  showEmpty(chart) {
+    this.shape = "";
+    this.last = null;
+    this.cells.clear();
+    this.sections.clear();
+    this.blocks.hidden = true;
+    this.note.textContent = "";
+    this.list.replaceChildren(emptyState(chart ? "No scheme works on the chart in front. Attach a robot of a " +
+      "scheme to its symbol: the inspector shows the blocks of the scheme and what they hold." :
+      "Open a chart with a robot of a scheme: the inspector shows the blocks of the scheme and what they hold.",
+    [["Attach Robot…", () => runCommand("robots.attach"), true], ["Show Schemes", () => showSide("schemes")]]));
+  }
+
+  choose(id) {
+    if (id && id !== this.robot && desk.instance(id)) {
+      this.robot = id;
+      this.only = "";
+      this.shape = "";
+      this.signature = "";
+      this.last = null;
+    }
+    this.refresh();
+  }
+
+  async read() {
+    if (this.busy) {
+      return;
+    }
+    const id = this.robot;
+    this.busy = true;
+    try {
+      const state = await desk.robotState(id);
+      if (this.alive && id === this.robot) {
+        this.show(state, "");
+      }
+    } catch (error) {
+      if (this.alive && id === this.robot) {
+        this.show(null, error.message);
+      }
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  // NOTE: A server without the blocks in the state of a scheme still tells its outputs: the blocks are named
+  // by them then.
+  blocksOf(state) {
+    if (Array.isArray(state.blocks) && state.blocks.length !== 0) {
+      return state.blocks;
+    }
+    const names = [];
+    for (const item of state.ports || []) {
+      const name = item.port.split(".")[0];
+      if (!names.includes(name)) {
+        names.push(name);
+      }
+    }
+    return names.map((name) => ({ name, class: "", conf: [], inputs: [] }));
+  }
+
+  show(state, failure) {
+    const robot = desk.instance(this.robot);
+    if (failure || !state) {
+      this.note.textContent = `Not read: ${failure}`;
+      this.note.classList.add("error");
+      return;
+    }
+    this.last = state;
+    this.note.classList.remove("error");
+    this.note.textContent = state.ready ? `After the tick at ${inspectorClock(state.time)} UTC` :
+      `${robot ? desk.instanceTitle(robot) : "The robot"} is not running`;
+    this.note.title = state.ready ? new Date(state.time).toISOString().replace("T", " ").replace("Z", " UTC") : "";
+    const blocks = this.blocksOf(state);
+    const outputs = new Map();
+    for (const item of state.ports || []) {
+      const [name, , port] = item.port.split(".");
+      outputs.set(name, [...(outputs.get(name) || []), port]);
+    }
+    const shape = JSON.stringify([this.robot, this.only, blocks, [...outputs]]);
+    if (shape !== this.shape) {
+      this.shape = shape;
+      this.build(blocks, outputs);
+    }
+    const values = new Map((state.ports || []).map((item) => [item.port, item.value]));
+    for (const cell of this.cells.values()) {
+      const text = values.has(cell.port) ? inspectorValue(values.get(cell.port)) : "";
+      if (cell.text !== text) {
+        cell.text = text;
+        cell.element.textContent = text;
+        cell.element.title = values.has(cell.port) ? inspectorTip(cell.port, values.get(cell.port)) : "";
+        cell.element.classList.toggle("none", text === "—");
+      }
+    }
+  }
+
+  // NOTE: The table is built again from the state read last: the next reading is up to a second away.
+  reshape() {
+    this.shape = "";
+    if (this.last && this.robot) {
+      this.show(this.last, "");
+    }
+  }
+
+  variantOf(type) {
+    for (const block of synapse.catalog || []) {
+      const variant = block.variants.find((item) => item.type === type);
+      if (variant) {
+        return { block, variant };
+      }
+    }
+    return null;
+  }
+
+  build(blocks, outputs) {
+    hintCard.leave(this.list);
+    this.cells.clear();
+    this.sections.clear();
+    const all = element("option", "", `All Blocks (${blocks.length})`);
+    all.value = "";
+    this.blocks.replaceChildren(all, ...blocks.map((block) => {
+      const option = element("option", "", block.class ? `${block.name} · ${synapseShort(block.class)}` : block.name);
+      option.value = block.name;
+      return option;
+    }));
+    if (this.only && !blocks.some((block) => block.name === this.only)) {
+      this.only = "";
+    }
+    this.blocks.value = this.only;
+    this.blocks.hidden = false;
+    const parts = [];
+    for (const block of blocks) {
+      if (this.only && block.name !== this.only) {
+        continue;
+      }
+      parts.push(this.section(block, outputs.get(block.name) || []));
+    }
+    this.list.replaceChildren(...parts);
+  }
+
+  section(block, outputs) {
+    const known = this.variantOf(block.class);
+    const box = element("div", "inspector-block");
+    box.dataset.block = block.name;
+    const head = element("button", "inspector-head");
+    head.type = "button";
+    const chevron = element("span", "chevron");
+    chevron.append(icon("chevron-right"));
+    head.append(chevron);
+    if (known) {
+      head.append(blockIcon(known.block));
+      hintCard.attach(head, () => blockHint(known.block, "Click folds the block."), "right");
+    }
+    head.append(element("span", "inspector-title", block.name),
+      element("span", "inspector-class", block.class ? synapseShort(block.class) : ""));
+    const rows = element("div", "inspector-rows");
+    const folded = !this.only && this.folded.has(block.name);
+    box.classList.toggle("folded", folded);
+    rows.hidden = folded;
+    head.addEventListener("click", () => {
+      const hidden = !rows.hidden;
+      rows.hidden = hidden;
+      box.classList.toggle("folded", hidden);
+      this.folded[hidden ? "add" : "delete"](block.name);
+    });
+    const types = (list) => new Map(((known && list) || []).map((item) => [item.name, item.type]));
+    for (const item of block.conf || []) {
+      rows.append(this.row("conf", item.name, null, inspectorValue(item.value), `${block.name}.Conf.${item.name}: ` +
+        JSON.stringify(item.value)));
+    }
+    const sources = types(known && known.variant.in);
+    for (const item of block.inputs || []) {
+      const row = this.row("in", item.port, sources.get(item.port), "", "");
+      const value = row.lastChild;
+      if (item.from) {
+        const [name, , port] = item.from.split(".");
+        const link = element("button", "inspector-from", `${name}.${port}`);
+        link.type = "button";
+        link.title = `The input takes the output ${item.from}: click goes to the block ${name}`;
+        link.addEventListener("click", () => this.reveal(name));
+        const cell = element("span", "inspector-cell");
+        value.append(link, cell);
+        this.cells.set(`${block.name}.In.${item.port}`, { port: item.from, element: cell, text: null });
+      } else {
+        value.append(element("span", "inspector-cell none", "not linked"));
+      }
+      rows.append(row);
+    }
+    const results = types(known && known.variant.out);
+    for (const port of outputs) {
+      const row = this.row("out", port, results.get(port), "", "");
+      const cell = element("span", "inspector-cell");
+      row.lastChild.append(cell);
+      this.cells.set(`${block.name}.Out.${port}`, { port: `${block.name}.Out.${port}`, element: cell, text: null });
+      rows.append(row);
+    }
+    if (rows.childElementCount === 0) {
+      rows.append(element("div", "inspector-row none", "No settings, inputs or outputs"));
+    }
+    box.append(head, rows);
+    this.sections.set(block.name, box);
+    return box;
+  }
+
+  // NOTE: A row is a name and a value. An input and an output carry the dot of their port in the color of its
+  // type, as on the scheme: a ring for an input, a full dot for an output; a setting has none.
+  row(kind, name, type, text, title) {
+    const row = element("div", `inspector-row ${kind}`);
+    const label = element("span", "inspector-name");
+    if (kind !== "conf") {
+      const dot = element("span", `inspector-dot ${kind}`);
+      dot.style.setProperty("--tone", type ? synapseTone(type) : "var(--muted)");
+      label.append(dot);
+    }
+    label.append(element("span", "inspector-label", name));
+    label.title = kind === "conf" ? `Setting ${name}` : `${kind === "in" ? "Input" : "Output"} ${name}` +
+      (type ? `: ${synapseShort(type)}` : "");
+    const value = element("span", "inspector-value");
+    if (kind === "conf") {
+      value.textContent = text;
+      value.title = title;
+    }
+    row.append(label, value);
+    return row;
+  }
+
+  reveal(name) {
+    if (this.only && this.only !== name) {
+      this.setOnly("");
+    }
+    const box = this.sections.get(name);
+    if (!box) {
+      return;
+    }
+    this.folded.delete(name);
+    box.classList.remove("folded");
+    box.lastChild.hidden = false;
+    box.scrollIntoView({ block: "nearest" });
+    box.classList.add("flash");
+    setTimeout(() => box.classList.remove("flash"), INSPECTOR_FLASH);
+  }
+
+  setOnly(name) {
+    this.only = name;
+    this.reshape();
+  }
+
+  foldAll(folded) {
+    for (const [name, box] of this.sections) {
+      this.folded[folded ? "add" : "delete"](name);
+      box.classList.toggle("folded", folded);
+      box.lastChild.hidden = folded;
+    }
+  }
+
+  openScheme() {
+    const robot = desk.instance(this.robot);
+    if (!robot) {
+      return;
+    }
+    const cut = robot.robot.indexOf(":");
+    const [kind, name] = [robot.robot.slice(0, cut), robot.robot.slice(cut + 1)];
+    const builtin = kind === "standard" ? synapse.standard.find((item) => item.key === name) : null;
+    if (builtin) {
+      openStandardScheme(builtin.name);
+    } else if (kind === "scheme") {
+      openScheme(name);
+    }
+  }
+
+  dispose() {
+    this.alive = false;
+    clearInterval(this.timer);
+    clearTimeout(this.first);
+    hintCard.leave(this.list);
     this.stop.forEach((stop) => stop());
   }
 }
