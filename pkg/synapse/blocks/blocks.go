@@ -81,6 +81,7 @@ func single(registry *synapse.Registry) error {
 		add[transform.Restore](registry),
 		add[transform.Hann](registry),
 		add[transform.Dip](registry),
+		add[transform.Peak](registry),
 		add[logic.Cross](registry),
 	)
 }

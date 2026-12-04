@@ -2099,6 +2099,13 @@ const scenes = [
       return view.readOnly && !view.copyButton.hidden && view.program() === 'standard:fourier-filter' &&
         [...document.querySelectorAll('.dv-tab')].some((tab) => tab.textContent.includes('Fourier Filter · Test'));
     }, 'the test scheme must open read-only in a tab "Fourier Filter · Test"')) },
+  { group: 'Scheme', name: 'scheme-test-noise',
+    title: 'Test scheme Noise Peaks: the price less the price without noise is the noise, Peak gives its band',
+    run: steps(side('schemes'), standard('Noise Peaks'), keysExpect(() => {
+      const view = views.get('standard:Noise Peaks');
+      const ids = view.graph.getNodes().map((node) => node.getData().id);
+      return view.readOnly && ids.length === 14 && ids.includes('peak') && view.graph.getEdges().length === 17;
+    }, 'the test scheme Noise Peaks must open with its 14 blocks and 17 links')) },
   { group: 'Scheme', name: 'scheme-test-copy', title: 'Copy Scheme: the test scheme Fourier Filter becomes "Fourier Filter copy"',
     run: steps(side('schemes'), standard('Fourier Filter'), (page) => page.locator('.scheme-view .text-button',
       { hasText: 'Copy to My Schemes' }).click(), (page) => page.waitForSelector('dialog[open]'), keysExpect(() =>

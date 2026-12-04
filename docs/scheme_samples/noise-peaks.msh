@@ -1,0 +1,232 @@
+{
+	"blocks": [
+		{
+			"id": "bid",
+			"block": "market.Bid",
+			"type": "market.Bid",
+			"conf": {},
+			"x": 0,
+			"y": 233
+		},
+		{
+			"id": "history",
+			"block": "series.History",
+			"type": "series.History[quote.Point]",
+			"conf": {
+				"Span": "10m",
+				"Capacity": "auto",
+				"Limit": "auto"
+			},
+			"x": 284,
+			"y": 233
+		},
+		{
+			"id": "fourier",
+			"block": "transform.Fourier",
+			"type": "transform.Fourier",
+			"conf": {
+				"Waves": 64,
+				"Grid": "window",
+				"PeriodMin": "auto",
+				"PeriodMax": "auto",
+				"Trend": "ends"
+			},
+			"x": 568,
+			"y": 233
+		},
+		{
+			"id": "filter",
+			"block": "transform.Filter",
+			"type": "transform.Filter",
+			"conf": {
+				"Pass": "lowpass",
+				"Period": "1m",
+				"Upper": "5m",
+				"Order": 2
+			},
+			"x": 852,
+			"y": 233
+		},
+		{
+			"id": "restore",
+			"block": "transform.Restore",
+			"type": "transform.Restore",
+			"conf": {
+				"Points": "auto",
+				"Trend": "auto",
+				"Line": true,
+				"Detail": true,
+				"Delay": false,
+				"Lag": "auto"
+			},
+			"x": 1136,
+			"y": 233
+		},
+		{
+			"id": "noise",
+			"block": "math.Sub",
+			"type": "math.Sub[synapse.Array[quote.Point],synapse.Array[quote.Point]]",
+			"conf": {
+				"B": 0
+			},
+			"x": 1420,
+			"y": 446
+		},
+		{
+			"id": "peak",
+			"block": "transform.Peak",
+			"type": "transform.Peak",
+			"conf": {},
+			"x": 1704,
+			"y": 446
+		},
+		{
+			"id": "upper",
+			"block": "math.Add",
+			"type": "math.Add[synapse.Array[quote.Point],quote.Double]",
+			"conf": {
+				"B": 0
+			},
+			"x": 1988,
+			"y": 297
+		},
+		{
+			"id": "lower",
+			"block": "math.Sub",
+			"type": "math.Sub[synapse.Array[quote.Point],quote.Double]",
+			"conf": {
+				"B": 0
+			},
+			"x": 1988,
+			"y": 446
+		},
+		{
+			"id": "pane",
+			"block": "chart.Pane",
+			"type": "chart.Pane",
+			"conf": {
+				"Title": "Noise"
+			},
+			"x": 1420,
+			"y": 640
+		},
+		{
+			"id": "restored",
+			"block": "chart.Curve",
+			"type": "chart.Curve",
+			"conf": {
+				"Title": "Price without noise",
+				"Points": "auto",
+				"Shown": true
+			},
+			"x": 2272,
+			"y": 148
+		},
+		{
+			"id": "top",
+			"block": "chart.Curve",
+			"type": "chart.Curve",
+			"conf": {
+				"Title": "Upper peak of noise",
+				"Points": "auto",
+				"Shown": true
+			},
+			"x": 2272,
+			"y": 297
+		},
+		{
+			"id": "bottom",
+			"block": "chart.Curve",
+			"type": "chart.Curve",
+			"conf": {
+				"Title": "Lower peak of noise",
+				"Points": "auto",
+				"Shown": true
+			},
+			"x": 2272,
+			"y": 446
+		},
+		{
+			"id": "noisy",
+			"block": "chart.Curve",
+			"type": "chart.Curve",
+			"conf": {
+				"Title": "Noise",
+				"Points": "auto",
+				"Shown": true
+			},
+			"x": 1704,
+			"y": 640
+		}
+	],
+	"links": [
+		{
+			"from": "bid.Out.Bid",
+			"to": "history.In.In"
+		},
+		{
+			"from": "history.Out.Out",
+			"to": "fourier.In.In"
+		},
+		{
+			"from": "fourier.Out.Out",
+			"to": "filter.In.In"
+		},
+		{
+			"from": "filter.Out.Out",
+			"to": "restore.In.Waves"
+		},
+		{
+			"from": "history.Out.Out",
+			"to": "restore.In.In"
+		},
+		{
+			"from": "history.Out.Out",
+			"to": "noise.In.A"
+		},
+		{
+			"from": "restore.Out.Out",
+			"to": "noise.In.B"
+		},
+		{
+			"from": "noise.Out.Out",
+			"to": "peak.In.In"
+		},
+		{
+			"from": "restore.Out.Out",
+			"to": "upper.In.A"
+		},
+		{
+			"from": "peak.Out.Rise",
+			"to": "upper.In.B"
+		},
+		{
+			"from": "restore.Out.Out",
+			"to": "lower.In.A"
+		},
+		{
+			"from": "peak.Out.Fall",
+			"to": "lower.In.B"
+		},
+		{
+			"from": "restore.Out.Out",
+			"to": "restored.In.In"
+		},
+		{
+			"from": "upper.Out.Out",
+			"to": "top.In.In"
+		},
+		{
+			"from": "lower.Out.Out",
+			"to": "bottom.In.In"
+		},
+		{
+			"from": "noise.Out.Out",
+			"to": "noisy.In.In"
+		},
+		{
+			"from": "pane.Out.Pane",
+			"to": "noisy.In.Pane"
+		}
+	]
+}

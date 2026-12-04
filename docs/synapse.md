@@ -241,7 +241,7 @@ points.
 - Everything is counted again from the ring once per ring length (rounding drift), and when
   more than one tick came or left between two runs.
 
-## Hann and Dip
+## Hann, Dip and Peak
 
 - `transform.Hann`: harmonics of a window in (`Fourier` with the grid `window`), the same
   waves weighed by the Hann window out: `V(k) - V(k-1) / 2 - V(k+1) / 2`, the gain of the
@@ -258,6 +258,14 @@ points.
   by `Conf.Depth` dB at least (0: any fall and rise). NaN while there is none, so `Filter`
   passes every wave then. The logic of `minimax.Spectrum.FirstDip`, on any grid and in
   seconds always (`cycles.Dip` gives samples without the clock).
+- `transform.Peak`: a series in (`Array[Point]`), `Mean`, `Rise` and `Fall` (`Double`) out:
+  the mean of the series by time (a point holds its price until the next one, as in
+  `Fourier`; the plain mean when all points have one time), its largest rise over the mean
+  and its largest fall under it (0 or more). NaN while the series is empty; counted again
+  when the series changes. The price less its filtered and restored line (`Sub` of two
+  series) is the noise, and its peaks are the width of the noise around the line: the levels
+  `Restore + Rise` and `Restore - Fall` hold the price between them (as the band of Minimax
+  without its multiplier; `Mul` gives one).
 
 ## Wavelet block
 
@@ -587,6 +595,17 @@ slow waves lifts the waves at the edge of the band 1.3-10 times. A high pass at 
 is limited by `Cycles`: a wave of period `T` remembers `Cycles * T`, shorter than `Lag` for the
 short waves.
 
+### Peaks of the noise
+
+`noise-peaks.msh`: the chain of `fourier-filter.msh` (History 10 min, `Fourier`, a low pass at
+1 min, `Restore`) gives the "Price without noise" over the prices. `Sub` of the two series
+(the History less the restored price, point by point at the times of the History) is the
+noise, drawn in the pane Noise; `Peak` takes its peaks, and `Add` and `Sub` of the restored
+price and `Rise` / `Fall` are the curves "Upper peak of noise" and "Lower peak of noise" over
+the prices. On a slow wave of 5 min and a fast one of 20 s (0.3 points) the noise mean is 0
+and both peaks are 0.27-0.29 points: the part of the fast wave the filter cut, a little more
+at the ends of the window.
+
 ### Filtered price over a window
 
 `fourier-filter.msh`: History (10 min), `Fourier` (grid `window`, 64 harmonics, trend `ends`),
@@ -671,7 +690,9 @@ folder (`synapse.SchemeFileExtension`); a `.json` of that folder opens too.
   `Delay` off; the pane Waves holds both spectra. `wavelet-restore.msh`: Bid, History (20
   min), Wavelet (`Cycles` 8, periods and waves auto: 2 s - 20 min, 162 waves), Restore
   without a filter and without `Detail` (the price from the waves alone, "Price from the
-  waves"); the pane Wavelet holds the spectrum.
+  waves"); the pane Wavelet holds the spectrum. `noise-peaks.msh`: the chain of
+  `fourier-filter.msh`, the noise (History less Restore), its `Peak` and the band of the
+  peaks around the restored price (Peaks of the noise).
 
 The editor in the web UI (`pkg/gui/web/synapse.js`, AntV X6 and dagre in `vendor`):
 
@@ -787,7 +808,7 @@ position as side, volume and price; the tooltip has the whole value.
 - `pkg/synapse/blocks` - registry of all blocks (`NewRegistry`).
 - `pkg/synapse/blocks/<group>` - blocks: `market` (`Bid`, `Ask`, `Tick`: sources, they read
   the tick of the run), `series` (`Bars`, `History`), `average` (`SMA`), `transform`
-  (`Fourier`, `Wavelet`, `Filter`, `Restore`, `Hann`, `Dip`), `logic` (`Cross`), `cycles`
+  (`Fourier`, `Wavelet`, `Filter`, `Restore`, `Hann`, `Dip`, `Peak`), `logic` (`Cross`), `cycles`
   (`Samples`, `Dip`, `Lowpass`, `Noise`: the parts of Minimax), `trade` (`Trade`, `Trail`,
   `Swing`), `math` (`Const`, the blocks of two operands, `Function`), `chart` (`Pane`,
   `Line`, `Curve`, `Spectrum`: the chart of the robot). Blocks import `synapse`; `synapse`

@@ -1233,6 +1233,23 @@ const SYNAPSE_BLOCKS = [
     ],
   },
   {
+    group: 'transform',
+    name: 'Peak',
+    description: 'The largest rise of a series over its mean and its largest fall under it: the peaks of the noise.',
+    variants: [
+      {
+        type: 'transform.Peak',
+        conf: [],
+        in: [{ name: 'In', type: '*synapse.Array[quote.Point]', kind: 'ptr' }],
+        out: [
+          { name: 'Mean', type: 'quote.Double', kind: 'float64' },
+          { name: 'Rise', type: 'quote.Double', kind: 'float64' },
+          { name: 'Fall', type: 'quote.Double', kind: 'float64' },
+        ],
+      },
+    ],
+  },
+  {
     group: 'logic',
     name: 'Cross',
     description: 'The cross of the fast line over the slow one: 1 up, -1 down, 0 between the crosses.',

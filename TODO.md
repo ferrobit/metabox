@@ -6,6 +6,26 @@ The running plan of the current work: every request and every remark found
 on the way goes here first. Done items stay until the next commit, then
 move to the sections below.
 
+### Now: peaks of the noise and the stretch of a block on the chart (2026-12-03)
+
+Asked (2026-12-03 22:03): a block "Pick" that counts the peaks of the noise against its mean:
+History, Fourier or Wavelet, a filter, Restore, the one less the other (a series less a
+series), "the price without the noise". Asked (23:56): a block, History or any other, shows on
+the big chart the stretch its picture is made from ("a square, its name in a corner, or
+stripes"); several variants to choose from.
+
+- [x] `transform.Peak`: a series in, `Mean` (by time), `Rise` and `Fall` out, NaN while empty.
+      `Sub` of two series was there already.
+- [x] Test scheme `docs/scheme_samples/noise-peaks.msh`: the price without noise over the
+      prices, the noise (History less Restore) in the pane Noise, the levels of its peaks
+      around the restored price. Stand: scene `scheme-test-noise`.
+- [ ] The stretch of a pane on the main chart: four mock-ups shown (frame, band, lanes, lanes
+      with a frame and a link on hover; the last one advised), the user picks.
+- [ ] Remark: no switch hides the price itself on a chart (only the restored line is wanted
+      there); asked, no answer yet.
+- [ ] Remark: the main chart of the stand scene `chart-pane-waves` is 211 px high with three
+      panes: the lines of two robots and the prices are hard to tell apart there.
+
 ### Now: palette of blocks in a wide side bar (2026-12-03)
 
 Asked (2026-12-03 13:12): the panel Blocks breaks its layout when the side bar is widened (the

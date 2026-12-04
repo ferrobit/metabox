@@ -915,7 +915,7 @@ func TestNewRegistry_Blocks(t *testing.T) {
 	{
 		registry, err := NewRegistry()
 		require.NoError(t, err)
-		require.Len(t, registry.Classes(), 52)
+		require.Len(t, registry.Classes(), 53)
 		block, err := registry.Create("series.History[quote.Point]")
 		require.NoError(t, err)
 		history, ok := block.(*series.History[synapse.Point])
@@ -928,7 +928,7 @@ func TestNewRegistry_Blocks(t *testing.T) {
 		require.NoError(t, err)
 		catalog, err := registry.Catalog()
 		require.NoError(t, err)
-		require.Len(t, catalog, 34)
+		require.Len(t, catalog, 35)
 		for _, block := range catalog {
 			require.NotEmpty(t, block.Description, block.Name)
 			require.LessOrEqual(t, len(block.Description), 130, block.Name)
@@ -977,58 +977,63 @@ func TestNewRegistry_Blocks(t *testing.T) {
 			catalog[10].Name, catalog[11].Name})
 		require.Equal(t, "*"+catalog[6].Variants[0].Out[0].Type, catalog[10].Variants[0].In[0].Type)
 		require.Equal(t, "*"+catalog[10].Variants[0].Out[0].Type, catalog[11].Variants[0].In[0].Type)
+		require.Equal(t, []string{"transform", "Peak"}, []string{catalog[12].Group, catalog[12].Name})
+		require.Equal(t, "*"+catalog[4].Variants[0].Out[0].Type, catalog[12].Variants[0].In[0].Type)
+		require.Empty(t, catalog[12].Variants[0].Conf)
+		require.Equal(t, []string{"Mean", "Rise", "Fall"}, []string{catalog[12].Variants[0].Out[0].Name,
+			catalog[12].Variants[0].Out[1].Name, catalog[12].Variants[0].Out[2].Name})
 		require.Equal(t, "*"+catalog[11].Variants[0].Out[0].Type, catalog[8].Variants[0].In[1].Type)
-		require.Equal(t, []string{"logic", "Cross"}, []string{catalog[12].Group, catalog[12].Name})
-		require.Equal(t, "*"+catalog[5].Variants[0].Out[0].Type, catalog[12].Variants[0].In[1].Type)
+		require.Equal(t, []string{"logic", "Cross"}, []string{catalog[13].Group, catalog[13].Name})
+		require.Equal(t, "*"+catalog[5].Variants[0].Out[0].Type, catalog[13].Variants[0].In[1].Type)
 		require.Equal(t, []string{"cycles", "Samples", "Dip", "Lowpass", "Noise"},
-			[]string{catalog[13].Group, catalog[13].Name, catalog[14].Name, catalog[15].Name,
-				catalog[16].Name})
-		require.Equal(t, "*"+catalog[2].Variants[0].Out[0].Type, catalog[13].Variants[0].In[0].Type)
+			[]string{catalog[14].Group, catalog[14].Name, catalog[15].Name, catalog[16].Name,
+				catalog[17].Name})
+		require.Equal(t, "*"+catalog[2].Variants[0].Out[0].Type, catalog[14].Variants[0].In[0].Type)
 		require.Equal(t, synapse.CatalogField{Name: "Clock", Type: "cycles.Clock", Kind: "int",
 			Default: []byte(`"clock"`), Factory: []byte(`"clock"`),
-			Choices: []string{"clock", "number"}}, catalog[13].Variants[0].Conf[1])
-		require.Equal(t, `"10m"`, string(catalog[13].Variants[0].Conf[2].Default))
-		require.Equal(t, "*"+catalog[13].Variants[0].Out[0].Type, catalog[14].Variants[0].In[0].Type)
-		require.Equal(t, []string{"fourier", "wavelets"}, catalog[14].Variants[0].Conf[0].Choices)
-		require.Equal(t, "*"+catalog[14].Variants[0].Out[0].Type, catalog[15].Variants[0].In[1].Type)
+			Choices: []string{"clock", "number"}}, catalog[14].Variants[0].Conf[1])
+		require.Equal(t, `"10m"`, string(catalog[14].Variants[0].Conf[2].Default))
+		require.Equal(t, "*"+catalog[14].Variants[0].Out[0].Type, catalog[15].Variants[0].In[0].Type)
+		require.Equal(t, []string{"fourier", "wavelets"}, catalog[15].Variants[0].Conf[0].Choices)
+		require.Equal(t, "*"+catalog[15].Variants[0].Out[0].Type, catalog[16].Variants[0].In[1].Type)
 		require.Equal(t, []string{"bessel", "butterworth", "chebyshev", "none"},
-			catalog[15].Variants[0].Conf[0].Choices)
-		require.Equal(t, "*"+catalog[14].Variants[0].Out[1].Type, catalog[16].Variants[0].In[1].Type)
-		require.Equal(t, "*"+catalog[15].Variants[0].Out[0].Type, catalog[16].Variants[0].In[2].Type)
+			catalog[16].Variants[0].Conf[0].Choices)
+		require.Equal(t, "*"+catalog[15].Variants[0].Out[1].Type, catalog[17].Variants[0].In[1].Type)
+		require.Equal(t, "*"+catalog[16].Variants[0].Out[0].Type, catalog[17].Variants[0].In[2].Type)
 		require.Equal(t, synapse.CatalogField{Name: "Restore", Type: "bool", Kind: "bool",
-			Default: []byte(`true`), Factory: []byte(`true`)}, catalog[16].Variants[0].Conf[1])
-		require.Equal(t, []string{"trade", "Trade", "Trail", "Swing"}, []string{catalog[17].Group,
-			catalog[17].Name, catalog[18].Name, catalog[19].Name})
-		require.Equal(t, "*"+catalog[12].Variants[0].Out[0].Type, catalog[17].Variants[0].In[0].Type)
-		require.Equal(t, "*"+catalog[2].Variants[0].Out[0].Type, catalog[17].Variants[0].In[1].Type)
-		require.Equal(t, "*"+catalog[17].Variants[0].Out[0].Type, catalog[18].Variants[0].In[0].Type)
-		require.Equal(t, "0.1", string(catalog[17].Variants[0].Conf[0].Default))
-		require.Equal(t, "*"+catalog[15].Variants[0].Out[0].Type, catalog[19].Variants[0].In[1].Type)
-		require.Equal(t, "*"+catalog[16].Variants[0].Out[0].Type, catalog[19].Variants[0].In[2].Type)
-		require.Equal(t, []string{"breakout", "return"}, catalog[19].Variants[0].Conf[0].Choices)
-		require.Equal(t, []string{"none", "fixed", "trailing"}, catalog[19].Variants[0].Conf[2].Choices)
-		require.Equal(t, `"trailing"`, string(catalog[19].Variants[0].Conf[5].Default))
-		require.Equal(t, []string{"inside", "opposite", "now"}, catalog[19].Variants[0].Conf[8].Choices)
-		require.Equal(t, []string{"chart", "Spectrum"}, []string{catalog[33].Group, catalog[33].Name})
-		require.Equal(t, "*"+catalog[6].Variants[0].Out[0].Type, catalog[33].Variants[0].In[0].Type)
-		require.Equal(t, "*"+catalog[7].Variants[0].Out[0].Type, catalog[33].Variants[0].In[0].Type)
-		require.Empty(t, catalog[33].Variants[0].Out)
-		require.Len(t, catalog[33].Variants[0].Conf, 2)
-		require.Equal(t, []string{"Shown", "true"}, []string{catalog[33].Variants[0].Conf[1].Name,
-			string(catalog[33].Variants[0].Conf[1].Default)})
-		require.Equal(t, []bool{false, true, true}, []bool{catalog[33].Variants[0].In[0].Optional,
-			catalog[33].Variants[0].In[1].Optional, catalog[33].Variants[0].In[2].Optional})
-		require.Equal(t, "*"+catalog[30].Variants[0].Out[0].Type, catalog[33].Variants[0].In[1].Type)
-		require.Equal(t, "*"+catalog[14].Variants[0].Out[0].Type, catalog[33].Variants[0].In[2].Type)
-		require.Equal(t, "Line", catalog[31].Name)
-		require.Equal(t, "*"+catalog[5].Variants[0].Out[0].Type, catalog[31].Variants[0].In[0].Type)
-		require.Equal(t, `""`, string(catalog[31].Variants[0].Conf[0].Factory))
-		require.Equal(t, "*"+catalog[30].Variants[0].Out[0].Type, catalog[31].Variants[0].In[1].Type)
+			Default: []byte(`true`), Factory: []byte(`true`)}, catalog[17].Variants[0].Conf[1])
+		require.Equal(t, []string{"trade", "Trade", "Trail", "Swing"}, []string{catalog[18].Group,
+			catalog[18].Name, catalog[19].Name, catalog[20].Name})
+		require.Equal(t, "*"+catalog[13].Variants[0].Out[0].Type, catalog[18].Variants[0].In[0].Type)
+		require.Equal(t, "*"+catalog[2].Variants[0].Out[0].Type, catalog[18].Variants[0].In[1].Type)
+		require.Equal(t, "*"+catalog[18].Variants[0].Out[0].Type, catalog[19].Variants[0].In[0].Type)
+		require.Equal(t, "0.1", string(catalog[18].Variants[0].Conf[0].Default))
+		require.Equal(t, "*"+catalog[16].Variants[0].Out[0].Type, catalog[20].Variants[0].In[1].Type)
+		require.Equal(t, "*"+catalog[17].Variants[0].Out[0].Type, catalog[20].Variants[0].In[2].Type)
+		require.Equal(t, []string{"breakout", "return"}, catalog[20].Variants[0].Conf[0].Choices)
+		require.Equal(t, []string{"none", "fixed", "trailing"}, catalog[20].Variants[0].Conf[2].Choices)
+		require.Equal(t, `"trailing"`, string(catalog[20].Variants[0].Conf[5].Default))
+		require.Equal(t, []string{"inside", "opposite", "now"}, catalog[20].Variants[0].Conf[8].Choices)
+		require.Equal(t, []string{"chart", "Spectrum"}, []string{catalog[34].Group, catalog[34].Name})
+		require.Equal(t, "*"+catalog[6].Variants[0].Out[0].Type, catalog[34].Variants[0].In[0].Type)
+		require.Equal(t, "*"+catalog[7].Variants[0].Out[0].Type, catalog[34].Variants[0].In[0].Type)
+		require.Empty(t, catalog[34].Variants[0].Out)
+		require.Len(t, catalog[34].Variants[0].Conf, 2)
+		require.Equal(t, []string{"Shown", "true"}, []string{catalog[34].Variants[0].Conf[1].Name,
+			string(catalog[34].Variants[0].Conf[1].Default)})
+		require.Equal(t, []bool{false, true, true}, []bool{catalog[34].Variants[0].In[0].Optional,
+			catalog[34].Variants[0].In[1].Optional, catalog[34].Variants[0].In[2].Optional})
+		require.Equal(t, "*"+catalog[31].Variants[0].Out[0].Type, catalog[34].Variants[0].In[1].Type)
+		require.Equal(t, "*"+catalog[15].Variants[0].Out[0].Type, catalog[34].Variants[0].In[2].Type)
+		require.Equal(t, "Line", catalog[32].Name)
+		require.Equal(t, "*"+catalog[5].Variants[0].Out[0].Type, catalog[32].Variants[0].In[0].Type)
+		require.Equal(t, `""`, string(catalog[32].Variants[0].Conf[0].Factory))
+		require.Equal(t, "*"+catalog[31].Variants[0].Out[0].Type, catalog[32].Variants[0].In[1].Type)
 		require.Equal(t, []string{"chart", "Pane", "Line", "Curve", "Spectrum"},
-			[]string{catalog[30].Group, catalog[30].Name, catalog[31].Name, catalog[32].Name,
-				catalog[33].Name})
-		require.Equal(t, "*"+catalog[9].Variants[0].Out[0].Type, catalog[32].Variants[0].In[0].Type)
-		require.Equal(t, "*"+catalog[30].Variants[0].Out[0].Type, catalog[32].Variants[0].In[1].Type)
+			[]string{catalog[31].Group, catalog[31].Name, catalog[32].Name, catalog[33].Name,
+				catalog[34].Name})
+		require.Equal(t, "*"+catalog[9].Variants[0].Out[0].Type, catalog[33].Variants[0].In[0].Type)
+		require.Equal(t, "*"+catalog[31].Variants[0].Out[0].Type, catalog[33].Variants[0].In[1].Type)
 		require.Equal(t, []string{"transform", "Filter", "Restore"}, []string{catalog[8].Group,
 			catalog[8].Name, catalog[9].Name})
 		require.Equal(t, "*"+catalog[6].Variants[0].Out[0].Type, catalog[8].Variants[0].In[0].Type)
@@ -1036,20 +1041,20 @@ func TestNewRegistry_Blocks(t *testing.T) {
 			catalog[8].Variants[0].Conf[0].Choices)
 		require.Equal(t, "*"+catalog[8].Variants[0].Out[0].Type, catalog[9].Variants[0].In[0].Type)
 		require.Equal(t, "*"+catalog[4].Variants[0].Out[0].Type, catalog[9].Variants[0].In[1].Type)
-		require.Equal(t, []string{"math", "Const", "Add", "Function"}, []string{catalog[20].Group,
-			catalog[20].Name, catalog[21].Name, catalog[29].Name})
+		require.Equal(t, []string{"math", "Const", "Add", "Function"}, []string{catalog[21].Group,
+			catalog[21].Name, catalog[22].Name, catalog[30].Name})
 		require.Equal(t, []string{"math.Add[synapse.Array[quote.Point],quote.Double]",
 			"math.Add[quote.Double,quote.Double]",
 			"math.Add[synapse.Array[quote.Point],synapse.Array[quote.Point]]"},
-			[]string{catalog[21].Variants[0].Type, catalog[21].Variants[1].Type,
-				catalog[21].Variants[2].Type})
-		require.Equal(t, "*"+catalog[4].Variants[0].Out[0].Type, catalog[21].Variants[0].In[0].Type)
-		require.Equal(t, "*"+catalog[20].Variants[0].Out[0].Type, catalog[21].Variants[0].In[1].Type)
-		require.Equal(t, "1", string(catalog[23].Variants[0].Conf[0].Default))
-		require.Len(t, catalog[29].Variants, 2)
-		require.Equal(t, `"abs"`, string(catalog[29].Variants[0].Conf[0].Default))
-		require.Len(t, catalog[29].Variants[0].Conf[0].Choices, 17)
-		require.Equal(t, "math.Function[quote.Double]", catalog[29].Variants[1].Type)
+			[]string{catalog[22].Variants[0].Type, catalog[22].Variants[1].Type,
+				catalog[22].Variants[2].Type})
+		require.Equal(t, "*"+catalog[4].Variants[0].Out[0].Type, catalog[22].Variants[0].In[0].Type)
+		require.Equal(t, "*"+catalog[21].Variants[0].Out[0].Type, catalog[22].Variants[0].In[1].Type)
+		require.Equal(t, "1", string(catalog[24].Variants[0].Conf[0].Default))
+		require.Len(t, catalog[30].Variants, 2)
+		require.Equal(t, `"abs"`, string(catalog[30].Variants[0].Conf[0].Default))
+		require.Len(t, catalog[30].Variants[0].Conf[0].Choices, 17)
+		require.Equal(t, "math.Function[quote.Double]", catalog[30].Variants[1].Type)
 		block, err := registry.Create("transform.Wavelet")
 		require.NoError(t, err)
 		require.Equal(t, transform.TrendFit, block.(*transform.Wavelet).Conf.Trend)
@@ -1351,6 +1356,42 @@ func TestParseScheme_Samples(t *testing.T) {
 		require.Equal(t, uint64(2399), restored.Get(0).Time.Microsecond()/quote.MaxMicrosecond)
 		require.Less(t, worst, 0.00004)
 		require.Less(t, math.Sqrt(sum/float64(restored.Length())), 0.00002)
+	}
+	{
+		data, err := os.ReadFile("../../../docs/scheme_samples/noise-peaks.msh")
+		require.NoError(t, err)
+		engine, err := synapse.NewEngine(registry, *synapse.ParseScheme(registry, data).Scheme)
+		require.NoError(t, err)
+		picture := &testPicture{}
+		require.NoError(t, engine.Init(synapse.Init{Settings: robot.Settings{Timeframe: 5,
+			Chart: picture}}))
+		defer engine.Free()
+		panes := make([]string, 0, len(picture.plots))
+		for _, plot := range picture.plots {
+			panes = append(panes, plot.Pane)
+		}
+		require.ElementsMatch(t, []string{"", "", "", "Noise"}, panes)
+		find := func(id string) synapse.Block {
+			block, ok := engine.Find(id)
+			require.True(t, ok, id)
+			return block
+		}
+		restored := &find("restore").(*transform.Restore).Out.Out
+		peak := find("peak").(*transform.Peak)
+		upper := &find("upper").(*blockmath.Add[synapse.Array[synapse.Point], synapse.Double]).Out.Out
+		lower := &find("lower").(*blockmath.Sub[synapse.Array[synapse.Point], synapse.Double]).Out.Out
+		for second := range uint64(1800) {
+			require.NoError(t, engine.Run(testTick(second, synapse.Double(price(float64(second), 1,
+				1)))))
+		}
+		noise := 0.0003 * (1 - gain(20))
+		require.InDelta(t, 0, float64(peak.Out.Mean), 0.000002)
+		require.InDelta(t, noise, float64(peak.Out.Rise), 0.00003)
+		require.InDelta(t, noise, float64(peak.Out.Fall), 0.00003)
+		require.InDelta(t, float64(restored.Last().Price+peak.Out.Rise), float64(upper.Last().Price),
+			1e-12)
+		require.InDelta(t, float64(restored.Last().Price-peak.Out.Fall), float64(lower.Last().Price),
+			1e-12)
 	}
 }
 

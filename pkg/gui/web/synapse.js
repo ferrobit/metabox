@@ -115,6 +115,7 @@ const SYNAPSE_ICONS = {
   "transform.Restore": { text: "Σ" },
   "transform.Hann": { path: "M1.5 12.5 C5.5 12.5 5.5 3.5 8 3.5 S10.5 12.5 14.5 12.5" },
   "transform.Dip": { path: SYNAPSE_DIP },
+  "transform.Peak": { path: "M1.5 2.5 H14.5 M1.5 13.5 H14.5 M1.5 8 L4 6 L6 10.5 L8 2.5 L10 13.5 L12 6.5 L14.5 9" },
   "logic.Cross": { path: "M1.5 12 C6 12 10 4 14.5 4 M1.5 4 C6 4 10 12 14.5 12" },
   "cycles.Samples": { path: "M1.5 13.5 H14.5 M3.5 13.5 V8 M6.5 13.5 V4.5 M9.5 13.5 V7 M12.5 13.5 V3" },
   "cycles.Dip": { path: SYNAPSE_DIP },

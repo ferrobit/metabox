@@ -609,6 +609,67 @@ func TestPass_MarshalText(t *testing.T) {
 	}
 }
 
+func TestPeak_Run(t *testing.T) {
+	{
+		peak := &Peak{}
+		testCheck(t, peak, "unexpected <nil> input 'In'")
+		points, err := synapse.NewArray[synapse.Point](8)
+		require.NoError(t, err)
+		peak.In.In = &points
+		require.NoError(t, peak.Init(&synapse.Init{}))
+		require.NoError(t, peak.Run())
+		require.True(t, math.IsNaN(float64(peak.Out.Mean)))
+		require.True(t, math.IsNaN(float64(peak.Out.Rise)))
+		require.True(t, math.IsNaN(float64(peak.Out.Fall)))
+		points.Push(makePoint(5000000, 1.5))
+		require.NoError(t, peak.Run())
+		require.Equal(t, [3]synapse.Double{1.5, 0, 0},
+			[3]synapse.Double{peak.Out.Mean, peak.Out.Rise, peak.Out.Fall})
+		for _, point := range []synapse.Point{makePoint(6000000, 3.5), makePoint(8000000, 0.5),
+			makePoint(9000000, 2.5)} {
+			points.Push(point)
+		}
+		require.NoError(t, peak.Run())
+		require.Equal(t, [3]synapse.Double{2.25, 1.25, 1.75},
+			[3]synapse.Double{peak.Out.Mean, peak.Out.Rise, peak.Out.Fall})
+		peak.Out.Rise = 0
+		require.NoError(t, peak.Run())
+		require.Equal(t, synapse.Double(0), peak.Out.Rise)
+		points.Reset()
+		require.NoError(t, peak.Run())
+		require.True(t, math.IsNaN(float64(peak.Out.Mean)))
+		peak.Free()
+		require.True(t, math.IsNaN(float64(peak.Out.Fall)))
+		require.Equal(t, uint64(0), peak.version)
+	}
+	{
+		points, err := synapse.NewArray[synapse.Point](4)
+		require.NoError(t, err)
+		points.Push(makePoint(1000000, 1))
+		points.Push(makePoint(1000000, 4))
+		peak := &Peak{}
+		peak.In.In = &points
+		require.NoError(t, peak.Init(&synapse.Init{}))
+		require.NoError(t, peak.Run())
+		require.Equal(t, [3]synapse.Double{2.5, 1.5, 1.5},
+			[3]synapse.Double{peak.Out.Mean, peak.Out.Rise, peak.Out.Fall})
+	}
+	{
+		points, err := synapse.NewArray[synapse.Point](600)
+		require.NoError(t, err)
+		for second := range uint64(600) {
+			points.Push(makePoint(second*1000000, 0.0001+0.0003*math.Sin(2*math.Pi*float64(second)/60)))
+		}
+		peak := &Peak{}
+		peak.In.In = &points
+		require.NoError(t, peak.Init(&synapse.Init{}))
+		require.NoError(t, peak.Run())
+		require.InDelta(t, 0.0001, float64(peak.Out.Mean), 0.000002)
+		require.InDelta(t, 0.0003, float64(peak.Out.Rise), 0.000002)
+		require.InDelta(t, 0.0003, float64(peak.Out.Fall), 0.000002)
+	}
+}
+
 func TestRestore_Init(t *testing.T) {
 	init := &synapse.Init{}
 	waves := makeWaves(t, 3)
