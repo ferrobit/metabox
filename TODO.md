@@ -6,6 +6,19 @@ The running plan of the current work: every request and every remark found
 on the way goes here first. Done items stay until the next commit, then
 move to the sections below.
 
+### Now: short README and GitHub social preview (2026-12-05)
+
+Asked (2026-12-05 14:36): a very short README, "one page", and a social preview picture for
+GitHub.
+
+- [x] `README.md`: one page: what MetaBox is, five features, the make commands, links to `docs/`.
+- [x] `docs/assets/social-preview.png`: 1280x640, 290 KB: the name, one line about the program,
+      the desk (scene `main-desk`) and a scheme (scene `scheme-page`) shot by
+      `scripts/uishots.js`; it is also the picture at the top of the README.
+- [ ] Remark: the picture is put together by hand (an HTML page over two shots of the stand);
+      after a big change of the interface it has to be redrawn, a `make` target could do it.
+- [ ] Remark: GitHub takes the picture only by hand: Settings, Social preview, Edit.
+
 ### Now: demo terminals of MetaTrader are real emulators (2026-12-05)
 
 Asked (2026-12-05 05:44): attach our robots to the trade emulator of the demo, "now it is
