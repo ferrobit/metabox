@@ -55,6 +55,7 @@ Asked (2026-12-05 05:59): make AGENTS.md much shorter, "not a single extra lette
 
 - [x] AGENTS.md from 122 lines (7471 characters) to 80 (3879): the same rules in short lines,
       no repeats; generated files are known by their first line, not listed.
+- [x] Leftover worktrees and branches claude/* removed; make prune does it after every commit.
 
 ### Now: the noise itself, its level and the inspector of a scheme (2026-12-04)
 

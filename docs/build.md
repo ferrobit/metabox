@@ -7,7 +7,7 @@ How `make` builds, checks, commits and pushes the project. The rules for agents 
 
 - `make` (`all`) builds everything, so one run shows whether the whole project builds: `prepare`,
   `mql5` (generators and `format`), `samples`, `metabox`, `metabox.exe`, `mt5expert`, `ex5`,
-  `textwidth`, `commit`. A new generator or build target goes into `all` too.
+  `textwidth`, `commit`, `prune`. A new generator or build target goes into `all` too.
 - Checks (`test`, `shots`, `deskcheck`, `lint`, `textwidth`) and long runs (`stress`, `profile`)
   are targets of their own; `textwidth` also runs in `all`, before `commit`.
 - `make lint` runs golangci-lint (built with a Go not older than go.mod's) and shows every issue
@@ -88,7 +88,7 @@ How `make` builds, checks, commits and pushes the project. The rules for agents 
 
 ## Commits
 
-- The phony target `commit`, the last step of `all`, runs after `metabox`, `metabox.exe`,
+- The phony target `commit`, the step of `all` before `prune`, runs after `metabox`, `metabox.exe`,
   `mt5expert` and `textwidth`. If `scripts/commit.txt` exists, it runs `git add -A`,
   `git commit -F scripts/commit.txt` and deletes the file.
 - A change inside a library of `lib/` (`lib/go-series`, `lib/go-setjmp`, each its own git
@@ -100,6 +100,10 @@ How `make` builds, checks, commits and pushes the project. The rules for agents 
   files and folders). The target `prepare`, the first dependency of `all` and of every build,
   generator and `test` target, runs it with `bash -e` from the project root and deletes it; the
   build starts only after that. A failed command stops `make` and keeps the file.
+- `make prune`, the last step of `all` (after the commit and push) or alone, cleans up after
+  Claude sessions: it removes the worktrees of `.claude/worktrees` older than two hours (but the
+  one make runs in) and the `claude/*` branches merged into HEAD. Nothing is lost: a worktree
+  with changes (in a submodule too) or an unmerged branch stays, and the step never fails.
 
 ## Pushes
 

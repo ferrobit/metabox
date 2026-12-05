@@ -55,7 +55,9 @@ LIVE := $(if $(filter 1,$(V)),,$(TERMINAL))
 SAY := MAKE_VERBOSE=$(V) MAKE_COLOR=$(COLOR) MAKE_LIVE=$(LIVE) MAKE_BUILD_NAME=$(BUILD_NAME) \
 	MAKE_REPO_LIST=$(REPO_LIST) && source scripts/makefile.sh &&
 
+# NOTE: `prune` runs from the recipe, so it is the last step even with `make -j`.
 all: prepare mql5 samples metabox metabox.exe mt5expert mt5run ex5 textwidth commit
+	@$(MAKE) --no-print-directory prune
 	@$(SAY) ok "Everything is built in $(BUILD_NAME)"
 
 prepare:
@@ -105,6 +107,11 @@ commit: metabox metabox.exe mt5expert mt5run ex5 textwidth
 	@if [ -f $(PUSH_PENDING) ]; then \
 		$(MAKE) --no-print-directory push && rm -f $(PUSH_PENDING); \
 	fi
+
+# NOTE: Removes the worktrees of .claude/worktrees older than two hours and the claude/* branches
+# merged into HEAD; git keeps what has changes or is not merged (`prune` in scripts/makefile.sh).
+prune:
+	@$(SAY) run "Remove old worktrees and merged branches" prune
 
 push:
 	@$(SAY) for library in $(LIBRARIES); do \
@@ -258,6 +265,6 @@ vendor:
 	@$(SAY) run "Vendor the modules" $(GO) mod vendor
 
 .PHONY: all prepare metabox metabox.exe commit push run serve mql5 format ex5 mt5expert mt5run mt5 \
-	dist lint \
+	prune dist lint \
 	test shots deskcheck samples textwidth \
 	stress profile clean tidy vendor

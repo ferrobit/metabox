@@ -64,6 +64,8 @@ Rules for agents. How things work: `docs/`.
 - Message, English: subject up to 65 characters, empty line, short body wrapped at 74.
 - Library of `lib/`: its own `scripts/commit.<library>.txt`.
 - rm, mv you can't run: append to `scripts/commit.run`, one idempotent command a line.
+- Clean up after yourself; `make prune` (last step of `all`) removes old `.claude/worktrees` and
+  merged `claude/*` branches.
 
 ## Stands
 
@@ -78,3 +80,4 @@ Rules for agents. How things work: `docs/`.
 - Text is dictated: read by meaning.
 - Own mistake: one line at once, with the fix.
 - Temporary output: `/tmp`.
+- Time every operation (`time`, clock); report each with its duration.

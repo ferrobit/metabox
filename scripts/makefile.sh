@@ -539,3 +539,58 @@ textwidth() {
 	fi
 	return $found
 }
+
+# prune: removes the worktrees of ended Claude sessions, the folders of <repo>/.claude/worktrees
+# whose `.git` file is older than 120 minutes, except the one make runs in; then the `claude/*`
+# branches merged into HEAD. Prints `<N> worktrees, <M> branches removed`.
+# NOTE: Nothing is lost: git keeps a worktree with changes and a branch that is checked out or not
+# merged, and such an item just stays, so prune never fails the build. Git removes a worktree with
+# submodules only with --force; prune forces it only when `holdsnothing` says so.
+prune() {
+	local common root here path branch worktrees=0 branches=0
+	if ! common=$(git rev-parse --path-format=absolute --git-common-dir 2> /dev/null); then
+		echo "Not a git repository, nothing to remove"
+		return 0
+	fi
+	root=$(dirname "$common")
+	here=$(git rev-parse --show-toplevel)
+	for path in "$root"/.claude/worktrees/*/; do
+		path=${path%/}
+		if [ "$path" = "$here" ] ||
+			[ -z "$(find "$path/.git" -maxdepth 0 -mmin +120 2> /dev/null)" ]; then
+			continue
+		fi
+		if git worktree remove "$path" > /dev/null 2>&1 ||
+			{ holdsnothing "$root" "$path" 2> /dev/null &&
+				git worktree remove --force "$path" > /dev/null 2>&1; }; then
+			worktrees=$((worktrees + 1))
+		fi
+	done
+	git worktree prune > /dev/null 2>&1
+	while IFS= read -r branch; do
+		if git branch -q -d "$branch" > /dev/null 2>&1; then
+			branches=$((branches + 1))
+		fi
+	done < <(git for-each-ref --merged HEAD --format='%(refname:short)' refs/heads/claude/)
+	echo "$worktrees worktrees, $branches branches removed"
+	return 0
+}
+
+# holdsnothing <root> <worktree>: tells whether <worktree> holds nothing that is not elsewhere: no
+# changed or new file, every submodule clean, its HEAD and branches commits of the same submodule
+# of <root>.
+holdsnothing() {
+	local root=$1 path=$2 status modules module commits commit
+	status=$(git -C "$path" status --porcelain --untracked-files=all --ignore-submodules=none) &&
+		[ -z "$status" ] || return 1
+	modules=$(git -C "$path" submodule --quiet foreach 'echo "$sm_path"') || return 1
+	for module in $modules; do
+		status=$(git -C "$path/$module" status --porcelain --untracked-files=all) &&
+			[ -z "$status" ] || return 1
+		commits=$(git -C "$path/$module" rev-parse HEAD &&
+			git -C "$path/$module" for-each-ref --format='%(objectname)' refs/heads) || return 1
+		for commit in $commits; do
+			git -C "$root/$module" cat-file -e "$commit^{commit}" 2> /dev/null || return 1
+		done
+	done
+}
