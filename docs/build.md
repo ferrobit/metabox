@@ -101,9 +101,10 @@ How `make` builds, checks, commits and pushes the project. The rules for agents 
   generator and `test` target, runs it with `bash -e` from the project root and deletes it; the
   build starts only after that. A failed command stops `make` and keeps the file.
 - `make prune`, the last step of `all` (after the commit and push) or alone, cleans up after
-  Claude sessions: it removes the worktrees of `.claude/worktrees` older than two hours (but the
-  one make runs in) and the `claude/*` branches merged into HEAD. Nothing is lost: a worktree
-  with changes (in a submodule too) or an unmerged branch stays, and the step never fails.
+  Claude sessions: it removes the worktrees of `.claude/worktrees` older than two hours and the
+  `claude/*` branches merged into HEAD. Nothing is lost: a worktree with changes (in a submodule
+  too), one a process works in (a running session) and an unmerged branch stay; the step never
+  fails.
 
 ## Pushes
 

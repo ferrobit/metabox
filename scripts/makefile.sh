@@ -541,8 +541,9 @@ textwidth() {
 }
 
 # prune: removes the worktrees of ended Claude sessions, the folders of <repo>/.claude/worktrees
-# whose `.git` file is older than 120 minutes, except the one make runs in; then the `claude/*`
-# branches merged into HEAD. Prints `<N> worktrees, <M> branches removed`.
+# whose `.git` file is older than 120 minutes, except the one make runs in and those a process
+# works in (`inuse`); then the `claude/*` branches merged into HEAD. Prints
+# `<N> worktrees, <M> branches removed`.
 # NOTE: Nothing is lost: git keeps a worktree with changes and a branch that is checked out or not
 # merged, and such an item just stays, so prune never fails the build. Git removes a worktree with
 # submodules only with --force; prune forces it only when `holdsnothing` says so.
@@ -557,7 +558,7 @@ prune() {
 	for path in "$root"/.claude/worktrees/*/; do
 		path=${path%/}
 		if [ "$path" = "$here" ] ||
-			[ -z "$(find "$path/.git" -maxdepth 0 -mmin +120 2> /dev/null)" ]; then
+			[ -z "$(find "$path/.git" -maxdepth 0 -mmin +120 2> /dev/null)" ] || inuse "$path"; then
 			continue
 		fi
 		if git worktree remove "$path" > /dev/null 2>&1 ||
@@ -593,4 +594,19 @@ holdsnothing() {
 			git -C "$root/$module" cat-file -e "$commit^{commit}" 2> /dev/null || return 1
 		done
 	done
+}
+
+# inuse <folder>: tells whether a process of the user works in <folder>: its current folder is
+# <folder> or one inside it, as a running Claude session in its worktree.
+inuse() {
+	local link folder
+	for link in /proc/[0-9]*/cwd; do
+		folder=$(readlink "$link" 2> /dev/null) || continue
+		case $folder/ in
+		"$1"/*)
+			return 0
+			;;
+		esac
+	done
+	return 1
 }
