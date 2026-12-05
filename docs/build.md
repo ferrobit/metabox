@@ -44,6 +44,10 @@ How `make` builds, checks, commits and pushes the project. The rules for agents 
   MetaEditor itself) equals `../metabox-build/mql5/mql.md5` of the last successful build. A new
   kind of file an MQL program reads at compile time (`#resource`, an include outside
   `pkg/ports/mql5`) goes into `scripts/mql.depends`.
+- Without a screen (no `DISPLAY`, no `WAYLAND_DISPLAY`: a server, a container without a graphics
+  card) MetaEditor runs in the background on a virtual screen of Xvfb (`xvfbstart` of
+  `scripts/makefile.sh`, 1280x1024x24, `XVFB_SCREEN`); `XVFB=auto` is the default, `XVFB=yes`
+  always takes Xvfb, `XVFB=no` never.
 
 ## MetaTrader 5 (`make mt5`)
 
@@ -68,6 +72,10 @@ How `make` builds, checks, commits and pushes the project. The rules for agents 
   `-expert`, `-input name=value` start another expert, `mt5run -h` tells all flags.
 - A running terminal ignores a new config, so mt5run does not start a terminal that already runs
   (it looks into `/proc` on Linux). `make` builds `../metabox-build/mt5run` and `mt5run.exe`.
+- In a Wine prefix without a screen MetaEditor compiles in the background on a virtual screen of
+  Xvfb (`xvfb-run -a`, 1280x1024x24, flag `-xvfb`, `xvfb-run` by default only without a screen);
+  `-xvfb ''` shows its window. The terminal is never started without a screen: it shows on the
+  screen of the session.
 
 ## Distribution (`make dist`)
 
@@ -83,8 +91,9 @@ How `make` builds, checks, commits and pushes the project. The rules for agents 
 ## Output of make
 
 - `make` prints one line per step. On a terminal it is the same line: a blue `▶ <step> …` while
-  the step runs, then `✔ <step> · <N>s · <result>` in the default color in its place: the result
-  (the built file and its size, or the one-line summary a generator prints) is gray.
+  the step runs, then `✔ <step> · <N>s · <result>` in its place: the step white, the time blue,
+  the rest gray (the result is the built file and its size, or the one-line summary a generator
+  prints).
 - A step that wrote to the standard error is a yellow `⚠` with those remarks under it; a failed
   one is a red `✘` with its output.
 - A new target calls the functions of `scripts/makefile.sh` (`run`, `stream`, `start`, `stop`)

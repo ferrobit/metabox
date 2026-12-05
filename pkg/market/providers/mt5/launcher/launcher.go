@@ -22,6 +22,7 @@ type Installation struct {
 	Terminal string
 	Editor   string
 	Data     string
+	Screen   string
 	Portable bool
 }
 
@@ -41,6 +42,8 @@ const (
 	EditorName   = "MetaEditor64.exe"
 	OriginName   = "origin.txt"
 	DefaultWine  = "wine"
+	Xvfb         = "xvfb-run"
+	ScreenSize   = "1280x1024x24"
 )
 
 var winePrefixes = []string{".wine", ".wine*", ".mt5", ".local/share/wineprefixes/*",

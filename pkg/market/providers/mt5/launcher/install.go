@@ -138,7 +138,7 @@ func (self Installation) Compile(program string) ([]string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), CompileTimeout)
 	defer cancel()
 	root := self.WindowsPath(self.MQL5())
-	command := self.command(ctx, self.Editor, "/compile:"+self.WindowsPath(program),
+	command := self.command(ctx, self.Screen, self.Editor, "/compile:"+self.WindowsPath(program),
 		"/include:"+root, "/log")
 	var exitError *exec.ExitError
 	// NOTE: MetaEditor exits with the number of compiled files; the log tells the result.
@@ -158,12 +158,28 @@ func (self Installation) MQL5() string {
 	return folderOf(self.Data, "MQL5")
 }
 
-func (self Installation) command(ctx context.Context, program string,
+func (self Installation) command(ctx context.Context, screen, program string,
 	arguments ...string) *exec.Cmd {
-	if self.Wine == "" {
-		return exec.CommandContext(ctx, program, arguments...)
+	if self.Wine != "" {
+		program, arguments = self.Wine, append([]string{program}, arguments...)
 	}
-	result := exec.CommandContext(ctx, self.Wine, append([]string{program}, arguments...)...)
-	result.Env = append(os.Environ(), "WINEPREFIX="+self.Prefix, "WINEDEBUG=-all")
+	// NOTE: xvfb-run starts a virtual screen of Xvfb and stops it when the program ends.
+	if screen != "" {
+		program, arguments = screen, append([]string{"-a", "-s", "-screen 0 " + ScreenSize,
+			program}, arguments...)
+	}
+	result := exec.CommandContext(ctx, program, arguments...)
+	if self.Wine != "" {
+		result.Env = append(os.Environ(), "WINEPREFIX="+self.Prefix, "WINEDEBUG=-all")
+	}
+	// NOTE: A timeout stops xvfb-run with Xvfb and Wine, not xvfb-run alone. Xvfb has no GPU, so
+	// Mesa draws in software without warnings about DRI2 and DRI3.
+	if screen != "" {
+		killGroup(result)
+		if result.Env == nil {
+			result.Env = os.Environ()
+		}
+		result.Env = append(result.Env, "LIBGL_ALWAYS_SOFTWARE=1", "EGL_LOG_LEVEL=fatal")
+	}
 	return result
 }

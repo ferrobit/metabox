@@ -41,6 +41,21 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+func TestDefaultScreen_Display(t *testing.T) {
+	screens := map[string]string{}
+	require.Equal(t, launcher.Xvfb, defaultScreen(func(name string) string {
+		return screens[name]
+	}))
+	screens["DISPLAY"] = ":0"
+	require.Empty(t, defaultScreen(func(name string) string {
+		return screens[name]
+	}))
+	screens["DISPLAY"], screens["WAYLAND_DISPLAY"] = "", "wayland-0"
+	require.Empty(t, defaultScreen(func(name string) string {
+		return screens[name]
+	}))
+}
+
 func TestExpertInputs_Forms(t *testing.T) {
 	{
 		line := commandLine{expert: "metabox/remote", server: "0.0.0.0:7500", port: 7501,
@@ -165,7 +180,7 @@ func TestRun_Start(t *testing.T) {
 	ctx := context.Background()
 	systems, folder, data := makeFake(t)
 	sources := makeSources(t)
-	arguments := []string{"-wine", os.Args[0], "-sources", sources}
+	arguments := []string{"-wine", os.Args[0], "-xvfb", "", "-sources", sources}
 	t.Setenv("MT5RUN_FAKE", "ok")
 	{
 		var output bytes.Buffer
@@ -185,6 +200,16 @@ func TestRun_Start(t *testing.T) {
 		require.Contains(t, output.String(), "1 MQL5 programs are up to date\n")
 	}
 	{
+		writeFile(t, filepath.Join(sources, "experts", "metabox", "remote.mq5"), "int w;\n")
+		var output bytes.Buffer
+		require.Equal(t, 0, run(ctx, []string{"-wine", os.Args[0], "-xvfb", os.Args[0], "-sources",
+			sources, "-detach", "start"}, &output, &bytes.Buffer{}, systems))
+		require.Contains(t, output.String(), "   MetaEditor: in the background on Xvfb 1280x1024x24\n")
+		require.Contains(t, output.String(), "compiled "+filepath.Join("Experts", "metabox",
+			"remote.mq5"))
+		require.Contains(t, output.String(), "started terminal64.exe")
+	}
+	{
 		server, port := freePort(t), freePort(t)
 		output, done := listen(t, append(arguments, "-server", "127.0.0.1:"+strconv.Itoa(server),
 			"-port", strconv.Itoa(port), "start"), systems)
@@ -197,7 +222,7 @@ func TestRun_Start(t *testing.T) {
 	{
 		var remarks bytes.Buffer
 		require.Equal(t, 1, run(ctx, []string{"-wine", filepath.Join(t.TempDir(), "wine"),
-			"-sources", sources, "start"}, &bytes.Buffer{}, &remarks, systems))
+			"-xvfb", "", "-sources", sources, "start"}, &bytes.Buffer{}, &remarks, systems))
 		require.Contains(t, remarks.String(), "failed to start MetaTrader 5")
 	}
 	{

@@ -1,9 +1,11 @@
 package launcher
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +18,26 @@ func TestMain(m *testing.M) {
 		os.Exit(fakeProgram(mode, os.Args[1:]))
 	}
 	os.Exit(m.Run())
+}
+
+func TestCommand_Group(t *testing.T) {
+	installation, _ := installFake(t)
+	path := filepath.Join(t.TempDir(), "child")
+	t.Setenv("LAUNCHER_FAKE", "group")
+	ctx, cancel := context.WithCancel(context.Background())
+	command := installation.command(ctx, os.Args[0], "group", path)
+	require.NoError(t, command.Start())
+	require.Eventually(t, func() bool {
+		return isFile(path)
+	}, 5*time.Second, 10*time.Millisecond)
+	cancel()
+	require.Error(t, command.Wait())
+	child, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		data, err := os.ReadFile(filepath.Join(ProcFolder, string(child), "stat"))
+		return err != nil || strings.Contains(string(data), ") Z ")
+	}, 5*time.Second, 10*time.Millisecond)
 }
 
 func TestCompile_Errors(t *testing.T) {
@@ -57,6 +79,33 @@ func TestCompile_Native(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, warnings)
 	require.True(t, installation.Compiled(programs[:1]))
+}
+
+func TestCompile_Screen(t *testing.T) {
+	installation, programs := installFake(t)
+	t.Setenv("LAUNCHER_FAKE", "ok")
+	{
+		installation.Screen = os.Args[0]
+		warnings, err := installation.Compile(programs[0])
+		require.NoError(t, err)
+		require.Empty(t, warnings)
+	}
+	{
+		installation.Screen = filepath.Join(t.TempDir(), Xvfb)
+		_, err := installation.Compile(programs[0])
+		require.ErrorContains(t, err, "failed to run MetaEditor")
+		process, err := installation.Start(Options{Expert: `metabox\remote`})
+		require.NoError(t, err)
+		_, err = process.Wait()
+		require.NoError(t, err)
+	}
+	{
+		installation.Prefix, installation.Wine, installation.Editor = "", "", os.Args[0]
+		installation.Screen = os.Args[0]
+		warnings, err := installation.Compile(programs[0])
+		require.NoError(t, err)
+		require.Empty(t, warnings)
+	}
 }
 
 func TestCompile_Wine(t *testing.T) {
@@ -361,6 +410,17 @@ func TestWindowsPath_Drives(t *testing.T) {
 
 func fakeProgram(mode string, arguments []string) int {
 	if mode == "sleep" {
+		time.Sleep(time.Minute)
+		return 0
+	} else if mode == "group" {
+		child := exec.Command(os.Args[0])
+		child.Env = append(os.Environ(), "LAUNCHER_FAKE=sleep")
+		if err := child.Start(); err != nil {
+			return 1
+		} else if err = os.WriteFile(arguments[len(arguments)-1],
+			[]byte(strconv.Itoa(child.Process.Pid)), 0o644); err != nil {
+			return 1
+		}
 		time.Sleep(time.Minute)
 		return 0
 	}

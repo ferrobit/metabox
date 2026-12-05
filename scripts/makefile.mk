@@ -17,6 +17,7 @@ UPX_FLAGS := --best --lzma
 UPX_JOBS := $(shell nproc 2> /dev/null || echo 1)
 WINE := wine
 METAEDITOR := $(HOME)/.wine/drive_c/Program Files/MetaTrader 5/MetaEditor64.exe
+XVFB := auto
 
 BUILD_NAME := ../metabox-build
 BUILD_DIR := $(abspath $(BUILD_NAME))
@@ -143,6 +144,8 @@ format:
 # NOTE: MetaEditor is optional. It compiles a copy of the MQL5 sources in the build folder, so the
 # EX5 files and the logs stay out of the project. It is not run when every EX5 is there and the
 # fingerprint of the files of $(MQL5_DEPENDS) and of MetaEditor is the one of the last build.
+# Without a screen MetaEditor runs in the background on the virtual screen of Xvfb (XVFB=auto;
+# `XVFB=yes` always, `XVFB=no` never).
 ex5: prepare mql5
 	@$(SAY) stamp=$$(fingerprint $(MQL5_DEPENDS) "$(METAEDITOR)"); \
 	if [ "$$(cat $(MQL5_STAMP) 2> /dev/null)" = "$$stamp" ] && \
@@ -152,7 +155,10 @@ ex5: prepare mql5
 		info "No $(WINE), the MQL5 programs are not compiled"; \
 	elif [ ! -f "$(METAEDITOR)" ]; then \
 		info "No MetaEditor, the MQL5 programs are not compiled"; \
+	elif XVFB=$(XVFB) xvfbneeded && ! command -v Xvfb > /dev/null; then \
+		info "No screen and no Xvfb (xorg-server-xvfb), the MQL5 programs are not compiled"; \
 	else \
+		XVFB=$(XVFB) && run "Start the virtual screen (Xvfb)" xvfbstart && trap xvfbstop EXIT && \
 		rm -rf $(MQL5_BUILD) && mkdir -p $(MQL5_BUILD) && cp -r $(MQL5_DIR)/. $(MQL5_BUILD) && \
 		for source in $$(find $(MQL5_BUILD) -name '*.mq5' | sort); do \
 			run "Compile $${source#$(MQL5_BUILD)/}" \
@@ -178,9 +184,12 @@ mt5run: prepare
 
 # NOTE: Starts MetaTrader 5 with the expert metabox\remote and answers it over UDP until Ctrl+C;
 # `make mt5 MT5RUN_FLAGS='-terminal <folder>'` picks a terminal, `mt5run -h` tells the flags.
+# Without a screen MetaEditor compiles in the background on the virtual screen of Xvfb (XVFB); the
+# terminal shows on the screen of the session.
 mt5: mt5run mql5
 	@$(SAY) stream "Start MetaTrader 5 with the UDP expert" \
-		$(MT5RUN) -wine $(WINE) $(MT5RUN_FLAGS) start
+		$(MT5RUN) -wine $(WINE) -xvfb "$$(XVFB=$(XVFB) xvfbneeded && echo xvfb-run)" \
+		$(MT5RUN_FLAGS) start
 
 # NOTE: The Linux and Windows binaries go to $(DIST_DIR) packed by UPX, each packed file is tested.
 # UPX packs a file in one thread, so the files are packed at once, $(UPX_JOBS) at a time. UPX does
@@ -263,7 +272,7 @@ textwidth:
 PREREQUISITES :=
 
 prerequisites:
-	@bash scripts/prerequisites.sh $(PREREQUISITES)
+	@XVFB=$(XVFB) bash scripts/prerequisites.sh $(PREREQUISITES)
 
 # NOTE: Sets up pacman of Manjaro or Arch: 8 parallel downloads and colors in /etc/pacman.conf;
 # on Manjaro also the MIRRORS fastest mirrors and their package databases.

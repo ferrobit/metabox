@@ -25,6 +25,7 @@ import (
 type commandLine struct {
 	terminal string
 	wine     string
+	xvfb     string
 	sources  string
 	expert   string
 	symbol   string
@@ -67,7 +68,10 @@ const (
 
 Finds MetaTrader 5 (in Wine prefixes on Linux, in Program Files on Windows), installs the
 MQL5 programs of metabox into its data folder, compiles them with MetaEditor and starts the
-terminal with an expert. The expert metabox\remote talks to mt5run over UDP.
+terminal with an expert. The expert metabox\remote talks to mt5run over UDP. In a Wine prefix
+without a screen (no DISPLAY, no WAYLAND_DISPLAY) MetaEditor compiles in the background on a
+virtual screen of Xvfb; -xvfb '' shows its window. The terminal shows on the screen of the
+session.
 
 Commands:
   find     list every MetaTrader 5 found: terminal, MetaEditor, data folder
@@ -99,6 +103,8 @@ func run(ctx context.Context, arguments []string, output, remarks io.Writer,
 	flags.StringVar(&line.terminal, "terminal", "",
 		"folder of MetaTrader 5 or its terminal64.exe (default: the first one found)")
 	flags.StringVar(&line.wine, "wine", launcher.DefaultWine, "Wine for a terminal in a Wine prefix")
+	flags.StringVar(&line.xvfb, "xvfb", defaultScreen(os.Getenv),
+		"xvfb-run for the virtual screen of MetaEditor in a Wine prefix; empty shows its window")
 	flags.BoolVar(&line.portable, "portable", false,
 		"use the folder of the terminal as its data folder (/portable)")
 	flags.StringVar(&line.sources, "sources", DefaultSources,
@@ -150,6 +156,13 @@ func run(ctx context.Context, arguments []string, output, remarks io.Writer,
 		return 1
 	}
 	return 0
+}
+
+func defaultScreen(getenv func(string) string) string {
+	if getenv("DISPLAY") == "" && getenv("WAYLAND_DISPLAY") == "" {
+		return launcher.Xvfb
+	}
+	return ""
 }
 
 func makeMonitor(api *proxy.Proxy, symbol string, output io.Writer) *monitor {
@@ -237,7 +250,7 @@ func (self *commandLine) choose() (launcher.Installation, error) {
 		}
 	}
 	if result.Prefix != "" {
-		result.Wine = self.wine
+		result.Wine, result.Screen = self.wine, self.xvfb
 	}
 	if self.portable {
 		result.Data, result.Portable = result.Folder, true
@@ -332,6 +345,10 @@ func (self *commandLine) show(number int, installation launcher.Installation) {
 	fmt.Fprintf(self.output, "   MetaEditor: %v\n   data: %v\n", editor, data)
 	if installation.Prefix != "" {
 		fmt.Fprintf(self.output, "   Wine prefix: %v\n", installation.Prefix)
+	}
+	if installation.Screen != "" {
+		fmt.Fprintf(self.output, "   MetaEditor: in the background on Xvfb %v\n",
+			launcher.ScreenSize)
 	}
 }
 

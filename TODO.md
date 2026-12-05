@@ -37,6 +37,35 @@ of what was installed in the document; Manjaro, not Ubuntu.
       (`script`).
 - [x] `make sysconfig`: `ParallelDownloads = 8` and `Color` in `/etc/pacman.conf`; on Manjaro
       the 5 fastest mirrors (`pacman-mirrors --fasttrack 5`, `MIRRORS`), then `pacman -Syy`.
+- [x] Run of the user: Wine failed to make `~/.wine` (`could not load kernel32.dll`, an X error
+      of MIT-SHM before it). Asked (19:34): background mode on the server through Xvfb; (20:45)
+      only the compiler, never the terminal without a screen. The install of the group mt5,
+      `make ex5` and MetaEditor of `mt5run` (`-xvfb`) run on a virtual screen of Xvfb;
+      `XVFB=no` shows the windows. The terminal that the installer starts is stopped.
+- [x] Cause of `kernel32.dll`: the failed run left `~/.wine` with `.update-timestamp`, so Wine
+      took it for finished; the script removes that file when `kernel32.dll` is missing.
+- [x] Every Wine step of the install has a timeout; a failed step saves the virtual screen.
+- [x] No WebView2 (the compiler needs none; behind a proxy its updater timed out after 9 min).
+      The proxy of the environment goes into the Internet Settings of the prefix: without it
+      `mt5setup.exe` waited in its proxy dialog on the virtual screen.
+- [x] Run of the user (21:53): MetaTrader 5 installed (MetaEditor64.exe there), but
+      `mt5setup.exe /auto` ended with 1 after 786 s; the proxy reached Wine. Now MetaEditor64.exe
+      tells the result, the limit is 30 min.
+- [x] Asked (21:55): no second download; a cache in the home folder: `~/.cache/metabox/downloads`
+      keeps `mt5setup.exe` and the `WebInstall` files of the installer (about 120 MB).
+- [ ] Remark: not checked whether `mt5setup.exe` uses the `WebInstall` files it finds.
+- [x] Asked (21:59): no warnings of Mesa (DRI2, DRI3) unless a step fails: on Xvfb Mesa draws in
+      software (`LIBGL_ALWAYS_SOFTWARE=1`, `EGL_LOG_LEVEL=fatal`); the standard error of Wine
+      shows only when its step fails.
+- [x] Asked (22:03): every step line of make as on the screenshot: the label white, the time
+      blue, the rest gray (`finish` of `scripts/makefile.sh`).
+- [x] Asked (22:05): Xvfb only where there is no screen (a virtual machine without a graphics
+      card): `XVFB=auto` by default (`xvfbneeded`), `mt5run -xvfb` defaults to `xvfb-run` only
+      without `DISPLAY` and `WAYLAND_DISPLAY`.
+- [x] npm 12 warned about blocked install scripts of other global packages on every update of
+      playwright; `--ignore-scripts` (checked with npm 12.2.3).
+- [ ] Remark: `--noconfirm` picks the default provider: wine needs `NTSYNC-MODULE`, so pacman
+      installed the kernel `linux618` with `mkinitcpio` (log of 16:39).
 - [x] `docs/prerequisites.md`: `go` 1.27.4 among the programs installed on the build machine
       (it was missing at the commit of the README, with `clang` and `mingw-w64-gcc`).
 

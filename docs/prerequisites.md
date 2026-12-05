@@ -25,5 +25,10 @@ some groups. The packages come with a system upgrade (`pacman -Syu`): Arch has n
   (`--engine native` and the fallback window).
 - mt5, `make ex5`, `make mt5`: `wine`, `wine-mono`, `wine-gecko` (the repository `[multilib]`),
   MetaTrader 5 with MetaEditor installed by `mt5setup.exe /auto` into the Wine prefix `~/.wine`
-  (`WINEPREFIX`, `METAEDITOR`), WebView2 in the prefix; without a screen `xorg-server-xvfb`.
-  MetaTrader 5 updates itself at start.
+  (`WINEPREFIX`, `METAEDITOR`), the proxy of the environment (`https_proxy`) in the prefix;
+  `xorg-server-xvfb`: without a screen the install and MetaEditor run in the background on its
+  virtual screen (`XVFB`); `xorg-xwd` saves that screen to `/tmp/mt5-screen-*.png` when a step
+  fails or hangs (timeouts of 5 to 30 minutes). The terminal that the installer starts is
+  stopped. MetaTrader 5 updates itself at start. `mt5setup.exe` and the files it downloads
+  (`WebInstall`, about 120 MB) stay in the cache `~/.cache/metabox/downloads` and are not
+  downloaded again.

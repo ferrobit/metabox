@@ -1,9 +1,9 @@
 # Shell functions of scripts/makefile.mk. Every recipe line sources this file first.
 #
 # On a terminal a step is one line: `begin` writes `▶ <label> …` in blue and `finish` puts
-# `✔ <label> · <time>` in the default color in its place: `⚠` in yellow when the command wrote
-# remarks to its standard error, `✘` in red when it failed. Elsewhere, and with `make V=1`, they
-# are two lines.
+# `✔ <label> · <time>` in its place, the label white, the time blue, the rest gray: `⚠` and the
+# label in yellow when the command wrote remarks to its standard error, `✘` in red when it failed.
+# Elsewhere, and with `make V=1`, they are two lines.
 # `run [--file <path>] <label> <command...>` keeps the output of the command: one or two lines of
 # the standard output (or the built file) go gray after the time, `✔ <label> · <time> · <result>`;
 # longer output goes gray under the step, the remarks yellow, everything red after a failure.
@@ -14,15 +14,16 @@
 
 if [ "${MAKE_COLOR:-}" = 1 ]; then
 	color_step=$'\033[34m'
-	color_ok=$'\033[0m'
+	color_ok=$'\033[97m'
+	color_time=$'\033[34m'
 	color_error=$'\033[1;31m'
 	color_warning=$'\033[33m'
 	color_info=$'\033[0m'
 	color_dim=$'\033[90m'
 	color_off=$'\033[0m'
 else
-	color_step="" color_ok="" color_error="" color_warning="" color_info="" color_dim=""
-	color_off=""
+	color_step="" color_ok="" color_time="" color_error="" color_warning="" color_info=""
+	color_dim="" color_off=""
 fi
 
 begin() {
@@ -40,10 +41,10 @@ finish() {
 	fi
 	printf '%s%s %s' "$1" "$2" "$3"
 	if [ -n "${4:-}" ]; then
-		printf ' · %ss' "$4"
+		printf '%s · %s%ss' "$color_dim" "$color_time" "$4"
 	fi
 	if [ -n "${5:-}" ]; then
-		printf ' · %s%s' "$color_dim" "$5"
+		printf '%s · %s' "$color_dim" "$5"
 	fi
 	printf '%s\n' "$color_off"
 }
@@ -502,6 +503,82 @@ mql5compiled() (
 		[ -f "$build/${source%.*}.ex5" ] || return 1
 	done < <(find . -type f -name '*.mq5' -print0)
 )
+
+# xvfbneeded: tells whether the programs of Wine need the virtual screen of Xvfb: XVFB=auto (the
+# default) only without a screen (no DISPLAY, no WAYLAND_DISPLAY), as on a server or in a container
+# without a graphics card; XVFB=yes always, XVFB=no never.
+xvfbneeded() {
+	case ${XVFB:-auto} in
+	yes) return 0 ;;
+	no) return 1 ;;
+	*) [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] ;;
+	esac
+}
+
+# xvfbstart: starts Xvfb, a virtual screen, on a free display and points DISPLAY at it, so that the
+# programs of Wine run in the background (when xvfbneeded). XVFB_SCREEN is the size of the screen.
+# xvfbstop stops it.
+# NOTE: One screen serves every step: a program that a step leaves running, as the terminal that
+# mt5setup.exe starts, does not lose its screen when the step ends.
+xvfbstart() {
+	local file number
+	if ! xvfbneeded; then
+		echo "not needed, the screen ${DISPLAY:-${WAYLAND_DISPLAY:-}} is there"
+		return 0
+	elif ! command -v Xvfb > /dev/null; then
+		echo "No Xvfb and no screen: install xorg-server-xvfb (make prerequisites PREREQUISITES=mt5)"
+		return 127
+	fi
+	file=$(mktemp)
+	Xvfb -displayfd 3 -screen 0 "${XVFB_SCREEN:-1280x1024x24}" -nolisten tcp 3> "$file" \
+		> /dev/null 2>&1 &
+	XVFB_PID=$!
+	for _ in $(seq 100); do
+		number=$(cat "$file")
+		[ -n "$number" ] || ! kill -0 "$XVFB_PID" 2> /dev/null && break
+		sleep 0.1
+	done
+	rm -f "$file"
+	if [ -z "$number" ]; then
+		xvfbstop
+		echo "Xvfb did not start"
+		return 1
+	fi
+	XVFB_SESSION=${DISPLAY-none}
+	export DISPLAY=:$number
+	unset WAYLAND_DISPLAY
+	# NOTE: Xvfb has no GPU: Mesa draws in software at once instead of trying the GPU and warning
+	# about DRI2 and DRI3 on every start of a program.
+	export LIBGL_ALWAYS_SOFTWARE=1 EGL_LOG_LEVEL=fatal
+	echo "display :$number, ${XVFB_SCREEN:-1280x1024x24}"
+}
+
+# xvfbshot <file>: saves the virtual screen of xvfbstart as a picture (xwd; PNG by ImageMagick).
+xvfbshot() {
+	local file=$1
+	if [ -z "${XVFB_PID:-}" ] || ! command -v xwd > /dev/null; then
+		return 0
+	elif command -v magick > /dev/null; then
+		xwd -root -silent | magick xwd:- "$file"
+	else
+		file=${file%.*}.xwd
+		xwd -root -silent > "$file"
+	fi && echo "Picture of the virtual screen: $file"
+}
+
+xvfbstop() {
+	if [ -n "${XVFB_PID:-}" ]; then
+		kill "$XVFB_PID" 2> /dev/null
+		wait "$XVFB_PID" 2> /dev/null
+		if [ "${XVFB_SESSION:-none}" = none ]; then
+			unset DISPLAY
+		else
+			export DISPLAY=$XVFB_SESSION
+		fi
+		unset XVFB_PID XVFB_SESSION LIBGL_ALWAYS_SOFTWARE EGL_LOG_LEVEL
+	fi
+	return 0
+}
 
 # mql5compile <wine> <metaeditor> <root> <source> <origin>: compiles one MQL5 program of the copy
 # <root> with MetaEditor. The errors go to the standard output, the warnings to the standard error;

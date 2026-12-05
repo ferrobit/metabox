@@ -88,7 +88,7 @@ func (self Installation) Start(options Options) (*os.Process, error) {
 	if self.Portable {
 		arguments = append(arguments, "/portable")
 	}
-	command := self.command(context.Background(), self.Terminal, arguments...)
+	command := self.command(context.Background(), "", self.Terminal, arguments...)
 	command.Dir = self.Folder
 	if err = command.Start(); err != nil {
 		return nil, fmt.Errorf("failed to start '%v': %w", self.Terminal, err)
