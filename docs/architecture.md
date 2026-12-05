@@ -17,6 +17,9 @@ next to a MetaTrader 5 terminal. The terminal side is a small MQL5 expert; the G
   the terminal call and the Go handler with `go-setjmp`.
 - `pkg/market/providers/mt5/remote`: Transport over UDP. Go is the server and answers the terminal's
   datagrams.
+- `pkg/market/providers/mt5/launcher`: Finds MetaTrader 5 and MetaEditor (Wine prefixes, Windows),
+  installs and compiles the MQL5 programs in the data folder of the terminal and starts it with an
+  expert. `cmd/mt5run` is its command line (`docs/build.md`, `make mt5`).
 - `pkg/market/providers/mt5/terminal`: Go emulator of the MQL5 side on top of any `mt5.API`
   (normally `virtual.Virtual`), with direct, UDP and loopback links. Used by tests and by the
   terminal emulators of `pkg/desk`. `functions.go`, `trading.go`, `account.go`, `environment.go`,

@@ -39,6 +39,30 @@ How `make` builds, checks, commits and pushes the project. The rules for agents 
   kind of file an MQL program reads at compile time (`#resource`, an include outside
   `pkg/ports/mql5`) goes into `scripts/mql.depends`.
 
+## MetaTrader 5 (`make mt5`)
+
+- `cmd/mt5run` (package `pkg/market/providers/mt5/launcher`) finds MetaTrader 5: on Linux in the
+  Wine prefixes (`WINEPREFIX`, `~/.wine*`, `~/.mt5` of the installer of MetaQuotes, Bottles,
+  PlayOnLinux, CrossOver, `~/Games` of Lutris), on Windows in Program Files, and every terminal
+  that an `origin.txt` of a data folder names. `mt5run find` lists them.
+- The data folder is `AppData\Roaming\MetaQuotes\Terminal\<id>` whose `origin.txt` names the
+  terminal; else `<id>` is the MD5 of the path of the terminal in upper case and UTF-16LE
+  (`DataName`); else the folder of the terminal when it has `MQL5` (portable, `-portable`).
+- `mt5run compile` copies the folders `*/metabox` of `pkg/ports/mql5` (only the changed files)
+  into `MQL5/Experts/metabox` and `MQL5/Include/metabox` of the data folder and compiles every
+  `.mq5` with `MetaEditor64.exe /compile /include /log` (under Wine on Linux). It compiles nothing
+  when no file changed and every EX5 is there.
+- `mt5run start` (`make mt5`, the default command) compiles, writes `config/metabox.ini` of the
+  data folder (`[Experts]` allows algo trading and DLL imports, `[StartUp]` names the expert
+  `metabox\remote`, `Symbol`, `Period`) and its inputs `MQL5/Presets/metabox-remote.set`
+  (UTF-16LE), starts `terminal64.exe /config:<ini>` and answers the expert over UDP: mt5run on
+  `127.0.0.1:7400` (`-server`), the expert on `7401` (`-port`). It prints the account at
+  `OnInit`, a tick every 5 seconds and `OnDeinit`; Ctrl+C stops it, the terminal stays.
+- `mt5run listen` only answers the expert, `-detach` starts the terminal without answering,
+  `-expert`, `-input name=value` start another expert, `mt5run -h` tells all flags.
+- A running terminal ignores a new config, so mt5run does not start a terminal that already runs
+  (it looks into `/proc` on Linux). `make` builds `../metabox-build/mt5run` and `mt5run.exe`.
+
 ## Distribution (`make dist`)
 
 - `make dist` (not part of `make all`) builds like `all` without the commit and fills

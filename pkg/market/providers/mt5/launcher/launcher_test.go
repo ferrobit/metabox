@@ -1,0 +1,444 @@
+package launcher
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+)
+
+func TestMain(m *testing.M) {
+	if mode := os.Getenv("LAUNCHER_FAKE"); mode != "" {
+		os.Exit(fakeProgram(mode, os.Args[1:]))
+	}
+	os.Exit(m.Run())
+}
+
+func TestCompile_Errors(t *testing.T) {
+	installation, programs := installFake(t)
+	{
+		editor := installation.Editor
+		installation.Editor = ""
+		_, err := installation.Compile(programs[0])
+		require.ErrorContains(t, err, "no MetaEditor64.exe")
+		installation.Editor = editor
+	}
+	{
+		t.Setenv("LAUNCHER_FAKE", "error")
+		_, err := installation.Compile(programs[0])
+		require.ErrorContains(t, err, "unexpected token")
+	}
+	{
+		t.Setenv("LAUNCHER_FAKE", "noex5")
+		_, err := installation.Compile(programs[0])
+		require.ErrorContains(t, err, "Result: 1 errors")
+	}
+	{
+		t.Setenv("LAUNCHER_FAKE", "nolog")
+		_, err := installation.Compile(programs[0])
+		require.ErrorContains(t, err, "wrote no log (no log here)")
+	}
+	{
+		installation.Wine = filepath.Join(t.TempDir(), "wine")
+		_, err := installation.Compile(programs[0])
+		require.ErrorContains(t, err, "failed to run MetaEditor")
+	}
+}
+
+func TestCompile_Native(t *testing.T) {
+	installation, programs := installFake(t)
+	installation.Prefix, installation.Wine, installation.Editor = "", "", os.Args[0]
+	t.Setenv("LAUNCHER_FAKE", "ok")
+	warnings, err := installation.Compile(programs[0])
+	require.NoError(t, err)
+	require.Empty(t, warnings)
+	require.True(t, installation.Compiled(programs[:1]))
+}
+
+func TestCompile_Wine(t *testing.T) {
+	installation, programs := installFake(t)
+	require.False(t, installation.Compiled(programs))
+	{
+		t.Setenv("LAUNCHER_FAKE", "ok")
+		for _, program := range programs {
+			warnings, err := installation.Compile(program)
+			require.NoError(t, err)
+			require.Empty(t, warnings)
+		}
+		require.True(t, installation.Compiled(programs))
+	}
+	{
+		t.Setenv("LAUNCHER_FAKE", "warning")
+		warnings, err := installation.Compile(programs[0])
+		require.NoError(t, err)
+		require.Equal(t, []string{`Experts\metabox\remote.mq5(3,1) : warning 31: unused variable`},
+			warnings)
+	}
+}
+
+func TestDataName_Default(t *testing.T) {
+	require.Equal(t, "D0E8209F77C8CF37AD8BF550E51FF075", DataName(`C:\Program Files\MetaTrader 5`))
+	require.Equal(t, "D0E8209F77C8CF37AD8BF550E51FF075", DataName(`c:\program files\metatrader 5\`))
+}
+
+func TestDecodeText_Encodings(t *testing.T) {
+	require.Equal(t, `C:\MT5`, decodeText(encodeText(`C:\MT5`+"\r\n")))
+	require.Equal(t, `C:\MT5`, decodeText(encodeText(`C:\MT5`)[2:]))
+	require.Equal(t, `C:\MT5`, decodeText([]byte("\xEF\xBB\xBFC:\\MT5\n")))
+	require.Equal(t, "", decodeText(nil))
+}
+
+func TestExpertName_Forms(t *testing.T) {
+	require.Equal(t, `metabox\remote`, ExpertName("metabox/remote.ex5"))
+	require.Equal(t, `metabox\remote`, ExpertName(` \metabox\remote.mq5 `))
+	require.Equal(t, `Examples\MACD\MACD Sample`, ExpertName(`Examples\MACD\MACD Sample`))
+	require.Equal(t, "metabox-remote.set", PresetName(`metabox\Remote`))
+}
+
+func TestFind_Native(t *testing.T) {
+	root := t.TempDir()
+	programs, appdata := filepath.Join(root, "Program Files"), filepath.Join(root, "AppData")
+	folder := makeTerminal(t, filepath.Join(programs, "MetaTrader 5"))
+	data := writeOrigin(t, appdata, "ABC", folder)
+	systems := internalSystems("windows", "", func(name string) string {
+		return map[string]string{"ProgramFiles": programs, "ProgramW6432": programs,
+			"APPDATA": appdata}[name]
+	})
+	require.Equal(t, []System{{Programs: []string{programs}, AppData: []string{appdata}}}, systems)
+	require.Equal(t, []Installation{{Folder: folder, Terminal: filepath.Join(folder, TerminalName),
+		Editor: filepath.Join(folder, EditorName), Data: data}}, Find(systems))
+}
+
+func TestFind_WinePrefixes(t *testing.T) {
+	home := t.TempDir()
+	wine := filepath.Join(home, ".wine")
+	appdata := filepath.Join(wine, "drive_c", "users", "xen", "AppData", "Roaming")
+	standard := makeTerminal(t, filepath.Join(wine, "drive_c", "Program Files", "MetaTrader 5"))
+	data := writeOrigin(t, appdata, "ABC", `C:\Program Files\MetaTrader 5`)
+	broker := makeTerminal(t, filepath.Join(wine, "drive_c", "Program Files", "Broker MT5"))
+	hashed := filepath.Join(appdata, "MetaQuotes", "Terminal", DataName(`C:\Program Files\Broker MT5`))
+	require.NoError(t, os.MkdirAll(hashed, 0o755))
+	other := makeTerminal(t, filepath.Join(wine, "drive_c", "MT5"))
+	otherData := writeOrigin(t, appdata, "DEF", `C:\MT5`)
+	writeOrigin(t, appdata, "GHI", `C:\Removed`)
+	mt5 := filepath.Join(home, ".mt5")
+	portable := makeTerminal(t, filepath.Join(mt5, "drive_c", "Program Files", "MetaTrader 5"))
+	require.NoError(t, os.MkdirAll(filepath.Join(portable, "MQL5"), 0o755))
+	fresh := makeTerminal(t, filepath.Join(home, "custom", "drive_c", "Program Files", "Fresh"))
+	require.NoError(t, os.Remove(filepath.Join(fresh, EditorName)))
+	require.NoError(t, os.MkdirAll(filepath.Join(home, ".wine-empty"), 0o755))
+	require.NoError(t, os.Symlink(wine, filepath.Join(home, ".wine-link")))
+	systems := internalSystems("linux", home, func(name string) string {
+		return map[string]string{"WINEPREFIX": filepath.Join(home, "custom")}[name]
+	})
+	require.Len(t, systems, 3)
+	require.Equal(t, filepath.Join(home, "custom"), systems[0].Prefix)
+	require.Equal(t, wine, systems[1].Prefix)
+	require.Equal(t, []string{appdata}, systems[1].AppData)
+	require.Equal(t, mt5, systems[2].Prefix)
+	installations := Find(append(systems, systems[1]))
+	require.Equal(t, []Installation{
+		{Prefix: filepath.Join(home, "custom"), Wine: DefaultWine, Folder: fresh,
+			Terminal: filepath.Join(fresh, TerminalName)},
+		{Prefix: wine, Wine: DefaultWine, Folder: broker, Terminal: filepath.Join(broker, TerminalName),
+			Editor: filepath.Join(broker, EditorName), Data: hashed},
+		{Prefix: wine, Wine: DefaultWine, Folder: standard,
+			Terminal: filepath.Join(standard, TerminalName),
+			Editor:   filepath.Join(standard, EditorName), Data: data},
+		{Prefix: wine, Wine: DefaultWine, Folder: other, Terminal: filepath.Join(other, TerminalName),
+			Editor: filepath.Join(other, EditorName), Data: otherData},
+		{Prefix: mt5, Wine: DefaultWine, Folder: portable,
+			Terminal: filepath.Join(portable, TerminalName),
+			Editor:   filepath.Join(portable, EditorName), Data: portable, Portable: true},
+	}, installations)
+}
+
+func TestHostPath_Drives(t *testing.T) {
+	require.Equal(t, "/wine/drive_c/Program Files/MT5", hostPath("/wine", `C:\Program Files\MT5\`))
+	require.Equal(t, "/home/xen/mt5", hostPath("/wine", `Z:\home\xen\mt5`))
+	require.Equal(t, "/wine/dosdevices/d:/MT5", hostPath("/wine", `D:\MT5`))
+	require.Equal(t, "", hostPath("/wine", "MT5"))
+	require.Equal(t, `C:\MT5`, hostPath("", `C:\MT5`))
+}
+
+func TestInstall_Copies(t *testing.T) {
+	installation, programs := installFake(t)
+	mql5 := filepath.Join(installation.Data, "MQL5")
+	require.Equal(t, []string{filepath.Join(mql5, "Experts", "metabox", "remote.mq5"),
+		filepath.Join(mql5, "Experts", "metabox", "sub", "constants.mq5")}, programs)
+	require.FileExists(t, filepath.Join(mql5, "Include", "metabox", "bridge.mqh"))
+	require.NoFileExists(t, filepath.Join(mql5, "Include", "mql5book.mqh"))
+	require.NoFileExists(t, filepath.Join(mql5, "Experts", "metabox", "remote.ex5"))
+	again, changed, err := installation.Install(filepath.Join(installation.Prefix, "sources"))
+	require.NoError(t, err)
+	require.False(t, changed)
+	require.Equal(t, programs, again)
+	writeFile(t, filepath.Join(installation.Prefix, "sources", "include", "metabox", "bridge.mqh"),
+		"#define B 2\n")
+	_, changed, err = installation.Install(filepath.Join(installation.Prefix, "sources"))
+	require.NoError(t, err)
+	require.True(t, changed)
+}
+
+func TestInstall_Errors(t *testing.T) {
+	installation, _ := installFake(t)
+	{
+		_, _, err := installation.Install(filepath.Join(t.TempDir(), "none"))
+		require.ErrorContains(t, err, "failed to read MQL5 sources")
+	}
+	{
+		_, _, err := installation.Install(t.TempDir())
+		require.ErrorContains(t, err, "no MQL5 programs")
+	}
+	{
+		sources := t.TempDir()
+		writeFile(t, filepath.Join(sources, "scripts", "metabox", "tool.mq5"), "int x;\n")
+		writeFile(t, filepath.Join(installation.Data, "MQL5", "Scripts"), "file")
+		_, _, err := installation.Install(sources)
+		require.ErrorContains(t, err, "failed to install 'scripts'")
+	}
+	{
+		installation.Data = ""
+		_, _, err := installation.Install(t.TempDir())
+		require.ErrorContains(t, err, "start the terminal once")
+	}
+}
+
+func TestLocate_Paths(t *testing.T) {
+	home := t.TempDir()
+	prefix := filepath.Join(home, "prefix")
+	folder := makeTerminal(t, filepath.Join(prefix, "drive_c", "MT5"))
+	data := writeOrigin(t, filepath.Join(prefix, "drive_c", "users", "xen", "AppData", "Roaming"),
+		"ABC", `C:\MT5`)
+	expected := Installation{Prefix: prefix, Wine: DefaultWine, Folder: folder,
+		Terminal: filepath.Join(folder, TerminalName), Editor: filepath.Join(folder, EditorName),
+		Data: data}
+	{
+		installation, err := Locate(filepath.Join(folder, TerminalName), nil)
+		require.NoError(t, err)
+		require.Equal(t, expected, installation)
+	}
+	{
+		installation, err := internalLocate("linux", folder, []System{makeWineSystem(prefix)})
+		require.NoError(t, err)
+		require.Equal(t, expected, installation)
+	}
+	{
+		outside := makeTerminal(t, filepath.Join(home, "outside"))
+		_, err := internalLocate("linux", outside, nil)
+		require.ErrorContains(t, err, "is not inside a Wine prefix")
+		installation, err := internalLocate("windows", outside, nil)
+		require.NoError(t, err)
+		require.Equal(t, Installation{Folder: outside, Terminal: filepath.Join(outside, TerminalName),
+			Editor: filepath.Join(outside, EditorName)}, installation)
+		installation, err = internalLocate("windows", outside, []System{{}})
+		require.NoError(t, err)
+		require.Equal(t, outside, installation.Folder)
+	}
+	{
+		_, err := Locate(filepath.Join(home, "none"), nil)
+		require.ErrorContains(t, err, "failed to read terminal path")
+	}
+	{
+		_, err := Locate(home, nil)
+		require.ErrorContains(t, err, "no terminal64.exe")
+	}
+}
+
+func TestRunning_Process(t *testing.T) {
+	installation, _ := installFake(t)
+	require.False(t, installation.Running())
+	command := exec.Command(os.Args[0])
+	command.Args = []string{installation.Terminal}
+	command.Env = append(os.Environ(), "LAUNCHER_FAKE=sleep")
+	require.NoError(t, command.Start())
+	defer func() {
+		require.NoError(t, command.Process.Kill())
+		_ = command.Wait()
+	}()
+	require.Eventually(t, installation.Running, 5*time.Second, 10*time.Millisecond)
+	_, err := installation.Start(Options{Expert: `metabox\remote`})
+	require.ErrorContains(t, err, "is already running")
+}
+
+func TestRunsTerminal_Forms(t *testing.T) {
+	names := []string{"/wine/drive_c/mt5/terminal64.exe", `c:\mt5\terminal64.exe`}
+	require.True(t, runsTerminal([]byte("C:\\MT5\\terminal64.exe\x00/config:x\x00"), names))
+	require.True(t, runsTerminal([]byte("/usr/bin/wine\x00/wine/drive_c/MT5/terminal64.exe\x00"),
+		names))
+	require.False(t, runsTerminal([]byte("mt5run\x00-terminal\x00/wine/drive_c/mt5\x00"), names))
+	require.False(t, runsTerminal([]byte("/usr/bin/wine\x00"), names))
+}
+
+func TestStart_Config(t *testing.T) {
+	installation, _ := installFake(t)
+	t.Setenv("LAUNCHER_FAKE", "ok")
+	options := Options{Expert: "metabox/remote", Symbol: "EURUSD", Period: "M1",
+		Inputs: []Input{{Name: "InpServer", Value: "127.0.0.1"}, {Name: "InpServerPort",
+			Value: "7400"}}}
+	process, err := installation.Start(options)
+	require.NoError(t, err)
+	_, err = process.Wait()
+	require.NoError(t, err)
+	config := filepath.Join(installation.Data, "config", ConfigName)
+	text, err := os.ReadFile(config)
+	require.NoError(t, err)
+	require.Equal(t, "[Experts]\r\nAllowLiveTrading=1\r\nAllowDllImport=1\r\nEnabled=1\r\n"+
+		"Account=0\r\nProfile=0\r\n[StartUp]\r\nExpert=metabox\\remote\r\n"+
+		"ExpertParameters=metabox-remote.set\r\nSymbol=EURUSD\r\nPeriod=M1\r\n", string(text))
+	preset, err := os.ReadFile(filepath.Join(installation.Data, "MQL5", "Presets",
+		"metabox-remote.set"))
+	require.NoError(t, err)
+	require.Equal(t, "InpServer=127.0.0.1\r\nInpServerPort=7400", decodeText(preset))
+	arguments, err := os.ReadFile(config + ".args")
+	require.NoError(t, err)
+	require.Equal(t, installation.Terminal+"\n/config:"+installation.WindowsPath(config),
+		string(arguments))
+	require.True(t, strings.HasPrefix(installation.WindowsPath(config), `C:\users\xen\`))
+}
+
+func TestStart_Errors(t *testing.T) {
+	installation, _ := installFake(t)
+	{
+		_, err := installation.Start(Options{})
+		require.ErrorContains(t, err, "no expert to start")
+	}
+	{
+		writeFile(t, filepath.Join(installation.Data, "config"), "file")
+		_, err := installation.Start(Options{Expert: `metabox\remote`})
+		require.ErrorContains(t, err, "failed to write start config")
+		require.NoError(t, os.Remove(filepath.Join(installation.Data, "config")))
+	}
+	{
+		installation.Wine = filepath.Join(t.TempDir(), "wine")
+		_, err := installation.Start(Options{Expert: `metabox\remote`})
+		require.ErrorContains(t, err, "failed to start")
+	}
+	{
+		writeFile(t, filepath.Join(installation.Data, "MQL5", "Presets"), "file")
+		_, err := installation.WriteConfig(Options{Expert: `metabox\remote`,
+			Inputs: []Input{{Name: "InpTimeout", Value: "5000"}}})
+		require.ErrorContains(t, err, "failed to create folder")
+	}
+	{
+		installation.Data = ""
+		_, err := installation.Start(Options{Expert: `metabox\remote`})
+		require.ErrorContains(t, err, "start the terminal once")
+	}
+}
+
+func TestStart_Portable(t *testing.T) {
+	installation, _ := installFake(t)
+	terminal := filepath.Join(t.TempDir(), TerminalName)
+	require.NoError(t, os.Symlink(os.Args[0], terminal))
+	installation.Prefix, installation.Wine, installation.Terminal = "", "", terminal
+	installation.Data, installation.Portable = installation.Folder, true
+	t.Setenv("LAUNCHER_FAKE", "ok")
+	process, err := installation.Start(Options{Expert: `metabox\remote`, Preset: "custom.set",
+		Inputs: []Input{{Name: "InpTimeout", Value: "1000"}}})
+	require.NoError(t, err)
+	_, err = process.Wait()
+	require.NoError(t, err)
+	config := filepath.Join(installation.Folder, "config", ConfigName)
+	arguments, err := os.ReadFile(config + ".args")
+	require.NoError(t, err)
+	require.Equal(t, "/config:"+config+"\n/portable", string(arguments))
+	require.FileExists(t, filepath.Join(installation.Folder, "MQL5", "Presets", "custom.set"))
+}
+
+func TestWindowsPath_Drives(t *testing.T) {
+	require.Equal(t, `C:\Program Files\MT5`, windowsPath("/wine", "/wine/drive_c/Program Files/MT5"))
+	require.Equal(t, `C:\`, windowsPath("/wine", "/wine/drive_c"))
+	require.Equal(t, `Z:\home\xen\mt5`, windowsPath("/wine", "/home/xen/mt5"))
+	require.Equal(t, `Z:\wine\drive_d`, windowsPath("/wine", "/wine/drive_d"))
+	require.Equal(t, "/any/path", windowsPath("", "/any/path"))
+	require.Equal(t, `C:\MT5`, System{Prefix: "/wine"}.WindowsPath("/wine/drive_c/MT5"))
+}
+
+func fakeProgram(mode string, arguments []string) int {
+	if mode == "sleep" {
+		time.Sleep(time.Minute)
+		return 0
+	}
+	prefix, root := os.Getenv("WINEPREFIX"), ""
+	for _, argument := range arguments {
+		if path, ok := strings.CutPrefix(argument, "/include:"); ok {
+			root = path
+		}
+	}
+	for _, argument := range arguments {
+		if path, ok := strings.CutPrefix(argument, "/compile:"); ok {
+			return fakeCompile(mode, hostPath(prefix, path), root)
+		} else if path, ok := strings.CutPrefix(argument, "/config:"); ok {
+			config := hostPath(prefix, path)
+			if err := os.WriteFile(config+".args", []byte(strings.Join(arguments, "\n")),
+				0o644); err != nil {
+				return 1
+			}
+		}
+	}
+	return 0
+}
+
+func fakeCompile(mode, program, root string) int {
+	name := strings.TrimSuffix(program, filepath.Ext(program))
+	lines := map[string]string{"ok": "Result: 0 errors, 0 warnings",
+		"warning": root + `\Experts\metabox\remote.mq5(3,1) : warning 31: unused variable`,
+		"error":   root + `\Experts\metabox\remote.mq5(4,2) : error 149: unexpected token`,
+		"noex5":   "Result: 1 errors, 0 warnings"}
+	if mode == "nolog" {
+		os.Stdout.WriteString("no log here\n")
+		return 0
+	} else if err := os.WriteFile(name+".log", encodeText("\r\n"+lines[mode]+"\r\n"),
+		0o644); err != nil {
+		return 1
+	} else if mode == "ok" || mode == "warning" {
+		if err = os.WriteFile(name+".ex5", []byte("EX5"), 0o644); err != nil {
+			return 1
+		}
+	}
+	return 3
+}
+
+func installFake(t *testing.T) (Installation, []string) {
+	prefix := t.TempDir()
+	folder := makeTerminal(t, filepath.Join(prefix, "drive_c", "Program Files", "MetaTrader 5"))
+	data := writeOrigin(t, filepath.Join(prefix, "drive_c", "users", "xen", "AppData", "Roaming"),
+		"ABC", `C:\Program Files\MetaTrader 5`)
+	require.NoError(t, os.MkdirAll(filepath.Join(data, "MQL5", "Experts"), 0o755))
+	sources := filepath.Join(prefix, "sources")
+	writeFile(t, filepath.Join(sources, "experts", "metabox", "remote.mq5"), "int x;\n")
+	writeFile(t, filepath.Join(sources, "experts", "metabox", "remote.ex5"), "EX5")
+	writeFile(t, filepath.Join(sources, "experts", "metabox", "sub", "constants.mq5"), "int y;\n")
+	writeFile(t, filepath.Join(sources, "include", "metabox", "bridge.mqh"), "#define B 1\n")
+	writeFile(t, filepath.Join(sources, "include", "mql5book.mqh"), "#define C 1\n")
+	writeFile(t, filepath.Join(sources, "readme.txt"), "text")
+	installation := Installation{Prefix: prefix, Wine: os.Args[0], Folder: folder,
+		Terminal: filepath.Join(folder, TerminalName), Editor: filepath.Join(folder, EditorName),
+		Data: data}
+	programs, changed, err := installation.Install(sources)
+	require.NoError(t, err)
+	require.True(t, changed)
+	return installation, programs
+}
+
+func makeTerminal(t *testing.T, folder string) string {
+	writeFile(t, filepath.Join(folder, TerminalName), "MZ")
+	writeFile(t, filepath.Join(folder, EditorName), "MZ")
+	return folder
+}
+
+func writeOrigin(t *testing.T, appdata, name, folder string) string {
+	data := filepath.Join(appdata, "MetaQuotes", "Terminal", name)
+	writeFile(t, filepath.Join(data, OriginName), string(encodeText(folder)))
+	return data
+}
+
+func writeFile(t *testing.T, path, text string) {
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(t, os.WriteFile(path, []byte(text), 0o644))
+}

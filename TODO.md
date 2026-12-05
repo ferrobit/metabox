@@ -6,6 +6,28 @@ The running plan of the current work: every request and every remark found
 on the way goes here first. Done items stay until the next commit, then
 move to the sections below.
 
+### Now: a launcher of MetaTrader 5 for the UDP experts (2026-12-05)
+
+Asked (2026-12-05 05:44): a separate program that finds MetaEditor (on Linux, on Windows too)
+and runs it with our small MQL5 programs; (05:44) they talk over UDP, not one starting the
+other; (05:45) the UDP part is there, only find how to start the terminal with it.
+
+- [x] `cmd/mt5run` and `pkg/market/providers/mt5/launcher`: finds MetaTrader 5 (Wine
+      prefixes, Windows), installs `*/metabox` into its data folder, compiles them with
+      MetaEditor, starts `terminal64.exe /config:` with `metabox\remote` and answers it over
+      UDP; `make mt5` (`docs/build.md`).
+- [ ] Not checked on a live terminal: that `[StartUp]` attaches the expert with DLL imports
+      allowed and without a dialog, and that the terminal reads the UTF-16LE `.set` file.
+- [ ] Remark: `make ex5` compiles the same programs with the fixed `METAEDITOR`; it could ask
+      mt5run where MetaEditor is.
+
+### Now: AGENTS.md much shorter (2026-12-05)
+
+Asked (2026-12-05 05:59): make AGENTS.md much shorter, "not a single extra letter".
+
+- [x] AGENTS.md from 122 lines (7471 characters) to 80 (3879): the same rules in short lines,
+      no repeats; generated files are known by their first line, not listed.
+
 ### Now: the noise itself, its level and the inspector of a scheme (2026-12-04)
 
 Asked (2026-12-04 02:59): "I want to see the noise between what was made and what was

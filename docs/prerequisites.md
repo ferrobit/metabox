@@ -17,7 +17,7 @@ are the packages of Arch and Manjaro (pacman); npm packages are global.
   `make lint`.
 - UPX. Package: `upx`. Needed by: `make dist` (`UPX`).
 - Wine and MetaEditor. Package: `wine`, MetaTrader 5. Needed by: `make ex5` (skipped when missing,
-  `METAEDITOR`).
+  `METAEDITOR`), `make mt5` (`cmd/mt5run`, which finds the terminal itself).
 - Electron. Package: `electron` or `electron<N>`. Needed by: the desktop window
   (`--engine electron`, else WebKitGTK).
 

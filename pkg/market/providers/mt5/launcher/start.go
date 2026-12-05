@@ -1,0 +1,135 @@
+package launcher
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+)
+
+type Input struct {
+	Name  string
+	Value string
+}
+
+type Options struct {
+	Expert string
+	Preset string
+	Inputs []Input
+	Symbol string
+	Period string
+}
+
+const (
+	ConfigName = "metabox.ini"
+	ProcFolder = "/proc"
+)
+
+func ExpertName(expert string) string {
+	name := strings.ReplaceAll(strings.TrimSpace(expert), "/", `\`)
+	if extension := strings.ToLower(filepath.Ext(name)); extension == ".ex5" ||
+		extension == ".mq5" {
+		name = strings.TrimSuffix(name, filepath.Ext(name))
+	}
+	return strings.Trim(name, `\`)
+}
+
+func PresetName(expert string) string {
+	return strings.ToLower(strings.ReplaceAll(ExpertName(expert), `\`, "-")) + ".set"
+}
+
+func configText(options Options, preset string) string {
+	lines := []string{"[Experts]", "AllowLiveTrading=1", "AllowDllImport=1", "Enabled=1",
+		"Account=0", "Profile=0", "[StartUp]", "Expert=" + ExpertName(options.Expert)}
+	if preset != "" {
+		lines = append(lines, "ExpertParameters="+preset)
+	}
+	if options.Symbol != "" {
+		lines = append(lines, "Symbol="+options.Symbol)
+	}
+	if options.Period != "" {
+		lines = append(lines, "Period="+options.Period)
+	}
+	return strings.Join(lines, "\r\n") + "\r\n"
+}
+
+func presetText(inputs []Input) string {
+	var result strings.Builder
+	for _, input := range inputs {
+		result.WriteString(input.Name + "=" + input.Value + "\r\n")
+	}
+	return result.String()
+}
+
+func runsTerminal(cmdline []byte, names []string) bool {
+	arguments := strings.Split(strings.ToLower(strings.TrimRight(string(cmdline), "\x00")), "\x00")
+	if len(arguments) > 1 && strings.Contains(filepath.Base(arguments[0]), "wine") {
+		arguments = arguments[1:]
+	}
+	return slices.Contains(names, arguments[0])
+}
+
+func (self Installation) Start(options Options) (*os.Process, error) {
+	if self.Data == "" {
+		return nil, fmt.Errorf("no data folder of '%v', start the terminal once", self.Folder)
+	} else if ExpertName(options.Expert) == "" {
+		return nil, errors.New("no expert to start")
+	} else if self.Running() {
+		return nil, fmt.Errorf("terminal '%v' is already running, close it first", self.Terminal)
+	}
+	config, err := self.WriteConfig(options)
+	if err != nil {
+		return nil, fmt.Errorf("failed to write start config: %w", err)
+	}
+	arguments := []string{"/config:" + self.WindowsPath(config)}
+	if self.Portable {
+		arguments = append(arguments, "/portable")
+	}
+	command := self.command(context.Background(), self.Terminal, arguments...)
+	command.Dir = self.Folder
+	if err = command.Start(); err != nil {
+		return nil, fmt.Errorf("failed to start '%v': %w", self.Terminal, err)
+	}
+	return command.Process, nil
+}
+
+func (self Installation) WriteConfig(options Options) (string, error) {
+	preset := ""
+	if len(options.Inputs) != 0 {
+		if preset = options.Preset; preset == "" {
+			preset = PresetName(options.Expert)
+		}
+		path := filepath.Join(folderOf(self.MQL5(), "Presets"), preset)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return "", fmt.Errorf("failed to create folder of '%v': %w", path, err)
+		} else if err = os.WriteFile(path, encodeText(presetText(options.Inputs)), 0o644); err != nil {
+			return "", fmt.Errorf("failed to write inputs '%v': %w", path, err)
+		}
+	}
+	path := filepath.Join(folderOf(self.Data, "config"), ConfigName)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return "", fmt.Errorf("failed to create folder of '%v': %w", path, err)
+	} else if err = os.WriteFile(path, []byte(configText(options, preset)), 0o644); err != nil {
+		return "", fmt.Errorf("failed to write config '%v': %w", path, err)
+	}
+	return path, nil
+}
+
+func (self Installation) Running() bool {
+	entries, err := os.ReadDir(ProcFolder)
+	if err != nil {
+		return false
+	}
+	names := []string{pathKey(self.Terminal), strings.ToLower(self.WindowsPath(self.Terminal))}
+	for _, entry := range entries {
+		path := filepath.Join(ProcFolder, entry.Name(), "cmdline")
+		if data, err := os.ReadFile(path); err == nil && len(data) != 0 &&
+			runsTerminal(data, names) {
+			return true
+		}
+	}
+	return false
+}

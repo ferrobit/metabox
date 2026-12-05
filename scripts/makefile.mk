@@ -25,6 +25,9 @@ METABOX := $(BUILD_DIR)/metabox
 METABOX_EXE := $(BUILD_DIR)/metabox.exe
 METABOX_DLL := $(BUILD_DIR)/metabox.dll
 METABOX_LOG := $(BUILD_DIR)/metabox.log
+MT5RUN := $(BUILD_DIR)/mt5run
+MT5RUN_EXE := $(BUILD_DIR)/mt5run.exe
+MT5RUN_FLAGS :=
 DIST_DIR := $(BUILD_DIR)/dist
 PUSH_PENDING := $(BUILD_DIR)/push.pending
 MQL5_DIR := pkg/ports/mql5
@@ -52,7 +55,7 @@ LIVE := $(if $(filter 1,$(V)),,$(TERMINAL))
 SAY := MAKE_VERBOSE=$(V) MAKE_COLOR=$(COLOR) MAKE_LIVE=$(LIVE) MAKE_BUILD_NAME=$(BUILD_NAME) \
 	MAKE_REPO_LIST=$(REPO_LIST) && source scripts/makefile.sh &&
 
-all: prepare mql5 samples metabox metabox.exe mt5expert ex5 textwidth commit
+all: prepare mql5 samples metabox metabox.exe mt5expert mt5run ex5 textwidth commit
 	@$(SAY) ok "Everything is built in $(BUILD_NAME)"
 
 prepare:
@@ -79,7 +82,7 @@ metabox.exe: prepare mql5 samples
 		-o $(METABOX_EXE) ./cmd/metabox
 
 # NOTE: A push follows only a new commit; a failed push stays pending for the next `make commit`.
-commit: metabox metabox.exe mt5expert ex5 textwidth
+commit: metabox metabox.exe mt5expert mt5run ex5 textwidth
 	@mkdir -p $(BUILD_DIR)
 	@$(SAY) for library in $(LIBRARIES); do \
 		file=scripts/commit.$$library.txt; \
@@ -156,6 +159,22 @@ mt5expert: prepare mql5
 		env CGO_ENABLED=1 GOOS=windows GOARCH=amd64 CC=$(MT5CC) \
 		$(GO) build -buildmode=c-shared -ldflags "$(LDFLAGS)" -o $(METABOX_DLL) ./cmd/mt5expert
 
+# NOTE: mt5run finds MetaTrader 5 (Wine prefixes on Linux, Program Files on Windows), installs the
+# MQL5 programs into its data folder, compiles them with MetaEditor and starts the terminal.
+mt5run: prepare
+	@mkdir -p $(BUILD_DIR)
+	@$(SAY) run --file $(MT5RUN) "Build mt5run for Linux" \
+		$(GO) build -ldflags "$(LDFLAGS)" -o $(MT5RUN) ./cmd/mt5run
+	@$(SAY) run --file $(MT5RUN_EXE) "Build mt5run.exe for Windows" \
+		env CGO_ENABLED=0 GOOS=windows GOARCH=amd64 \
+		$(GO) build -ldflags "$(LDFLAGS)" -o $(MT5RUN_EXE) ./cmd/mt5run
+
+# NOTE: Starts MetaTrader 5 with the expert metabox\remote and answers it over UDP until Ctrl+C;
+# `make mt5 MT5RUN_FLAGS='-terminal <folder>'` picks a terminal, `mt5run -h` tells the flags.
+mt5: mt5run mql5
+	@$(SAY) stream "Start MetaTrader 5 with the UDP expert" \
+		$(MT5RUN) -wine $(WINE) $(MT5RUN_FLAGS) start
+
 # NOTE: The Linux and Windows binaries go to $(DIST_DIR) packed by UPX, each packed file is tested.
 # UPX packs a file in one thread, so the files are packed at once, $(UPX_JOBS) at a time. UPX does
 # not know EX5, so the MQL5 programs are copied as they are. LZMA packs 22 MB in about 10 seconds
@@ -211,7 +230,7 @@ profile:
 clean:
 	@$(SAY) run "Remove the build files" bash -c "find . -type d -empty -delete && \
 		rm -f $(METABOX) $(METABOX_EXE) $(METABOX_DLL) $(BUILD_DIR)/metabox.h $(METABOX_LOG) \
-		$(WINDOWS_RESOURCES) metabox_debug && rm -rf $(MQL5_BUILD) $(DIST_DIR)"
+		$(MT5RUN) $(MT5RUN_EXE) $(WINDOWS_RESOURCES) metabox_debug && rm -rf $(MQL5_BUILD) $(DIST_DIR)"
 	@$(MAKE) --no-print-directory -C $(SERIES_DIR) clean
 
 # NOTE: The issues are remarks: they go to the standard error and mark the step yellow; only a
@@ -238,6 +257,7 @@ tidy:
 vendor:
 	@$(SAY) run "Vendor the modules" $(GO) mod vendor
 
-.PHONY: all prepare metabox metabox.exe commit push run serve mql5 format ex5 mt5expert dist lint \
+.PHONY: all prepare metabox metabox.exe commit push run serve mql5 format ex5 mt5expert mt5run mt5 \
+	dist lint \
 	test shots deskcheck samples textwidth \
 	stress profile clean tidy vendor
