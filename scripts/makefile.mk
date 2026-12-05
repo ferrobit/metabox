@@ -245,8 +245,8 @@ clean:
 # golangci-lint must be built with a Go not older than the one of go.mod.
 lint:
 	@$(SAY) if ! command -v $(GOLANGCI_LINT) > /dev/null; then \
-		fail "No $(GOLANGCI_LINT), install it with go:"; \
-		info "go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest"; \
+		fail "No $(GOLANGCI_LINT), install it with:"; \
+		info "make prerequisites PREREQUISITES=lint"; \
 		exit 1; \
 	fi; \
 	run "Check .golangci.yml" $(GOLANGCI_LINT) config verify && \
@@ -258,6 +258,22 @@ lint:
 textwidth:
 	@$(SAY) run "Check the width of the text files" textwidth 100 . $(addprefix lib/,$(LIBRARIES))
 
+# NOTE: Installs the missing programs of docs/prerequisites.md and updates the others (Manjaro,
+# Arch); `make prerequisites PREREQUISITES="build lint"` takes only the named groups.
+PREREQUISITES :=
+
+prerequisites:
+	@bash scripts/prerequisites.sh $(PREREQUISITES)
+
+# NOTE: Sets up pacman of Manjaro or Arch: 8 parallel downloads and colors in /etc/pacman.conf;
+# on Manjaro also the MIRRORS fastest mirrors and their package databases.
+MIRRORS := 5
+
+sysconfig:
+	@$(SAY) run "Set ParallelDownloads = 8 in /etc/pacman.conf" pacmanoption ParallelDownloads 8 && \
+		run "Set Color in /etc/pacman.conf" pacmanoption Color && \
+		fastmirrors $(MIRRORS)
+
 tidy:
 	@$(SAY) run "Tidy go.mod" $(GO) mod tidy
 
@@ -267,4 +283,4 @@ vendor:
 .PHONY: all prepare metabox metabox.exe commit push run serve mql5 format ex5 mt5expert mt5run mt5 \
 	prune dist lint \
 	test shots deskcheck samples textwidth \
-	stress profile clean tidy vendor
+	stress profile clean prerequisites sysconfig tidy vendor

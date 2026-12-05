@@ -18,6 +18,25 @@ GitHub.
 - [ ] Remark: the picture is put together by hand (an HTML page over two shots of the stand);
       after a big change of the interface it has to be redrawn, a `make` target could do it.
 - [ ] Remark: GitHub takes the picture only by hand: Settings, Social preview, Edit.
+
+### Now: one command installs the programs of the build (2026-12-05)
+
+Asked (2026-12-05 16:09-16:17): a script with every command that installs the tools, it updates
+what is there and never installs again; `make prerequisites`; the script in `scripts/`; no list
+of what was installed in the document; Manjaro, not Ubuntu.
+
+- [x] `scripts/prerequisites.sh`: groups build, push, lint, dist, stands, desktop, mt5;
+      `pacman -Syu --needed`, npm update or install, golangci-lint only when newer, MetaTrader 5
+      by `mt5setup.exe /auto` only when MetaEditor is missing.
+- [x] `make prerequisites` (`PREREQUISITES` names groups); `make lint` points to it.
+- [x] `docs/prerequisites.md`: Manjaro packages by group, the list of installed programs gone.
+- [ ] Remark: `mt5setup.exe /auto` starts the terminal after the install (not checked).
+- [x] Run of the user: pacman database locked; the script now names who holds the lock or how
+      to remove a stale one, and skips MetaTrader 5 without wine; no npm update notice.
+- [x] pacman shows its download progress also under `| tee`: it runs on a pseudo-terminal
+      (`script`).
+- [x] `make sysconfig`: `ParallelDownloads = 8` and `Color` in `/etc/pacman.conf`; on Manjaro
+      the 5 fastest mirrors (`pacman-mirrors --fasttrack 5`, `MIRRORS`), then `pacman -Syy`.
 - [x] `docs/prerequisites.md`: `go` 1.27.4 among the programs installed on the build machine
       (it was missing at the commit of the README, with `clang` and `mingw-w64-gcc`).
 

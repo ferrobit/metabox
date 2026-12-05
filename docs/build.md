@@ -10,6 +10,12 @@ How `make` builds, checks, commits and pushes the project. The rules for agents 
   `textwidth`, `commit`, `prune`. A new generator or build target goes into `all` too.
 - Checks (`test`, `shots`, `deskcheck`, `lint`, `textwidth`) and long runs (`stress`, `profile`)
   are targets of their own; `textwidth` also runs in `all`, before `commit`.
+- `make prerequisites` runs `scripts/prerequisites.sh`: installs the missing programs of
+  `docs/prerequisites.md` and updates the others (Manjaro, Arch); `PREREQUISITES` names groups.
+- `make sysconfig` sets up pacman in `/etc/pacman.conf`: `ParallelDownloads = 8` and `Color`
+  (`pacmanoption` in `scripts/makefile.sh`); a line already there is not touched. On Manjaro it
+  keeps the `MIRRORS` (5) fastest mirrors with fresh databases (`pacman-mirrors --fasttrack`) and
+  downloads the package databases from them anew (`pacman -Syy`); a measure takes about a minute.
 - `make lint` runs golangci-lint (built with a Go not older than go.mod's) and shows every issue
   as a yellow remark; `.golangci.yml` turns off staticcheck ST1006, the receivers are named `self`.
 - `make textwidth` fails when a line of a Markdown file is longer than 100 characters and prints

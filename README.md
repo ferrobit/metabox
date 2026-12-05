@@ -18,13 +18,14 @@ market data, runs robots over history and on real terminals, and shows it all as
 ## Build
 
 ```sh
-make        # build everything into ../metabox-build
-make run    # build and open the desktop window
-make serve  # only the web server, http://localhost:8800/
-make test   # Go tests
+make prerequisites  # install or update the programs the build needs (Manjaro, Arch)
+make                # build everything into ../metabox-build
+make run            # build and open the desktop window
+make serve          # only the web server, http://localhost:8800/
+make test           # Go tests
 ```
 
-Go 1.27 and the other programs the build needs: [docs/prerequisites.md](docs/prerequisites.md).
+The programs and their groups: [docs/prerequisites.md](docs/prerequisites.md).
 
 ## Documentation
 

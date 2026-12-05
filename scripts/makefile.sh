@@ -317,6 +317,47 @@ githubuser() {
 	esac
 }
 
+# pacmanoption <name> [<value>]: sets an option of the section [options] of /etc/pacman.conf
+# (PACMAN_CONF): uncomments or changes its line, or adds it under [options]; a flag like Color has
+# no value. Prints what it did; a file that already has the line is not touched.
+pacmanoption() {
+	local name=$1 line=$1 file=${PACMAN_CONF:-/etc/pacman.conf} root=""
+	if [ -n "${2:-}" ]; then
+		line="$1 = $2"
+	fi
+	if grep -qx "$line" "$file"; then
+		echo "already set"
+		return 0
+	fi
+	if [ "$(id -u)" != 0 ] && [ ! -w "$file" ]; then
+		root=sudo
+	fi
+	if grep -qE "^#?$name([[:space:]=]|$)" "$file"; then
+		$root sed -i -E "s/^#?$name([[:space:]=].*)?$/$line/" "$file"
+		echo "changed"
+	else
+		$root sed -i "/^\[options\]/a $line" "$file"
+		echo "added under [options]"
+	fi
+	grep -qx "$line" "$file"
+}
+
+# fastmirrors <count>: on Manjaro keeps the <count> fastest mirrors with fresh databases
+# (pacman-mirrors --fasttrack) and downloads the package databases from them anew (pacman -Syy).
+fastmirrors() {
+	local root=""
+	if ! command -v pacman-mirrors > /dev/null; then
+		skip "Pick the fastest mirrors" "no pacman-mirrors, not Manjaro"
+		return 0
+	fi
+	if [ "$(id -u)" != 0 ]; then
+		root=sudo
+	fi
+	stream "Pick the $1 fastest mirrors (pacman-mirrors --fasttrack $1)" \
+		$root pacman-mirrors --fasttrack "$1" &&
+		stream "Download the package databases from them (pacman -Syy)" $root pacman -Syy
+}
+
 # libsecrethelper: prints the path of a working git-credential-libsecret.
 libsecrethelper() {
 	local path name=git-credential-libsecret

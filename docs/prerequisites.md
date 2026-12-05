@@ -1,46 +1,29 @@
 # Prerequisites
 
-What the build and the stands need on a Linux machine (`make`, `scripts/makefile.mk`). The names
-are the packages of Arch and Manjaro (pacman), those of Debian and Ubuntu (apt-get) follow where
-they differ; npm packages are global.
+What the build and the stands need on Manjaro or Arch (`make`, `scripts/makefile.mk`).
+`make prerequisites` ([scripts/prerequisites.sh](../scripts/prerequisites.sh)) installs the missing
+programs and updates the others, never installs one again; `PREREQUISITES="build lint"` takes only
+some groups. The packages come with a system upgrade (`pacman -Syu`): Arch has no partial upgrades.
+`make sysconfig` turns on 8 parallel downloads and colors of pacman and picks the 5 fastest mirrors.
 
-- Go (not older than `go.mod`). Package: `go`; Debian: `golang` or go.dev/dl. Needed by:
-  everything.
-- make, git, bash. Package: `make`, `git`, `bash`. Needed by: everything.
-- C compiler for cgo. Package: `gcc` or `clang`. Needed by: `metabox` (the window, `pkg/gui`).
-- MinGW-w64. Package: `mingw-w64-gcc` (pulls `mingw-w64-binutils`); Debian:
-  `gcc-mingw-w64-x86-64`, `binutils-mingw-w64-x86-64`. Needed by: `metabox.exe`, `metabox.dll`,
-  `mt5expert` (`WINCC`, `MT5CC`, `WINDRES`).
-- clang-format. Package: `clang`; Debian: `clang-format`. Needed by: `make mql5`, `make format`
-  (`CLANG_FORMAT`).
-- Node.js and npm. Package: `nodejs`, `npm`. Needed by: the stands `scripts/uishots.js`,
-  `scripts/deskcheck.js`, `scripts/uiaudit.js`.
-- Playwright and its Chromium. Package: npm `playwright`, then `npx playwright install chromium`.
-  Needed by: `make shots`, `make deskcheck`.
-- xdotool (X11). Package: `xdotool`. Needed by: the stands `scripts/dragcheck.js`,
-  `scripts/windowcheck.js`.
-- golangci-lint. Package:
-  `go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest`. Needed by:
-  `make lint`.
-- UPX. Package: `upx`; Debian: `upx-ucl`. Needed by: `make dist` (`UPX`).
-- git-credential-libsecret. Package: `libsecret` (the helper comes with `git`); Debian: `make push`
-  builds it into `~/.local/bin`. Needed by: `make push` when git asks for a password.
-- Wine and MetaEditor. Package: `wine`, MetaTrader 5. Needed by: `make ex5` (skipped when missing,
-  `METAEDITOR`), `make mt5` (`cmd/mt5run`, which finds the terminal itself).
-- Electron. Package: `electron` or `electron<N>`; Debian: npm `electron`. Needed by: the desktop
-  window (`--engine electron`, the default on Linux).
-- WebKitGTK. Package: `webkit2gtk-4.1`; Debian: `libwebkit2gtk-4.1-0`. Needed by:
-  `--engine native` and the fallback window.
-
-## Installed on the build machine
-
-- 2026-12-03: `clang` 23.1.5-1 (with `clang-libs`, `llvm`, `llvm-lit`, `compiler-rt`), for
-  `clang-format` of `make mql5`.
-- 2026-12-03: `mingw-w64-gcc` 16.2.0-2 (with `mingw-w64-binutils` 2.47-1, `mingw-w64-crt`,
-  `mingw-w64-headers`, `mingw-w64-winpthreads` 14.0.0-1), for `windres` and `gcc` of
-  `metabox.exe`.
-- 2026-12-03: npm `playwright` (global) and its Chromium (`npx playwright install chromium`), for
-  `node scripts/uishots.js` (the scenes of the restored price over the prices and of the mark
-  of History).
-- 2026-12-05: `go` 1.27.4, for everything; `clang` 23.1.5 and `mingw-w64-gcc` 16.2.0 with the
-  packages named above were missing too and were installed again.
+- build, plain `make`:
+  - Go, not older than `go.mod` (an older one downloads that version itself): `go`.
+  - `make`, `git`, `bash`.
+  - C compiler for cgo, `pkg/gui`: `gcc`.
+  - libarchive for cgo, `pkg/market/import/walker`: `libarchive`, `pkgconf`.
+  - MinGW-w64 for `metabox.exe`, `metabox.dll`, `mt5expert` (`WINCC`, `MT5CC`, `WINDRES`):
+    `mingw-w64-gcc`.
+  - clang-format for `make mql5`, `make format` (`CLANG_FORMAT`): `clang`.
+  - Node.js for `make samples` and the stands: `nodejs`, `npm`.
+- push, `make push` when git asks for a password: `libsecret` (the helper comes with `git`).
+- lint, `make lint`: golangci-lint built by `go install` with the Go of `go.mod` into
+  `$(go env GOPATH)/bin`, which must be on `PATH`.
+- dist, `make dist`: `upx`.
+- stands: npm `playwright` and its Chromium for `make shots`, `make deskcheck`; `xdotool` for
+  `scripts/dragcheck.js`, `scripts/windowcheck.js`.
+- desktop, `make run`: `electron` (`--engine electron`, the default), `webkit2gtk-4.1`
+  (`--engine native` and the fallback window).
+- mt5, `make ex5`, `make mt5`: `wine`, `wine-mono`, `wine-gecko` (the repository `[multilib]`),
+  MetaTrader 5 with MetaEditor installed by `mt5setup.exe /auto` into the Wine prefix `~/.wine`
+  (`WINEPREFIX`, `METAEDITOR`), WebView2 in the prefix; without a screen `xorg-server-xvfb`.
+  MetaTrader 5 updates itself at start.
