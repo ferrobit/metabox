@@ -18,6 +18,8 @@ GitHub.
 - [ ] Remark: the picture is put together by hand (an HTML page over two shots of the stand);
       after a big change of the interface it has to be redrawn, a `make` target could do it.
 - [ ] Remark: GitHub takes the picture only by hand: Settings, Social preview, Edit.
+- [x] `docs/prerequisites.md`: `go` 1.27.4 among the programs installed on the build machine
+      (it was missing at the commit of the README, with `clang` and `mingw-w64-gcc`).
 
 ### Now: demo terminals of MetaTrader are real emulators (2026-12-05)
 

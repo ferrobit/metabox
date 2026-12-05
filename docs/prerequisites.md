@@ -42,3 +42,5 @@ they differ; npm packages are global.
 - 2026-12-03: npm `playwright` (global) and its Chromium (`npx playwright install chromium`), for
   `node scripts/uishots.js` (the scenes of the restored price over the prices and of the mark
   of History).
+- 2026-12-05: `go` 1.27.4, for everything; `clang` 23.1.5 and `mingw-w64-gcc` 16.2.0 with the
+  packages named above were missing too and were installed again.
