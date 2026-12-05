@@ -55,8 +55,10 @@ function confirmRemoveTerminal(id) {
   if (item) {
     confirmDialog({ title: "Remove Terminal", icon: "trash", tone: "error", danger: true, label: "Remove",
       labelIcon: "trash", question: `Remove “${item.name}” with its robots from ${APP_NAME}?`,
-      text: item.remote ? "The emulator stops: its virtual account, positions and history are dropped. The test " +
-        "data stays." : "Nothing changes in the terminal itself: positions, orders and the account stay as they are.",
+      text: item.kind === desk.DEMO_KIND ? "The demo terminal stops: its virtual account, positions and history " +
+        "are dropped." : item.remote ? "The emulator stops: its virtual account, positions and history are " +
+        "dropped. The test data stays." : "Nothing changes in the terminal itself: positions, orders and the " +
+        "account stay as they are.",
       action: () => desk.removeTerminal(id) });
   }
 }
@@ -107,9 +109,11 @@ function openOrderDialog(preset) {
       const note = menuNote("beaker", "");
       const paint = () => {
         const quote = desk.quote(owner.value, symbol.value);
-        note.lastChild.textContent = desk.terminal(owner.value).remote ?
-          "Emulator: the order is executed on test data by the server." :
-          "Demo: only the demo account of this window changes.";
+        const item = desk.terminal(owner.value);
+        note.lastChild.textContent = item.kind === desk.DEMO_KIND ?
+          "Demo terminal: the order is executed on generated ticks by the server." : item.remote ?
+            "Emulator: the order is executed on test data by the server." :
+            "Demo: only the demo account of this window changes.";
         if (!quote) {
           return;
         }
@@ -558,7 +562,8 @@ function sourcePicker(sources, onChange) {
   return list;
 }
 
-function emulatorFields(context, settings) {
+// NOTE: A demo terminal makes its own ticks by the clock: only its account can be changed.
+function emulatorFields(context, settings, live) {
   const start = settings || EMULATOR_DEFAULTS;
   const data = group("database", "Test data", "");
   const note = () => data.setNote(list.count() === 0 ? "nothing chosen" : symbolCount(list.count()));
@@ -589,7 +594,7 @@ function emulatorFields(context, settings) {
   const replay = group("history", "Replay", fieldRow(field("Speed", speed, "Model time per real second."),
     field("From (UTC)", inputWithIcon("calendar", from), "A day as YYYY-MM-DD, or empty.")));
   const read = () => {
-    const sources = list.read();
+    const sources = live ? start.sources : list.read();
     if (sources.length === 0) {
       throw new Error("Test data: switch on at least one provider.");
     } else if (!/^[A-Za-z]{3}$/.test(currency.value.trim())) {
@@ -602,12 +607,13 @@ function emulatorFields(context, settings) {
       leverage: Math.round(numberValue(leverage, "Leverage", 1)), hedging: mode.value === "hedging",
       speed: Number(speed.value), from: from.value.trim() };
   };
-  return { groups: [data, account, replay], read };
+  return { groups: live ? [account] : [data, account, replay], read };
 }
 
 function openTerminalDialog(id, preset) {
   const existing = id ? desk.terminal(id) : null;
   const virtual = !!existing && !!existing.remote;
+  const live = virtual && existing.kind === desk.DEMO_KIND;
   const record = existing || { name: "", provider: (preset && preset.provider) || "metatrader5",
     link: (preset && preset.link) || (desk.demo ? "direct" : EMULATOR_LINK), address: "", server: "", account: "",
     mode: "demo" };
@@ -625,9 +631,10 @@ function openTerminalDialog(id, preset) {
       const login = inputOf("text", record.account, { placeholder: "login or account id" });
       const key = inputOf("password", "", { placeholder: "stored on the server, never shown" });
       const keyField = field("API key", inputWithIcon("key", key));
-      const emulator = emulatorFields(context, virtual ? existing.settings : null);
-      const about = menuNote("beaker", virtual ? "The name and the speed apply at once, anything else restarts " +
-        "the replay." : `Runs inside ${APP_NAME}: prices come from test data.`);
+      const emulator = emulatorFields(context, virtual ? existing.settings : null, live);
+      const about = menuNote("beaker", live ? "The name applies at once, another account starts the terminal " +
+        "anew from now." : virtual ? "The name and the speed apply at once, anything else restarts the replay." :
+        `Runs inside ${APP_NAME}: prices come from test data.`);
       // NOTE: An emulator stays an emulator and a live terminal stays live: the kind is chosen once.
       const allowed = (key, bridge) => virtual ? key === EMULATOR_LINK : key === EMULATOR_LINK ?
         bridge && !existing : desk.demo && (bridge ? key !== "api" : key === "api");
@@ -649,14 +656,16 @@ function openTerminalDialog(id, preset) {
         about.hidden = !emulated;
         result.hidden = result.hidden || emulated;
         provider.disabled = virtual;
+        connection.hidden = live;
         for (const box of emulator.groups) {
           box.hidden = !emulated;
         }
         context.lead.set({ icon: emulated ? "beaker" : PROVIDER_ICONS[item ? item.kind : "custom"] || "plug",
-          title: emulated ? "Terminal emulator" : item ? item.name : "Terminal",
-          text: emulated ? `A virtual trade server inside ${APP_NAME}. It shows the symbols of the test data you ` +
-            "choose, replays their history as live quotes and executes orders of robots and manual orders." :
-            providerLine(item) });
+          title: live ? "Demo terminal" : emulated ? "Terminal emulator" : item ? item.name : "Terminal",
+          text: live ? `A virtual trade server inside ${APP_NAME} that makes its own ticks by the clock. Robots ` +
+            "of the server and manual orders trade on it for real." : emulated ? "A virtual trade server inside " +
+            `${APP_NAME}. It shows the symbols of the test data you choose, replays their history as live quotes ` +
+            "and executes orders of robots and manual orders." : providerLine(item) });
       };
       const link = optionCards(TERMINAL_LINKS, record.link, paint);
       link.classList.add("two");
@@ -670,11 +679,12 @@ function openTerminalDialog(id, preset) {
       });
       provider.addEventListener("change", paint);
       const target = fieldRow(field("Address", address), keyField);
+      const connection = group("link", "Connection", link, target);
       const account = group("account", "Account", fieldRow(field("Server", server), field("Account", login)),
         mode);
       context.body.append(
         group("server", "Terminal", fieldRow(field("Name", name), field("Provider", provider))),
-        group("link", "Connection", link, target), ...emulator.groups, account);
+        connection, ...emulator.groups, account);
       context.side.append(test, about);
       if (existing) {
         const remove = buttonIcon(element("button", "", "Remove…"), "trash");

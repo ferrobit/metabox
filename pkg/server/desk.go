@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	"orion.io/tools/metabox/pkg/desk"
+	"orion.io/tools/metabox/pkg/market/quote"
 	"orion.io/tools/metabox/pkg/robots"
 )
 
@@ -23,6 +24,7 @@ func addDeskRoutes(mux *http.ServeMux, terminals *desk.Manager) {
 	mux.HandleFunc("GET /api/desk/kinds", api.listKinds)
 	mux.HandleFunc("GET /api/desk/robots", api.listRobots)
 	mux.HandleFunc("GET /api/desk/terminals", api.listTerminals)
+	mux.HandleFunc("POST /api/desk/demo", api.addDemo)
 	mux.HandleFunc("POST /api/desk/terminals", api.addTerminal)
 	mux.HandleFunc("GET /api/desk/terminals/{id}", api.readTerminal)
 	mux.HandleFunc("PUT /api/desk/terminals/{id}", api.updateTerminal)
@@ -35,6 +37,9 @@ func addDeskRoutes(mux *http.ServeMux, terminals *desk.Manager) {
 	mux.HandleFunc("POST /api/desk/terminals/{id}/trade", api.trade)
 	mux.HandleFunc("GET /api/desk/terminals/{id}/plots", api.readPlots)
 	mux.HandleFunc("GET /api/desk/terminals/{id}/spectra", api.readSpectra)
+	mux.HandleFunc("GET /api/desk/terminals/{id}/symbols/{symbol}", api.readSymbol)
+	mux.HandleFunc("GET /api/desk/terminals/{id}/symbols/{symbol}/quotes", api.readQuotes)
+	mux.HandleFunc("GET /api/desk/terminals/{id}/symbols/{symbol}/candles", api.readCandles)
 	mux.HandleFunc("POST /api/desk/terminals/{id}/robots", api.attachRobot)
 	mux.HandleFunc("PUT /api/desk/terminals/{id}/robots/{robot}", api.changeRobot)
 	mux.HandleFunc("DELETE /api/desk/terminals/{id}/robots/{robot}", api.removeRobot)
@@ -80,6 +85,18 @@ func (self *deskHandler) listTerminals(writer http.ResponseWriter, request *http
 		result[index] = trimSnapshot(result[index])
 	}
 	writeJSON(writer, http.StatusOK, result)
+}
+
+// NOTE: addDemo gives the demo terminals of the desk and adds them first when there are none.
+func (self *deskHandler) addDemo(writer http.ResponseWriter, request *http.Request) {
+	if result, err := self.terminals.Demo(); err != nil {
+		writeError(writer, err)
+	} else {
+		for index := range result {
+			result[index] = trimSnapshot(result[index])
+		}
+		writeJSON(writer, http.StatusOK, result)
+	}
 }
 
 func (self *deskHandler) addTerminal(writer http.ResponseWriter, request *http.Request) {
@@ -180,6 +197,53 @@ func (self *deskHandler) readSpectra(writer http.ResponseWriter, request *http.R
 		writeError(writer, err)
 	} else {
 		writeJSON(writer, http.StatusOK, plots)
+	}
+}
+
+func (self *deskHandler) readSymbol(writer http.ResponseWriter, request *http.Request) {
+	if info, err := self.terminals.SymbolInfo(request.PathValue("id"),
+		request.PathValue("symbol")); err != nil {
+		writeError(writer, err)
+	} else {
+		writeJSON(writer, http.StatusOK, info)
+	}
+}
+
+// NOTE: A chart of a terminal reads the ticks and candles its replay has played, never more:
+// NOTE: `from` and `count` are those of the routes of the test data.
+func (self *deskHandler) readQuotes(writer http.ResponseWriter, request *http.Request) {
+	from, count, err := readPage(request)
+	if err != nil {
+		writeError(writer, err)
+		return
+	}
+	target := make([]quote.Tick, count)
+	if count, err = self.terminals.ReadQuotes(request.PathValue("id"),
+		request.PathValue("symbol"), from, target); err != nil {
+		writeError(writer, err)
+	} else {
+		writeQuotes(writer, request, target[:count])
+	}
+}
+
+func (self *deskHandler) readCandles(writer http.ResponseWriter, request *http.Request) {
+	query := request.URL.Query()
+	from, count, err := readPage(request)
+	if err != nil {
+		writeError(writer, err)
+		return
+	}
+	first, err := readIndex(query.Get("index"))
+	if err != nil {
+		writeError(writer, err)
+		return
+	}
+	target := make([]quote.MqlRate, count)
+	if count, err = self.terminals.ReadCandles(request.PathValue("id"),
+		request.PathValue("symbol"), query.Get("timeframe"), from, target); err != nil {
+		writeError(writer, err)
+	} else {
+		writeCandles(writer, request, target[:count], first)
 	}
 }
 

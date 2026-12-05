@@ -6,6 +6,34 @@ The running plan of the current work: every request and every remark found
 on the way goes here first. Done items stay until the next commit, then
 move to the sections below.
 
+### Now: demo terminals of MetaTrader are real emulators (2026-12-05)
+
+Asked (2026-12-05 05:44): attach our robots to the trade emulator of the demo, "now it is
+impossible"; (05:46) the MetaTrader terminals of the demo must be a full emulator that makes
+its own ticks, and all our robots must run on it, "not just a demo".
+
+- [x] `pkg/desk`: kind `demo` (`generated.go`): ticks of `pkg/market/synthetic` by the clock
+      from `Origin` (a day before `Start`), 13 symbols, a mark every 65536 ticks;
+      `Manager.Demo` adds MT5 Main and MT5 Hedge with MA Cross, Minimax, MA Cross Scheme.
+- [x] `pkg/market/synthetic`: `Nonstop` (no weekend), `Pull` (the pull to the first price by
+      the share of the price), `Clone`.
+- [x] Charts of a terminal: `GET /api/desk/terminals/{id}/symbols/{symbol}` (`/quotes`,
+      `/candles`), cut at the place of the replay; `POST /api/desk/demo`.
+- [x] Web: the generated MetaTrader terminals give way to the demo terminals of the server
+      (the same ids `mt5-main`, `mt5-hedge`); Add Terminal of MetaTrader in the demo mode
+      makes a demo terminal; Edit shows only the account; without the demo they are hidden.
+- [x] Stand: 7 scenes (`main-demo-terminals*`, `main-no-demo-server`, `chart-demo-terminal*`,
+      `dialog-terminal-demo-edit`, `dialog-attach-demo`); deskcheck checks the demo terminals.
+- [ ] Remark: the mock of the stand has no demo terminals by default, so most scenes still
+      show the generated MetaTrader terminals.
+- [ ] Remark: a demo terminal stopped for days plays every missed tick at the next start
+      (about 170 000 a day per symbol); Restart cuts it.
+- [ ] Remark: MA Cross makes its bars from live ticks: on M1 with `slow` 48 it trades after
+      about 48 minutes of the clock; Minimax and the schemes take the history.
+- [ ] Remark: Step on a demo terminal plays ticks ahead of the clock, then it waits for it.
+- [ ] Remark: deskcheck fails 12 checks of scheme robots (Minimax Scheme, Fourier Filter,
+      Wavelet Filter and Restore) on the code before this change too.
+
 ### Now: a launcher of MetaTrader 5 for the UDP experts (2026-12-05)
 
 Asked (2026-12-05 05:44): a separate program that finds MetaEditor (on Linux, on Windows too)

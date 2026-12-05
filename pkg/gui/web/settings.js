@@ -11,6 +11,7 @@ const SETTINGS_SECTIONS = [
   { id: "misc", label: "Miscellaneous", icon: "ellipsis", build: buildMiscSettings },
 ];
 const DEMO_PARTS = [
+  ["vm", "MetaTrader demo terminals of the server: generated ticks, robots of the server trade on them"],
   ["plug", "Sample terminals of brokers and exchanges with their live quotes"],
   ["robot", "The library of sample robots and the robots attached to these terminals"],
   ["arrow-swap", "Positions, orders, deals and journal lines of these terminals"],

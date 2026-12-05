@@ -487,7 +487,9 @@ const MESSAGES = {
 // the emulator stands three hours into the mock ticks, its quotes are the ticks at that time.
 const DESK_TIME = START_MS + 3 * 3600000;
 const DESK_KINDS = [{ id: 'emulator', name: 'Terminal emulator',
-  description: 'A virtual MetaTrader 5 trade server inside metabox.' }];
+  description: 'A virtual MetaTrader 5 trade server inside metabox.' },
+{ id: 'demo', name: 'Demo terminal',
+  description: 'A virtual MetaTrader 5 trade server inside metabox that makes its own ticks by the clock.' }];
 const DESK_ROBOTS = [{ id: 'ma-cross', name: 'MA Cross', version: '1.5.0', style: 'Trend',
   description: 'Follows the trend: enters when the fast moving average crosses the slow one, protects the ' +
     'position with a stop loss, a take profit and a trailing stop.',
@@ -606,6 +608,48 @@ function emulator() {
       note(8, 24, title, 'buy 0.10 EURUSD, order #9', 'info', robot.id),
       note(9, 9, 'Emulator', 'sell 0.05 XAUUSD, order #11'),
       note(10, 6, 'Emulator', 'open GBPUSD rejected: Invalid volume (retcode 10014)', 'error')] };
+}
+
+// NOTE: The demo terminals of POST /api/desk/demo: the MetaTrader terminals of the demo as the server
+// makes them, with ticks of their own. The stand answers that route with 404 by default (a server
+// without demo terminals), so the desk keeps its generated ones; a scene with them overrides both
+// POST /api/desk/demo and GET /api/desk/terminals with demoTerminals().
+const DEMO_SYMBOLS = [['EURUSD', 100000], ['GBPUSD', 100000], ['USDJPY', 100000], ['XAUUSD', 100]];
+
+function demoTerminals() {
+  const minute = 60000;
+  const symbols = DEMO_SYMBOLS.map(([source, size]) => emulatorSymbol(['demo', source, size]));
+  const robot = (id, program, symbol) => ({ id, program, symbol, timeframe: 'M1', magic: Number(id.slice(4)),
+    inputs: {}, stopped: false });
+  const instance = (config, name, trades, profit) => Object.assign({ name, state: 'running', error: '',
+    started: DESK_TIME - 180 * minute, first: trades ? DESK_TIME - 150 * minute : 0, trades, wins: trades ? 1 : 0,
+    profit, drawdown: 0, curve: trades ? [0, profit] : [] }, config);
+  const ready = (name, count, balance) => ({ id: 1, time: DESK_TIME - 180 * minute, source: name, robot: '',
+    level: 'info', text: `demo terminal is ready: ${count} symbols with generated ticks, balance ` +
+      `${balance.toFixed(2)} USD` });
+  const main = emulator();
+  const cross = robot('bot-5001', 'ma-cross', 'EURUSD');
+  const minimax = robot('bot-5002', 'minimax', 'GBPUSD');
+  Object.assign(main, { id: 'mt5-main', kind: 'demo', name: 'MT5 Main', balance: 25000, speed: 1,
+    start: DESK_TIME - 180 * minute, origin: DESK_TIME - 1620 * minute,
+    sources: [{ provider: 'demo', symbols: DEMO_SYMBOLS.map(([name]) => name) }], symbols,
+    ticks: symbols.reduce((sum, item) => sum + item.ticks, 0), robots: [cross, minimax],
+    instances: [instance(cross, 'MA Cross', 3, 11.6), instance(minimax, 'Minimax', 0, 0)],
+    account: Object.assign(main.account, { balance: 25011.6, equity: 25026.8 }),
+    journal: [ready('MT5 Main', symbols.length, 25000), ...main.journal.slice(1).map((entry) =>
+      Object.assign({}, entry, { source: entry.source === 'Emulator' ? 'MT5 Main' : entry.source }))] });
+  const hedge = emulator();
+  const scheme = robot('bot-5003', 'standard:ma-cross', 'USDJPY');
+  const kept = symbols.filter((item) => item.name !== 'GBPUSD');
+  Object.assign(hedge, { id: 'mt5-hedge', kind: 'demo', name: 'MT5 Hedge', balance: 12400, leverage: 30,
+    hedging: true, speed: 1, start: DESK_TIME - 180 * minute, origin: DESK_TIME - 1620 * minute,
+    sources: [{ provider: 'demo', symbols: kept.map((item) => item.name) }], symbols: kept,
+    ticks: kept.reduce((sum, item) => sum + item.ticks, 0), robots: [scheme],
+    instances: [instance(scheme, 'MA Cross Scheme', 0, 0)], positions: [], orders: [], deals: [],
+    account: { balance: 12400, equity: 12400, profit: 0, margin: 0, free: 12400, level: 0, currency: 'USD',
+      leverage: 30, hedging: true },
+    journal: [ready('MT5 Hedge', kept.length, 12400)] });
+  return [main, hedge];
 }
 
 // NOTE: The bench of a test data chart: an emulator that replays EURUSD of dukascopy alone, paused
@@ -2258,6 +2302,13 @@ const ROUTES = [
   ['GET', /^\/api\/desk\/kinds$/, () => DESK_KINDS],
   ['GET', /^\/api\/desk\/robots$/, () => DESK_ROBOTS],
   ['GET', /^\/api\/desk\/terminals$/, () => []],
+  ['POST', /^\/api\/desk\/demo$/, () => ({ status: 404, json: { error: '404 page not found' } })],
+  ['GET', /^\/api\/desk\/terminals\/[^/]+\/symbols\/([^/]+)$/, (match) =>
+    symbolInfo('demo', decodeURIComponent(match[1]))],
+  ['GET', /^\/api\/desk\/terminals\/[^/]+\/symbols\/([^/]+)\/quotes$/, (match, query) =>
+    ({ body: readQuotes(decodeURIComponent(match[1]), query), fields: 'time,bid,ask' })],
+  ['GET', /^\/api\/desk\/terminals\/[^/]+\/symbols\/([^/]+)\/candles$/, (match, query) =>
+    ({ body: readCandles(decodeURIComponent(match[1]), query), fields: 'time,index,open,close,low,high' })],
   ['POST', /^\/api\/desk\/terminals$/, () => ({ status: 201, json: emulator() })],
   ['GET', /^\/api\/desk\/terminals\/[^/]+$/, () => emulator()],
   ['PUT', /^\/api\/desk\/terminals\/[^/]+$/, () => emulator()],
@@ -2313,6 +2364,6 @@ function respond(method, url, overrides, delivered, body) {
   return { status: UNKNOWN_STATUS, json: { error: `no mock for ${key}` } };
 }
 
-module.exports = { respond, SYNAPSE_MA_CROSS, SYNAPSE_STANDARD_MINIMAX, UNKNOWN_STATUS, benchmarkStatus, jobStatus, webStatus, emulator, bench, broke, stopped, pair, waiting, schemePanes, plots, SYNAPSE_WAVES_PANE, SYNAPSE_FOURIER_FILTER, spectra, planFor,
+module.exports = { respond, SYNAPSE_MA_CROSS, SYNAPSE_STANDARD_MINIMAX, UNKNOWN_STATUS, benchmarkStatus, jobStatus, webStatus, emulator, demoTerminals, bench, broke, stopped, pair, waiting, schemePanes, plots, SYNAPSE_WAVES_PANE, SYNAPSE_FOURIER_FILTER, spectra, planFor,
   schemeRobot, schemeState, stateOf, parseScheme,
   MESSAGES, PROVIDERS, PLAN, SETTINGS };

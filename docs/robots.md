@@ -278,6 +278,8 @@ takes all of them away; the eye of a chip in the legend hides one.
 4. Watch the page of the robot (balance and equity of the run, profit, trades, log), the tabs
    Positions, History and Journal, and the deals on the chart of the emulator ("Chart to the
    Side" on the robot page): entries, exits linked to them, stop losses.
+5. Live: in the demo mode MT5 Main and MT5 Hedge are demo terminals of the server; they make
+   their own ticks by the clock, and a robot attached there trades on them as on a real one.
 
 ## Good to know
 

@@ -205,6 +205,163 @@ func TestEmulator_Breaks(t *testing.T) {
 	}
 }
 
+func TestEmulator_Data(t *testing.T) {
+	library := makeLibrary(t)
+	emulator, err := NewEmulator(library, makeSettings(Source{Provider: "alpha"}))
+	require.NoError(t, err)
+	defer emulator.Close()
+	_, err = emulator.Advance(600)
+	require.NoError(t, err)
+	{
+		info, err := emulator.SymbolInfo("GBPUSD")
+		require.NoError(t, err)
+		require.Equal(t, "GBPUSD", info.Name)
+		require.Equal(t, quote.DataCandles, info.Data)
+		_, err = emulator.SymbolInfo("USDJPY")
+		require.ErrorContains(t, err, "symbol 'USDJPY' does not exist")
+	}
+	{
+		ticks := make([]quote.Tick, TestTicks)
+		count, err := emulator.ReadQuotes("EURUSD", 0, ticks)
+		require.NoError(t, err)
+		require.Greater(t, count, 100)
+		require.Less(t, count, 600)
+		last := catalog.QuoteKey(&ticks[count-1])
+		require.LessOrEqual(t, int64(last/MicrosecondsInUnit), emulator.Snapshot().Time)
+		count, err = emulator.ReadQuotes("EURUSD", last, ticks)
+		require.NoError(t, err)
+		require.Equal(t, 1, count)
+		count, err = emulator.ReadQuotes("EURUSD", last+1, ticks)
+		require.NoError(t, err)
+		require.Zero(t, count)
+		count, err = emulator.ReadQuotes("EURUSD", 0, nil)
+		require.NoError(t, err)
+		require.Zero(t, count)
+		_, err = emulator.ReadQuotes("GBPUSD", 0, ticks)
+		require.ErrorContains(t, err, "has candles, not ticks")
+		_, err = emulator.ReadQuotes("USDJPY", 0, ticks)
+		require.ErrorContains(t, err, "does not exist")
+	}
+	{
+		rates := make([]quote.MqlRate, 100)
+		count, err := emulator.ReadCandles("EURUSD", "M1", 0, rates)
+		require.NoError(t, err)
+		require.Greater(t, count, 1)
+		require.Equal(t, int64(1704153600), int64(rates[0].Time))
+		require.Equal(t, int64(60), int64(rates[1].Time-rates[0].Time))
+		require.LessOrEqual(t, int64(rates[count-1].Time)*MillisecondsInUnit,
+			emulator.Snapshot().Time)
+		count, err = emulator.ReadCandles("EURUSD", "m1", 1704153600+90, rates[:1])
+		require.NoError(t, err)
+		require.Equal(t, 1, count)
+		require.Equal(t, int64(1704153720), int64(rates[0].Time))
+		count, err = emulator.ReadCandles("EURUSD", "m1", 1704153600+1e6, rates)
+		require.NoError(t, err)
+		require.Zero(t, count)
+		count, err = emulator.ReadCandles("EURUSD", "m1", 0, nil)
+		require.NoError(t, err)
+		require.Zero(t, count)
+		_, err = emulator.ReadCandles("EURUSD", "x1", 0, rates)
+		require.ErrorContains(t, err, "invalid timeframe 'x1'")
+		count, err = emulator.ReadCandles("GBPUSD", "M1", 0, rates)
+		require.NoError(t, err)
+		require.Positive(t, count)
+		require.Less(t, count, 11)
+		require.Less(t, int64(rates[count-1].Time)*MillisecondsInUnit, emulator.Snapshot().Time)
+		count, err = emulator.ReadCandles("GBPUSD", "", uint64(rates[count-1].Time)+60, rates)
+		require.NoError(t, err)
+		require.Zero(t, count)
+		_, err = emulator.ReadCandles("GBPUSD", "h1", 0, rates)
+		require.ErrorContains(t, err, "have only timeframe")
+		_, err = emulator.ReadCandles("USDJPY", "m1", 0, rates)
+		require.ErrorContains(t, err, "does not exist")
+	}
+}
+
+func TestEmulator_Demo(t *testing.T) {
+	library := makeLibrary(t)
+	{
+		settings, err := normalizeSettings(Settings{Kind: KindDemo, Name: "Demo", Speed: 5})
+		require.NoError(t, err)
+		require.Equal(t, 1.0, settings.Speed)
+		require.Equal(t, settings.Start-DemoHistory, settings.Origin)
+		require.WithinDuration(t, time.Now(), time.UnixMilli(settings.Start), time.Minute)
+		require.Equal(t, []Source{{Provider: DemoProvider, Symbols: []string{}}}, settings.Sources)
+		settings, err = normalizeSettings(Settings{Kind: KindEmulator, Name: "Emulator",
+			Origin: 5, Sources: []Source{{Provider: "alpha"}}})
+		require.NoError(t, err)
+		require.Zero(t, settings.Origin)
+		_, err = normalizeSettings(Settings{Kind: KindDemo, Name: "Demo",
+			Sources: []Source{{Provider: "alpha"}}})
+		require.ErrorContains(t, err, "demo terminal has no provider 'alpha'")
+		_, err = normalizeSettings(Settings{Kind: KindDemo, Name: "Demo", Start: 1000,
+			Origin: 2000})
+		require.ErrorContains(t, err, "invalid origin time")
+		_, err = normalizeSettings(Settings{Kind: "other", Name: "Other"})
+		require.ErrorContains(t, err, "unknown terminal kind")
+	}
+	{
+		settings := Settings{Kind: KindDemo, Name: "Demo", Start: time.Now().Add(-time.Hour).
+			UnixMilli(), Sources: []Source{{Provider: DemoProvider,
+			Symbols: []string{"eurusd", "XAUUSD"}}}}
+		emulator, err := NewEmulator(library, settings)
+		require.NoError(t, err)
+		defer emulator.Close()
+		snapshot := emulator.Snapshot()
+		require.Equal(t, StatePaused, snapshot.State)
+		require.Equal(t, KindDemo, snapshot.Kind)
+		require.Len(t, snapshot.Symbols, 2)
+		require.Equal(t, "XAUUSD", snapshot.Symbols[1].Name)
+		require.True(t, journalHas(snapshot, "demo terminal is ready: 2 symbols"))
+		require.NoError(t, emulator.AttachRobot(makeRobot("EURUSD")))
+		emulator.Start()
+		require.Eventually(t, func() bool {
+			return time.UnixMilli(emulator.Snapshot().Time).After(time.Now().Add(-time.Minute))
+		}, 20*time.Second, 5*time.Millisecond)
+		snapshot = emulator.Snapshot()
+		require.Equal(t, StateRunning, snapshot.State)
+		require.Equal(t, StateRunning, snapshot.Instances[0].State)
+		require.WithinDuration(t, time.Now(), time.UnixMilli(snapshot.Time), time.Minute)
+		require.Greater(t, snapshot.Ticks, uint64(1000))
+		require.Less(t, snapshot.Ticks, uint64(100000))
+		time.Sleep(50 * time.Millisecond)
+		require.Less(t, emulator.Snapshot().Ticks, snapshot.Ticks+100)
+		ticks := make([]quote.Tick, 100)
+		count, err := emulator.ReadQuotes("EURUSD",
+			uint64(emulator.Settings().Origin)*MicrosecondsInUnit, ticks)
+		require.NoError(t, err)
+		require.Equal(t, 100, count)
+		require.InDelta(t, 1.08412, float64(ticks[0].Price.Bid), 0.01)
+		count, err = emulator.ReadQuotes("EURUSD", uint64(time.Now().Add(time.Hour).UnixMicro()),
+			ticks)
+		require.NoError(t, err)
+		require.Zero(t, count)
+		rates := make([]quote.MqlRate, 2000)
+		count, err = emulator.ReadCandles("XAUUSD", "m1",
+			uint64(emulator.Settings().Origin/MillisecondsInUnit), rates)
+		require.NoError(t, err)
+		require.Greater(t, count, 1400)
+		emulator.Pause()
+		advanced, err := emulator.Advance(20000)
+		require.NoError(t, err)
+		require.Equal(t, 20000, advanced)
+		snapshot = emulator.Snapshot()
+		require.NotEmpty(t, snapshot.Deals)
+		require.Greater(t, snapshot.Time, time.Now().Add(30*time.Minute).UnixMilli())
+		start := emulator.Settings().Start
+		time.Sleep(2 * time.Millisecond)
+		require.NoError(t, emulator.Restart())
+		require.Greater(t, emulator.Settings().Start, start)
+		require.Equal(t, emulator.Settings().Start-DemoHistory, emulator.Settings().Origin)
+		require.Zero(t, emulator.Snapshot().Ticks)
+		require.Len(t, emulator.Snapshot().Instances, 1)
+	}
+	{
+		require.Equal(t, time.Duration(MaxWait), live(time.Now().Add(time.Hour).UnixMilli()))
+		require.Negative(t, live(time.Now().Add(-time.Hour).UnixMilli()))
+	}
+}
+
 func TestEmulator_Errors(t *testing.T) {
 	library := makeLibrary(t)
 	_, err := NewEmulator(nil, makeSettings(Source{Provider: "alpha"}))
@@ -1295,6 +1452,70 @@ func TestEmulator_Trade(t *testing.T) {
 	}
 }
 
+func TestGenerated_Ticks(t *testing.T) {
+	origin := time.Now().Add(-time.Hour).UnixMilli()
+	library := makeGenerated(origin)
+	{
+		providers, err := library.Providers(catalog.KindTest)
+		require.NoError(t, err)
+		require.Equal(t, []catalog.Provider{{Name: DemoProvider, Symbols: demoNames()}}, providers)
+		_, err = library.Providers(catalog.KindRealtime)
+		require.ErrorContains(t, err, "demo data is not 'realtime' data")
+		info, err := library.SymbolInfo(catalog.KindTest, DemoProvider, "XAUUSD")
+		require.NoError(t, err)
+		require.Equal(t, quote.DataTicks, info.Data)
+		require.Equal(t, uint64(origin)*MicrosecondsInUnit, info.First)
+		_, err = library.SymbolInfo(catalog.KindTest, DemoProvider, "BTCUSD")
+		require.ErrorContains(t, err, "demo data has no symbol 'BTCUSD'")
+		_, err = library.SymbolInfo(catalog.KindTest, "alpha", "EURUSD")
+		require.ErrorContains(t, err, "unknown test data provider 'alpha'")
+		_, err = library.ReadQuotes(catalog.KindTest, DemoProvider, "BTCUSD", 0, nil)
+		require.ErrorContains(t, err, "demo data has no symbol")
+		_, err = library.ReadRates(catalog.KindTest, DemoProvider, "EURUSD", 0, nil)
+		require.ErrorContains(t, err, "has ticks, not candles")
+		require.Len(t, DemoSymbols(), len(demoNames()))
+	}
+	{
+		first := make([]quote.Tick, 2*GeneratedMarks+200)
+		count, err := library.ReadQuotes(catalog.KindTest, DemoProvider, "EURUSD", 0, first)
+		require.NoError(t, err)
+		require.Equal(t, len(first), count)
+		require.GreaterOrEqual(t, catalog.QuoteKey(&first[0]), uint64(origin)*MicrosecondsInUnit)
+		require.Less(t, catalog.QuoteKey(&first[0]), uint64(origin+MillisecondsInUnit*600)*
+			MicrosecondsInUnit)
+		source, err := library.source(catalog.KindTest, DemoProvider, "EURUSD")
+		require.NoError(t, err)
+		require.Len(t, source.marks, 3)
+		other, part := makeGenerated(origin), make([]quote.Tick, 50)
+		for _, index := range []int{GeneratedMarks + 5, 10, 2*GeneratedMarks + 7, 3,
+			GeneratedMarks - 1, 2 * GeneratedMarks, 100, 7, 2*GeneratedMarks + 100, 60, 61} {
+			for _, target := range []*generated{library, other} {
+				count, err := target.ReadQuotes(catalog.KindTest, DemoProvider, "EURUSD",
+					catalog.QuoteKey(&first[index]), part)
+				require.NoError(t, err)
+				require.Equal(t, len(part), count)
+				require.Equal(t, first[index:index+len(part)], part)
+			}
+		}
+		count, err = library.ReadQuotes(catalog.KindTest, DemoProvider, "EURUSD",
+			uint64(time.Now().Add(8*24*time.Hour).UnixMicro()), part)
+		require.NoError(t, err)
+		require.Zero(t, count)
+		count, err = makeGenerated(origin+1).ReadQuotes(catalog.KindTest, DemoProvider, "EURUSD", 0,
+			part)
+		require.NoError(t, err)
+		require.Equal(t, len(part), count)
+		require.NotEqual(t, first[:len(part)], part)
+	}
+	{
+		options := demoOptions(DemoSymbol{Name: "TINY", Price: 0.5, Digits: 1, Spread: 1}, origin)
+		require.Equal(t, MinDemoVolatility, options.Volatility)
+		options = demoOptions(DemoSymbol{Name: "HUGE", Price: 1e6, Digits: 3, Spread: 1}, origin)
+		require.Equal(t, float64(MaxDemoVolatility), options.Volatility)
+		require.True(t, options.Nonstop)
+	}
+}
+
 func TestMakeSpec_Kinds(t *testing.T) {
 	{
 		spec := makeSpec("EURUSD", 5)
@@ -1399,6 +1620,91 @@ func TestManager_Breaks(t *testing.T) {
 	}
 }
 
+func TestManager_Demo(t *testing.T) {
+	library := makeLibrary(t)
+	directory := filepath.Join(t.TempDir(), "config")
+	manager, err := NewManager(library, directory)
+	require.NoError(t, err)
+	var main Snapshot
+	{
+		_, err := manager.Add(makeSettings(Source{Provider: "alpha", Symbols: []string{"eurusd"}}))
+		require.NoError(t, err)
+		list, err := manager.Demo()
+		require.NoError(t, err)
+		require.Len(t, list, 2)
+		main = list[0]
+		require.Equal(t, "mt5-main", main.ID)
+		require.Equal(t, KindDemo, main.Kind)
+		require.Equal(t, 25000.0, main.Account.Balance)
+		require.Len(t, main.Symbols, 10)
+		require.Len(t, main.Instances, 2)
+		require.Equal(t, "bot-5001", main.Robots[0].ID)
+		require.Equal(t, "minimax", main.Robots[1].Program)
+		require.Equal(t, "mt5-hedge", list[1].ID)
+		require.True(t, list[1].Hedging)
+		require.Equal(t, "standard:ma-cross", list[1].Robots[0].Program)
+		require.Equal(t, StateRunning, list[1].Instances[0].State)
+		again, err := manager.Demo()
+		require.NoError(t, err)
+		require.Len(t, again, 2)
+		require.Len(t, manager.Terminals(), 3)
+		snapshot, err := manager.Add(Settings{ID: "mt5-main", Kind: KindDemo, Name: "Third"})
+		require.NoError(t, err)
+		require.Equal(t, "emu-2", snapshot.ID)
+		require.NoError(t, manager.Remove("emu-2"))
+	}
+	{
+		settings := cloneSettings(main.Settings)
+		settings.Name, settings.Start, settings.Origin, settings.From = "Main", 5, 1, "2024-01-01"
+		snapshot, err := manager.Update("mt5-main", settings)
+		require.NoError(t, err)
+		require.Equal(t, "Main", snapshot.Name)
+		require.Equal(t, main.Start, snapshot.Start)
+		require.Equal(t, main.Origin, snapshot.Origin)
+		time.Sleep(2 * time.Millisecond)
+		settings.Balance = 30000
+		snapshot, err = manager.Update("mt5-main", settings)
+		require.NoError(t, err)
+		require.Greater(t, snapshot.Start, main.Start)
+		require.Equal(t, snapshot.Start-DemoHistory, snapshot.Origin)
+		require.Equal(t, 30000.0, snapshot.Account.Balance)
+		require.Len(t, snapshot.Instances, 2)
+		main = snapshot
+		settings.Sources = []Source{{Provider: "alpha"}}
+		_, err = manager.Update("mt5-main", settings)
+		require.ErrorContains(t, err, "demo terminal has no provider 'alpha'")
+		hedge, err := manager.Terminal("mt5-hedge")
+		require.NoError(t, err)
+		time.Sleep(2 * time.Millisecond)
+		snapshot, err = manager.Restart("mt5-hedge")
+		require.NoError(t, err)
+		require.Greater(t, snapshot.Start, hedge.Start)
+		require.NoError(t, manager.Close())
+	}
+	{
+		manager, err := NewManager(library, directory)
+		require.NoError(t, err)
+		defer func() { require.NoError(t, manager.Close()) }()
+		list := manager.Terminals()
+		require.Len(t, list, 3)
+		require.Equal(t, "mt5-main", list[1].ID)
+		require.Equal(t, "Main", list[1].Name)
+		require.Equal(t, main.Start, list[1].Start)
+		require.Equal(t, main.Origin, list[1].Origin)
+		require.Len(t, list[1].Robots, 2)
+		require.NoError(t, manager.Remove("mt5-hedge"))
+		demo, err := manager.Demo()
+		require.NoError(t, err)
+		require.Len(t, demo, 1)
+		require.NoError(t, manager.Remove("mt5-main"))
+		demo, err = manager.Demo()
+		require.NoError(t, err)
+		require.Len(t, demo, 2)
+		require.Equal(t, "MT5 Main", demo[0].Name)
+		require.Equal(t, "bot-5004", demo[0].Robots[0].ID)
+	}
+}
+
 func TestManager_Errors(t *testing.T) {
 	library := makeLibrary(t)
 	_, err := NewManager(nil, "")
@@ -1407,7 +1713,8 @@ func TestManager_Errors(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { require.NoError(t, manager.Close()) }()
 	require.Equal(t, []Kind{{ID: KindEmulator, Name: "Terminal emulator",
-		Description: Kinds()[0].Description}}, Kinds())
+		Description: Kinds()[0].Description}, {ID: KindDemo, Name: "Demo terminal",
+		Description: Kinds()[1].Description}}, Kinds())
 	require.Empty(t, manager.Terminals())
 	_, err = manager.Add(Settings{Name: "a"})
 	require.ErrorIs(t, err, ErrInvalid)
@@ -1434,9 +1741,36 @@ func TestManager_Errors(t *testing.T) {
 	require.ErrorIs(t, err, ErrNotFound)
 	_, err = manager.Trade("emu-1", TradeRequest{})
 	require.ErrorIs(t, err, ErrNotFound)
+	_, err = manager.SymbolInfo("emu-1", "EURUSD")
+	require.ErrorContains(t, err, "terminal 'emu-1' does not exist")
+	_, err = manager.ReadQuotes("emu-1", "EURUSD", 0, nil)
+	require.ErrorContains(t, err, "terminal 'emu-1' does not exist")
+	_, err = manager.ReadCandles("emu-1", "EURUSD", "m1", 0, nil)
+	require.ErrorContains(t, err, "terminal 'emu-1' does not exist")
 	snapshot, err := manager.Add(makeSettings(Source{Provider: "alpha"}))
 	require.NoError(t, err)
 	require.Equal(t, "emu-1", snapshot.ID)
+	{
+		info, err := manager.SymbolInfo("emu-1", "EURUSD")
+		require.NoError(t, err)
+		require.Equal(t, "EURUSD", info.Name)
+		_, err = manager.SymbolInfo("emu-1", "USDJPY")
+		require.ErrorContains(t, err, "symbol 'USDJPY' does not exist")
+		_, err = manager.Step("emu-1", 100)
+		require.NoError(t, err)
+		ticks := make([]quote.Tick, 100)
+		count, err := manager.ReadQuotes("emu-1", "EURUSD", 0, ticks)
+		require.NoError(t, err)
+		require.Positive(t, count)
+		_, err = manager.ReadQuotes("emu-1", "GBPUSD", 0, ticks)
+		require.ErrorContains(t, err, "has candles, not ticks")
+		rates := make([]quote.MqlRate, 10)
+		count, err = manager.ReadCandles("emu-1", "EURUSD", "m1", 0, rates)
+		require.NoError(t, err)
+		require.Positive(t, count)
+		_, err = manager.ReadCandles("emu-1", "EURUSD", "", 0, rates)
+		require.ErrorContains(t, err, "invalid timeframe ''")
+	}
 	_, err = manager.Update("emu-1", Settings{Name: ""})
 	require.ErrorIs(t, err, ErrInvalid)
 	_, err = manager.Update("emu-1", makeSettings(Source{Provider: "missing"}))

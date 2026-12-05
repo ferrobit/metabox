@@ -176,6 +176,12 @@ func orderName(kind types.EnumOrderType) (string, string) {
 	return SideBuy, "close by"
 }
 
+// NOTE: live is the wait of a demo terminal for a tick: its ticks are played by the clock of the
+// NOTE: computer, so a terminal that was stopped for a while first plays what it missed at once.
+func live(model int64) time.Duration {
+	return min(time.Until(time.UnixMilli(model)), MaxWait)
+}
+
 func (self *Emulator) ID() string {
 	self.mutex.Lock()
 	defer self.mutex.Unlock()
@@ -267,7 +273,8 @@ func (self *Emulator) Close() {
 	}
 }
 
-// NOTE: Restart drops the account and replays the test data from the beginning.
+// NOTE: Restart drops the account and replays the test data from the beginning. A demo terminal
+// NOTE: starts anew from now with a new market.
 func (self *Emulator) Restart() error {
 	self.halt(false)
 	self.mutex.Lock()
@@ -275,7 +282,10 @@ func (self *Emulator) Restart() error {
 	for _, target := range self.workers {
 		self.stopWorker(target)
 	}
-	self.settings.Robots = self.current().Robots
+	if self.settings.Robots = self.current().Robots; self.settings.Kind == KindDemo {
+		self.settings.Start = time.Now().UnixMilli()
+		self.settings.Origin = max(self.settings.Start-DemoHistory, 0)
+	}
 	err := self.build()
 	self.mutex.Unlock()
 	if err != nil {
@@ -530,6 +540,9 @@ func (self *Emulator) read(epoch uint64, after, moment int64, lines bool) Plots 
 }
 
 func (self *Emulator) build() error {
+	if self.settings.Kind == KindDemo {
+		self.library = makeGenerated(self.settings.Origin)
+	}
 	from, _ := parseFrom(self.settings.From)
 	if from *= MillisecondsInUnit; self.settings.Start > 0 {
 		from = self.settings.Start
@@ -582,9 +595,15 @@ func (self *Emulator) build() error {
 		self.clock = self.feed.streams[index].time
 	}
 	target.SetHandler(&self.hub)
-	self.record(self.settings.Name, robots.LevelInfo, fmt.Sprintf("terminal emulator is ready: "+
-		"%v symbols of %v providers, balance %.2f %v", len(streams), len(self.settings.Sources),
-		self.settings.Balance, self.settings.Currency))
+	if self.settings.Kind == KindDemo {
+		self.record(self.settings.Name, robots.LevelInfo, fmt.Sprintf("demo terminal is ready: "+
+			"%v symbols with generated ticks, balance %.2f %v", len(streams),
+			self.settings.Balance, self.settings.Currency))
+	} else {
+		self.record(self.settings.Name, robots.LevelInfo, fmt.Sprintf("terminal emulator is "+
+			"ready: %v symbols of %v providers, balance %.2f %v", len(streams),
+			len(self.settings.Sources), self.settings.Balance, self.settings.Currency))
+	}
 	for _, warning := range warnings {
 		self.record(self.settings.Name, robots.LevelWarning, warning)
 	}
@@ -881,7 +900,11 @@ func (self *Emulator) pace() (time.Duration, bool) {
 			self.record(self.settings.Name, robots.LevelInfo, "replay paused at a breakpoint")
 			return 0, false
 		}
-		if speed := self.settings.Speed; speed > 0 {
+		if self.settings.Kind == KindDemo {
+			if wait := live(self.feed.streams[index].time); wait > MinWait {
+				return wait, true
+			}
+		} else if speed := self.settings.Speed; speed > 0 {
 			if wait := self.due(self.feed.streams[index].time, speed); wait > MinWait {
 				return wait, true
 			}

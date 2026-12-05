@@ -159,6 +159,11 @@ const TURNS = Object.assign({}, PAIR, { 'GET /api/desk/terminals/[^/]+/plots$': 
   mock.plots(query, ['ma-cross', 'minimax-turns']) });
 // NOTE: A scene without the demo starts like a window whose user has switched the demo off.
 const NO_DEMO = { 'metabox.demo': 'off' };
+// NOTE: A scene with the demo terminals of the server: the MetaTrader terminals of the demo come from it
+// and the generated ones give way to them.
+const DEMO_SERVER = { 'POST /api/desk/demo$': mock.demoTerminals(), 'GET /api/desk/terminals$': mock.demoTerminals() };
+const served = (page) => page.waitForFunction(() => desk.model.terminals.some((item) => item.kind === 'demo') &&
+  desk.model.instances.some((item) => item.remote));
 const emulated = (page) => page.waitForFunction(() => desk.model.terminals.some((item) => item.remote) &&
   desk.model.instances.some((item) => item.remote));
 // NOTE: The list of robots of the open dialog must have these groups (none: a plain list); it is then shown
@@ -1205,6 +1210,13 @@ const scenes = [
     storage: NO_DEMO, run: steps(side('tester'), call('openPage', 'home', 'home', 'Home')) },
   { group: 'Workbench', name: 'main-no-demo-emulator', title: 'Demo mode off: only the terminal emulator is left',
     storage: NO_DEMO, mock: EMULATOR, size: TALL, run: steps(emulated, side('robots'), bottom('positions')) },
+  { group: 'Workbench', name: 'main-demo-terminals', title: 'Demo mode: the MetaTrader terminals are demo terminals ' +
+    'of the server', mock: DEMO_SERVER, run: steps(served, side('terminals'), bottom('positions')) },
+  { group: 'Workbench', name: 'main-demo-terminals-robots', title: 'Demo mode: robots of the server on the demo ' +
+    'terminals', mock: DEMO_SERVER, run: steps(served, side('robots'), bottom('journal')) },
+  { group: 'Workbench', name: 'main-no-demo-server', title: 'Demo mode off: the demo terminals of the server are hidden',
+    storage: NO_DEMO, mock: DEMO_SERVER, run: steps(side('terminals'), wait(DETAIL_PAUSE), (page) =>
+      page.waitForFunction(() => !desk.model.terminals.some((item) => item.kind === 'demo'))) },
   { group: 'Workbench', name: 'main-demo-switched', title: 'Demo mode switched off in a full window', run: steps(desk,
     call('openRobot', 'robot-1001'), (page) => page.evaluate(() => desk.setDemo(false))) },
   { group: 'Workbench', name: 'main-orders', title: 'Panel: pending orders', run: steps(desk, bottom('orders')) },
@@ -1275,6 +1287,10 @@ const scenes = [
     run: open('chart', EURUSD) },
 
   { group: 'Chart', name: 'chart-live-ticks', title: 'Live ticks with the trade buttons', run: chart(LIVE) },
+  { group: 'Chart', name: 'chart-demo-terminal', title: 'Demo terminal: ticks the server has made up to its clock',
+    mock: DEMO_SERVER, run: steps(served, chart(LIVE)) },
+  { group: 'Chart', name: 'chart-demo-terminal-candles', title: 'Demo terminal: candles with deals of a robot',
+    mock: DEMO_SERVER, run: steps(served, chart(LIVE, 'm5')) },
   { group: 'Chart', name: 'chart-emulator-ticks', title: 'Terminal emulator: ticks of the test data up to its clock',
     mock: EMULATOR, run: steps(emulated, chart(EMULATED)) },
   { group: 'Chart', name: 'chart-emulator-candles', title: 'Terminal emulator: candles with real deals of a robot',
@@ -1797,6 +1813,11 @@ const scenes = [
     size: TALL, storage: NO_DEMO, run: command('terminals.add') },
   { group: 'Dialogs', name: 'dialog-terminal-emulator-edit', title: 'Edit a terminal emulator', mock: EMULATOR,
     size: [TALL[0], TALL[1] + 40], run: steps(emulated, call('openTerminalDialog', 'emu-1')) },
+  { group: 'Dialogs', name: 'dialog-terminal-demo-edit', title: 'Edit a demo terminal: only its account',
+    mock: DEMO_SERVER, run: steps(served, call('openTerminalDialog', 'mt5-main')) },
+  { group: 'Dialogs', name: 'dialog-attach-demo', title: 'Attach a robot of the server to a demo terminal',
+    mock: DEMO_SERVER, run: steps(served, (page) => page.evaluate(() =>
+      openAttachDialog({ robot: 'minimax', terminal: 'mt5-hedge', symbol: 'XAUUSD' }))) },
   { group: 'Dialogs', name: 'dialog-order-emulator', title: 'New order on a terminal emulator', mock: EMULATOR,
     run: steps(emulated, (page) => page.evaluate(() => openOrderDialog({ terminal: 'emu-1', symbol: 'XAUUSD' }))) },
   { group: 'Dialogs', name: 'dialog-terminal-edit', title: 'Edit a terminal', run: (page) =>

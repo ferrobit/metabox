@@ -44,6 +44,9 @@ reporting the change.
   tick, that the switch "Lines of Robots" takes the lines away and brings them back, and that
   the page logs no errors. The pane of a robot shows its last state, not the moment at the
   right edge of the screen.
+- At the end it asks for the demo terminals (`POST /api/desk/demo`) and checks that both play
+  by the clock, that their robots run, that a chart reads a day of their ticks and that a
+  manual order is executed.
 - It also prints one line `start <robot>: ...` per robot: how long after its first tick the
   robot drew its line, when its first deal came, how many trades it made and what it still
   waits for. This is the answer to "why does the robot not trade at once": run the stand with

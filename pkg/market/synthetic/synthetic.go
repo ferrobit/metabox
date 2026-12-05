@@ -23,6 +23,8 @@ type Options struct {
 	Spread     int
 	MaxSpread  int
 	Rollover   int
+	Pull       float64
+	Nonstop    bool
 }
 
 type Generator struct {
@@ -95,6 +97,8 @@ func makeGenerator(options Options) (*Generator, error) {
 		return nil, fmt.Errorf("branching (%v) is out of range", options.Branching)
 	case options.Volatility <= 0:
 		return nil, fmt.Errorf("volatility (%v) is not positive", options.Volatility)
+	case options.Pull < 0:
+		return nil, fmt.Errorf("pull (%v) is negative", options.Pull)
 	case options.Spread < 0 || options.MaxSpread < options.Spread ||
 		options.Rollover < options.Spread || options.Rollover > options.MaxSpread:
 		return nil, errors.New("spreads must satisfy 0 <= spread <= rollover <= max spread")
@@ -106,6 +110,14 @@ func makeGenerator(options Options) (*Generator, error) {
 	result.jump = options.Branching * options.Decay
 	result.Reset()
 	return result, nil
+}
+
+// NOTE: Clone gives a generator that goes on from the same place as this one on its own.
+func (self *Generator) Clone() *Generator {
+	source := *self.source
+	result := *self
+	result.source, result.random = &source, rand.New(&source)
+	return &result
 }
 
 func (self *Generator) Reset() {
@@ -160,7 +172,7 @@ func (self *Generator) advance() {
 
 func (self *Generator) skipWeekend() bool {
 	week := (int64(self.time) - MondayOffset) % SecondsPerWeek
-	if week < WeekClose {
+	if self.options.Nonstop || week < WeekClose {
 		return false
 	}
 	self.time += float64(WeekOpen - week)
@@ -179,8 +191,7 @@ func (self *Generator) step() {
 	direction := int64(1)
 	if self.move != 0 && self.random.Float64() < BounceShare {
 		direction = -sign(self.move)
-	} else if pull := AnchorPull * float64(self.bid-self.anchor) / float64(self.anchor) *
-		self.scale; self.random.Float64() < 0.5+min(max(pull, -0.25), 0.25) {
+	} else if pull := self.pull(); self.random.Float64() < 0.5+min(max(pull, -0.25), 0.25) {
 		direction = -1
 	}
 	move := direction * size
@@ -195,6 +206,15 @@ func (self *Generator) step() {
 	}
 	self.move = move
 	self.settleSpread()
+}
+
+// NOTE: pull leans a move back to the first price: by default it grows with the distance in
+// NOTE: points, with Pull it grows with the share of the price, the same for any digits.
+func (self *Generator) pull() float64 {
+	if self.options.Pull > 0 {
+		return self.options.Pull * float64(self.bid-self.anchor) / float64(self.anchor)
+	}
+	return AnchorPull * float64(self.bid-self.anchor) / float64(self.anchor) * self.scale
 }
 
 func (self *Generator) settleSpread() {

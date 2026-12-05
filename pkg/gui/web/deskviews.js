@@ -283,12 +283,14 @@ function terminalNote(item) {
   return item.remote ? item.note : item.status === "connected" ? `${item.ping} ms` : "offline";
 }
 
+// NOTE: A demo terminal plays by the clock and has no replay: it is paused, started and restarted itself.
 function terminalMenu(item) {
   const connected = item.status === "connected";
+  const what = item.kind === desk.DEMO_KIND ? "Terminal" : "Replay";
   return [
-    { label: item.remote ? (connected ? "Pause Replay" : "Start Replay") : connected ? "Disconnect" : "Connect",
+    { label: item.remote ? `${connected ? "Pause" : "Start"} ${what}` : connected ? "Disconnect" : "Connect",
       action: () => desk.setTerminalStatus(item.id, connected ? "disconnected" : "connected") },
-    ...(item.remote ? [{ label: "Restart Replay", action: () => desk.restartTerminal(item.id) }] : []),
+    ...(item.remote ? [{ label: `Restart ${what}`, action: () => desk.restartTerminal(item.id) }] : []),
     { label: "Edit Terminal…", action: () => openTerminalDialog(item.id) },
     "-",
     { label: "New Order…", disabled: !connected, action: () => openOrderDialog({ terminal: item.id }) },
@@ -1356,7 +1358,8 @@ class HomeView {
 
   render() {
     const { header, actions } = pageHeader("home", "Trading desk", desk.demo ?
-      "Robots, terminals and test runs in one place. Terminal emulators trade on test data, the rest is a demo." :
+      "Robots, terminals and test runs in one place. Terminal emulators trade on test data or on generated " +
+      "ticks, the rest is a demo." :
       "Robots and terminals in one place. The demo mode is off: only terminal emulators, which trade on test " +
       "data, and their robots are shown.");
     actions.append(actionButton("New Order", "arrow-swap", () => runCommand("trade.newOrder"), "primary"),

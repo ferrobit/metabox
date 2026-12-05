@@ -4,8 +4,9 @@
 // config folder and port, imports test ticks, makes a terminal emulator of one symbol, attaches the robots,
 // plays the data at full speed and checks what came out: states, deals, journal errors and the lines the
 // robots draw. Then it opens the chart of the symbol in headless Chromium, checks that the lines are on it
-// and that the switch "Lines of Robots" takes them away, and shoots it. Nothing is written into the
-// source tree and the config of the user is not touched.
+// and that the switch "Lines of Robots" takes them away, and shoots it. At the end it asks for the demo
+// terminals (POST /api/desk/demo) and checks that they play by the clock with their robots. Nothing is
+// written into the source tree and the config of the user is not touched.
 //
 //   node scripts/deskcheck.js                          every robot of the catalog on synthetic EURUSD ticks
 //   node scripts/deskcheck.js --robots minimax         only the named robots (a name twice: two instances)
@@ -36,6 +37,9 @@ const DEBUG_STEPS = 5;
 const DEBUG_WAIT = 2000;
 const DEBUG_PROMPT = 400;
 const DEBUG_DRAG = 120;
+const DEMO_TIMEOUT = 30000;
+const DEMO_LAG = 5 * 60000;
+const DEMO_WAIT = 4000;
 const USAGE = `usage: node scripts/deskcheck.js [options]
   --binary PATH     the built server (default: ../metabox-build/metabox, then ./metabox)
   --work DIR        scratch folder: config, data, log, screenshots (default: ${path.join(os.tmpdir(), 'metabox-deskcheck')})
@@ -670,6 +674,38 @@ async function debug(report, options, origin, call, terminal, folder) {
   await call('PUT', `${address}/breaks`, { breaks: [] });
 }
 
+// NOTE: The demo terminals make their own ticks by the clock: their clock stands near now and goes on,
+// their robots run, a chart reads a day of their ticks before the start, a manual order is executed.
+async function checkDemo(report, call, origin) {
+  const list = await call('POST', '/api/desk/demo');
+  report.check(list.length === 2 && list.every((item) => item.kind === 'demo'), `demo terminals: ` +
+    list.map((item) => `${item.id} (${item.kind}, ${item.symbols.length} symbols)`).join(', '));
+  for (const item of list) {
+    const snapshot = await waitFor(`${item.id} did not reach the clock`, DEMO_TIMEOUT, async () => {
+      const result = await call('GET', `/api/desk/terminals/${item.id}`);
+      return result.state === 'running' && Math.abs(Date.now() - result.time) < DEMO_LAG ? result : null;
+    });
+    await new Promise((resolve) => setTimeout(resolve, DEMO_WAIT));
+    const later = await call('GET', `/api/desk/terminals/${item.id}`);
+    report.check(later.ticks > snapshot.ticks && later.time <= Date.now() + 1000, `${item.id} plays by the clock: ` +
+      `${later.ticks - snapshot.ticks} ticks in ${DEMO_WAIT / 1000} s, ${Math.round((Date.now() - later.time) /
+        1000)} s behind now`);
+    for (const robot of later.instances) {
+      report.check(robot.state === 'running', `${item.id} ${robot.name} (${robot.id}): ${robot.state} ` +
+        `${robot.error || ''}`);
+    }
+    const symbol = encodeURIComponent(later.symbols[0].name);
+    const response = await fetch(`${origin}/api/desk/terminals/${item.id}/symbols/${symbol}/quotes?from=` +
+      `${later.origin * 1000}&count=1000`);
+    const ticks = new Float64Array(await response.arrayBuffer());
+    report.check(response.ok && ticks.length === 3000 && ticks[0] >= later.origin, `${item.id} chart of ` +
+      `${later.symbols[0].name}: ${ticks.length / 3} ticks of the history from ${new Date(ticks[0]).toISOString()}`);
+  }
+  const result = await call('POST', '/api/desk/terminals/mt5-main/trade', { action: 'open', symbol: 'EURUSD',
+    side: 'buy', type: 'market', volume: 0.01 });
+  report.check(result.retcode === 10009, `manual order on mt5-main: ${result.retcode} ${result.comment}`);
+}
+
 async function run(options, call, report) {
   const text = options.file ? fs.readFileSync(options.file, 'utf8') : syntheticTicks(options.ticks);
   await call('POST', '/api/test/providers', { name: PROVIDER });
@@ -789,6 +825,7 @@ async function main() {
     if (options.shots && !terminal.halt) {
       await debug(report, options, origin, call, terminal, shots);
     }
+    await checkDemo(report, call, origin);
     code = report.failures.length === 0 ? 0 : 1;
     console.log(code === 0 ? 'deskcheck: all checks passed' : `deskcheck: ${report.failures.length} checks FAILED`);
   } catch (error) {

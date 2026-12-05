@@ -621,13 +621,19 @@ func (self *apiHandler) readCandles(writer http.ResponseWriter, request *http.Re
 	if err != nil {
 		writeError(writer, err)
 		return
-	} else if query.Get("format") != FormatJSON {
-		writeBinary(writer, CandleFields, encodeCandles(target[:count], first))
+	}
+	writeCandles(writer, request, target[:count], first)
+}
+
+func writeCandles(writer http.ResponseWriter, request *http.Request, source []quote.MqlRate,
+	first int) {
+	if request.URL.Query().Get("format") != FormatJSON {
+		writeBinary(writer, CandleFields, encodeCandles(source, first))
 		return
 	}
-	result := make([]candleRecord, count)
+	result := make([]candleRecord, len(source))
 	for index := range result {
-		record := &target[index]
+		record := &source[index]
 		result[index] = candleRecord{Time: imports.RateKey(record), Open: float64(record.Open),
 			High: float64(record.High), Low: float64(record.Low), Close: float64(record.Close)}
 	}

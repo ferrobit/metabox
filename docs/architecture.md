@@ -234,13 +234,31 @@ currency pair is 100000 units with forex margin, gold and silver are CFDs of 100
 anything else is a CFD with the contract of 1. When no symbol converts the profit currency to the
 account currency, the profit is taken one to one and the journal gets a warning.
 
+### Demo terminal
+
+A terminal of the kind `demo` is an emulator whose library is not the data catalog but the
+generator of synthetic ticks (`pkg/desk/generated.go`, `pkg/market/synthetic`). Its symbols are
+those of `desk.DemoSymbols()` (provider `demo`): currencies, metals, indices and oil, about two
+ticks a second each, fewer at night, without weekends. The ticks start at `Origin`, a day before
+`Start`; the day before `Start` is the history of the robots and of the charts. The replay goes
+by the clock of the computer (speed 1 is forced): a terminal that was stopped first plays what it
+missed at once. The ticks are the same every time for the same `Origin`, so the saved state of a
+demo terminal is restored like that of any emulator. `Restart` and another account start a new
+market from now.
+
+`Manager.Demo` gives the demo terminals of the desk and adds the two terminals of the demo mode
+when there is none: `mt5-main` (MA Cross on EURUSD, Minimax on GBPUSD) and `mt5-hedge` (MA Cross
+Scheme on EURJPY). The web page asks for them when the demo mode is on: they take the place of
+its generated MetaTrader terminals, and without the demo mode they are hidden and go on playing.
+
 Limits: the selection state of `virtual.Virtual` (`PositionSelect`, `OrderSelect`, last error) is
 shared by all robots of one terminal; the account of an emulator is not stored, so after a restart
 of metabox the replay starts from the beginning.
 
 ### HTTP API
 
-- `GET /api/desk/kinds`: Kinds of terminals the server can create (`emulator`).
+- `GET /api/desk/kinds`: Kinds of terminals the server can create (`emulator`, `demo`).
+- `POST /api/desk/demo`: The demo terminals, added first when the desk has none.
 - `GET /api/desk/robots`: Programs of `pkg/robots`.
 - `GET /api/desk/terminals`: Snapshots of all terminals.
 - `POST /api/desk/terminals`: Create a terminal from `desk.Settings` (name, sources, balance,
@@ -260,6 +278,9 @@ of metabox the replay starts from the beginning.
 - `PUT /api/desk/terminals/{id}/breaks`: Set the breakpoints (`{"breaks": [ms, ...]}`): the replay
   stops before the first tick at or after each.
 - `POST /api/desk/terminals/{id}/step?ticks=N`: Pause the replay and play N ticks (1 by default).
+- `GET /api/desk/terminals/{id}/symbols/{symbol}`, `.../quotes`, `.../candles`: The data a chart
+  of the terminal shows, as the routes of the test data give it (`from`, `count`, `timeframe`,
+  `index`), cut at the place of the replay: ticks it has played and candles made of them.
 
 A snapshot (`desk.Snapshot`) is the settings plus the state: clock, account, symbols with the last
 quote, positions, orders, the last 200 deals and journal lines, robots with their statistics and

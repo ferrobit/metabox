@@ -46,6 +46,9 @@ const desk = (() => {
   const PLOT_LIMIT = 1 << 18;
   const REMOTE_PROVIDER = "metatrader5";
   const REMOTE_LINK = "emulator";
+  // NOTE: A demo terminal of the server makes its own ticks by the clock: the MetaTrader terminals of the
+  // demo are such terminals, so robots of the server really trade on them.
+  const DEMO_KIND = "demo";
   const REMOTE_STATUS = { running: "connected", finished: "connected" };
   const SPEED_MAX = -1;
   const BENCH_ACCOUNT = { balance: 1000, currency: "USD", leverage: 500, hedging: false, speed: SPEED_MAX };
@@ -191,7 +194,8 @@ const desk = (() => {
   let base = DEMO_NOW;
   let started = 0;
   let next = random(20261126);
-  const remote = { timer: 0, delay: 0, sequence: 0, applied: 0, notes: new Map(), plots: new Map() };
+  const remote = { timer: 0, delay: 0, sequence: 0, applied: 0, notes: new Map(), plots: new Map(),
+    demo: false };
 
   function random(seed) {
     let value = seed >>> 0;
@@ -561,8 +565,11 @@ const desk = (() => {
 
   function saveTerminal(data) {
     let item = terminal(data.id);
+    const bridge = provider(data.provider);
     if (data.link === REMOTE_LINK || (item && item.remote)) {
       return saveRemote(item && item.remote ? item : null, data);
+    } else if (!item && demo && remote.demo && bridge && bridge.live === "bridge") {
+      return call("POST", "/terminals", { kind: DEMO_KIND, name: data.name }).then(applyOne);
     } else if (!item) {
       const slug = data.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "terminal";
       let id = slug;
@@ -615,6 +622,28 @@ const desk = (() => {
     emit("terminals");
     emit("robots");
     emit("trade");
+  }
+
+  // NOTE: With a server that has demo terminals the generated MetaTrader terminals of the demo give way to
+  // them: their quotes, robots, trades and journal lines leave with them, without a line in the journal.
+  function yieldGenerated() {
+    const gone = model.terminals.filter((item) => !item.remote && item.provider === REMOTE_PROVIDER);
+    const ids = new Set(gone.map((item) => item.id));
+    const names = new Set(gone.map((item) => item.name));
+    if (ids.size === 0) {
+      return false;
+    }
+    model.terminals = model.terminals.filter((item) => !ids.has(item.id));
+    for (const [key, entry] of quotes) {
+      if (ids.has(entry.terminal)) {
+        quotes.delete(key);
+      }
+    }
+    for (const name of ["instances", "positions", "orders", "deals"]) {
+      model[name] = model[name].filter((record) => !ids.has(record.terminal));
+    }
+    model.journal = model.journal.filter((entry) => entry.terminal || !names.has(entry.source));
+    return true;
   }
 
   function workerLog(worker, text, level) {
@@ -1214,7 +1243,8 @@ const desk = (() => {
       const key = quoteKey(item.id, record.name);
       const known = SYMBOLS[record.name];
       const info = { symbol: record.name, description: known ? known[0] : record.name,
-        category: `${providerName(record.provider)} · ${record.source}`, digits: record.digits, price: record.bid,
+        category: item.kind === DEMO_KIND ? known ? known[1] : "Demo" : `${providerName(record.provider)} · ` +
+          record.source, digits: record.digits, price: record.bid,
         value: record.contractSize, spread: record.point > 0 ? Math.round((record.ask - record.bid) / record.point) : 0,
         point: record.point, provider: record.provider, source: record.source, data: record.data,
         timeframe: record.timeframe, finished: record.finished };
@@ -1345,6 +1375,14 @@ const desk = (() => {
 
   function applyTerminal(snapshot, result) {
     let item = terminal(snapshot.id);
+    const live = snapshot.kind === DEMO_KIND;
+    if (live) {
+      remote.demo = true;
+      if (yieldGenerated()) {
+        item = terminal(snapshot.id);
+        result.terminals = result.robots = result.trade = result.journal = true;
+      }
+    }
     if (item && !item.remote) {
       return;
     } else if (!item) {
@@ -1370,15 +1408,16 @@ const desk = (() => {
       symbols,
       history: snapshot.history || [], ticks: snapshot.ticks || 0, resume: snapshot.resume || 0,
       note: snapshot.state === "error" ? snapshot.error || "error" : restoring ? `restoring ${restored}%` :
-        snapshot.state === "running" ? `replay ${speedLabel(snapshot.speed)}` :
+        snapshot.state === "running" ? live ? "live" : `replay ${speedLabel(snapshot.speed)}` :
           snapshot.halt ? "paused: not enough money" : snapshot.break ? "paused at a breakpoint" :
             REMOTE_NOTES[snapshot.state] || snapshot.state,
-      address: `test data, ${speedLabel(snapshot.speed)}`, server: "Emulator",
-      account: sources.map((source) => providerName(source.provider)).join(", "), currency: snapshot.currency,
-      balance: funds.balance, leverage: `1:${snapshot.leverage}`,
+      address: live ? "generated ticks, live" : `test data, ${speedLabel(snapshot.speed)}`,
+      server: live ? "Demo emulator" : "Emulator", kind: snapshot.kind || REMOTE_LINK,
+      account: live ? "demo market" : sources.map((source) => providerName(source.provider)).join(", "),
+      currency: snapshot.currency, balance: funds.balance, leverage: `1:${snapshot.leverage}`,
       settings: { sources, balance: snapshot.balance, currency: snapshot.currency, leverage: snapshot.leverage,
         hedging: snapshot.hedging, speed: snapshot.speed, from: snapshot.from || "", start: snapshot.start || 0,
-        paused: !!snapshot.paused } });
+        origin: snapshot.origin || 0, paused: !!snapshot.paused } });
     if (item.signature !== signature) {
       item.signature = signature;
       result.terminals = true;
@@ -1414,8 +1453,10 @@ const desk = (() => {
     return terminal(snapshot.id);
   }
 
+  // NOTE: Without the demo the demo terminals of the server are hidden: they go on playing there.
   function applyAll(list) {
     const result = { quotes: [], terminals: false, trade: false, robots: false, journal: false };
+    list = list.filter((snapshot) => demo || snapshot.kind !== DEMO_KIND);
     const seen = new Set(list.map((snapshot) => snapshot.id));
     for (const snapshot of list) {
       applyTerminal(snapshot, result);
@@ -1645,6 +1686,34 @@ const desk = (() => {
     return [...groups.values()];
   }
 
+  // NOTE: The demo asks the server for its demo terminals, and the server adds them when it has none. They
+  // take the place of the generated MetaTrader terminals; a server without them (an older one, the stand)
+  // leaves the generated ones. A poll that was asked before is dropped: it does not know them yet.
+  async function ensureDemo() {
+    if (!demo || typeof fetch !== "function") {
+      return;
+    }
+    try {
+      const list = await call("POST", "/demo");
+      if (!demo || !Array.isArray(list)) {
+        return;
+      }
+      remote.applied = ++remote.sequence;
+      remote.demo = true;
+      const result = { quotes: [], terminals: false, trade: false, robots: false, journal: false };
+      if (yieldGenerated()) {
+        result.terminals = result.robots = result.trade = result.journal = true;
+      }
+      for (const snapshot of list) {
+        applyTerminal(snapshot, result);
+      }
+      announce(result);
+      followPlots();
+    } catch (error) {
+      return;
+    }
+  }
+
   // NOTE: An answer that comes after a newer one was applied is dropped. Without a server (a plain
   // browser demo) or with an older one the desk asks again rarely and stays a pure demo.
   async function refresh() {
@@ -1856,7 +1925,12 @@ const desk = (() => {
     });
   }
 
+  // NOTE: A demo terminal has no test data: its chart reads the ticks the terminal has made so far.
   function sourcePath(target) {
+    const owner = terminal(target.terminal);
+    if (owner && owner.kind === DEMO_KIND) {
+      return `${REMOTE_API}/terminals/${encodeURIComponent(owner.id)}/symbols/${encodeURIComponent(target.symbol)}`;
+    }
     const info = quote(target.terminal, target.symbol).info;
     return `${REMOTE_DATA}/${encodeURIComponent(info.provider)}/symbols/${encodeURIComponent(info.source)}`;
   }
@@ -2147,6 +2221,9 @@ const desk = (() => {
     started = Date.now();
     base = ticking ? started : DEMO_NOW;
     seedModel();
+    if (remote.demo) {
+      yieldGenerated();
+    }
     model.terminals.unshift(...kept.terminals);
     model.instances.unshift(...kept.instances);
     model.journal.push(...kept.journal);
@@ -2160,7 +2237,7 @@ const desk = (() => {
   function clearDemo() {
     clearInterval(timer);
     timer = 0;
-    model.terminals = model.terminals.filter((item) => item.remote);
+    model.terminals = model.terminals.filter((item) => item.remote && item.kind !== DEMO_KIND);
     for (const [key, entry] of quotes) {
       if (!isRemote(entry.terminal)) {
         quotes.delete(key);
@@ -2168,7 +2245,7 @@ const desk = (() => {
     }
     history.clear();
     for (const name of ["instances", "positions", "orders", "deals"]) {
-      model[name] = model[name].filter((record) => record.remote);
+      model[name] = model[name].filter((record) => record.remote && isRemote(record.terminal));
     }
     model.runs = [];
     model.journal = model.journal.filter((entry) => isRemote(entry.terminal));
@@ -2182,6 +2259,7 @@ const desk = (() => {
     store(DEMO_KEY, demo ? "on" : "off");
     if (demo) {
       seedDemo();
+      ensureDemo();
     } else {
       clearDemo();
     }
@@ -2204,12 +2282,13 @@ const desk = (() => {
     if (typeof fetch === "function") {
       loadPrograms();
       refresh();
+      ensureDemo();
     }
   }
 
   start();
   return {
-    TIMEFRAMES, PROVIDER_KINDS, SPEEDS, SPEED_MAX, model, on, now, spec, quote, terminal, robot, instance,
+    TIMEFRAMES, PROVIDER_KINDS, SPEEDS, SPEED_MAX, DEMO_KIND, model, on, now, spec, quote, terminal, robot, instance,
     instanceTitle, provider, providerName, account, summary, positionProfit, placeOrder, closePosition, closeAll,
     cancelOrder, setTerminalStatus, saveTerminal, removeTerminal, restartTerminal, setRobotStatus, setAllRobots, attachRobot,
     setRobotInputs, reloadPrograms: loadPrograms,

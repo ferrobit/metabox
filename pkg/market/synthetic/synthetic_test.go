@@ -25,6 +25,25 @@ func BenchmarkGenerator_Next(b *testing.B) {
 	}
 }
 
+func TestGenerator_Clone(t *testing.T) {
+	generator, err := NewGenerator(DefaultOptions())
+	require.NoError(t, err)
+	var tick, other quote.Tick
+	for range 1000 {
+		generator.Next(&tick)
+	}
+	copied := generator.Clone()
+	for range 1000 {
+		generator.Next(&tick)
+		copied.Next(&other)
+		require.Equal(t, tick, other)
+	}
+	copied.Reset()
+	copied.Next(&other)
+	generator.Next(&tick)
+	require.NotEqual(t, tick, other)
+}
+
 func TestGenerator_Fill(t *testing.T) {
 	generator, err := NewGenerator(DefaultOptions())
 	require.NoError(t, err)
@@ -85,6 +104,39 @@ func TestGenerator_Next(t *testing.T) {
 	require.Zero(t, testing.AllocsPerRun(1000, func() {
 		generator.Next(&tick)
 	}))
+}
+
+func TestGenerator_Nonstop(t *testing.T) {
+	options := DefaultOptions()
+	options.Nonstop = true
+	options.Start = time.Date(2024, 1, 6, 12, 0, 0, 0, time.UTC)
+	generator, err := NewGenerator(options)
+	require.NoError(t, err)
+	var tick quote.Tick
+	generator.Next(&tick)
+	stamp := time.UnixMicro(int64(tickKey(&tick))).UTC()
+	require.Equal(t, time.Saturday, stamp.Weekday())
+	require.Equal(t, 12, stamp.Hour())
+}
+
+func TestGenerator_Pull(t *testing.T) {
+	deviation := func(price float64, digits int, pull float64) float64 {
+		options := DefaultOptions()
+		options.Price, options.Digits, options.Pull = price, digits, pull
+		generator, err := NewGenerator(options)
+		require.NoError(t, err)
+		result := 0.0
+		var tick quote.Tick
+		for range 200000 {
+			generator.Next(&tick)
+			result = max(result, math.Abs(float64(tick.Price.Bid)/price-1))
+		}
+		return result
+	}
+	require.Greater(t, deviation(72.84, 2, 0), 0.05)
+	require.Less(t, deviation(72.84, 2, 400), 0.04)
+	require.Less(t, deviation(1.1, 5, 0), 0.003)
+	require.Greater(t, deviation(1.1, 5, 0.01), 0.01)
 }
 
 func TestGenerator_Volatility(t *testing.T) {
@@ -151,6 +203,12 @@ func TestNewGenerator_Options(t *testing.T) {
 		options.Rollover = options.MaxSpread + 1
 		_, err := NewGenerator(options)
 		require.Error(t, err)
+	}
+	{
+		options := DefaultOptions()
+		options.Pull = -1
+		_, err := NewGenerator(options)
+		require.ErrorContains(t, err, "pull (-1) is negative")
 	}
 	{
 		options := DefaultOptions()

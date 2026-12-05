@@ -138,21 +138,46 @@ func (self *Manager) Terminal(id string) (Snapshot, error) {
 func (self *Manager) Add(settings Settings) (Snapshot, error) {
 	self.mutex.Lock()
 	defer self.mutex.Unlock()
-	settings.ID = TerminalPrefix + strconv.FormatUint(self.counter+1, 10)
-	settings.Robots = nil
-	emulator, err := NewEmulator(self.library, settings)
-	if err != nil {
+	settings.ID = ""
+	if item, err := self.add(settings); err != nil {
 		return Snapshot{}, fmt.Errorf("desk.Add failed: %w", err)
-	}
-	self.counter++
-	item := &entry{settings: emulator.Settings(), emulator: emulator}
-	if self.entries = append(self.entries, item); !item.settings.Paused {
-		emulator.Start()
-	}
-	if err = self.save(); err != nil {
+	} else if err = self.save(); err != nil {
 		return Snapshot{}, fmt.Errorf("desk.Add failed: %w", err)
+	} else {
+		return item.snapshot(), nil
 	}
-	return item.snapshot(), nil
+}
+
+// NOTE: Demo gives the demo terminals of the desk. A desk without them gets the terminals of the
+// NOTE: demo mode first, with their robots, so removed demo terminals come back only all at once.
+func (self *Manager) Demo() ([]Snapshot, error) {
+	self.mutex.Lock()
+	defer self.mutex.Unlock()
+	if !slices.ContainsFunc(self.entries, isDemo) {
+		for _, template := range demoTerminals {
+			item, err := self.add(cloneSettings(template))
+			if err != nil {
+				return nil, fmt.Errorf("desk.Demo failed to add terminal '%v': %w", template.Name,
+					err)
+			}
+			for _, robot := range template.Robots {
+				if err = self.attach(item, robot); err != nil {
+					return nil, fmt.Errorf("desk.Demo failed to attach robot '%v' to '%v': %w",
+						robot.Program, template.Name, err)
+				}
+			}
+		}
+		if err := self.save(); err != nil {
+			return nil, fmt.Errorf("desk.Demo failed: %w", err)
+		}
+	}
+	result := make([]Snapshot, 0, len(demoTerminals))
+	for _, item := range self.entries {
+		if isDemo(item) {
+			result = append(result, item.snapshot())
+		}
+	}
+	return result, nil
 }
 
 // NOTE: A new name, speed or pause is applied on the fly, anything else restarts the terminal.
@@ -165,7 +190,9 @@ func (self *Manager) Update(id string, settings Settings) (Snapshot, error) {
 	}
 	current := item.current()
 	settings.ID, settings.Kind, settings.Robots = current.ID, current.Kind, current.Robots
-	settings.Breaks = current.Breaks
+	if settings.Breaks = current.Breaks; settings.Kind == KindDemo {
+		settings.From, settings.Start, settings.Origin = current.From, current.Start, current.Origin
+	}
 	normalized, err := normalizeSettings(settings)
 	if err != nil {
 		return Snapshot{}, fmt.Errorf("desk.Update failed: %w", err)
@@ -177,6 +204,10 @@ func (self *Manager) Update(id string, settings Settings) (Snapshot, error) {
 			return Snapshot{}, fmt.Errorf("desk.Update failed: %w", err)
 		}
 	} else {
+		if normalized.Kind == KindDemo {
+			normalized.Start = time.Now().UnixMilli()
+			normalized.Origin = max(normalized.Start-DemoHistory, 0)
+		}
 		emulator, err := NewEmulator(self.library, normalized)
 		if err != nil {
 			return Snapshot{}, fmt.Errorf("desk.Update failed: %w", err)
@@ -285,6 +316,8 @@ func (self *Manager) Restart(id string) (Snapshot, error) {
 	}
 	if err != nil {
 		return Snapshot{}, fmt.Errorf("desk.Restart failed: %w", err)
+	} else if err = self.save(); err != nil {
+		return Snapshot{}, fmt.Errorf("desk.Restart failed: %w", err)
 	}
 	return item.snapshot(), nil
 }
@@ -295,16 +328,9 @@ func (self *Manager) AttachRobot(id string, robot Robot) (Snapshot, error) {
 	item, err := self.ready(id)
 	if err != nil {
 		return Snapshot{}, fmt.Errorf("desk.AttachRobot failed: %w", err)
-	}
-	magic := self.magic + 1
-	if robot.ID = RobotPrefix + strconv.FormatUint(magic, 10); robot.Magic == 0 {
-		robot.Magic = magic
-	}
-	if err = item.emulator.AttachRobot(robot); err != nil {
+	} else if err = self.attach(item, robot); err != nil {
 		return Snapshot{}, err
-	}
-	self.magic = max(magic, robot.Magic)
-	if err = self.save(); err != nil {
+	} else if err = self.save(); err != nil {
 		return Snapshot{}, fmt.Errorf("desk.AttachRobot failed: %w", err)
 	}
 	return item.snapshot(), nil
@@ -404,6 +430,10 @@ func (self *Manager) Trade(id string, request TradeRequest) (TradeResult, error)
 	return item.emulator.Trade(request)
 }
 
+func isDemo(item *entry) bool {
+	return item.settings.Kind == KindDemo
+}
+
 func sameAccount(left, right Settings) bool {
 	return left.Balance == right.Balance && left.Currency == right.Currency &&
 		left.Leverage == right.Leverage && left.Hedging == right.Hedging &&
@@ -420,6 +450,37 @@ func (self *Manager) find(id string) (*entry, error) {
 		}
 	}
 	return nil, fmt.Errorf("terminal '%v' %w", id, ErrNotFound)
+}
+
+// NOTE: add gives a terminal the next number unless it has its own id, as a demo terminal has.
+func (self *Manager) add(settings Settings) (*entry, error) {
+	counter := self.counter
+	if settings.Robots = nil; settings.ID == "" {
+		counter++
+		settings.ID = TerminalPrefix + strconv.FormatUint(counter, 10)
+	}
+	emulator, err := NewEmulator(self.library, settings)
+	if err != nil {
+		return nil, err
+	}
+	self.counter = counter
+	item := &entry{settings: emulator.Settings(), emulator: emulator}
+	if self.entries = append(self.entries, item); !item.settings.Paused {
+		emulator.Start()
+	}
+	return item, nil
+}
+
+func (self *Manager) attach(item *entry, robot Robot) error {
+	magic := self.magic + 1
+	if robot.ID = RobotPrefix + strconv.FormatUint(magic, 10); robot.Magic == 0 {
+		robot.Magic = magic
+	}
+	if err := item.emulator.AttachRobot(robot); err != nil {
+		return err
+	}
+	self.magic = max(magic, robot.Magic)
+	return nil
 }
 
 func (self *Manager) ready(id string) (*entry, error) {

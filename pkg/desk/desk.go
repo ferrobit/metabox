@@ -47,7 +47,8 @@ type Robot struct {
 
 // NOTE: Speed is the number of model seconds played in one real second, SpeedMax plays
 // NOTE: the data as fast as possible. From is the first day of the replay (YYYY-MM-DD), Start
-// NOTE: is its first moment in milliseconds and wins over From when it is set.
+// NOTE: is its first moment in milliseconds and wins over From when it is set. A demo terminal
+// NOTE: makes its ticks from Origin (milliseconds) on and plays them by the clock from Start.
 type Settings struct {
 	ID       string   `json:"id" toml:"id"`
 	Kind     string   `json:"kind" toml:"kind"`
@@ -60,6 +61,7 @@ type Settings struct {
 	Speed    float64  `json:"speed" toml:"speed"`
 	From     string   `json:"from" toml:"from"`
 	Start    int64    `json:"start" toml:"start"`
+	Origin   int64    `json:"origin" toml:"origin"`
 	Paused   bool     `json:"paused" toml:"paused"`
 	Breaks   []int64  `json:"breaks" toml:"breaks"`
 	Robots   []Robot  `json:"robots" toml:"robot"`
@@ -260,6 +262,7 @@ const (
 
 const (
 	KindEmulator    = "emulator"
+	KindDemo        = "demo"
 	DefaultBalance  = 10000
 	DefaultCurrency = "USD"
 	DefaultLeverage = 100
@@ -295,7 +298,11 @@ var (
 
 var kinds = []Kind{{ID: KindEmulator, Name: "Terminal emulator",
 	Description: "A virtual MetaTrader 5 trade server inside metabox. It replays the chosen " +
-		"test data as live quotes and executes orders of robots and manual trades."}}
+		"test data as live quotes and executes orders of robots and manual trades."},
+	{ID: KindDemo, Name: "Demo terminal",
+		Description: "A virtual MetaTrader 5 trade server inside metabox that makes its own " +
+			"ticks by the clock: generated quotes of currencies, metals and indices. It executes " +
+			"orders of robots and manual trades."}}
 
 func Kinds() []Kind {
 	return slices.Clone(kinds)
@@ -324,8 +331,23 @@ func normalizeSettings(settings Settings) (Settings, error) {
 	if result.Speed == 0 {
 		result.Speed = DefaultSpeed
 	}
-	if result.Kind != KindEmulator {
+	if result.Kind == KindDemo {
+		if result.Speed = 1; result.Start == 0 {
+			result.Start = time.Now().UnixMilli()
+		}
+		if result.Origin == 0 {
+			result.Origin = max(result.Start-DemoHistory, 0)
+		}
+		if len(result.Sources) == 0 {
+			result.Sources = []Source{{Provider: DemoProvider}}
+		}
+	} else {
+		result.Origin = 0
+	}
+	if result.Kind != KindEmulator && result.Kind != KindDemo {
 		return Settings{}, fmt.Errorf("%w: unknown terminal kind '%v'", ErrInvalid, result.Kind)
+	} else if result.Origin < 0 || result.Origin > result.Start {
+		return Settings{}, fmt.Errorf("%w: invalid origin time (%v)", ErrInvalid, result.Origin)
 	} else if result.Balance < 0 || result.Balance > 1e12 || result.Balance != result.Balance {
 		return Settings{}, fmt.Errorf("%w: invalid balance (%v)", ErrInvalid, result.Balance)
 	} else if result.Leverage < 1 || result.Leverage > MaxLeverage {
@@ -348,11 +370,15 @@ func normalizeSettings(settings Settings) (Settings, error) {
 	if result.Breaks, err = normalizeBreaks(settings.Breaks); err != nil {
 		return Settings{}, err
 	}
-	result.Sources = make([]Source, 0, len(settings.Sources))
-	for _, source := range settings.Sources {
+	sources := result.Sources
+	result.Sources = make([]Source, 0, len(sources))
+	for _, source := range sources {
 		provider, err := catalog.NormalizeName(source.Provider)
 		if err != nil {
 			return Settings{}, fmt.Errorf("%w: invalid provider '%v'", ErrInvalid, source.Provider)
+		} else if result.Kind == KindDemo && provider != DemoProvider {
+			return Settings{}, fmt.Errorf("%w: demo terminal has no provider '%v'", ErrInvalid,
+				provider)
 		} else if slices.ContainsFunc(result.Sources, func(other Source) bool {
 			return other.Provider == provider
 		}) {

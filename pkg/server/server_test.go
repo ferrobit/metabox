@@ -589,6 +589,77 @@ func TestNewHandler_Desk(t *testing.T) {
 	}
 }
 
+func TestNewHandler_DeskDemo(t *testing.T) {
+	library := catalog.NewCatalog(t.TempDir())
+	defer library.Free()
+	server := httptest.NewServer(NewHandler(library, makeDictionary(t), makeTerminals(t, library)))
+	defer server.Close()
+	api := server.URL + "/api/desk"
+	var list []desk.Snapshot
+	{
+		status, body := doRequest(t, "POST", api+"/demo", "")
+		require.Equal(t, http.StatusOK, status)
+		require.NoError(t, json.Unmarshal([]byte(body), &list))
+		require.Len(t, list, 2)
+		require.Equal(t, "mt5-main", list[0].ID)
+		require.Equal(t, desk.KindDemo, list[0].Kind)
+		require.Equal(t, "mt5-hedge", list[1].ID)
+		status, body = doRequest(t, "POST", api+"/demo", "")
+		require.Equal(t, http.StatusOK, status)
+		require.Contains(t, body, `"id":"mt5-hedge"`)
+	}
+	symbol := api + "/terminals/mt5-main/symbols/EURUSD"
+	{
+		status, body := doRequest(t, "GET", symbol, "")
+		require.Equal(t, http.StatusOK, status)
+		require.Contains(t, body, `"name":"EURUSD"`)
+		require.Contains(t, body, `"data":"ticks"`)
+		status, body = doRequest(t, "GET", api+"/terminals/mt5-main/symbols/BTCUSD", "")
+		require.Equal(t, http.StatusNotFound, status)
+		require.Contains(t, body, "symbol 'BTCUSD' does not exist")
+		status, _ = doRequest(t, "GET", api+"/terminals/emu-9/symbols/EURUSD", "")
+		require.Equal(t, http.StatusNotFound, status)
+	}
+	{
+		from := strconv.FormatInt(list[0].Origin*1000, 10)
+		status, body := doRequest(t, "GET", symbol+"/quotes?count=10&from="+from, "")
+		require.Equal(t, http.StatusOK, status)
+		values := floats(t, body)
+		require.Len(t, values, 30)
+		require.GreaterOrEqual(t, values[0], float64(list[0].Origin))
+		require.Less(t, values[0], values[3])
+		require.Less(t, values[1], values[2])
+		status, body = doRequest(t, "GET", symbol+"/quotes?count=2&format=json&from="+from, "")
+		require.Equal(t, http.StatusOK, status)
+		require.Contains(t, body, `"bid":`)
+		status, _ = doRequest(t, "GET", symbol+"/quotes?from=x", "")
+		require.Equal(t, http.StatusBadRequest, status)
+		status, _ = doRequest(t, "GET", api+"/terminals/emu-9/symbols/EURUSD/quotes", "")
+		require.Equal(t, http.StatusNotFound, status)
+	}
+	{
+		from := strconv.FormatInt(list[0].Origin/1000, 10)
+		status, body := doRequest(t, "GET", symbol+"/candles?timeframe=m1&count=5&index=3&from="+
+			from, "")
+		require.Equal(t, http.StatusOK, status)
+		values := floats(t, body)
+		require.Len(t, values, 30)
+		require.Equal(t, 3.0, values[1])
+		require.Equal(t, 4.0, values[7])
+		require.Equal(t, 60000.0, values[6]-values[0])
+		status, body = doRequest(t, "GET", symbol+"/candles?timeframe=m1&count=2&format=json&from="+
+			from, "")
+		require.Equal(t, http.StatusOK, status)
+		require.Contains(t, body, `"close":`)
+		status, _ = doRequest(t, "GET", symbol+"/candles?timeframe=x1", "")
+		require.Equal(t, http.StatusBadRequest, status)
+		status, _ = doRequest(t, "GET", symbol+"/candles?timeframe=m1&index=x", "")
+		require.Equal(t, http.StatusBadRequest, status)
+		status, _ = doRequest(t, "GET", symbol+"/candles?from=x", "")
+		require.Equal(t, http.StatusBadRequest, status)
+	}
+}
+
 func TestNewHandler_Folder(t *testing.T) {
 	library := catalog.NewCatalog(t.TempDir())
 	defer library.Free()
