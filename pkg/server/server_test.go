@@ -770,7 +770,7 @@ func TestNewHandler_Import(t *testing.T) {
 		require.Equal(t, http.StatusOK, status)
 		var formats []imports.Info
 		require.NoError(t, json.Unmarshal([]byte(body), &formats))
-		require.Len(t, formats, 28)
+		require.Len(t, formats, 29)
 		require.Equal(t, quote.VersionV1, formats[0].Version)
 		require.Contains(t, body, `"providerId":"dukascopy"`)
 	}

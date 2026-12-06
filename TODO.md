@@ -6,6 +6,25 @@ The running plan of the current work: every request and every remark found
 on the way goes here first. Done items stay until the next commit, then
 move to the sections below.
 
+### Now: packed history of MetaTrader 5, hcs files (2026-12-06)
+
+Asked (2026-12-06 13:21): study the `.hcs` file of the terminal (M1 bars) and import it. There
+are no public docs and no export of bars to compare with; the user gave a second file (2026) and
+a Market Watch export.
+
+- [x] Layout found on `2003.hcs` and `2026.hcs` (EURUSD): the hcc header with version 501, days
+      as bit streams of commands and short numbers in points: `docs/tick_samples/README.md`, 4.4.
+- [x] `metatrader5.HCSImporter` (format `metatrader5-hcs`, M1 bars): symbol from the header, the
+      folder when the header has none; no allocations while reading.
+- [x] Checked on the user's files: 367 790 bars of 2003 and 346 398 bars of 2026, bar for bar
+      as the reference decoder; D1 bars of all 502 days match; the last close of 2026 (1.08271)
+      equals the bid of the Market Watch export.
+- [x] Candle sample 10 (the bars of sample 09), Help shows it as text; hints of the import
+      dialog; mock formats of the stand.
+- [ ] Remark: prices are points / 10^digits (block offset 93); only EURUSD (5 digits) checked.
+- [ ] Remark: real volume is not in hcs (0 after import); the code at 66 and the `int32` at 125
+      of a block are not known.
+
 ### Now: import of our own databases from a folder (2026-12-06)
 
 Asked (2026-12-06 12:47): open an existing folder, read our own databases there and import them.

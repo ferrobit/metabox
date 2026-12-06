@@ -2725,7 +2725,7 @@ function sampleBlock(info) {
     }
   });
   const bar = element("div", "sample-bar");
-  const decoded = /\.(hcc|tkc)$/i.test(info.sample) ? ", decoded from the binary file" : "";
+  const decoded = /\.(hcc|hcs|tkc)$/i.test(info.sample) ? ", decoded from the binary file" : "";
   bar.append(icon("file"), element("span", "sample-name", info.sample),
     element("span", "sample-note", `${lines.length} lines, ${delimiterName}${decoded}`), copy);
   const root = element("div", "sample");
@@ -3244,7 +3244,7 @@ const DISK_SOURCES = {
   file: { label: "File", icon: "file", text: "One CSV, text or MetaTrader 5 file, or series.toml of a database.",
     choose: "chooseFile", placeholder: "/home/user/quotes/EURUSD_Ticks.csv",
     hint: "One file with ticks or candles: CSV or text, plain or compressed (gz, bz2, xz, zst), or a " +
-      "MetaTrader 5 history file (hcc, tkc). The format is detected from the first kilobyte, the symbol " +
+      "MetaTrader 5 history file (hcc, hcs, tkc). The format is detected from the first kilobyte, the symbol " +
       "from the file name or, for MetaTrader 5 files, from the file header. The file series.toml imports " +
       `the ${APP_NAME} database of its folder.` },
   archive: { label: "Archive", icon: "file-zip", text: "zip, 7z, rar or tar with many symbols.",
@@ -3255,7 +3255,7 @@ const DISK_SOURCES = {
     choose: "chooseFolder", placeholder: "/home/user/quotes",
     hint: "A folder with files and archives of many symbols, read recursively on the server. Existing " +
       "symbols of the provider are extended, new ones are created. MetaTrader 5: choose " +
-      "Bases/<server>/history (M1 bars, hcc) or Bases/<server>/ticks (ticks, tkc) of the terminal. " +
+      "Bases/<server>/history (M1 bars, hcc or hcs) or Bases/<server>/ticks (ticks, tkc) of the terminal. " +
       `${APP_NAME} databases (folders with series.toml: the data folder of another computer, a provider ` +
       "or one symbol) are read as they are, with their provider, symbol and timeframe." },
   download: { label: "Web", icon: "cloud-download", text: "Archives straight from the provider's site.",

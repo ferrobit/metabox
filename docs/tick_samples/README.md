@@ -556,13 +556,15 @@ Each quote row has one side only; the other side has price and size `0`.
 **Provider.** MetaQuotes Ltd. Besides the text exports of 4.1, the MetaTrader 5 terminal keeps
 the history it downloads from the broker in binary files of its data folder (File → Open Data
 Folder). MetaQuotes calls them proprietary and "not intended for direct access": the layout
-below was found by reading real files (an EURUSD `2025.hcc` and an USDCHF `201202.tkc`, terminal
-of 2026) and is checked by the importers. metabox only reads these files, never writes them.
+below was found by reading real files (EURUSD `2025.hcc`, `2003.hcs` and `2026.hcs`, USDCHF
+`201202.tkc`, terminal of 2026) and is checked by the importers. metabox only reads these files,
+never writes them.
 
 **Folder layout.**
 
 ```
 Bases/<server>/history/<symbol>/<yyyy>.hcc        M1 bars of a year
+Bases/<server>/history/<symbol>/<yyyy>.hcs        M1 bars of a year, bit packed (see below)
 Bases/<server>/history/<symbol>/cache/<TF>.hc     bars of other timeframes (not imported)
 Bases/<server>/ticks/<symbol>/<yyyymm>.tkc        ticks of a month
 ```
@@ -577,9 +579,9 @@ take every symbol of a server at once; one file can be imported as well.
 | Property | Value |
 |---|---|
 | Encoding | binary, little-endian; strings UTF-16 LE, zero padded |
-| Detection | `uint32` version (502 hcc, 509 tkc) and the title at 0x84 ("History", "Ticks") |
-| Time | Unix time in broker server time: seconds (hcc), milliseconds (tkc) |
-| Order | hcc: blocks by date; tkc: index and blocks from the newest day |
+| Detection | `uint32` version (502 hcc, 501 hcs, 509 tkc), title at 0x84 ("History", "Ticks") |
+| Time | Unix time in broker server time: seconds (hcc, hcs), milliseconds (tkc) |
+| Order | hcc, hcs: blocks by date; tkc: index and blocks from the newest day |
 
 **`.hcc` header (fixed, 0x3B28 = 15144 bytes).**
 
@@ -616,6 +618,48 @@ Day index entry: `uint16` date (`(year - 1970) << 9 | month << 5 | day`), `uint1
 
 `MqlRates` is packed, 60 bytes: `int64` time (s), `double` open, high, low, close, `int64` tick
 volume, `int32` spread, `int64` real volume.
+
+**`.hcs` file.** The same bars of a year, bit packed. The header is the hcc header with version
+501. The day index entry has no bar count: `uint16` date, `uint16` date, `uint32` time of the
+last sync, `uint16` unknown code, `uint32` block size (`129 + packed data`), `uint32` block
+offset. The copies checked had no folder: the place of hcs files in `Bases` is assumed to be the
+one of hcc. Checked on EURUSD 2003 (261 days, 367 790 bars) and 2026 (241 days, 346 398 bars):
+every day ends exactly at its bit count with its bar count, the D1 bar of every day matches its
+M1 bars, the last close of 2026 equals the bid of a Market Watch export.
+
+**`.hcs` day block.** 129 bytes of header, then a bit stream.
+
+| Offset | Type | Value |
+|---|---|---|
+| 0 | `uint16` | block version, 129 |
+| 2 | `wchar[32]` | symbol |
+| 66 | `uint16` x 3 | code, date, date |
+| 72 | `uint32` x 2 | packed data size, twice |
+| 80 | `uint32` | bits of the stream |
+| 84 | `uint32` | bars |
+| 88 | `uint8`, `uint32` | 2, time of the last sync |
+| 93 | `uint16` | digits of the prices (5 for EURUSD) |
+| 95 | `uint16`, `uint32` | 2, 1 |
+| 101 | `int32` | spread of the first bar |
+| 105 | `byte[20]` | D1 bar, coded as one bar of the stream (sum of tick volumes, least spread) |
+| 125 | `int32` | unknown |
+| 129 | bits | commands and bars |
+
+**`.hcs` numbers.** Bits go from the lowest bit of every byte. A number is a length L in 2-bit
+groups (each group adds its value; a group of 3 means one more group), then a sign bit when the
+field is signed (also for zero), then 2L bits of the value, the lowest bit first. The writer
+takes the shortest length.
+
+**`.hcs` stream.** Commands: an unsigned `command`, an unsigned `count`, then
+
+- 0: an unsigned Unix time in seconds, then `count` bars from that minute;
+- 1: `count` bars of the next minutes;
+- 2: `count` minutes without bars.
+
+A bar is six numbers in points: open minus the previous close (signed; 0 is the previous close
+at the start of a day), high minus open, open minus low, close minus open (signed), tick volume,
+spread (signed). Real volume is not stored. A full day of 2026 is `0 1 <time>`, one bar,
+`1 1439` and 1439 bars.
 
 **`.tkc` header (fixed, 0x45DC = 17884 bytes).** Version 509 at 0, copyright at 0x04, "Ticks" at
 0x84, symbol at 0xA4, day index of 31 entries x 48 bytes at 0xE4, number of used entries at
@@ -661,10 +705,14 @@ raw size, `uint32` column id, `uint32` CRC32 of the raw column, 16 zero bytes.
 - Not known: the 16-bit code and the 16-byte field of hcc blocks, the checksum of tkc blocks,
   column 0x80. Files of 2010-2012 had another layout (42-byte bar records): other versions are
   refused.
+- hcs prices are points divided by 10 to the power of the digits at 93; only EURUSD (5 digits)
+  was checked. Not known: the code at 66 and the `int32` at 125 of hcs blocks; some blocks have
+  one spare byte after the last bit.
 
-**Samples:** [20_metatrader5_EURUSD_201707.tkc][s20] and
-[09_metatrader5_EURUSD_2024.hcc](../candle_samples/09_metatrader5_EURUSD_2024.hcc). Help →
-Supported Import Formats shows their records as tab separated text.
+**Samples:** [20_metatrader5_EURUSD_201707.tkc][s20],
+[09_metatrader5_EURUSD_2024.hcc](../candle_samples/09_metatrader5_EURUSD_2024.hcc) and
+[10_metatrader5_EURUSD_2024.hcs](../candle_samples/10_metatrader5_EURUSD_2024.hcs) (the same
+bars). Help → Supported Import Formats shows their records as tab separated text.
 
 **Sources.**
 
@@ -1369,10 +1417,12 @@ partly real, partly synthetic:
 | 18 MOEX | all (MOEX specification samples) | - |
 | 20 MetaTrader 5 tkc | bid/ask of day 1 are the rows of 04 | day 2 |
 | candle 09 MetaTrader 5 hcc | day 1 are the bars of candle sample 01 | day 2 |
+| candle 10 MetaTrader 5 hcs | the bars of candle sample 09 | - |
 
 Synthetic rows are for parser tests only: prices and IDs are illustrative. The binary samples
-(20 and candle 09) are written by a script after the layout of 4.4: their headers, sizes and
-CRC32 values are real, their prices are the rows named above; no broker data is copied.
+(20, candle 09 and 10) are written by a script after the layout of 4.4: their headers, sizes,
+bit codes and CRC32 values are real, their prices are the rows named above; no broker data is
+copied.
 
 ---
 
@@ -1405,6 +1455,7 @@ All importers are `v1` now.
 | 18 | `moex-orderlog` | `v1` | orders, trades | `SECCODE` column; rows of one security only |
 | 20 | `metatrader5-tkc` | `v1` | quotes | file header; its folder when the header has none |
 | candle 09 | `metatrader5-hcc` | `v1` | quotes (M1 bars) | as `metatrader5-tkc` |
+| candle 10 | `metatrader5-hcs` | `v1` | quotes (M1 bars) | as `metatrader5-tkc` |
 
 How metabox stores the rows:
 

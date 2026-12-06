@@ -50,6 +50,7 @@ const (
 const (
 	FormatMetaTrader5Bars Format = "metatrader5-bars"
 	FormatMetaTrader5HCC  Format = "metatrader5-hcc"
+	FormatMetaTrader5HCS  Format = "metatrader5-hcs"
 	FormatMetaTrader4Bars Format = "metatrader4-bars"
 	FormatHistDataBars    Format = "histdata-bars"
 	FormatFinamBars       Format = "finam-bars"

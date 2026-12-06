@@ -141,6 +141,7 @@ func TestFactory_DetectCandles(t *testing.T) {
 		{quote.FormatKibotBars, "IBM", "m1", 3, 1704205800, 163.83, 0, 250145},
 		{quote.FormatOHLC, "", "d1", 4, 1704153600, 472.16, 0, 123623700},
 		{quote.FormatMetaTrader5HCC, "EURUSD", "m1", 8, 1704153600, 1.10427, 52, 0},
+		{quote.FormatMetaTrader5HCS, "EURUSD", "m1", 8, 1704153600, 1.10427, 52, 0},
 	}
 	for index, item := range expected {
 		name, data := readCandleSample(t, fmt.Sprintf("%02d", index+1))
@@ -169,12 +170,18 @@ func TestFactory_DetectHeader(t *testing.T) {
 	factory := NewFactory()
 	_, ticks := readSample(t, "20")
 	_, rates := readCandleSample(t, "09")
+	_, packed := readCandleSample(t, "10")
 	for _, name := range []string{"/mt5/Bases/Demo/ticks/GBPUSD/201707.tkc", "201707.tkc",
 		`C:\MT5\Bases\Demo\ticks\USDJPY\201707.tkc`} {
 		require.Equal(t, "EURUSD", detectOne(t, factory, name, ticks).Symbol, name)
 	}
 	for _, name := range []string{"/mt5/Bases/Demo/history/XAUUSD/2024.hcc", "2024.hcc"} {
 		match := detectOne(t, factory, name, rates)
+		require.Equal(t, "EURUSD", match.Symbol, name)
+		require.Equal(t, "m1", match.Timeframe, name)
+		name = strings.Replace(name, ".hcc", ".hcs", 1)
+		match = detectOne(t, factory, name, packed)
+		require.Equal(t, quote.FormatMetaTrader5HCS, match.Importer.Info().Format, name)
 		require.Equal(t, "EURUSD", match.Symbol, name)
 		require.Equal(t, "m1", match.Timeframe, name)
 	}
@@ -189,6 +196,12 @@ func TestFactory_DetectHeader(t *testing.T) {
 		stream, err := openFile(t, quote.FormatMetaTrader5HCC, "quotes.zip/XAUUSD/2024.hcc", data)
 		require.NoError(t, err)
 		require.Equal(t, "XAUUSD", stream.Symbol())
+		data = bytes.Clone(packed)
+		clear(data[0xA4:0xE4])
+		require.Equal(t, "GBPUSD", detectOne(t, factory, "/mt5/history/GBPUSD/2024.hcs", data).Symbol)
+		stream, err = openFile(t, quote.FormatMetaTrader5HCS, "history/USDJPY/2024.hcs", data)
+		require.NoError(t, err)
+		require.Equal(t, "USDJPY", stream.Symbol())
 	}
 	{
 		stream, err := openFile(t, quote.FormatMetaTrader5HCC, "/b/history/XAUUSD/2024.hcc", rates)
@@ -229,7 +242,7 @@ func TestFactory_Find(t *testing.T) {
 		require.False(t, formats[info.Format])
 		formats[info.Format] = true
 	}
-	require.Len(t, formats, 28)
+	require.Len(t, formats, 29)
 }
 
 func TestOpen_Candles(t *testing.T) {
@@ -452,6 +465,55 @@ func TestOpen_Errors(t *testing.T) {
 		_, err = stream.ReadRates(make([]quote.MqlRate, 16))
 		require.ErrorContains(t, err, text)
 	}
+	_, packed := readCandleSample(t, "10")
+	{
+		_, err := openFile(t, quote.FormatMetaTrader5HCS, "rates.hcs", rates)
+		require.ErrorContains(t, err, "unsupported packed history file")
+		_, err = openFile(t, quote.FormatMetaTrader5HCS, "short.hcs", packed[:0x3B27])
+		require.ErrorContains(t, err, "file header is shorter")
+		stream, err := openFile(t, quote.FormatMetaTrader5HCS, "2024.hcs", packed)
+		require.NoError(t, err)
+		_, err = stream.Read(make([]quote.Tick, 1))
+		require.ErrorContains(t, err, "not ticks")
+		data := bytes.Clone(packed)
+		binary.LittleEndian.PutUint32(data[0xE4+10:], 100)
+		_, err = openFile(t, quote.FormatMetaTrader5HCS, "2024.hcs", data)
+		require.ErrorContains(t, err, "invalid size (100)")
+		data = bytes.Clone(packed)
+		binary.LittleEndian.PutUint32(data[0xE4+14:], uint32(len(data)))
+		_, err = openFile(t, quote.FormatMetaTrader5HCS, "2024.hcs", data)
+		require.ErrorContains(t, err, "out of the file")
+		data = bytes.Clone(packed)
+		binary.LittleEndian.PutUint32(data[0x1AA0:], 367)
+		_, err = openFile(t, quote.FormatMetaTrader5HCS, "2024.hcs", data)
+		require.ErrorContains(t, err, "invalid number of days (367)")
+		data = bytes.Clone(packed)
+		data[0xE4+18] -= 2
+		stream, err = openFile(t, quote.FormatMetaTrader5HCS, "2024.hcs", data)
+		require.NoError(t, err)
+		_, err = stream.ReadRates(make([]quote.MqlRate, 16))
+		require.ErrorContains(t, err, "is not after")
+	}
+	for offset, text := range map[int]string{0: "unsupported version", 72: "does not match the index",
+		81: "invalid number of bits", 84: "does not match the header (6)",
+		87: "invalid number of bars", 94: "invalid number of digits",
+		129: "comes before the time", 80: "breaks after bar 5", 130: "invalid time (0)"} {
+		data := bytes.Clone(packed)
+		data[0x3B28+offset]++
+		stream, err := openFile(t, quote.FormatMetaTrader5HCS, "2024.hcs", data)
+		require.NoError(t, err)
+		_, err = stream.ReadRates(make([]quote.MqlRate, 16))
+		require.ErrorContains(t, err, text, offset)
+	}
+	{
+		data := bytes.Clone(packed)
+		data[0x3B28+80]--
+		stream, err := openFile(t, quote.FormatMetaTrader5HCS, "2024.hcs", data)
+		require.NoError(t, err)
+		count, err := stream.ReadRates(make([]quote.MqlRate, 16))
+		require.ErrorContains(t, err, "breaks in bar 4")
+		require.Zero(t, count)
+	}
 	for offset, text := range map[int]string{0: "unsupported version", 82: "does not match",
 		163: "invalid column table", 167 + 16: "CRC32", 419: "invalid zlib header",
 		167 + 12: "no time, bid or ask"} {
@@ -534,6 +596,17 @@ func TestStream_Allocations(t *testing.T) {
 	{
 		name, data := readCandleSample(t, "09")
 		stream, err := openFile(t, quote.FormatMetaTrader5HCC, name, data)
+		require.NoError(t, err)
+		rates := make([]quote.MqlRate, 1)
+		require.Zero(t, testing.AllocsPerRun(7, func() {
+			_, _ = stream.ReadRates(rates)
+		}), name)
+		_, err = stream.ReadRates(rates)
+		require.ErrorIs(t, err, io.EOF)
+	}
+	{
+		name, data := readCandleSample(t, "10")
+		stream, err := openFile(t, quote.FormatMetaTrader5HCS, name, data)
 		require.NoError(t, err)
 		rates := make([]quote.MqlRate, 1)
 		require.Zero(t, testing.AllocsPerRun(7, func() {

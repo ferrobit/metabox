@@ -48,6 +48,7 @@ func NewFactory() *imports.Factory {
 		moex.OrderLogImporter{},
 		metatrader5.BarsImporter{},
 		metatrader5.HCCImporter{},
+		metatrader5.HCSImporter{},
 		metatrader4.BarsImporter{},
 		histdata.BarsImporter{},
 		finam.BarsImporter{},

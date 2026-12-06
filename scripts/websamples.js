@@ -5,7 +5,7 @@
 // text, so that Help → Supported Import Formats can show an example of every format. The server
 // names the sample of a format (imports.Info.Sample); the page finds its lines by that name.
 // Run it after a sample file is added or changed: node scripts/websamples.js
-// NOTE: MetaTrader 5 history files (hcc, tkc) are binary: their records are shown as the tab
+// NOTE: MetaTrader 5 history files (hcc, hcs, tkc) are binary: their records are shown as the tab
 // separated text of the terminal export. Layout: docs/tick_samples/README.md, section 4.4.
 
 const fs = require('fs');
@@ -15,7 +15,7 @@ const zlib = require('zlib');
 const ROOT = path.join(__dirname, '..');
 const FOLDERS = ['docs/tick_samples', 'docs/candle_samples'];
 const TARGET = path.join(ROOT, 'pkg', 'gui', 'web', 'samples.js');
-const SAMPLE = /\.(csv|txt|hcc|tkc)$/;
+const SAMPLE = /\.(csv|txt|hcc|hcs|tkc)$/;
 const HCC_HEAD = ['<DATE>', '<TIME>', '<OPEN>', '<HIGH>', '<LOW>', '<CLOSE>', '<TICKVOL>', '<VOL>', '<SPREAD>'];
 const TKC_HEAD = ['<DATE>', '<TIME>', '<BID>', '<ASK>', '<LAST>', '<VOLUME>', '<FLAGS>'];
 const HEAD = `"use strict";
@@ -62,6 +62,69 @@ function readHistory(data) {
     [...stamp(row.time, false), ...values.slice(index * 4, index * 4 + 4), ...row.tail].join('\t'))];
 }
 
+function bits(stream, count) {
+  if (stream.offset + count > stream.limit) {
+    throw new Error(`bit stream breaks at bit ${stream.offset}`);
+  }
+  let result = 0;
+  for (let index = 0; index < count; index++, stream.offset++) {
+    if ((stream.data[stream.offset >> 3] >> (stream.offset & 7)) & 1) {
+      result += 2 ** index;
+    }
+  }
+  return result;
+}
+
+function number(stream, signed) {
+  let length = 0;
+  let group = 3;
+  while (group === 3) {
+    group = bits(stream, 2);
+    length += group;
+  }
+  const negative = signed && bits(stream, 1) === 1;
+  const value = bits(stream, 2 * length);
+  return negative ? -value : value;
+}
+
+function readPacked(data) {
+  const rows = [];
+  const blocks = days(data, data.readUInt32LE(0x1aa0), 18, (entry) => ({ date: data.readUInt16LE(entry),
+    count: data.readUInt32LE(entry + 10), offset: data.readUInt32LE(entry + 14) }));
+  for (const block of blocks) {
+    const scale = 10 ** data.readUInt16LE(block.offset + 93);
+    const stream = { data: data.subarray(block.offset + 129), offset: 0,
+      limit: data.readUInt32LE(block.offset + 80) };
+    let minute = 0;
+    let previous = 0;
+    while (stream.offset < stream.limit) {
+      const command = number(stream, false);
+      const count = number(stream, false);
+      if (command === 0) {
+        minute = number(stream, false);
+      } else if (command === 2) {
+        minute += count * 60;
+        continue;
+      }
+      for (let index = 0; index < count; index++) {
+        const open = previous + number(stream, true);
+        const high = open + number(stream, false);
+        const low = open - number(stream, false);
+        const close = open + number(stream, true);
+        const tickVol = number(stream, false);
+        const spread = number(stream, true);
+        rows.push({ time: minute * 1000, values: [open, high, low, close].map((value) => value / scale),
+          tail: [String(tickVol), '0', String(spread)] });
+        previous = close;
+        minute += 60;
+      }
+    }
+  }
+  const values = prices(rows.flatMap((row) => row.values));
+  return [HCC_HEAD.join('\t'), ...rows.map((row, index) =>
+    [...stamp(row.time, false), ...values.slice(index * 4, index * 4 + 4), ...row.tail].join('\t'))];
+}
+
 function readTicks(data) {
   const rows = [];
   const blocks = days(data, data.readUInt32LE(0x6b4), 48, (entry) => ({ date: data.readUInt16LE(entry),
@@ -92,6 +155,8 @@ function readTicks(data) {
 function readSample(file) {
   if (file.endsWith('.hcc')) {
     return readHistory(fs.readFileSync(file));
+  } else if (file.endsWith('.hcs')) {
+    return readPacked(fs.readFileSync(file));
   } else if (file.endsWith('.tkc')) {
     return readTicks(fs.readFileSync(file));
   }
