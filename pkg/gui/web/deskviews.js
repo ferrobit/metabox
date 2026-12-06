@@ -61,7 +61,8 @@ function statusDot(kind, title) {
 }
 
 const ROBOT_STATUS = { running: ["ok", "Running"], stopped: ["idle", "Stopped"], error: ["bad", "Error"] };
-const TERMINAL_STATUS = { connected: ["ok", "Connected"], disconnected: ["idle", "Disconnected"] };
+const TERMINAL_STATUS = { connected: ["ok", "Connected"], connecting: ["warn", "Connecting"],
+  disconnected: ["idle", "Disconnected"] };
 const RUN_STATUS = { done: ["ok", "Done"], running: ["accent", "Running"], queued: ["", "Queued"],
   failed: ["bad", "Failed"], stopped: ["warn", "Stopped"] };
 
@@ -275,26 +276,30 @@ class MarketSide {
 
 // NOTE: A terminal emulator is real and says what its replay does; the other terminals are a demo.
 function terminalPill(item) {
-  return item.remote ? pill("emulator", "accent") : pill(item.mode === "demo" ? "demo" : "real",
-    item.mode === "demo" ? "" : "warn");
+  return item.remote && item.kind !== desk.MT5_KIND ? pill("emulator", "accent") :
+    pill(item.mode === "demo" ? "demo" : "real", item.mode === "demo" ? "" : "warn");
 }
 
 function terminalNote(item) {
   return item.remote ? item.note : item.status === "connected" ? `${item.ping} ms` : "offline";
 }
 
-// NOTE: A demo terminal plays by the clock and has no replay: it is paused, started and restarted itself.
+// NOTE: A demo terminal plays by the clock and has no replay: it is paused, started and restarted itself. A
+// MetaTrader terminal is connected and disconnected; orders and robots on it are not there yet.
 function terminalMenu(item) {
+  const real = item.kind === desk.MT5_KIND;
   const connected = item.status === "connected";
-  const what = item.kind === desk.DEMO_KIND ? "Terminal" : "Replay";
+  const active = real ? item.status !== "disconnected" : connected;
+  const what = item.kind === desk.DEMO_KIND || real ? "Terminal" : "Replay";
   return [
-    { label: item.remote ? `${connected ? "Pause" : "Start"} ${what}` : connected ? "Disconnect" : "Connect",
-      action: () => desk.setTerminalStatus(item.id, connected ? "disconnected" : "connected") },
+    { label: item.remote && !real ? `${connected ? "Pause" : "Start"} ${what}` : active ? "Disconnect" : "Connect",
+      action: () => desk.setTerminalStatus(item.id, active ? "disconnected" : "connected") },
     ...(item.remote ? [{ label: `Restart ${what}`, action: () => desk.restartTerminal(item.id) }] : []),
     { label: "Edit Terminal…", action: () => openTerminalDialog(item.id) },
     "-",
-    { label: "New Order…", disabled: !connected, action: () => openOrderDialog({ terminal: item.id }) },
-    { label: "Attach Robot…", disabled: !connected, action: () => openAttachDialog({ terminal: item.id }) },
+    { label: "New Order…", disabled: !connected || real, action: () => openOrderDialog({ terminal: item.id }) },
+    { label: "Attach Robot…", disabled: !connected || real,
+      action: () => openAttachDialog({ terminal: item.id }) },
     "-",
     { label: "Remove Terminal…", action: () => confirmRemoveTerminal(item.id) },
   ];
@@ -467,6 +472,7 @@ class TerminalsSide {
     this.element.append(this.list);
     this.actions = [
       iconButton("add", "Add Terminal…", () => runCommand("terminals.add")),
+      iconButton("desktop-download", "Import Terminals from System", () => runCommand("terminals.import")),
       iconButton("plug", "Connect All", () => runCommand("terminals.connectAll")),
       iconButton("library", "Provider Catalog…", () => runCommand("terminals.providers")),
     ];
@@ -479,6 +485,7 @@ class TerminalsSide {
     for (const item of desk.model.terminals) {
       const [kind, title] = TERMINAL_STATUS[item.status];
       const connected = item.status === "connected";
+      const active = item.status !== "disconnected";
       const provider = desk.provider(item.provider);
       const state = desk.account(item.id);
       terminals.append(listRow({
@@ -488,8 +495,8 @@ class TerminalsSide {
         sub: `${provider ? provider.name : item.provider} · ${item.server} · ${item.account}`,
         note: terminalNote(item),
         actions: [
-          iconButton(connected ? "debug-disconnect" : "plug", connected ? "Disconnect" : "Connect", () =>
-            desk.setTerminalStatus(item.id, connected ? "disconnected" : "connected")),
+          iconButton(active ? "debug-disconnect" : "plug", active ? "Disconnect" : "Connect", () =>
+            desk.setTerminalStatus(item.id, active ? "disconnected" : "connected")),
           iconButton("edit", "Edit Terminal…", () => openTerminalDialog(item.id)),
         ],
         open: () => openTerminalDialog(item.id), menu: () => terminalMenu(item),
@@ -1360,8 +1367,8 @@ class HomeView {
     const { header, actions } = pageHeader("home", "Trading desk", desk.demo ?
       "Robots, terminals and test runs in one place. Terminal emulators trade on test data or on generated " +
       "ticks, the rest is a demo." :
-      "Robots and terminals in one place. The demo mode is off: only terminal emulators, which trade on test " +
-      "data, and their robots are shown.");
+      "Robots and terminals in one place. The demo mode is off: only terminal emulators on test data, " +
+      "MetaTrader 5 terminals and their robots are shown.");
     actions.append(actionButton("New Order", "arrow-swap", () => runCommand("trade.newOrder"), "primary"),
       actionButton("Attach Robot", "robot", () => runCommand("robots.attach")),
       ...demoOnly(actionButton("New Test Run", "beaker", () => runCommand("tester.newRun"))),
@@ -1411,7 +1418,8 @@ class HomeView {
         open: () => openTerminalDialog(item.id) }));
     }
     if (state.terminals === 0) {
-      terminals.body.append(emptyState("No terminals. A terminal emulator trades on test data."));
+      terminals.body.append(emptyState("No terminals. A terminal emulator trades on test data, Import from " +
+        "System finds MetaTrader 5 terminals of this computer."));
     }
     const runs = section("Recent test runs", ["Show all", () => showSide("tester")]);
     for (const run of desk.model.runs.slice(0, 4)) {

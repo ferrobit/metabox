@@ -81,6 +81,37 @@ func TestLoadDatabase_Settings(t *testing.T) {
 	}
 }
 
+func TestLoadMetaTrader_Settings(t *testing.T) {
+	directory := t.TempDir()
+	{
+		result, err := LoadMetaTrader(directory)
+		require.NoError(t, err)
+		require.Equal(t, DefaultMetaTrader(), result)
+		require.Equal(t, DefaultFirstPort, result.FirstPort)
+		require.NotEmpty(t, result.Paths)
+	}
+	{
+		result, err := LoadMetaTrader("")
+		require.NoError(t, err)
+		require.Equal(t, DefaultMetaTrader(), result)
+	}
+	{
+		path := filepath.Join(directory, MetaTraderName)
+		require.NoError(t, os.WriteFile(path, []byte("first_port = 9100\nlast_port = 9109\n"+
+			"paths = [\" /opt/mt5 \", \"\", \"/opt/mt5\"]\nsymbol = \" GBPUSD \"\nwine = \"\"\n"), 0o644))
+		result, err := LoadMetaTrader(directory)
+		require.NoError(t, err)
+		require.Equal(t, MetaTrader{FirstPort: 9100, LastPort: 9109, Paths: []string{"/opt/mt5"},
+			Symbol: "GBPUSD", Timer: DefaultTimer, Wine: "wine"}, result)
+		require.NoError(t, os.WriteFile(path, []byte("first_port = 80\n"), 0o644))
+		_, err = LoadMetaTrader(directory)
+		require.ErrorContains(t, err, "first port (80) is out of range")
+		require.NoError(t, os.WriteFile(path, []byte("first_port = \"x\"\n"), 0o644))
+		_, err = LoadMetaTrader(directory)
+		require.ErrorContains(t, err, "failed to read")
+	}
+}
+
 func TestLoadFrom_Config(t *testing.T) {
 	{
 		directory := t.TempDir()
@@ -173,5 +204,41 @@ func TestSaveDatabase_Validate(t *testing.T) {
 		require.Len(t, Options().Compressions, 3)
 		require.Len(t, Options().Levels, 4)
 		require.Len(t, Options().Journals, 2)
+	}
+}
+
+func TestSaveMetaTrader_Normalize(t *testing.T) {
+	directory := t.TempDir()
+	settings := DefaultMetaTrader()
+	settings.Paths = []string{"~/.wine", " ~/.wine "}
+	require.NoError(t, SaveMetaTrader(directory, settings))
+	require.NoError(t, SaveMetaTrader("", settings))
+	result, err := LoadMetaTrader(directory)
+	require.NoError(t, err)
+	require.Equal(t, []string{"~/.wine"}, result.Paths)
+	for _, change := range []func(*MetaTrader){
+		func(value *MetaTrader) { value.LastPort = value.FirstPort - 1 },
+		func(value *MetaTrader) { value.Paths = []string{string(make([]byte, MaxPathLength+1))} },
+		func(value *MetaTrader) { value.Symbol = "EUR USD" },
+		func(value *MetaTrader) { value.Symbol = "" },
+		func(value *MetaTrader) { value.Timer = 5 },
+		func(value *MetaTrader) { value.Wine = string(make([]byte, MaxPathLength+1)) },
+	} {
+		value := DefaultMetaTrader()
+		change(&value)
+		require.Error(t, SaveMetaTrader(directory, value))
+	}
+	{
+		value := DefaultMetaTrader()
+		value.Paths = make([]string, MaxPaths+1)
+		for index := range value.Paths {
+			value.Paths[index] = "/opt/mt5/" + string(rune('a'+index%26)) + string(rune('a'+index/26))
+		}
+		require.ErrorContains(t, SaveMetaTrader(directory, value), "too many search paths")
+	}
+	{
+		value := DefaultMetaTrader()
+		value.Timer = 0
+		require.NoError(t, SaveMetaTrader(directory, value))
 	}
 }

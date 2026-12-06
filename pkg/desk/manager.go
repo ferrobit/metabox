@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/BurntSushi/toml"
+	"orion.io/tools/metabox/pkg/config"
 	"orion.io/tools/metabox/pkg/log"
 	"orion.io/tools/metabox/pkg/robots"
 )
@@ -19,21 +20,24 @@ import (
 // NOTE: in terminals.toml and their state in replay.toml: how far every terminal has played and
 // NOTE: what was done to it on the way. A restarted terminal replays its data up to that tick.
 type Manager struct {
-	mutex   sync.Mutex
-	library Library
-	path    string
-	entries []*entry
-	counter uint64
-	magic   uint64
-	done    chan struct{}
-	keeping sync.WaitGroup
-	log     log.Logger
-	notices []string
+	mutex      sync.Mutex
+	library    Library
+	path       string
+	directory  string
+	metatrader config.MetaTrader
+	entries    []*entry
+	counter    uint64
+	magic      uint64
+	done       chan struct{}
+	keeping    sync.WaitGroup
+	log        log.Logger
+	notices    []string
 }
 
 type entry struct {
 	settings Settings
 	emulator *Emulator
+	live     *MetaTrader
 	failure  string
 	replay   Replay
 	ticks    uint64
@@ -63,9 +67,16 @@ func NewManager(library Library, directory string) (*Manager, error) {
 	if library == nil {
 		return nil, errors.New("desk.NewManager failed: unexpected <nil> library")
 	}
-	result := &Manager{library: library, magic: FirstMagic, log: log.NilLogger{}}
+	result := &Manager{library: library, magic: FirstMagic, log: log.NilLogger{},
+		directory: directory, metatrader: config.DefaultMetaTrader()}
 	if directory == "" {
 		return result, nil
+	}
+	if metatrader, err := config.LoadMetaTrader(directory); err != nil {
+		result.notices = append(result.notices, fmt.Sprintf("MetaTrader settings are the "+
+			"default ones: %v", err))
+	} else {
+		result.metatrader = metatrader
 	}
 	result.path = filepath.Join(directory, StoreName)
 	if err := result.load(); err != nil {
@@ -105,6 +116,8 @@ func (self *Manager) Close() error {
 	for _, item := range self.entries {
 		if item.emulator != nil {
 			item.emulator.Close()
+		} else if item.live != nil {
+			item.live.Close()
 		}
 	}
 	if done == nil {
@@ -187,6 +200,11 @@ func (self *Manager) Update(id string, settings Settings) (Snapshot, error) {
 	item, err := self.find(id)
 	if err != nil {
 		return Snapshot{}, fmt.Errorf("desk.Update failed: %w", err)
+	} else if item.live != nil {
+		if err = self.updateLive(item, settings); err != nil {
+			return Snapshot{}, fmt.Errorf("desk.Update failed: %w", err)
+		}
+		return item.snapshot(), nil
 	}
 	current := item.current()
 	settings.ID, settings.Kind, settings.Robots = current.ID, current.Kind, current.Robots
@@ -237,6 +255,8 @@ func (self *Manager) Remove(id string) error {
 	}
 	if item.emulator != nil {
 		item.emulator.Close()
+	} else if item.live != nil {
+		item.live.Close()
 	}
 	self.entries = slices.DeleteFunc(self.entries, func(other *entry) bool {
 		return other == item
@@ -250,6 +270,17 @@ func (self *Manager) Remove(id string) error {
 func (self *Manager) SetActive(id string, active bool) (Snapshot, error) {
 	self.mutex.Lock()
 	defer self.mutex.Unlock()
+	if item, err := self.find(id); err == nil && item.live != nil {
+		if !active {
+			item.live.Stop()
+		} else if err = item.live.Start(true); err != nil {
+			return Snapshot{}, fmt.Errorf("desk.SetActive failed: %w: %w", ErrInvalid, err)
+		}
+		if err = self.save(); err != nil {
+			return Snapshot{}, fmt.Errorf("desk.SetActive failed: %w", err)
+		}
+		return item.snapshot(), nil
+	}
 	item, err := self.ready(id)
 	if err != nil {
 		return Snapshot{}, fmt.Errorf("desk.SetActive failed: %w", err)
@@ -307,6 +338,10 @@ func (self *Manager) Restart(id string) (Snapshot, error) {
 	item, err := self.find(id)
 	if err != nil {
 		return Snapshot{}, fmt.Errorf("desk.Restart failed: %w", err)
+	} else if item.live != nil {
+		if err = item.live.Restart(); err != nil {
+			err = fmt.Errorf("%w: %w", ErrInvalid, err)
+		}
 	} else if item.emulator != nil {
 		err = item.emulator.Restart()
 	} else if item.emulator, err = NewEmulator(self.library, item.settings); err == nil {
@@ -454,6 +489,9 @@ func (self *Manager) find(id string) (*entry, error) {
 
 // NOTE: add gives a terminal the next number unless it has its own id, as a demo terminal has.
 func (self *Manager) add(settings Settings) (*entry, error) {
+	if settings.Kind == KindMetaTrader {
+		return self.addLive(settings)
+	}
 	counter := self.counter
 	if settings.Robots = nil; settings.ID == "" {
 		counter++
@@ -487,6 +525,9 @@ func (self *Manager) ready(id string) (*entry, error) {
 	item, err := self.find(id)
 	if err != nil {
 		return nil, err
+	} else if item.live != nil {
+		return nil, fmt.Errorf("%w: MetaTrader terminal '%v' does not support it yet", ErrInvalid,
+			id)
 	} else if item.emulator == nil {
 		return nil, fmt.Errorf("%w: terminal '%v' is broken: %v", ErrInvalid, id, item.failure)
 	}
@@ -509,6 +550,10 @@ func (self *Manager) load() error {
 	}
 	self.counter, self.magic = stored.Counter, max(stored.Magic, FirstMagic)
 	for _, settings := range stored.Terminals {
+		if settings.Kind == KindMetaTrader {
+			self.entries = append(self.entries, self.loadLive(settings))
+			continue
+		}
 		item := &entry{settings: settings}
 		if index := slices.IndexFunc(replays.Terminals, func(replay Replay) bool {
 			return replay.ID == settings.ID
@@ -630,6 +675,8 @@ func writeStore(path string, stored any) error {
 func (self *entry) current() Settings {
 	if self.emulator != nil {
 		return self.emulator.Settings()
+	} else if self.live != nil {
+		return self.live.Settings()
 	}
 	return cloneSettings(self.settings)
 }
@@ -637,6 +684,8 @@ func (self *entry) current() Settings {
 func (self *entry) snapshot() Snapshot {
 	if self.emulator != nil {
 		return self.emulator.Snapshot()
+	} else if self.live != nil {
+		return self.live.Snapshot()
 	}
 	return Snapshot{Settings: cloneSettings(self.settings), State: StateError, Error: self.failure,
 		Symbols: []SymbolRecord{}, Positions: []PositionRecord{}, Orders: []OrderRecord{},

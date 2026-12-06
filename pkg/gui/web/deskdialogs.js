@@ -20,8 +20,8 @@ const ORDER_TYPES = [
 const TERMINAL_LINKS = [
   { key: "direct", icon: "chip", title: "DLL in the terminal", placeholder: "metabox.dll",
     text: "Fastest. The terminal runs on this computer." },
-  { key: "remote", icon: "radio-tower", title: "UDP over the network", placeholder: "0.0.0.0:9200",
-    text: `The expert sends datagrams to ${APP_NAME}.` },
+  { key: "remote", icon: "radio-tower", title: "UDP connector", placeholder: "",
+    text: `The connector expert of MetaTrader 5 talks to ${APP_NAME} over UDP.` },
   { key: "emulator", icon: "beaker", title: "Terminal emulator", placeholder: "",
     text: "A virtual trade server that replays test data." },
   { key: "api", icon: "cloud", title: "Broker or exchange API", placeholder: "api.example.com",
@@ -614,6 +614,8 @@ function openTerminalDialog(id, preset) {
   const existing = id ? desk.terminal(id) : null;
   const virtual = !!existing && !!existing.remote;
   const live = virtual && existing.kind === desk.DEMO_KIND;
+  const mt5 = virtual && existing.kind === desk.MT5_KIND;
+  const options = mt5 ? existing.settings : { path: "", address: "", port: 0, symbol: "" };
   const record = existing || { name: "", provider: (preset && preset.provider) || "metatrader5",
     link: (preset && preset.link) || (desk.demo ? "direct" : EMULATOR_LINK), address: "", server: "", account: "",
     mode: "demo" };
@@ -631,13 +633,27 @@ function openTerminalDialog(id, preset) {
       const login = inputOf("text", record.account, { placeholder: "login or account id" });
       const key = inputOf("password", "", { placeholder: "stored on the server, never shown" });
       const keyField = field("API key", inputWithIcon("key", key));
-      const emulator = emulatorFields(context, virtual ? existing.settings : null, live);
+      const emulator = emulatorFields(context, virtual && !mt5 ? existing.settings : null, live);
+      const peer = inputOf("text", options.address, { placeholder: "any computer", maxLength: 64 });
+      const port = inputOf("number", options.port || "", { placeholder: "auto", min: 1024, max: 65535 });
+      const symbol = inputOf("text", options.symbol, { placeholder: "EURUSD", maxLength: 64 });
+      const path = inputOf("text", options.path, { readOnly: true });
+      const pathField = field("Terminal", path, "Found by Import from System: started with the connector.");
+      pathField.hidden = !options.path;
+      const udp = [fieldRow(field("Terminal Address", peer, "The IP address the connector sends from, as " +
+        "192.168.1.20. Empty takes the first one that comes."), field("UDP Port", port, "The port of this " +
+        "terminal. Empty takes a free one of the range of Settings → MetaTrader.")),
+      fieldRow(field("Start Symbol", symbol, "The chart the connector is started on."), pathField)];
+      const guide = menuNote("info", "In the terminal, drag metabox\\connector onto a chart and set InpServer " +
+        `to the address of ${APP_NAME} and InpServerPort to the UDP port of this terminal.`);
       const about = menuNote("beaker", live ? "The name applies at once, another account starts the terminal " +
         "anew from now." : virtual ? "The name and the speed apply at once, anything else restarts the replay." :
         `Runs inside ${APP_NAME}: prices come from test data.`);
       // NOTE: An emulator stays an emulator and a live terminal stays live: the kind is chosen once.
-      const allowed = (key, bridge) => virtual ? key === EMULATOR_LINK : key === EMULATOR_LINK ?
-        bridge && !existing : desk.demo && (bridge ? key !== "api" : key === "api");
+      // NOTE: The UDP connector of MetaTrader 5 is real in both modes: the server listens for it.
+      const allowed = (key, bridge) => mt5 ? key === desk.MT5_LINK : virtual ? key === EMULATOR_LINK :
+        key === EMULATOR_LINK ? bridge && !existing : key === desk.MT5_LINK ? bridge && !existing :
+          desk.demo && (bridge ? key !== "api" : key === "api");
       const paint = () => {
         const item = desk.provider(provider.value);
         const bridge = !!item && item.live === "bridge";
@@ -648,11 +664,16 @@ function openTerminalDialog(id, preset) {
           link.select(!desk.demo ? EMULATOR_LINK : bridge ? "direct" : "api");
         }
         const emulated = link.value === EMULATOR_LINK;
+        const connector = link.value === desk.MT5_LINK;
         address.placeholder = TERMINAL_LINKS.find((option) => option.key === link.value).placeholder;
         keyField.hidden = link.value !== "api";
-        target.hidden = emulated;
-        account.hidden = emulated;
-        test.hidden = emulated;
+        target.hidden = emulated || connector;
+        for (const row of udp) {
+          row.hidden = !connector;
+        }
+        guide.hidden = !connector || !!options.path;
+        account.hidden = emulated || connector;
+        test.hidden = emulated || connector;
         about.hidden = !emulated;
         result.hidden = result.hidden || emulated;
         provider.disabled = virtual;
@@ -661,9 +682,12 @@ function openTerminalDialog(id, preset) {
           box.hidden = !emulated;
         }
         context.lead.set({ icon: emulated ? "beaker" : PROVIDER_ICONS[item ? item.kind : "custom"] || "plug",
-          title: live ? "Demo terminal" : emulated ? "Terminal emulator" : item ? item.name : "Terminal",
+          title: live ? "Demo terminal" : emulated ? "Terminal emulator" : connector ? "MetaTrader 5 terminal" :
+            item ? item.name : "Terminal",
           text: live ? `A virtual trade server inside ${APP_NAME} that makes its own ticks by the clock. Robots ` +
-            "of the server and manual orders trade on it for real." : emulated ? "A virtual trade server inside " +
+            "of the server and manual orders trade on it for real." : connector ? "A real MetaTrader 5 terminal. " +
+            `Its connector expert sends the symbols of the market watch and their ticks to ${APP_NAME} over UDP.` :
+            emulated ? "A virtual trade server inside " +
             `${APP_NAME}. It shows the symbols of the test data you choose, replays their history as live quotes ` +
             "and executes orders of robots and manual orders." : providerLine(item) });
       };
@@ -679,7 +703,7 @@ function openTerminalDialog(id, preset) {
       });
       provider.addEventListener("change", paint);
       const target = fieldRow(field("Address", address), keyField);
-      const connection = group("link", "Connection", link, target);
+      const connection = group("link", "Connection", link, target, ...udp, guide);
       const account = group("account", "Account", fieldRow(field("Server", server), field("Account", login)),
         mode);
       context.body.append(
@@ -698,7 +722,8 @@ function openTerminalDialog(id, preset) {
       context.side.append(result);
       paint();
       context.read = () => ({ id: existing ? existing.id : "", name: name.value.trim(), provider: provider.value,
-        link: link.value, ...(link.value === EMULATOR_LINK ? emulator.read() : {
+        link: link.value, ...(link.value === EMULATOR_LINK ? emulator.read() : link.value === desk.MT5_LINK ? {
+          address: peer.value.trim(), port: Math.round(Number(port.value) || 0), symbol: symbol.value.trim() } : {
           address: address.value.trim() || address.placeholder, server: server.value.trim() || "not set",
           account: login.value.trim() || "not set", mode: mode.value }) });
     }, onSubmit: (context) => {

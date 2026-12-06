@@ -141,6 +141,28 @@ func TestDecodeText_Encodings(t *testing.T) {
 	require.Equal(t, "", decodeText(nil))
 }
 
+func TestDefaultScreen_Environment(t *testing.T) {
+	t.Setenv("DISPLAY", "")
+	t.Setenv("WAYLAND_DISPLAY", "")
+	require.Equal(t, Xvfb, DefaultScreen())
+	t.Setenv("WAYLAND_DISPLAY", "wayland-0")
+	require.Equal(t, "", DefaultScreen())
+}
+
+func TestExpandPath_Forms(t *testing.T) {
+	getenv := func(name string) string {
+		return map[string]string{"WINEPREFIX": "/wine/", "EMPTY": ""}[name]
+	}
+	require.Equal(t, "/home/xen", expandPath("~", "/home/xen", getenv))
+	require.Equal(t, "/home/xen/.wine*", expandPath(" ~/.wine* ", "/home/xen", getenv))
+	require.Equal(t, "/wine/drive_c", expandPath("$WINEPREFIX/drive_c", "/home/xen", getenv))
+	require.Equal(t, "", expandPath("$EMPTY", "/home/xen", getenv))
+	require.Equal(t, "", expandPath("~/.wine", "", getenv))
+	require.Equal(t, "/opt/mt5", expandPath("/opt//mt5/", "/home/xen", getenv))
+	require.NotEmpty(t, ExpandPath("~"))
+	require.NotEmpty(t, DefaultPaths())
+}
+
 func TestExpertName_Forms(t *testing.T) {
 	require.Equal(t, `metabox\remote`, ExpertName("metabox/remote.ex5"))
 	require.Equal(t, `metabox\remote`, ExpertName(` \metabox\remote.mq5 `))
@@ -321,6 +343,56 @@ func TestRunsTerminal_Forms(t *testing.T) {
 		names))
 	require.False(t, runsTerminal([]byte("mt5run\x00-terminal\x00/wine/drive_c/mt5\x00"), names))
 	require.False(t, runsTerminal([]byte("/usr/bin/wine\x00"), names))
+}
+
+func TestScan_Folders(t *testing.T) {
+	home := t.TempDir()
+	wine := filepath.Join(home, ".wine")
+	drive := filepath.Join(wine, "drive_c")
+	appdata := filepath.Join(drive, "users", "xen", "AppData", "Roaming")
+	standard := makeTerminal(t, filepath.Join(drive, "Program Files", "MetaTrader 5"))
+	data := writeOrigin(t, appdata, "ABC", `C:\Program Files\MetaTrader 5`)
+	deep := filepath.Join(drive, "Trading", "Brokers", "Alpha")
+	writeFile(t, filepath.Join(deep, "Terminal64.EXE"), "MZ")
+	makeTerminal(t, filepath.Join(drive, "windows", "MetaTrader 5"))
+	makeTerminal(t, filepath.Join(drive, "a", "b", "c", "d", "e", "f", "g", "h", "i"))
+	outside := makeTerminal(t, filepath.Join(home, "outside"))
+	require.NoError(t, os.Symlink(outside, filepath.Join(drive, "users", "xen", "Desktop")))
+	mt5 := filepath.Join(home, ".mt5")
+	portable := makeTerminal(t, filepath.Join(mt5, "drive_c", "MT5"))
+	require.NoError(t, os.MkdirAll(filepath.Join(portable, "MQL5"), 0o755))
+	require.NoError(t, os.Symlink(wine, filepath.Join(home, ".wine-link")))
+	getenv := func(name string) string {
+		return map[string]string{"WINEPREFIX": mt5}[name]
+	}
+	installations := internalScan("linux", home, getenv, defaultPaths("linux"))
+	require.Equal(t, []Installation{
+		{Prefix: mt5, Wine: DefaultWine, Folder: portable,
+			Terminal: filepath.Join(portable, TerminalName),
+			Editor:   filepath.Join(portable, EditorName), Data: portable, Portable: true},
+		{Prefix: wine, Wine: DefaultWine, Folder: standard,
+			Terminal: filepath.Join(standard, TerminalName),
+			Editor:   filepath.Join(standard, EditorName), Data: data},
+		{Prefix: wine, Wine: DefaultWine, Folder: deep,
+			Terminal: filepath.Join(deep, "Terminal64.EXE")},
+	}, installations)
+	{
+		installations := internalScan("linux", home, getenv, []string{filepath.Join(drive,
+			"Trading"), "~/outside", "", "~/none"})
+		require.Len(t, installations, 1)
+		require.Equal(t, wine, installations[0].Prefix)
+		require.Equal(t, deep, installations[0].Folder)
+	}
+	{
+		programs := filepath.Join(home, "Program Files")
+		native := makeTerminal(t, filepath.Join(programs, "MetaTrader 5"))
+		installations := internalScan("windows", home, func(name string) string {
+			return map[string]string{"ProgramFiles": programs}[name]
+		}, defaultPaths("windows"))
+		require.Equal(t, []Installation{{Folder: native,
+			Terminal: filepath.Join(native, TerminalName),
+			Editor:   filepath.Join(native, EditorName)}}, installations)
+	}
 }
 
 func TestStart_Config(t *testing.T) {

@@ -21,16 +21,29 @@ type chartSource struct {
 	edge      uint64
 }
 
+// NOTE: chartReader is what a chart of a terminal reads: the history of an emulator or of a real
+// NOTE: MetaTrader terminal.
+type chartReader interface {
+	SymbolInfo(symbol string) (catalog.SymbolInfo, error)
+	ReadQuotes(symbol string, from uint64, target []quote.Tick) (int, error)
+	ReadCandles(symbol, timeframe string, from uint64, target []quote.MqlRate) (int, error)
+}
+
 const (
 	ChartChunk      = 8192
 	ChartWorkLimit  = 1 << 24
 	MaxChartSeconds = 1 << 40
 )
 
+var (
+	_ chartReader = &Emulator{}
+	_ chartReader = &MetaTrader{}
+)
+
 func (self *Manager) SymbolInfo(id, symbol string) (catalog.SymbolInfo, error) {
-	if item, err := self.chart(id); err != nil {
+	if reader, err := self.chart(id); err != nil {
 		return catalog.SymbolInfo{}, fmt.Errorf("desk.SymbolInfo failed: %w", err)
-	} else if result, err := item.emulator.SymbolInfo(symbol); err != nil {
+	} else if result, err := reader.SymbolInfo(symbol); err != nil {
 		return catalog.SymbolInfo{}, fmt.Errorf("desk.SymbolInfo failed: %w", err)
 	} else {
 		return result, nil
@@ -39,9 +52,9 @@ func (self *Manager) SymbolInfo(id, symbol string) (catalog.SymbolInfo, error) {
 
 func (self *Manager) ReadQuotes(id, symbol string, from uint64, target []quote.Tick) (int,
 	error) {
-	if item, err := self.chart(id); err != nil {
+	if reader, err := self.chart(id); err != nil {
 		return 0, fmt.Errorf("desk.ReadQuotes failed: %w", err)
-	} else if count, err := item.emulator.ReadQuotes(symbol, from, target); err != nil {
+	} else if count, err := reader.ReadQuotes(symbol, from, target); err != nil {
 		return 0, fmt.Errorf("desk.ReadQuotes failed: %w", err)
 	} else {
 		return count, nil
@@ -50,19 +63,25 @@ func (self *Manager) ReadQuotes(id, symbol string, from uint64, target []quote.T
 
 func (self *Manager) ReadCandles(id, symbol, timeframe string, from uint64,
 	target []quote.MqlRate) (int, error) {
-	if item, err := self.chart(id); err != nil {
+	if reader, err := self.chart(id); err != nil {
 		return 0, fmt.Errorf("desk.ReadCandles failed: %w", err)
-	} else if count, err := item.emulator.ReadCandles(symbol, timeframe, from, target); err != nil {
+	} else if count, err := reader.ReadCandles(symbol, timeframe, from, target); err != nil {
 		return 0, fmt.Errorf("desk.ReadCandles failed: %w", err)
 	} else {
 		return count, nil
 	}
 }
 
-func (self *Manager) chart(id string) (*entry, error) {
+func (self *Manager) chart(id string) (chartReader, error) {
 	self.mutex.Lock()
 	defer self.mutex.Unlock()
-	return self.ready(id)
+	if item, err := self.find(id); err == nil && item.live != nil {
+		return item.live, nil
+	} else if item, err = self.ready(id); err != nil {
+		return nil, err
+	} else {
+		return item.emulator, nil
+	}
 }
 
 // NOTE: SymbolInfo describes a symbol of the terminal by the data it plays, under the name the

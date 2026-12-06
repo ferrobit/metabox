@@ -225,6 +225,56 @@ func TestChain_Remote(t *testing.T) {
 	checkChain(t, journal, emulator, server.Proxy())
 }
 
+func TestChain_RemoteLearn(t *testing.T) {
+	for _, address := range []string{"", "127.0.0.1"} {
+		target := makeChainVirtual(t)
+		link, err := terminal.DialRemote("127.0.0.1:0", "127.0.0.1:1", 5*time.Second)
+		require.NoError(t, err)
+		config := remote.DefaultConfig()
+		config.Listen, config.Terminal = "127.0.0.1:0", address
+		server, err := remote.Listen(config)
+		require.NoError(t, err)
+		require.False(t, server.Terminal().IsValid())
+		link.SetServer(server.Address())
+		recorder := &recorder{api: server.Proxy()}
+		server.Proxy().SetHandler(recorder)
+		served := make(chan error, 1)
+		go func() {
+			served <- server.Serve()
+		}()
+		emulator, err := terminal.New(target, link, config.Proxy)
+		require.NoError(t, err)
+		journal := runChain(t, target, emulator, recorder)
+		require.NoError(t, server.Close())
+		require.NoError(t, <-served)
+		require.Equal(t, link.Address(), server.Terminal())
+		require.NoError(t, link.Close())
+		checkChain(t, journal, emulator, server.Proxy())
+	}
+	{
+		link, err := terminal.DialRemote("127.0.0.1:0", "127.0.0.1:1", 200*time.Millisecond)
+		require.NoError(t, err)
+		defer func() { require.NoError(t, link.Close()) }()
+		config := remote.DefaultConfig()
+		config.Listen, config.Terminal = "127.0.0.1:0", "10.1.2.3"
+		server, err := remote.Listen(config)
+		require.NoError(t, err)
+		link.SetServer(server.Address())
+		server.Proxy().SetHandler(mt5.HandlerStub{})
+		served := make(chan error, 1)
+		go func() {
+			served <- server.Serve()
+		}()
+		_, err = link.Exchange([]byte("event"))
+		require.ErrorContains(t, err, "failed to receive packet")
+		require.NoError(t, server.Close())
+		require.NoError(t, <-served)
+		config.Terminal = "10.1.2.3:x"
+		_, err = remote.Listen(config)
+		require.ErrorContains(t, err, "failed to parse terminal address")
+	}
+}
+
 func (self *loopbackLink) Exchange(packet []byte) ([]byte, error) {
 	self.buffer = append(self.buffer[:0], packet...)
 	return self.proxy.Handle(self.buffer)

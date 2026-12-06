@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -21,22 +22,19 @@ const (
 
 var sourceExtensions = []string{".mq5", ".mqh"}
 
-func copyTree(source, target string) ([]string, bool, error) {
+func copyTree(sources fs.FS, source, target string) ([]string, bool, error) {
 	var programs []string
 	changed := false
-	err := filepath.WalkDir(source, func(path string, entry fs.DirEntry, err error) error {
+	err := fs.WalkDir(sources, source, func(path string, entry fs.DirEntry, err error) error {
 		extension := strings.ToLower(filepath.Ext(path))
 		if err != nil {
 			return err
 		} else if entry.IsDir() || !slices.Contains(sourceExtensions, extension) {
 			return nil
 		}
-		relative, err := filepath.Rel(source, path)
-		if err != nil {
-			return fmt.Errorf("failed to get relative path of '%v': %w", path, err)
-		}
-		destination := filepath.Join(target, relative)
-		if written, err := copyFile(path, destination); err != nil {
+		destination := filepath.Join(target, filepath.FromSlash(strings.TrimPrefix(path,
+			source+"/")))
+		if written, err := copyFile(sources, path, destination); err != nil {
 			return err
 		} else if changed = changed || written; extension == ".mq5" {
 			programs = append(programs, destination)
@@ -49,8 +47,8 @@ func copyTree(source, target string) ([]string, bool, error) {
 	return programs, changed, nil
 }
 
-func copyFile(source, target string) (bool, error) {
-	data, err := os.ReadFile(source)
+func copyFile(sources fs.FS, source, target string) (bool, error) {
+	data, err := fs.ReadFile(sources, source)
 	if err != nil {
 		return false, fmt.Errorf("failed to read '%v': %w", source, err)
 	} else if existing, err := os.ReadFile(target); err == nil && bytes.Equal(existing, data) {
@@ -85,32 +83,52 @@ func checkLog(text, root, program, binary string) ([]string, error) {
 	return warnings, nil
 }
 
+// NOTE: DefaultScreen is the virtual screen of Xvfb for MetaEditor where there is no screen at all:
+// NOTE: a server without a desktop session. The terminal itself always runs on a real screen.
+func DefaultScreen() string {
+	if runtime.GOOS == "windows" || os.Getenv("DISPLAY") != "" ||
+		os.Getenv("WAYLAND_DISPLAY") != "" {
+		return ""
+	}
+	return Xvfb
+}
+
 func (self Installation) Install(sources string) ([]string, bool, error) {
+	return self.install(os.DirFS(sources), sources)
+}
+
+// NOTE: InstallFS installs MQL5 sources that metabox carries inside: the folders of the kinds of
+// NOTE: programs (experts, include, scripts) lie at the root of `sources`.
+func (self Installation) InstallFS(sources fs.FS) ([]string, bool, error) {
+	return self.install(sources, "embedded sources")
+}
+
+func (self Installation) install(sources fs.FS, name string) ([]string, bool, error) {
 	if self.Data == "" {
 		return nil, false, fmt.Errorf("no data folder of '%v', start the terminal once",
 			self.Folder)
 	}
-	kinds, err := os.ReadDir(sources)
+	kinds, err := fs.ReadDir(sources, ".")
 	if err != nil {
-		return nil, false, fmt.Errorf("failed to read MQL5 sources '%v': %w", sources, err)
+		return nil, false, fmt.Errorf("failed to read MQL5 sources '%v': %w", name, err)
 	}
 	var result []string
 	changed, root := false, self.MQL5()
 	for _, kind := range kinds {
-		source := filepath.Join(sources, kind.Name(), SourceFolder)
-		if !kind.IsDir() || !isDir(source) {
+		source := kind.Name() + "/" + SourceFolder
+		if info, err := fs.Stat(sources, source); !kind.IsDir() || err != nil || !info.IsDir() {
 			continue
 		}
-		name := strings.ToUpper(kind.Name()[:1]) + kind.Name()[1:]
-		target := filepath.Join(folderOf(root, name), SourceFolder)
-		if programs, written, err := copyTree(source, target); err != nil {
+		title := strings.ToUpper(kind.Name()[:1]) + kind.Name()[1:]
+		target := filepath.Join(folderOf(root, title), SourceFolder)
+		if programs, written, err := copyTree(sources, source, target); err != nil {
 			return nil, false, fmt.Errorf("failed to install '%v': %w", kind.Name(), err)
 		} else {
 			result, changed = append(result, programs...), changed || written
 		}
 	}
 	if len(result) == 0 {
-		return nil, false, fmt.Errorf("no MQL5 programs in '%v'", sources)
+		return nil, false, fmt.Errorf("no MQL5 programs in '%v'", name)
 	}
 	return result, changed, nil
 }

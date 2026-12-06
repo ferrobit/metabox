@@ -6,6 +6,28 @@ The running plan of the current work: every request and every remark found
 on the way goes here first. Done items stay until the next commit, then
 move to the sections below.
 
+### Now: MetaTrader 5 terminals of this computer (2026-12-06)
+
+Asked (2026-12-05): find the installed MetaTrader 5 terminals (`terminal64.exe` in the Wine
+prefixes), a button "Import from System" in the list of terminals, the list kept; start a
+terminal with our UDP script on EURUSD, every terminal on its own port; read the symbols and the
+ticks of all symbols on every tick; a chart of every symbol of the real terminal; add a
+terminal by hand (IP address and UDP port); a pool of ports 8900-8999 and the search paths in
+Settings; a separate connector script.
+
+- [x] `launcher.Scan` and `DefaultPaths`: `terminal64.exe` in Wine prefixes (drive_c) and
+      Windows folders, `~`, variables and globs.
+- [x] `config.MetaTrader` (`metatrader.toml`): ports, search paths, start symbol, timer, wine;
+      Settings → MetaTrader.
+- [x] Expert `metabox\connector`: inputs `InpServer`, `InpServerPort`; quiet retries.
+- [x] Terminal kind `mt5` in `pkg/desk`: import, start with the connector, symbols, ticks of all
+      symbols, account, journal; charts through `CopyTicks`; Add Terminal with "UDP connector".
+- [ ] Not checked on a live terminal: the user's MetaTrader 5 in `~/.wine`.
+- [ ] Remark: robots, orders and positions on a MetaTrader terminal are not there yet.
+- [ ] Remark: `CopyRates` is not in the bridge: long candles are made of at most 262144 ticks.
+- [ ] Remark: `TestManager_Demo` failed once under `-race` with all packages at once (balance
+      24970 instead of 25000); alone and in its package it passes.
+
 ### Now: short README and GitHub social preview (2026-12-05)
 
 Asked (2026-12-05 14:36): a very short README, "one page", and a social preview picture for

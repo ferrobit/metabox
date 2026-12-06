@@ -1039,3 +1039,12 @@ dialog.settings-dialog {
 .keys-note.info > .codicon {
   color: var(--link);
 }
+
+.settings-row > textarea {
+  width: 100%;
+  min-width: 0;
+}
+
+.settings-paths {
+  font-family: var(--mono);
+}

@@ -3,6 +3,8 @@ package desk
 import (
 	"errors"
 	"fmt"
+	"net/netip"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -49,6 +51,9 @@ type Robot struct {
 // NOTE: the data as fast as possible. From is the first day of the replay (YYYY-MM-DD), Start
 // NOTE: is its first moment in milliseconds and wins over From when it is set. A demo terminal
 // NOTE: makes its ticks from Origin (milliseconds) on and plays them by the clock from Start.
+// NOTE: A MetaTrader terminal has the path of its terminal64.exe, or the address of a terminal
+// NOTE: elsewhere (an IP, or IP:port of the expert), the UDP port of metabox for its connector and
+// NOTE: the symbol of the chart the connector starts on.
 type Settings struct {
 	ID       string   `json:"id" toml:"id"`
 	Kind     string   `json:"kind" toml:"kind"`
@@ -65,6 +70,10 @@ type Settings struct {
 	Paused   bool     `json:"paused" toml:"paused"`
 	Breaks   []int64  `json:"breaks" toml:"breaks"`
 	Robots   []Robot  `json:"robots" toml:"robot"`
+	Path     string   `json:"path" toml:"path,omitempty"`
+	Address  string   `json:"address" toml:"address,omitempty"`
+	Port     int      `json:"port" toml:"port,omitempty"`
+	Symbol   string   `json:"symbol" toml:"symbol,omitempty"`
 }
 
 type Account struct {
@@ -77,6 +86,10 @@ type Account struct {
 	Currency string  `json:"currency"`
 	Leverage int64   `json:"leverage"`
 	Hedging  bool    `json:"hedging"`
+	Login    int64   `json:"login,omitempty"`
+	Server   string  `json:"server,omitempty"`
+	Company  string  `json:"company,omitempty"`
+	Mode     string  `json:"mode,omitempty"`
 }
 
 type SymbolRecord struct {
@@ -98,6 +111,7 @@ type SymbolRecord struct {
 	Time         int64      `json:"time"`
 	Ticks        uint64     `json:"ticks"`
 	Finished     bool       `json:"finished"`
+	Description  string     `json:"description,omitempty"`
 }
 
 type PositionRecord struct {
@@ -199,6 +213,8 @@ type Snapshot struct {
 	Journal   []JournalRecord  `json:"journal"`
 	History   []AccountPoint   `json:"history"`
 	Resume    uint64           `json:"resume"`
+	Note      string           `json:"note,omitempty"`
+	Remote    string           `json:"remote,omitempty"`
 }
 
 type TradeRequest struct {
@@ -243,12 +259,13 @@ type TradeResult struct {
 }
 
 const (
-	StateRunning   State = "running"
-	StatePaused    State = "paused"
-	StateFinished  State = "finished"
-	StateStopped   State = "stopped"
-	StateError     State = "error"
-	StateRestoring State = "restoring"
+	StateRunning    State = "running"
+	StatePaused     State = "paused"
+	StateFinished   State = "finished"
+	StateStopped    State = "stopped"
+	StateError      State = "error"
+	StateRestoring  State = "restoring"
+	StateConnecting State = "connecting"
 )
 
 const (
@@ -263,6 +280,7 @@ const (
 const (
 	KindEmulator    = "emulator"
 	KindDemo        = "demo"
+	KindMetaTrader  = "mt5"
 	DefaultBalance  = 10000
 	DefaultCurrency = "USD"
 	DefaultLeverage = 100
@@ -275,6 +293,7 @@ const (
 	MaxBreaks       = 256
 	MaxStep         = 100000
 	MaxNameLength   = 64
+	MaxPort         = 65535
 	DateLayout      = "2006-01-02"
 )
 
@@ -302,7 +321,11 @@ var kinds = []Kind{{ID: KindEmulator, Name: "Terminal emulator",
 	{ID: KindDemo, Name: "Demo terminal",
 		Description: "A virtual MetaTrader 5 trade server inside metabox that makes its own " +
 			"ticks by the clock: generated quotes of currencies, metals and indices. It executes " +
-			"orders of robots and manual trades."}}
+			"orders of robots and manual trades."},
+	{ID: KindMetaTrader, Name: "MetaTrader 5 terminal",
+		Description: "A real MetaTrader 5 terminal with the connector expert of metabox on a " +
+			"chart. The expert talks to metabox over UDP: the symbols of the Market Watch, their " +
+			"ticks and the history of ticks for the charts."}}
 
 func Kinds() []Kind {
 	return slices.Clone(kinds)
@@ -318,6 +341,8 @@ func normalizeSettings(settings Settings) (Settings, error) {
 	}
 	if result.Kind == "" {
 		result.Kind = KindEmulator
+	} else if result.Kind == KindMetaTrader {
+		return normalizeMetaTrader(result)
 	}
 	if result.Balance == 0 {
 		result.Balance = DefaultBalance
@@ -398,6 +423,36 @@ func normalizeSettings(settings Settings) (Settings, error) {
 	for _, robot := range settings.Robots {
 		robot.Inputs = cloneInputs(robot.Inputs)
 		result.Robots = append(result.Robots, robot)
+	}
+	return result, nil
+}
+
+// NOTE: A MetaTrader terminal keeps only its own fields: the account and the symbols are those of
+// NOTE: the terminal itself.
+func normalizeMetaTrader(settings Settings) (Settings, error) {
+	result := Settings{ID: settings.ID, Kind: settings.Kind, Name: settings.Name,
+		Sources: []Source{}, Robots: []Robot{}, Paused: settings.Paused,
+		Path: strings.TrimSpace(settings.Path), Address: strings.TrimSpace(settings.Address),
+		Port: settings.Port, Symbol: strings.TrimSpace(settings.Symbol)}
+	if result.Path != "" && !filepath.IsAbs(result.Path) {
+		return Settings{}, fmt.Errorf("%w: terminal path '%v' is not absolute", ErrInvalid,
+			result.Path)
+	} else if result.Port < 0 || result.Port > MaxPort {
+		return Settings{}, fmt.Errorf("%w: invalid port (%v)", ErrInvalid, result.Port)
+	} else if len(result.Symbol) > MaxNameLength || strings.ContainsAny(result.Symbol, " =;") {
+		return Settings{}, fmt.Errorf("%w: invalid symbol '%v'", ErrInvalid, result.Symbol)
+	} else if len(settings.Robots) != 0 {
+		return Settings{}, fmt.Errorf("%w: robots do not run on a MetaTrader terminal yet",
+			ErrInvalid)
+	}
+	if result.Address == "" {
+		return result, nil
+	} else if address, err := netip.ParseAddr(result.Address); err == nil {
+		result.Address = address.Unmap().String()
+	} else if address, err := netip.ParseAddrPort(result.Address); err == nil {
+		result.Address = netip.AddrPortFrom(address.Addr().Unmap(), address.Port()).String()
+	} else {
+		return Settings{}, fmt.Errorf("%w: invalid address '%v'", ErrInvalid, result.Address)
 	}
 	return result, nil
 }

@@ -4,9 +4,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +18,8 @@ import (
 	"orion.io/tools/metabox/pkg/log"
 	"orion.io/tools/metabox/pkg/market/import/providers"
 	"orion.io/tools/metabox/pkg/market/import/symbols"
+	"orion.io/tools/metabox/pkg/market/providers/mt5/remote"
+	"orion.io/tools/metabox/pkg/market/providers/mt5/terminal"
 	"orion.io/tools/metabox/pkg/market/providers/mt5/types"
 	"orion.io/tools/metabox/pkg/market/providers/mt5/virtual"
 	"orion.io/tools/metabox/pkg/market/quote"
@@ -83,6 +87,81 @@ func makeLibrary(t *testing.T) *catalog.Catalog {
 	importData(t, result, "beta", "EURUSD", quote.FormatMetaTrader5,
 		tickText(TestTicks/2, 1.2, 0.002, 0.0001, 5))
 	return result
+}
+
+func freePorts(t *testing.T) (int, int) {
+	conn, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	require.NoError(t, err)
+	port := conn.LocalAddr().(*net.UDPAddr).Port
+	require.NoError(t, conn.Close())
+	return port, min(port+15, 65535)
+}
+
+func makeLiveManager(t *testing.T, directory string) *Manager {
+	library := catalog.NewCatalog(t.TempDir())
+	t.Cleanup(library.Free)
+	manager, err := NewManager(library, directory)
+	require.NoError(t, err)
+	settings := manager.MetaTrader()
+	settings.FirstPort, settings.LastPort = freePorts(t)
+	_, err = manager.SetMetaTrader(settings)
+	require.NoError(t, err)
+	return manager
+}
+
+// NOTE: makeConnector plays the connector expert: a virtual terminal with two symbols and a
+// NOTE: history of EURUSD that sends its events to the port of a MetaTrader terminal of metabox.
+func makeConnector(t *testing.T, port int) (*terminal.Terminal, *virtual.Virtual,
+	*terminal.RemoteLink) {
+	target, err := virtual.New(virtual.Config{Balance: 10000, Leverage: 100,
+		MarginMode: types.AccountMarginModeRetailHedging})
+	require.NoError(t, err)
+	for _, symbol := range []string{"EURUSD", "GBPUSD"} {
+		require.NoError(t, target.AddSymbol(virtual.DefaultSymbol(symbol)))
+	}
+	tape := virtual.NewTape()
+	target.SetHistory(tape)
+	start := types.Long(1735725600000)
+	for index := range 300 {
+		moment := start + types.Long(index)*1000
+		tick := types.MqlTick{Time: types.Datetime(moment / 1000), TimeMsc: moment,
+			Bid: 1.1 + types.Double(index%9)*0.0001, Ask: 1.1003,
+			Flags: types.Uint(types.TickFlagBid)}
+		require.NoError(t, tape.Add("EURUSD", &tick))
+		if index == 299 {
+			require.NoError(t, target.Tick("EURUSD", &tick))
+		}
+	}
+	require.NoError(t, target.Tick("GBPUSD", &types.MqlTick{Time: types.Datetime(start / 1000),
+		TimeMsc: start, Bid: 1.27, Ask: 1.2702}))
+	link, err := terminal.DialRemote("127.0.0.1:0", "127.0.0.1:"+strconv.Itoa(port),
+		5*time.Second)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = link.Close() })
+	driver, err := terminal.New(target, link, remote.DefaultConfig().Proxy)
+	require.NoError(t, err)
+	return driver, target, link
+}
+
+func pumpEvents(driver *terminal.Terminal) func() {
+	done, finished := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(finished)
+		ticker := time.NewTicker(5 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-ticker.C:
+				driver.OnTimer()
+			}
+		}
+	}()
+	return func() {
+		close(done)
+		<-finished
+	}
 }
 
 func makeSettings(sources ...Source) Settings {
@@ -1714,7 +1793,8 @@ func TestManager_Errors(t *testing.T) {
 	defer func() { require.NoError(t, manager.Close()) }()
 	require.Equal(t, []Kind{{ID: KindEmulator, Name: "Terminal emulator",
 		Description: Kinds()[0].Description}, {ID: KindDemo, Name: "Demo terminal",
-		Description: Kinds()[1].Description}}, Kinds())
+		Description: Kinds()[1].Description}, {ID: KindMetaTrader, Name: "MetaTrader 5 terminal",
+		Description: Kinds()[2].Description}}, Kinds())
 	require.Empty(t, manager.Terminals())
 	_, err = manager.Add(Settings{Name: "a"})
 	require.ErrorIs(t, err, ErrInvalid)
@@ -1792,6 +1872,179 @@ func TestManager_Errors(t *testing.T) {
 		_, err = NewManager(library, directory)
 		require.Error(t, err)
 	}
+}
+
+func TestManager_Import(t *testing.T) {
+	t.Setenv("DISPLAY", ":99")
+	manager := makeLiveManager(t, t.TempDir())
+	defer func() { require.NoError(t, manager.Close()) }()
+	prefix := t.TempDir()
+	programs := filepath.Join(prefix, "drive_c", "Program Files")
+	for _, folder := range []string{"MetaTrader 5", "Broker"} {
+		path := filepath.Join(programs, folder, "terminal64.exe")
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		require.NoError(t, os.WriteFile(path, []byte("MZ"), 0o644))
+	}
+	require.NoError(t, os.MkdirAll(filepath.Join(programs, "Broker", "MQL5"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(programs, "Broker", "MetaEditor64.exe"),
+		[]byte("MZ"), 0o644))
+	settings := manager.MetaTrader()
+	settings.Paths = []string{prefix}
+	settings.Wine = filepath.Join(t.TempDir(), "wine")
+	_, err := manager.SetMetaTrader(settings)
+	require.NoError(t, err)
+	result, err := manager.Import()
+	require.NoError(t, err)
+	require.Equal(t, 2, result.Found)
+	require.Equal(t, 2, result.Added)
+	require.Len(t, result.Terminals, 2)
+	broker := result.Terminals[0]
+	require.Equal(t, KindMetaTrader, broker.Kind)
+	require.Equal(t, "Broker ("+filepath.Base(prefix)+")", broker.Name)
+	require.Equal(t, filepath.Join(programs, "Broker", "terminal64.exe"), broker.Path)
+	require.Equal(t, StatePaused, broker.State)
+	require.NotEqual(t, broker.Port, result.Terminals[1].Port)
+	require.GreaterOrEqual(t, broker.Port, settings.FirstPort)
+	again, err := manager.Import()
+	require.NoError(t, err)
+	require.Equal(t, 0, again.Added)
+	require.NoError(t, os.Remove(filepath.Join(programs, "MetaTrader 5", "terminal64.exe")))
+	again, err = manager.Import()
+	require.NoError(t, err)
+	require.Equal(t, 1, again.Missing)
+	require.Equal(t, StateError, again.Terminals[1].State)
+	require.Contains(t, again.Terminals[1].Error, "is not found")
+	_, err = manager.SetActive(broker.ID, true)
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		snapshot, err := manager.Terminal(broker.ID)
+		return err == nil && snapshot.State == StateError &&
+			strings.Contains(snapshot.Error, "failed to run MetaEditor")
+	}, 5*time.Second, 10*time.Millisecond)
+	require.FileExists(t, filepath.Join(programs, "Broker", "MQL5", "Experts", "metabox",
+		"connector.mq5"))
+	require.FileExists(t, filepath.Join(programs, "Broker", "MQL5", "Include", "metabox",
+		"bridge.mqh"))
+	{
+		settings.Symbol = ""
+		_, err := manager.SetMetaTrader(settings)
+		require.ErrorIs(t, err, ErrInvalid)
+	}
+}
+
+func TestManager_MetaTrader(t *testing.T) {
+	directory := t.TempDir()
+	manager := makeLiveManager(t, directory)
+	require.FileExists(t, filepath.Join(directory, "metatrader.toml"))
+	snapshot, err := manager.Add(Settings{Kind: KindMetaTrader, Name: "Remote",
+		Address: "::ffff:127.0.0.1"})
+	require.NoError(t, err)
+	id, port := snapshot.ID, snapshot.Port
+	require.Equal(t, "mt5-1", id)
+	require.Equal(t, "127.0.0.1", snapshot.Address)
+	require.Equal(t, StateConnecting, snapshot.State)
+	require.Contains(t, snapshot.Note, "waiting for the connector on port "+strconv.Itoa(port))
+	driver, target, link := makeConnector(t, port)
+	require.Equal(t, types.Int(0), driver.OnInit())
+	snapshot, err = manager.Terminal(id)
+	require.NoError(t, err)
+	require.Equal(t, StateRunning, snapshot.State)
+	require.Equal(t, link.Address().String(), snapshot.Remote)
+	require.Equal(t, 10000.0, snapshot.Account.Balance)
+	require.Equal(t, int64(100), snapshot.Account.Leverage)
+	require.True(t, snapshot.Account.Hedging)
+	require.Len(t, snapshot.Symbols, 2)
+	require.Equal(t, "EURUSD", snapshot.Symbols[0].Name)
+	require.Equal(t, 1.1003, snapshot.Symbols[0].Ask)
+	require.Equal(t, 5, snapshot.Symbols[0].Digits)
+	require.Equal(t, "USD", snapshot.Symbols[0].Profit)
+	require.Equal(t, uint64(1), snapshot.Symbols[1].Ticks)
+	require.True(t, journalHas(snapshot, "connector connected from"))
+	require.NoError(t, target.Tick("GBPUSD", &types.MqlTick{Time: 1735725700,
+		TimeMsc: 1735725700000, Bid: 1.2705, Ask: 1.2707}))
+	driver.OnTimer()
+	driver.OnTick()
+	snapshot, err = manager.Terminal(id)
+	require.NoError(t, err)
+	require.Equal(t, uint64(2), snapshot.Symbols[1].Ticks)
+	require.Equal(t, 1.2705, snapshot.Symbols[1].Bid)
+	require.Equal(t, uint64(3), snapshot.Ticks)
+	require.Equal(t, int64(1735725899000), snapshot.Time)
+	info, err := manager.SymbolInfo(id, "EURUSD")
+	require.NoError(t, err)
+	require.Equal(t, quote.DataTicks, info.Data)
+	_, err = manager.SymbolInfo(id, "USDJPY")
+	require.ErrorIs(t, err, ErrNotFound)
+	stop := pumpEvents(driver)
+	ticks := make([]quote.Tick, 50)
+	count, err := manager.ReadQuotes(id, "EURUSD", 1735725610000500, ticks)
+	require.NoError(t, err)
+	require.Equal(t, 50, count)
+	require.Equal(t, uint64(1735725611000000), ticks[0].Time.Microsecond())
+	require.Equal(t, quote.Double(1.1003), ticks[0].Price.Ask)
+	candles := make([]quote.MqlRate, 10)
+	count, err = manager.ReadCandles(id, "EURUSD", "m1", 1735725600, candles)
+	require.NoError(t, err)
+	require.Equal(t, 5, count)
+	require.Equal(t, quote.Datetime(1735725600), candles[0].Time)
+	require.Equal(t, int64(60), int64(candles[0].TickVol))
+	_, err = manager.ReadCandles(id, "EURUSD", "x1", 0, candles)
+	require.ErrorIs(t, err, ErrInvalid)
+	_, err = manager.ReadQuotes(id, "USDJPY", 0, ticks)
+	require.ErrorIs(t, err, ErrNotFound)
+	stop()
+	driver.OnDeinit(4)
+	snapshot, err = manager.Terminal(id)
+	require.NoError(t, err)
+	require.Equal(t, StateConnecting, snapshot.State)
+	require.True(t, journalHas(snapshot, "connector stopped: the chart was closed"))
+	_, err = manager.ReadQuotes(id, "EURUSD", 0, ticks)
+	require.ErrorIs(t, err, ErrInvalid)
+	_, err = manager.Step(id, 1)
+	require.ErrorIs(t, err, ErrInvalid)
+	_, err = manager.AttachRobot(id, makeRobot("EURUSD"))
+	require.ErrorIs(t, err, ErrInvalid)
+	paused, err := manager.Add(Settings{Kind: KindMetaTrader, Name: "Paused", Paused: true,
+		Symbol: "GBPUSD"})
+	require.NoError(t, err)
+	require.Equal(t, StatePaused, paused.State)
+	require.NotEqual(t, port, paused.Port)
+	_, err = manager.Update(id, Settings{Name: "Remote 2", Address: "127.0.0.1",
+		Port: paused.Port})
+	require.ErrorIs(t, err, ErrInvalid)
+	_, err = manager.Add(Settings{Kind: KindMetaTrader, Name: "Taken", Port: port})
+	require.ErrorIs(t, err, ErrInvalid)
+	for _, settings := range []Settings{{Kind: KindMetaTrader, Name: "x", Path: "relative"},
+		{Kind: KindMetaTrader, Name: "x", Address: "host"},
+		{Kind: KindMetaTrader, Name: "x", Port: 70000},
+		{Kind: KindMetaTrader, Name: "x", Symbol: "EUR USD"}} {
+		_, err = manager.Add(settings)
+		require.ErrorIs(t, err, ErrInvalid)
+	}
+	_, err = manager.Update(id, Settings{Name: "Remote", Robots: []Robot{makeRobot("EURUSD")}})
+	require.ErrorIs(t, err, ErrInvalid)
+	snapshot, err = manager.Update(id, Settings{Name: "Remote 2", Address: "127.0.0.1:1"})
+	require.NoError(t, err)
+	require.Equal(t, "Remote 2", snapshot.Name)
+	require.Equal(t, port, snapshot.Port)
+	require.Equal(t, "127.0.0.1:1", snapshot.Address)
+	snapshot, err = manager.SetActive(id, false)
+	require.NoError(t, err)
+	require.Equal(t, StatePaused, snapshot.State)
+	snapshot, err = manager.Restart(id)
+	require.NoError(t, err)
+	require.Equal(t, StateConnecting, snapshot.State)
+	require.NoError(t, manager.Close())
+	again := makeLiveManager(t, directory)
+	defer func() { require.NoError(t, again.Close()) }()
+	terminals := again.Terminals()
+	require.Len(t, terminals, 2)
+	require.Equal(t, StateConnecting, terminals[0].State)
+	require.Equal(t, port, terminals[0].Port)
+	require.Equal(t, StatePaused, terminals[1].State)
+	require.Equal(t, "GBPUSD", terminals[1].Symbol)
+	require.NoError(t, again.Remove(id))
+	require.Len(t, again.Terminals(), 1)
 }
 
 func TestManager_Terminals(t *testing.T) {

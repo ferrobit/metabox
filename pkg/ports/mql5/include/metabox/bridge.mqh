@@ -18,8 +18,9 @@ public:
     CMetaboxTransport *transport;
     int status;
     int failures;
+    bool quiet;
 
-    CMetaboxBridge() : transport(NULL), status(0), failures(0) {}
+    CMetaboxBridge() : transport(NULL), status(0), failures(0), quiet(false) {}
     ~CMetaboxBridge() {
         SetTransport(NULL);
     }
@@ -68,7 +69,8 @@ public:
 
     bool Fail(const string text) {
         failures++;
-        PrintFormat("metabox: %s", text);
+        if (!quiet)
+            PrintFormat("metabox: %s", text);
         return false;
     }
 };

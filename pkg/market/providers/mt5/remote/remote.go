@@ -17,10 +17,15 @@ type Config struct {
 	Timeout  time.Duration
 }
 
+// NOTE: Terminal is the address of the expert. An address without a port takes events from any
+// NOTE: port of that host, an empty one from any host: the server answers the address the last
+// NOTE: event came from, so an expert may use any free port of its own.
 type Server struct {
 	proxy    *proxy.Proxy
 	conn     *net.UDPConn
 	terminal netip.AddrPort
+	host     netip.Addr
+	learn    bool
 	buffer   []byte
 	timeout  time.Duration
 }
@@ -45,19 +50,24 @@ func Listen(config Config) (*Server, error) {
 	result := &Server{buffer: make([]byte, MaxDatagram), timeout: config.Timeout}
 	if listen, err := netip.ParseAddrPort(config.Listen); err != nil {
 		return nil, fmt.Errorf("failed to parse listen address '%v': %w", config.Listen, err)
-	} else if result.terminal, err = netip.ParseAddrPort(config.Terminal); err != nil {
-		return nil, fmt.Errorf("failed to parse terminal address '%v': %w", config.Terminal, err)
+	} else if err = result.parseTerminal(config.Terminal); err != nil {
+		return nil, err
 	} else if result.proxy, err = proxy.New(config.Proxy, result); err != nil {
 		return nil, fmt.Errorf("failed to create proxy: %w", err)
 	} else if result.conn, err = net.ListenUDP("udp", net.UDPAddrFromAddrPort(listen)); err != nil {
 		return nil, fmt.Errorf("failed to listen on '%v': %w", config.Listen, err)
 	}
-	result.terminal = netip.AddrPortFrom(result.terminal.Addr().Unmap(), result.terminal.Port())
 	return result, nil
 }
 
 func (self *Server) Proxy() *proxy.Proxy {
 	return self.proxy
+}
+
+// NOTE: Terminal is the address the expert sends from: the one of the last event when the server
+// NOTE: learns it. It may be read only by the handler of the events.
+func (self *Server) Terminal() netip.AddrPort {
+	return self.terminal
 }
 
 func (self *Server) Address() netip.AddrPort {
@@ -70,7 +80,7 @@ func (self *Server) Close() error {
 
 func (self *Server) Serve() error {
 	for {
-		if size, err := self.receive(time.Time{}); errors.Is(err, net.ErrClosed) {
+		if size, err := self.receive(time.Time{}, true); errors.Is(err, net.ErrClosed) {
 			return nil
 		} else if err != nil {
 			return fmt.Errorf("failed to receive event: %w", err)
@@ -83,7 +93,7 @@ func (self *Server) Serve() error {
 }
 
 func (self *Server) Receive() ([]byte, error) {
-	if size, err := self.receive(time.Time{}); err != nil {
+	if size, err := self.receive(time.Time{}, true); err != nil {
 		return nil, fmt.Errorf("failed to receive event: %w", err)
 	} else {
 		return self.buffer[:size], nil
@@ -100,21 +110,40 @@ func (self *Server) Reply(packet []byte) error {
 func (self *Server) Exchange(packet []byte) ([]byte, error) {
 	if _, err := self.conn.WriteToUDPAddrPort(packet, self.terminal); err != nil {
 		return nil, fmt.Errorf("failed to send calls to '%v': %w", self.terminal, err)
-	} else if size, err := self.receive(time.Now().Add(self.timeout)); err != nil {
+	} else if size, err := self.receive(time.Now().Add(self.timeout), false); err != nil {
 		return nil, fmt.Errorf("failed to receive results from '%v': %w", self.terminal, err)
 	} else {
 		return self.buffer[:size], nil
 	}
 }
 
-func (self *Server) receive(deadline time.Time) (int, error) {
+func (self *Server) parseTerminal(text string) error {
+	if text == "" {
+		self.learn = true
+	} else if host, err := netip.ParseAddr(text); err == nil {
+		self.host, self.learn = host.Unmap(), true
+	} else if self.terminal, err = netip.ParseAddrPort(text); err != nil {
+		return fmt.Errorf("failed to parse terminal address '%v': %w", text, err)
+	} else {
+		self.terminal = netip.AddrPortFrom(self.terminal.Addr().Unmap(), self.terminal.Port())
+	}
+	return nil
+}
+
+func (self *Server) receive(deadline time.Time, event bool) (int, error) {
 	if err := self.conn.SetReadDeadline(deadline); err != nil {
 		return 0, fmt.Errorf("failed to set read deadline: %w", err)
 	}
 	for {
-		if size, source, err := self.conn.ReadFromUDPAddrPort(self.buffer); err != nil {
+		size, source, err := self.conn.ReadFromUDPAddrPort(self.buffer)
+		if err != nil {
 			return 0, fmt.Errorf("failed to read datagram: %w", err)
-		} else if netip.AddrPortFrom(source.Addr().Unmap(), source.Port()) == self.terminal {
+		}
+		source = netip.AddrPortFrom(source.Addr().Unmap(), source.Port())
+		if source == self.terminal {
+			return size, nil
+		} else if event && self.learn && (!self.host.IsValid() || source.Addr() == self.host) {
+			self.terminal = source
 			return size, nil
 		}
 	}

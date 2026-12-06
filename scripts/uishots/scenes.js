@@ -162,6 +162,11 @@ const NO_DEMO = { 'metabox.demo': 'off' };
 // NOTE: A scene with the demo terminals of the server: the MetaTrader terminals of the demo come from it
 // and the generated ones give way to them.
 const DEMO_SERVER = { 'POST /api/desk/demo$': mock.demoTerminals(), 'GET /api/desk/terminals$': mock.demoTerminals() };
+// NOTE: A scene with the MetaTrader 5 terminals of the server: imported, added by hand and gone.
+const METATRADER = { 'GET /api/desk/terminals$': mock.metatraderTerminals() };
+const MT5 = { kind: 'live', provider: 'mt5-1', symbol: 'EURUSD' };
+const connected = (page) => page.waitForFunction(() => desk.model.terminals.filter((item) => item.kind === 'mt5')
+  .length === 3);
 const served = (page) => page.waitForFunction(() => desk.model.terminals.some((item) => item.kind === 'demo') &&
   desk.model.instances.some((item) => item.remote));
 const emulated = (page) => page.waitForFunction(() => desk.model.terminals.some((item) => item.remote) &&
@@ -1217,6 +1222,10 @@ const scenes = [
   { group: 'Workbench', name: 'main-no-demo-server', title: 'Demo mode off: the demo terminals of the server are hidden',
     storage: NO_DEMO, mock: DEMO_SERVER, run: steps(side('terminals'), wait(DETAIL_PAUSE), (page) =>
       page.waitForFunction(() => !desk.model.terminals.some((item) => item.kind === 'demo'))) },
+  { group: 'Workbench', name: 'main-metatrader', title: 'MetaTrader 5 terminals: connected, waiting and gone',
+    storage: NO_DEMO, mock: METATRADER, run: steps(connected, side('terminals'), bottom('journal')) },
+  { group: 'Workbench', name: 'main-metatrader-market', title: 'MetaTrader 5 terminal: symbols of its market watch',
+    storage: NO_DEMO, mock: METATRADER, run: steps(connected, side('market')) },
   { group: 'Workbench', name: 'main-demo-switched', title: 'Demo mode switched off in a full window', run: steps(desk,
     call('openRobot', 'robot-1001'), (page) => page.evaluate(() => desk.setDemo(false))) },
   { group: 'Workbench', name: 'main-orders', title: 'Panel: pending orders', run: steps(desk, bottom('orders')) },
@@ -1289,6 +1298,8 @@ const scenes = [
   { group: 'Chart', name: 'chart-live-ticks', title: 'Live ticks with the trade buttons', run: chart(LIVE) },
   { group: 'Chart', name: 'chart-demo-terminal', title: 'Demo terminal: ticks the server has made up to its clock',
     mock: DEMO_SERVER, run: steps(served, chart(LIVE)) },
+  { group: 'Chart', name: 'chart-metatrader', title: 'MetaTrader 5 terminal: the history of EURUSD of the terminal',
+    storage: NO_DEMO, mock: METATRADER, run: steps(connected, chart(MT5)) },
   { group: 'Chart', name: 'chart-demo-terminal-candles', title: 'Demo terminal: candles with deals of a robot',
     mock: DEMO_SERVER, run: steps(served, chart(LIVE, 'm5')) },
   { group: 'Chart', name: 'chart-emulator-ticks', title: 'Terminal emulator: ticks of the test data up to its clock',
@@ -1815,6 +1826,16 @@ const scenes = [
     size: [TALL[0], TALL[1] + 40], run: steps(emulated, call('openTerminalDialog', 'emu-1')) },
   { group: 'Dialogs', name: 'dialog-terminal-demo-edit', title: 'Edit a demo terminal: only its account',
     mock: DEMO_SERVER, run: steps(served, call('openTerminalDialog', 'mt5-main')) },
+  { group: 'Dialogs', name: 'dialog-terminal-mt5', title: 'Add a MetaTrader 5 terminal by its UDP connector',
+    size: TALL, storage: NO_DEMO, run: async (page) => {
+      await command('terminals.add')(page);
+      await page.locator('dialog[open] .option-title', { hasText: 'UDP connector' }).click();
+      await page.locator('dialog[open] input[required]').fill('Office PC');
+    } },
+  { group: 'Dialogs', name: 'dialog-terminal-mt5-edit', title: 'Edit a MetaTrader 5 terminal added by hand',
+    size: TALL, storage: NO_DEMO, mock: METATRADER, run: steps(connected, call('openTerminalDialog', 'mt5-2')) },
+  { group: 'Dialogs', name: 'dialog-terminal-mt5-imported', title: 'Edit a MetaTrader 5 terminal of this computer',
+    size: TALL, storage: NO_DEMO, mock: METATRADER, run: steps(connected, call('openTerminalDialog', 'mt5-1')) },
   { group: 'Dialogs', name: 'dialog-attach-demo', title: 'Attach a robot of the server to a demo terminal',
     mock: DEMO_SERVER, run: steps(served, (page) => page.evaluate(() =>
       openAttachDialog({ robot: 'minimax', terminal: 'mt5-hedge', symbol: 'XAUUSD' }))) },
@@ -2025,6 +2046,12 @@ const scenes = [
   { group: 'Settings', name: 'settings-providers-filter', title: 'Settings: providers found by a market', run: steps(
     settings('providers'), (page) => page.locator('.provider-toolbar input').fill('futures')) },
   { group: 'Settings', name: 'settings-terminals', title: 'Settings: terminals', run: settings('terminals') },
+  { group: 'Settings', name: 'settings-terminals-mt5', title: 'Settings: MetaTrader 5 terminals and Import',
+    storage: NO_DEMO, mock: METATRADER, run: steps(connected, settings('terminals'), (page) =>
+      page.locator('.provider-toolbar button', { hasText: 'Import from System' }).click(), (page) =>
+      page.locator('.settings-status', { hasText: 'Found 2 terminals' }).waitFor()) },
+  { group: 'Settings', name: 'settings-metatrader', title: 'Settings: MetaTrader ports, search paths, connector',
+    size: TALL, run: steps(settings('metatrader'), (page) => page.locator('.settings-paths').waitFor()) },
   { group: 'Settings', name: 'settings-database', title: 'Settings: database', run: settings('database') },
   { group: 'Settings', name: 'settings-database-running', title: 'Settings: benchmark is running',
     mock: { 'GET /api/database/benchmark$': mock.benchmarkStatus('running') }, run: async (page) => {

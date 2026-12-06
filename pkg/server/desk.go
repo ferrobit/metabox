@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"orion.io/tools/metabox/pkg/config"
 	"orion.io/tools/metabox/pkg/desk"
 	"orion.io/tools/metabox/pkg/market/quote"
 	"orion.io/tools/metabox/pkg/robots"
@@ -12,6 +13,11 @@ import (
 
 type deskHandler struct {
 	terminals *desk.Manager
+}
+
+type metatraderRecord struct {
+	MetaTrader config.MetaTrader `json:"metatrader"`
+	Defaults   config.MetaTrader `json:"defaults"`
 }
 
 const (
@@ -25,6 +31,9 @@ func addDeskRoutes(mux *http.ServeMux, terminals *desk.Manager) {
 	mux.HandleFunc("GET /api/desk/robots", api.listRobots)
 	mux.HandleFunc("GET /api/desk/terminals", api.listTerminals)
 	mux.HandleFunc("POST /api/desk/demo", api.addDemo)
+	mux.HandleFunc("POST /api/desk/import", api.importTerminals)
+	mux.HandleFunc("GET /api/settings/metatrader", api.readMetaTrader)
+	mux.HandleFunc("PUT /api/settings/metatrader", api.updateMetaTrader)
 	mux.HandleFunc("POST /api/desk/terminals", api.addTerminal)
 	mux.HandleFunc("GET /api/desk/terminals/{id}", api.readTerminal)
 	mux.HandleFunc("PUT /api/desk/terminals/{id}", api.updateTerminal)
@@ -96,6 +105,35 @@ func (self *deskHandler) addDemo(writer http.ResponseWriter, request *http.Reque
 			result[index] = trimSnapshot(result[index])
 		}
 		writeJSON(writer, http.StatusOK, result)
+	}
+}
+
+// NOTE: importTerminals looks for the MetaTrader terminals of the system and gives all of them.
+func (self *deskHandler) importTerminals(writer http.ResponseWriter, request *http.Request) {
+	if result, err := self.terminals.Import(); err != nil {
+		writeError(writer, err)
+	} else {
+		for index := range result.Terminals {
+			result.Terminals[index] = trimSnapshot(result.Terminals[index])
+		}
+		writeJSON(writer, http.StatusOK, result)
+	}
+}
+
+func (self *deskHandler) readMetaTrader(writer http.ResponseWriter, request *http.Request) {
+	writeJSON(writer, http.StatusOK, metatraderRecord{MetaTrader: self.terminals.MetaTrader(),
+		Defaults: config.DefaultMetaTrader()})
+}
+
+func (self *deskHandler) updateMetaTrader(writer http.ResponseWriter, request *http.Request) {
+	var body config.MetaTrader
+	if !readBody(writer, request, &body) {
+		return
+	} else if result, err := self.terminals.SetMetaTrader(body); err != nil {
+		writeError(writer, err)
+	} else {
+		writeJSON(writer, http.StatusOK, metatraderRecord{MetaTrader: result,
+			Defaults: config.DefaultMetaTrader()})
 	}
 }
 

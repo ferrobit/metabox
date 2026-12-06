@@ -489,7 +489,9 @@ const DESK_TIME = START_MS + 3 * 3600000;
 const DESK_KINDS = [{ id: 'emulator', name: 'Terminal emulator',
   description: 'A virtual MetaTrader 5 trade server inside metabox.' },
 { id: 'demo', name: 'Demo terminal',
-  description: 'A virtual MetaTrader 5 trade server inside metabox that makes its own ticks by the clock.' }];
+  description: 'A virtual MetaTrader 5 trade server inside metabox that makes its own ticks by the clock.' },
+{ id: 'mt5', name: 'MetaTrader 5 terminal',
+  description: 'A real MetaTrader 5 terminal with the connector expert of metabox, over UDP.' }];
 const DESK_ROBOTS = [{ id: 'ma-cross', name: 'MA Cross', version: '1.5.0', style: 'Trend',
   description: 'Follows the trend: enters when the fast moving average crosses the slow one, protects the ' +
     'position with a stop loss, a take profit and a trailing stop.',
@@ -650,6 +652,47 @@ function demoTerminals() {
       leverage: 30, hedging: true },
     journal: [ready('MT5 Hedge', kept.length, 12400)] });
   return [main, hedge];
+}
+
+// NOTE: The MetaTrader 5 terminals of the server (kind mt5): one imported from the system and connected,
+// one added by hand that waits for its connector, one imported whose terminal64.exe is gone.
+const MT5_DESCRIPTIONS = { EURUSD: 'Euro vs US Dollar', GBPUSD: 'Great Britain Pound vs US Dollar',
+  USDJPY: 'US Dollar vs Japanese Yen', XAUUSD: 'Gold vs US Dollar' };
+const MT5_HOME = '/home/user/.wine/drive_c/Program Files';
+const METATRADER = { firstPort: 8900, lastPort: 8999, paths: ['$WINEPREFIX', '~/.wine', '~/.wine*', '~/.mt5',
+  '~/.local/share/bottles/bottles/*', '~/.PlayOnLinux/wineprefix/*', '~/Games/*'], symbol: 'EURUSD',
+timerMs: 250, wine: 'wine' };
+const SETTINGS_METATRADER = { metatrader: METATRADER, defaults: METATRADER };
+
+function metatraderTerminals() {
+  const minute = 60000;
+  const symbols = DEMO_SYMBOLS.map(([source, size]) => Object.assign(emulatorSymbol(['', source, size]),
+    { source: '', description: MT5_DESCRIPTIONS[source] }));
+  const base = (id, name, extra) => Object.assign({ id, kind: 'mt5', name, paused: false, path: '', address: '',
+    port: 8900, symbol: '', sources: [], robots: [], state: 'connecting', error: '', halt: '', break: 0, time: 0,
+    ticks: 0, account: { balance: 0, equity: 0, profit: 0, margin: 0, free: 0, level: 0, currency: '',
+      leverage: 0, hedging: false }, symbols: [], positions: [], orders: [], deals: [], instances: [],
+    journal: [], history: [], resume: 0 }, extra);
+  const line = (id, ago, source, text, level) => ({ id, time: DESK_TIME - ago * minute, source, robot: '',
+    level: level || 'info', text });
+  const main = base('mt5-1', 'MetaTrader 5', { path: `${MT5_HOME}/MetaTrader 5/terminal64.exe`, state: 'running',
+    note: 'connected from 127.0.0.1:41873', remote: '127.0.0.1:41873', time: DESK_TIME,
+    ticks: symbols.reduce((sum, item) => sum + item.ticks, 0), symbols,
+    account: { balance: 10000, equity: 10000, profit: 0, margin: 0, free: 10000, level: 0, currency: 'USD',
+      leverage: 100, hedging: true, login: 5034567, server: 'MetaQuotes-Demo', company: 'MetaQuotes Ltd.',
+      mode: 'demo' },
+    journal: [line(1, 6, 'MetaTrader 5', 'listening on UDP port 8900'),
+      line(2, 6, 'MetaTrader 5', 'compiling the connector with MetaEditor'),
+      line(3, 5, 'MetaTrader 5', 'terminal started with the connector on EURUSD M1'),
+      line(4, 5, 'MetaTrader 5', 'connector connected from 127.0.0.1:41873: account 5034567 on ' +
+        'MetaQuotes-Demo, 4 symbols')] });
+  const office = base('mt5-2', 'Office PC', { address: '192.168.1.20', port: 8901,
+    note: 'waiting for the connector on port 8901',
+    journal: [line(1, 2, 'Office PC', 'listening on UDP port 8901')] });
+  const gone = base('mt5-3', 'MetaTrader 5 (.mt5)', { path: '/home/user/.mt5/drive_c/Program Files/' +
+    'MetaTrader 5/terminal64.exe', port: 8902, paused: true, state: 'error',
+  error: 'terminal64.exe is not found at \'/home/user/.mt5/drive_c/Program Files/MetaTrader 5/terminal64.exe\'' });
+  return [main, office, gone];
 }
 
 // NOTE: The bench of a test data chart: an emulator that replays EURUSD of dukascopy alone, paused
@@ -2287,6 +2330,10 @@ const ROUTES = [
   ['GET', /^\/api\/import\/jobs\/\d+$/, () => jobStatus('running')],
   ['POST', /^\/api\/import\/jobs\/\d+\/cancel$/, () => jobStatus('cancelled')],
   ['GET', /^\/api\/settings\/database$/, () => SETTINGS],
+  ['GET', /^\/api\/settings\/metatrader$/, () => SETTINGS_METATRADER],
+  ['PUT', /^\/api\/settings\/metatrader$/, (match, query, body) =>
+    ({ metatrader: Object.assign({}, METATRADER, JSON.parse(body || '{}')), defaults: METATRADER })],
+  ['POST', /^\/api\/desk\/import$/, () => ({ found: 2, added: 0, missing: 1, terminals: metatraderTerminals() })],
   ['PUT', /^\/api\/settings\/database$/, () => SETTINGS],
   ['GET', /^\/api\/database\/benchmark$/, () => ({ status: 404, json: { error: 'benchmark does not exist' } })],
   ['POST', /^\/api\/database\/benchmark$/, () => benchmarkStatus('running')],
@@ -2364,6 +2411,6 @@ function respond(method, url, overrides, delivered, body) {
   return { status: UNKNOWN_STATUS, json: { error: `no mock for ${key}` } };
 }
 
-module.exports = { respond, SYNAPSE_MA_CROSS, SYNAPSE_STANDARD_MINIMAX, UNKNOWN_STATUS, benchmarkStatus, jobStatus, webStatus, emulator, demoTerminals, bench, broke, stopped, pair, waiting, schemePanes, plots, SYNAPSE_WAVES_PANE, SYNAPSE_FOURIER_FILTER, spectra, planFor,
+module.exports = { respond, SYNAPSE_MA_CROSS, SYNAPSE_STANDARD_MINIMAX, UNKNOWN_STATUS, benchmarkStatus, jobStatus, webStatus, emulator, demoTerminals, metatraderTerminals, bench, broke, stopped, pair, waiting, schemePanes, plots, SYNAPSE_WAVES_PANE, SYNAPSE_FOURIER_FILTER, spectra, planFor,
   schemeRobot, schemeState, stateOf, parseScheme,
   MESSAGES, PROVIDERS, PLAN, SETTINGS };

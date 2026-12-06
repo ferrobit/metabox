@@ -3909,6 +3909,24 @@ function setAllTerminals(status) {
   }
 }
 
+// NOTE: The import looks for terminal64.exe in the search paths of Settings → MetaTrader; the status bar tells
+// what it found. New terminals are added stopped: Connect starts one with the connector expert.
+function importSummary(result) {
+  const found = `${result.found} ${result.found === 1 ? "terminal" : "terminals"}`;
+  const missing = result.missing ? `, ${result.missing} listed no longer found` : "";
+  return result.found === 0 && !result.missing ? "No MetaTrader terminals found: check the search paths in " +
+    "Settings → MetaTrader." : `Found ${found}, ${result.added} new${missing}.`;
+}
+
+async function importTerminals() {
+  log("Looking for MetaTrader terminals…");
+  try {
+    log(importSummary(await desk.importTerminals()));
+  } catch (error) {
+    log(`Import of terminals failed: ${error.message}`, "error");
+  }
+}
+
 function confirmCloseAll() {
   if (desk.model.positions.length === 0) {
     log("There are no open positions.");
@@ -3930,6 +3948,8 @@ const commands = [
   { id: "tester.newRun", category: "Tester", label: "New Test Run…", shortcut: "Ctrl+Alt+T", demo: true,
     run: () => openRunDialog() },
   { id: "terminals.add", category: "Terminals", label: "Add Terminal…", run: () => openTerminalDialog() },
+  { id: "terminals.import", category: "Terminals", label: "Import Terminals from System",
+    run: importTerminals },
   { id: "terminals.connectAll", category: "Terminals", label: "Connect All Terminals",
     run: () => setAllTerminals("connected") },
   { id: "terminals.disconnectAll", category: "Terminals", label: "Disconnect All Terminals",
@@ -4194,6 +4214,7 @@ function menubarEntries() {
       commandItem("trade.closeAll"),
       "-",
       commandItem("terminals.add"),
+      commandItem("terminals.import"),
       commandItem("terminals.connectAll"),
       commandItem("terminals.disconnectAll"),
     ] },

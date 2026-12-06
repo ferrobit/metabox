@@ -49,6 +49,11 @@ const desk = (() => {
   // NOTE: A demo terminal of the server makes its own ticks by the clock: the MetaTrader terminals of the
   // demo are such terminals, so robots of the server really trade on them.
   const DEMO_KIND = "demo";
+  // NOTE: A MetaTrader terminal of the server is a real MetaTrader 5 with the connector expert of the app on a
+  // chart: the server listens on its UDP port and mirrors its account, symbols and quotes.
+  const MT5_KIND = "mt5";
+  const MT5_LINK = "remote";
+  const MT5_STATUS = { running: "connected", connecting: "connecting" };
   const REMOTE_STATUS = { running: "connected", finished: "connected" };
   const SPEED_MAX = -1;
   const BENCH_ACCOUNT = { balance: 1000, currency: "USD", leverage: 500, hedging: false, speed: SPEED_MAX };
@@ -566,7 +571,9 @@ const desk = (() => {
   function saveTerminal(data) {
     let item = terminal(data.id);
     const bridge = provider(data.provider);
-    if (data.link === REMOTE_LINK || (item && item.remote)) {
+    if (item ? item.kind === MT5_KIND : data.link === MT5_LINK && data.provider === REMOTE_PROVIDER) {
+      return saveLive(item, data);
+    } else if (data.link === REMOTE_LINK || (item && item.remote)) {
       return saveRemote(item && item.remote ? item : null, data);
     } else if (!item && demo && remote.demo && bridge && bridge.live === "bridge") {
       return call("POST", "/terminals", { kind: DEMO_KIND, name: data.name }).then(applyOne);
@@ -1242,7 +1249,7 @@ const desk = (() => {
     for (const record of records) {
       const key = quoteKey(item.id, record.name);
       const known = SYMBOLS[record.name];
-      const info = { symbol: record.name, description: known ? known[0] : record.name,
+      const info = { symbol: record.name, description: record.description || (known ? known[0] : record.name),
         category: item.kind === DEMO_KIND ? known ? known[1] : "Demo" : `${providerName(record.provider)} · ` +
           record.source, digits: record.digits, price: record.bid,
         value: record.contractSize, spread: record.point > 0 ? Math.round((record.ask - record.bid) / record.point) : 0,
@@ -1373,6 +1380,36 @@ const desk = (() => {
     }
   }
 
+  // NOTE: A MetaTrader terminal has no replay: its state is the state of the connection, its account and quotes
+  // are those of the terminal itself. Robots and orders on it are not there yet.
+  function applyLive(item, snapshot, result) {
+    const records = snapshot.symbols || [];
+    const symbols = records.map((record) => record.name);
+    const funds = Object.assign({ balance: 0, equity: 0, profit: 0, margin: 0, free: 0 }, snapshot.account || {});
+    const state = snapshot.state;
+    const peer = snapshot.remote || (snapshot.address ? `from ${snapshot.address}` : "");
+    const signature = [snapshot.name, state, snapshot.error, snapshot.note || "", symbols.join(","), snapshot.port,
+      peer, snapshot.path || "", funds.login || 0, funds.server || "", funds.mode || ""].join("|");
+    Object.assign(item, { name: snapshot.name, status: MT5_STATUS[state] || "disconnected", state,
+      error: snapshot.error || "", halt: "", clock: snapshot.time, funds, breaks: [], stop: 0, symbols, history: [],
+      ticks: snapshot.ticks || 0, resume: 0, kind: MT5_KIND, link: MT5_LINK, provider: REMOTE_PROVIDER,
+      note: state === "error" ? snapshot.error || "error" : snapshot.note || state,
+      address: `UDP ${snapshot.port}${peer ? ` · ${peer}` : ""}`,
+      server: funds.server || (snapshot.path ? "MetaTrader 5 of this computer" : "MetaTrader 5"),
+      account: funds.login ? String(funds.login) : "not connected yet", mode: funds.mode === "real" ? "real" : "demo",
+      currency: funds.currency || "USD", balance: funds.balance, leverage: funds.leverage ? `1:${funds.leverage}` : "",
+      settings: { path: snapshot.path || "", address: snapshot.address || "", port: snapshot.port || 0,
+        symbol: snapshot.symbol || "", paused: !!snapshot.paused } });
+    if (item.signature !== signature) {
+      item.signature = signature;
+      result.terminals = true;
+    }
+    applyQuotes(item, records, result);
+    applyRobots(item, [], result);
+    applyTrades(item, snapshot, result);
+    applyJournal(item, snapshot.journal || [], result);
+  }
+
   function applyTerminal(snapshot, result) {
     let item = terminal(snapshot.id);
     const live = snapshot.kind === DEMO_KIND;
@@ -1389,6 +1426,10 @@ const desk = (() => {
       item = { id: snapshot.id, remote: true, provider: REMOTE_PROVIDER, link: REMOTE_LINK, mode: "demo", ping: 0,
         rate: 1, symbols: [] };
       model.terminals.splice(model.terminals.filter((other) => other.remote).length, 0, item);
+    }
+    if (snapshot.kind === MT5_KIND) {
+      applyLive(item, snapshot, result);
+      return;
     }
     const records = snapshot.symbols || [];
     const symbols = records.map((record) => record.name);
@@ -1780,6 +1821,28 @@ const desk = (() => {
       .then(applyOne);
   }
 
+  // NOTE: A MetaTrader terminal keeps its path; port 0 keeps the port it has, or takes a free one of the range of
+  // the settings for a new terminal.
+  function saveLive(item, data) {
+    const body = { kind: MT5_KIND, name: data.name, address: data.address, port: data.port || 0,
+      symbol: data.symbol, path: item ? item.settings.path : "", paused: item ? item.settings.paused : false };
+    return call(item ? "PUT" : "POST", item ? `/terminals/${encodeURIComponent(item.id)}` : "/terminals", body)
+      .then(applyOne);
+  }
+
+  // NOTE: The server looks for MetaTrader terminals in the search paths of the settings and adds the new ones,
+  // stopped. The answer tells how many it found, added and missed, and carries all MetaTrader terminals.
+  function importTerminals() {
+    return call("POST", "/import").then((data) => {
+      const result = { quotes: [], terminals: false, trade: false, robots: false, journal: false };
+      for (const snapshot of data.terminals || []) {
+        applyTerminal(snapshot, result);
+      }
+      announce(result);
+      return data;
+    });
+  }
+
   // NOTE: The bench of a test data symbol is the terminal emulator that replays this symbol alone. A
   // chart of the symbol shows the robots, the deals and the place of the replay of its bench.
   function bench(params) {
@@ -1925,10 +1988,11 @@ const desk = (() => {
     });
   }
 
-  // NOTE: A demo terminal has no test data: its chart reads the ticks the terminal has made so far.
+  // NOTE: A demo terminal has no test data: its chart reads the ticks the terminal has made so far. A chart of
+  // a MetaTrader terminal reads the history of the terminal itself.
   function sourcePath(target) {
     const owner = terminal(target.terminal);
-    if (owner && owner.kind === DEMO_KIND) {
+    if (owner && (owner.kind === DEMO_KIND || owner.kind === MT5_KIND)) {
       return `${REMOTE_API}/terminals/${encodeURIComponent(owner.id)}/symbols/${encodeURIComponent(target.symbol)}`;
     }
     const info = quote(target.terminal, target.symbol).info;
@@ -2288,9 +2352,9 @@ const desk = (() => {
 
   start();
   return {
-    TIMEFRAMES, PROVIDER_KINDS, SPEEDS, SPEED_MAX, DEMO_KIND, model, on, now, spec, quote, terminal, robot, instance,
+    TIMEFRAMES, PROVIDER_KINDS, SPEEDS, SPEED_MAX, DEMO_KIND, MT5_KIND, MT5_LINK, model, on, now, spec, quote, terminal, robot, instance,
     instanceTitle, provider, providerName, account, summary, positionProfit, placeOrder, closePosition, closeAll,
-    cancelOrder, setTerminalStatus, saveTerminal, removeTerminal, restartTerminal, setRobotStatus, setAllRobots, attachRobot,
+    cancelOrder, setTerminalStatus, saveTerminal, importTerminals, removeTerminal, restartTerminal, setRobotStatus, setAllRobots, attachRobot,
     setRobotInputs, reloadPrograms: loadPrograms,
     removeRobot, bench, openBench, setReplayStart, setTerminalSpeed, toggleBreak, moveBreak, setBreaks, stepTerminal,
     startRun, stopRun, removeRun, runTrades, saveProvider, removeProvider, handles, request, series, tick,

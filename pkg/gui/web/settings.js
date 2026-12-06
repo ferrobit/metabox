@@ -6,6 +6,7 @@ const SETTINGS_SECTIONS = [
   { id: "schemes", label: "Schemes", icon: "type-hierarchy-sub", build: buildSchemeSettings },
   { id: "providers", label: "Providers", icon: "organization", build: buildProviderSettings },
   { id: "terminals", label: "Terminals", icon: "plug", build: buildTerminalSettings },
+  { id: "metatrader", label: "MetaTrader", icon: "vm-connect", build: buildMetaTraderSettings },
   { id: "database", label: "Database", icon: "database", build: buildDatabaseSettings },
   { id: "keyboard", label: "Keyboard", icon: "keyboard", build: buildKeyboardSettings },
   { id: "misc", label: "Miscellaneous", icon: "ellipsis", build: buildMiscSettings },
@@ -1756,6 +1757,9 @@ function buildProviderSettings(page) {
 }
 
 function terminalCard(item) {
+  if (item.kind === desk.MT5_KIND) {
+    return metaTraderCard(item);
+  }
   const card = element("article", "provider-card");
   card.dataset.terminal = item.id;
   const connected = item.status === "connected";
@@ -1784,13 +1788,61 @@ function terminalCard(item) {
   return card;
 }
 
+// NOTE: A MetaTrader terminal of this computer is started with the connector expert on its own UDP port. A
+// terminal added by hand waits for the connector that the user starts in a terminal elsewhere.
+function metaTraderCard(item) {
+  const card = element("article", "provider-card");
+  card.dataset.terminal = item.id;
+  const active = item.status !== "disconnected";
+  const [kind, title] = item.state === "error" ? ["error", "Error"] : TERMINAL_STATUS[item.status];
+  const head = element("div", "provider-head");
+  head.append(statusDot(kind, title), icon("vm-connect", "provider-glyph"), element("span", "provider-name", item.name),
+    pill("MetaTrader 5", "accent"), pill(item.mode, item.mode === "real" ? "warn" : ""),
+    pill(title, item.status === "connected" ? "ok" : item.state === "error" ? "error" : ""));
+  const facts = element("dl", "provider-facts");
+  const options = item.settings;
+  providerFact(facts, "Connection", item.address);
+  providerFact(facts, "Terminal", options.path ? element("code", "mono", options.path) :
+    "added by hand: start the connector expert in the terminal yourself");
+  providerFact(facts, "Account", item.funds.login ? `${item.account} · ${item.server}` +
+    (item.funds.company ? ` · ${item.funds.company}` : "") : "not connected yet");
+  providerFact(facts, "Symbols", item.symbols.length ? `${item.symbols.length} in the market watch, ` +
+    `${item.ticks} ticks read` : "none yet");
+  providerFact(facts, "State", item.note);
+  const actions = element("div", "provider-actions");
+  actions.append(settingsButton(active ? "Disconnect" : "Connect", () =>
+    desk.setTerminalStatus(item.id, active ? "disconnected" : "connected"), active ? "" : "primary"),
+    settingsButton("Restart", () => desk.restartTerminal(item.id)),
+    settingsButton("Edit…", () => openTerminalDialog(item.id)),
+    settingsButton("Remove…", () => confirmRemoveTerminal(item.id)));
+  card.append(head, facts, actions);
+  return card;
+}
+
+function importSettingsTerminals(button, result) {
+  button.disabled = true;
+  result.classList.remove("error");
+  result.textContent = "Looking for MetaTrader terminals…";
+  return desk.importTerminals().then((data) => {
+    result.textContent = importSummary(data);
+  }).catch((error) => {
+    result.classList.add("error");
+    result.textContent = error.message;
+  }).finally(() => {
+    button.disabled = false;
+  });
+}
+
 function buildTerminalSettings(page) {
   const intro = element("p", "settings-description", "A terminal is one live connection to a provider: a MetaTrader 5 " +
     "instance, an exchange account or a broker gateway. Robots and manual orders trade through terminals.");
   const toolbar = element("div", "provider-toolbar");
   const count = element("span", "settings-description");
   const spacer = element("span", "toolbar-spacer");
-  toolbar.append(count, spacer, settingsButton("Connect All", () => setAllTerminals("connected")),
+  const result = element("p", "settings-description settings-status");
+  const scan = settingsButton("Import from System", () => importSettingsTerminals(scan, result));
+  scan.title = "Find MetaTrader 5 terminals in the search paths of Settings → MetaTrader";
+  toolbar.append(count, spacer, settingsButton("Connect All", () => setAllTerminals("connected")), scan,
     settingsButton("Add Terminal…", () => openTerminalDialog(), "primary"));
   const list = element("div", "provider-list");
   const paint = () => {
@@ -1802,7 +1854,118 @@ function buildTerminalSettings(page) {
       list.append(element("p", "hint", "No terminals yet. Add the first one to see live quotes and to trade."));
     }
   };
-  page.append(intro, toolbar, list);
+  page.append(intro, toolbar, result, list);
   paint();
   settings.watch.push(desk.on("terminals", paint));
+}
+
+function buildMetaTraderSettings(page) {
+  const body = element("div", "database-settings");
+  body.append(element("p", "settings-description", "Loading…"));
+  page.append(body);
+  api("GET", "/api/settings/metatrader").then((record) => {
+    if (body.isConnected) {
+      renderMetaTraderSettings(body, record);
+    }
+  }).catch((error) => {
+    body.replaceChildren(alertBox("error", error.message));
+  });
+}
+
+function metaTraderForm(value, onChange) {
+  const first = settingsNumber(value.firstPort, 1024, 65535);
+  const last = settingsNumber(value.lastPort, 1024, 65535);
+  const paths = element("textarea", "settings-paths");
+  paths.spellcheck = false;
+  paths.setAttribute("aria-label", "Search paths");
+  const fit = () => {
+    paths.rows = Math.max(4, paths.value.split("\n").length + 1);
+  };
+  paths.addEventListener("input", fit);
+  const symbol = element("input", "settings-path");
+  symbol.type = "text";
+  symbol.spellcheck = false;
+  symbol.placeholder = "EURUSD";
+  const timer = settingsNumber(value.timerMs, 0, 60000, 10);
+  const wine = element("input", "settings-path");
+  wine.type = "text";
+  wine.spellcheck = false;
+  wine.placeholder = "wine";
+  for (const control of [first, last, paths, symbol, timer, wine]) {
+    control.addEventListener("change", onChange);
+  }
+  const set = (next) => {
+    first.value = next.firstPort;
+    last.value = next.lastPort;
+    paths.value = (next.paths || []).join("\n");
+    fit();
+    symbol.value = next.symbol;
+    timer.value = next.timerMs;
+    wine.value = next.wine;
+  };
+  set(value);
+  const pathsRow = settingsRow("Search Paths", "Folders where Import from System looks for terminal64.exe, one per " +
+    "line. ~ is the home folder, * matches any name, $WINEPREFIX and other variables are expanded. A Wine prefix " +
+    "is searched in its drive_c.", paths);
+  pathsRow.classList.add("settings-row-stacked");
+  return {
+    ports: [settingsRow("First Port", `The first UDP port given to a new terminal. The web server of ${APP_NAME} ` +
+      "uses 8800.", first), settingsRow("Last Port", "The last UDP port of the range. Every terminal takes its own " +
+      "port and keeps it.", last)],
+    paths: pathsRow,
+    connector: [settingsRow("Start Symbol", "The chart the connector expert is started on.", symbol),
+      settingsRow("Timer, ms", "How often the connector reads quotes when no tick comes. 0 means on ticks only.",
+        timer),
+      settingsRow("Wine Program", "Starts terminals of Wine prefixes on Linux. Not used on Windows.", wine)],
+    read() {
+      return {
+        firstPort: Math.round(Number(first.value) || 0),
+        lastPort: Math.round(Number(last.value) || 0),
+        paths: paths.value.split("\n").map((line) => line.trim()).filter((line) => line),
+        symbol: symbol.value.trim(),
+        timerMs: Math.round(Number(timer.value) || 0),
+        wine: wine.value.trim(),
+      };
+    },
+    set,
+  };
+}
+
+function renderMetaTraderSettings(body, record) {
+  const status = element("p", "error settings-status");
+  let saved = record.metatrader;
+  let queue = Promise.resolve();
+  const save = () => {
+    queue = queue.then(async () => {
+      try {
+        const result = await api("PUT", "/api/settings/metatrader", JSON.stringify(form.read()));
+        saved = result.metatrader;
+        form.set(saved);
+        status.textContent = "";
+      } catch (error) {
+        status.textContent = error.message;
+      }
+    });
+    return queue;
+  };
+  const form = metaTraderForm(saved, save);
+  const result = element("p", "settings-description settings-status");
+  const scan = settingsButton("Import from System", () => queue.then(() => importSettingsTerminals(scan, result)));
+  const reset = settingsButton("Reset", () => {
+    form.set(record.defaults);
+    save();
+  });
+  const intro = element("p", "settings-description", `${APP_NAME} finds MetaTrader 5 terminals of this computer, ` +
+    "starts them with its connector expert (metabox\\connector) and reads the quotes of all symbols of the market " +
+    "watch over UDP. The connector of a terminal started by hand needs InpServer and InpServerPort of its terminal.");
+  const ports = element("section", "settings-section");
+  ports.append(settingsCaption("plug", "Ports"), ...form.ports);
+  const search = element("section", "settings-section");
+  search.append(settingsCaption("search", "Search"), form.paths, settingsRow("Import from System", "Adds the " +
+    "terminals found in the search paths to Terminals, stopped. Terminals that are gone are marked.", scan), result);
+  const connector = element("section", "settings-section");
+  connector.append(settingsCaption("server-process", "Connector"), ...form.connector, settingsRow("Restore Defaults",
+    "Puts the ports, the search paths and the connector settings back to the built-in values. Terminals keep the " +
+    "ports they have.", reset), status);
+  body.replaceChildren(intro, ports, search, connector);
 }

@@ -19,7 +19,8 @@ next to a MetaTrader 5 terminal. The terminal side is a small MQL5 expert; the G
   datagrams.
 - `pkg/market/providers/mt5/launcher`: Finds MetaTrader 5 and MetaEditor (Wine prefixes, Windows),
   installs and compiles the MQL5 programs in the data folder of the terminal and starts it with an
-  expert. `cmd/mt5run` is its command line (`docs/build.md`, `make mt5`).
+  expert. `cmd/mt5run` is its command line (`docs/build.md`, `make mt5`). `Scan` finds every
+  `terminal64.exe` in the search paths of the settings (`scan.go`).
 - `pkg/market/providers/mt5/terminal`: Go emulator of the MQL5 side on top of any `mt5.API`
   (normally `virtual.Virtual`), with direct, UDP and loopback links. Used by tests and by the
   terminal emulators of `pkg/desk`. `functions.go`, `trading.go`, `account.go`, `environment.go`,
@@ -33,7 +34,10 @@ next to a MetaTrader 5 terminal. The terminal side is a small MQL5 expert; the G
   `timeseries.mqh` (one per `proxy` file), `functions.mqh` (`MetaboxExecute` dispatcher) and
   `events.mqh`, hand-written `packet.mqh`, `bridge.mqh`, `direct.mqh`, `remote.mqh`, `expert.mqh`,
   `ticks.mqh` (the manual functions).
-- `pkg/ports/mql5/experts/metabox`: Example experts: `direct.mq5` (DLL) and `remote.mq5` (UDP).
+- `pkg/ports/mql5/experts/metabox`: Example experts: `direct.mq5` (DLL) and `remote.mq5` (UDP),
+  and `connector.mq5`, the expert of the MetaTrader 5 terminals of the desk.
+- `pkg/ports/mql5`: Package `mql5` embeds the connector and the includes (`mql5.Sources`), so the
+  server installs them into a terminal without the source tree.
 
 ### Source of truth and generation
 
@@ -251,13 +255,47 @@ when there is none: `mt5-main` (MA Cross on EURUSD, Minimax on GBPUSD) and `mt5-
 Scheme on EURJPY). The web page asks for them when the demo mode is on: they take the place of
 its generated MetaTrader terminals, and without the demo mode they are hidden and go on playing.
 
+### MetaTrader 5 terminal
+
+A terminal of the kind `mt5` (`pkg/desk/metatrader.go`) is a real MetaTrader 5 terminal with the
+connector expert `metabox\connector`. It has its own UDP port; the server listens on it
+(`remote.Server`) and answers the events of the connector.
+
+- Import: `Manager.Import` runs `launcher.Scan` over the search paths and adds every new
+  `terminal64.exe` as a stopped terminal `mt5-N` with a free port; a listed terminal whose file is
+  gone shows an error. Settings → Terminals and Settings → MetaTrader have the button, the Trade
+  menu has the command `terminals.import`.
+- By hand: Add Terminal, provider MetaTrader 5, link "UDP connector": an IP address (empty: the
+  first one that comes) and a port (empty: a free one of the range). The user starts the
+  connector in that terminal with `InpServer` and `InpServerPort`.
+- Settings: `metatrader.toml` in the folder of the settings (`config.MetaTrader`): the range of
+  ports (8900-8999 by default, the web server is on 8800), the search paths, the start symbol
+  (EURUSD), the timer of the connector (250 ms) and the Wine program.
+- Start: a terminal with a path is started like `cmd/mt5run` does: the sources are installed
+  into its data folder, MetaEditor compiles the connector when they changed, and
+  `terminal64.exe /config:` starts it on the start symbol, M1. The port goes in as an input of the
+  `.set` file (`InpServerPort`); the expert sends from any port and the server learns its address
+  from the first event (`remote.Server` with an empty or IP-only `Terminal`).
+- Data: on every tick and timer event the connector reads the account and `SymbolInfoTick` of all
+  symbols of the market watch (64 a call); every 10 s it reads the list of symbols and their specs
+  again. A chart of a symbol of the terminal reads its ticks through `CopyTicks`; candles are made
+  of the ticks.
+- The connector is quiet while the server is away: it tries again every 2 s and writes one line
+  to the journal of the terminal.
+
+Limits: robots and orders do not run on a MetaTrader terminal yet; candles of a long period are
+made of at most 262144 ticks (`CopyRates` is not in the bridge).
+
 Limits: the selection state of `virtual.Virtual` (`PositionSelect`, `OrderSelect`, last error) is
 shared by all robots of one terminal; the account of an emulator is not stored, so after a restart
 of metabox the replay starts from the beginning.
 
 ### HTTP API
 
-- `GET /api/desk/kinds`: Kinds of terminals the server can create (`emulator`, `demo`).
+- `GET /api/desk/kinds`: Kinds of terminals the server can create (`emulator`, `demo`, `mt5`).
+- `POST /api/desk/import`: Find MetaTrader 5 terminals in the search paths: found, added, missing
+  and the snapshots of all MetaTrader terminals.
+- `GET`, `PUT /api/settings/metatrader`: The MetaTrader settings and their defaults.
 - `POST /api/desk/demo`: The demo terminals, added first when the desk has none.
 - `GET /api/desk/robots`: Programs of `pkg/robots`.
 - `GET /api/desk/terminals`: Snapshots of all terminals.

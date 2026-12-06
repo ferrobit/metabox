@@ -660,6 +660,49 @@ func TestNewHandler_DeskDemo(t *testing.T) {
 	}
 }
 
+func TestNewHandler_DeskMetaTrader(t *testing.T) {
+	library := catalog.NewCatalog(t.TempDir())
+	defer library.Free()
+	server := httptest.NewServer(NewHandler(library, makeDictionary(t), makeTerminals(t, library)))
+	defer server.Close()
+	settings := server.URL + "/api/settings/metatrader"
+	{
+		status, body := doRequest(t, "GET", settings, "")
+		require.Equal(t, http.StatusOK, status)
+		require.Contains(t, body, `"firstPort":8900`)
+		require.Contains(t, body, `"lastPort":8999`)
+		require.Contains(t, body, `"symbol":"EURUSD"`)
+		prefix := t.TempDir()
+		path := filepath.Join(prefix, "drive_c", "Program Files", "MetaTrader 5", "terminal64.exe")
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		require.NoError(t, os.WriteFile(path, []byte("MZ"), 0o644))
+		paths, err := json.Marshal([]string{prefix})
+		require.NoError(t, err)
+		status, body = doRequest(t, "PUT", settings, `{"firstPort":38900,"lastPort":38999,`+
+			`"paths":`+string(paths)+`,"symbol":"GBPUSD","timerMs":100}`)
+		require.Equal(t, http.StatusOK, status)
+		require.Contains(t, body, `"firstPort":38900`)
+		require.Contains(t, body, `"wine":"wine"`)
+		status, body = doRequest(t, "PUT", settings, `{"firstPort":1,"lastPort":2,"symbol":"X"}`)
+		require.Equal(t, http.StatusBadRequest, status)
+		require.Contains(t, body, "first port (1) is out of range")
+		status, _ = doRequest(t, "PUT", settings, `{`)
+		require.Equal(t, http.StatusBadRequest, status)
+		status, body = doRequest(t, "POST", server.URL+"/api/desk/import", "")
+		require.Equal(t, http.StatusOK, status)
+		var result desk.ImportResult
+		require.NoError(t, json.Unmarshal([]byte(body), &result))
+		require.Equal(t, 1, result.Added)
+		require.Equal(t, path, result.Terminals[0].Path)
+		require.Equal(t, desk.KindMetaTrader, result.Terminals[0].Kind)
+		require.GreaterOrEqual(t, result.Terminals[0].Port, 38900)
+		status, body = doRequest(t, "POST", server.URL+"/api/desk/terminals/"+
+			result.Terminals[0].ID+"/step", "")
+		require.Equal(t, http.StatusBadRequest, status)
+		require.Contains(t, body, "does not support it yet")
+	}
+}
+
 func TestNewHandler_Folder(t *testing.T) {
 	library := catalog.NewCatalog(t.TempDir())
 	defer library.Free()
