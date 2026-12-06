@@ -448,3 +448,33 @@ Rules of an update:
 
 A new site is one more type that implements `download.Source`, added to the list in
 `server.NewHandler`.
+
+## Import of MetaBox databases
+
+The dialog `Import Test Data` reads databases of the program itself: the data folder of another
+computer, a folder of a provider, one database, or the file `series.toml` of one database (card
+`File`). A folder with `series.toml` is a database; its files are never read as files of quotes.
+
+- `pkg/catalog` (`databases.go`): `findDatabases` finds them (6 levels deep, hidden folders and
+  `removed` skipped), `describeSource` reads only `series.toml`, `addDatabase` makes a group of
+  the plan (format `series`, title `MetaBox database`), `copyDatabases` runs them in a job.
+- `importDatabase` opens the source read-only through `go-series` and writes its records in
+  batches of `ImportBatch` through the pipe of the import, the way the records of a file go.
+- `walker.WalkSkipping` (`pkg/market/import/walker`) leaves the folders of databases out of the
+  walk of files; a folder with files and databases gets both.
+- `GET /api/files` marks a folder that is a database (`database: true`).
+
+Rules:
+
+- The name comes from the folder: `<symbol>[@<date>][.<timeframe>]`. A folder renamed by hand
+  gives way to the symbol of `series.toml`. Candles need the timeframe in the name.
+- The provider is the one chosen in the dialog, else the one of `series.toml`, else the name of
+  the parent folder (not a kind folder `test`, `realtime`).
+- A symbol that exists gets the records added; records are keyed by time, so a second import
+  doubles nothing. `Do not merge symbols` makes a database with the import date.
+- The kind is the one of the dialog: a `realtime` database of another computer becomes test data.
+- Skipped with a reason: a database of this data folder, an older format (`version` other than
+  the current one), records that are neither ticks nor candles, no provider. A database without
+  records fails.
+- Not read: databases inside archives. Opening read-only still writes `series.lock`, so a
+  database on a read-only disk cannot be imported.

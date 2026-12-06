@@ -39,6 +39,13 @@ func makeImportRing() *importRing {
 	return result
 }
 
+func (self *importBuffer) records(recordSize, count int) series.Slice {
+	if recordSize == RateSize {
+		return series.MakeSlice(self.rates[:count])
+	}
+	return series.MakeSlice(self.ticks[:count])
+}
+
 func (self *importRing) take(ctx context.Context) (*importBuffer, error) {
 	select {
 	case buffer := <-self.free:

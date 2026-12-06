@@ -3238,13 +3238,15 @@ const DISK_SOURCE_KEY = "metabox.import.source";
 const DISK_POLL = 500;
 const DISK_COMPLETE_DELAY = 150;
 const DISK_ENTRIES = 500;
-const SYMBOL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const SYMBOL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}(@[0-9]{8}(-[0-9]{1,3})?(\.[A-Za-z0-9]{1,8})?)?$/;
+const DATABASE_FORMAT = "series";
 const DISK_SOURCES = {
-  file: { label: "File", icon: "file", text: "One CSV, text or MetaTrader 5 file, plain or compressed.",
+  file: { label: "File", icon: "file", text: "One CSV, text or MetaTrader 5 file, or series.toml of a database.",
     choose: "chooseFile", placeholder: "/home/user/quotes/EURUSD_Ticks.csv",
     hint: "One file with ticks or candles: CSV or text, plain or compressed (gz, bz2, xz, zst), or a " +
       "MetaTrader 5 history file (hcc, tkc). The format is detected from the first kilobyte, the symbol " +
-      "from the file name or, for MetaTrader 5 files, from the file header." },
+      "from the file name or, for MetaTrader 5 files, from the file header. The file series.toml imports " +
+      `the ${APP_NAME} database of its folder.` },
   archive: { label: "Archive", icon: "file-zip", text: "zip, 7z, rar or tar with many symbols.",
     choose: "chooseFile", placeholder: "/home/user/quotes.zip",
     hint: "A zip, 7z, rar or tar archive. It may hold many symbols and nested archives: it is read on the " +
@@ -3253,7 +3255,9 @@ const DISK_SOURCES = {
     choose: "chooseFolder", placeholder: "/home/user/quotes",
     hint: "A folder with files and archives of many symbols, read recursively on the server. Existing " +
       "symbols of the provider are extended, new ones are created. MetaTrader 5: choose " +
-      "Bases/<server>/history (M1 bars, hcc) or Bases/<server>/ticks (ticks, tkc) of the terminal." },
+      "Bases/<server>/history (M1 bars, hcc) or Bases/<server>/ticks (ticks, tkc) of the terminal. " +
+      `${APP_NAME} databases (folders with series.toml: the data folder of another computer, a provider ` +
+      "or one symbol) are read as they are, with their provider, symbol and timeframe." },
   download: { label: "Web", icon: "cloud-download", text: "Archives straight from the provider's site.",
     choose: "", placeholder: "",
     hint: "Archives are downloaded from the site of the provider and imported one by one." },
@@ -3329,7 +3333,8 @@ function renderDiskProvider() {
   if (auto) {
     info.replaceChildren(iconTile("wand"), element("strong", "", "Recognized during the import"),
       element("span", "provider-about", "Files of Dukascopy go to Dukascopy, files of Binance to Binance and so " +
-        "on. A provider that has no test data yet is created by the import."));
+        `on, a ${APP_NAME} database to its own provider. A provider that has no test data yet is created by the ` +
+        "import."));
   } else if (known) {
     info.replaceChildren(...providerFacts(known));
   } else {
@@ -3574,7 +3579,8 @@ async function completeDiskPath() {
       parentPath(value))}`);
     if (token === disk.completeToken) {
       byId("disk-path-list").replaceChildren(...folder.entries.slice(0, 200).map((entry) =>
-        new Option(entry.kind === "directory" ? "folder" : formatBytes(entry.size), joinPath(folder.path, entry.name))));
+        new Option(entry.database ? `${APP_NAME} database` : entry.kind === "directory" ? "folder" :
+          formatBytes(entry.size), joinPath(folder.path, entry.name))));
     }
   } catch (error) {
     return;
@@ -3660,10 +3666,19 @@ function diskTarget(symbol, group) {
 
 function renderDiskPlan() {
   const plan = disk.plan;
-  const files = plan.groups.reduce((sum, group) => sum + group.files.length, 0);
-  byId("disk-summary").textContent = `${plan.root}: ${plan.files} files, ${formatBytes(plan.size)}. ` +
-    `${files} files in ${plan.groups.length} groups, ${plan.skipped.length} skipped. ` +
-    `Provider: ${plan.provider ? desk.providerName(plan.provider) : "by the format of every file"}. ` +
+  const count = (base) => plan.groups.filter((group) => (group.format === DATABASE_FORMAT) === base)
+    .reduce((sum, group) => sum + group.files.length, 0);
+  const files = count(false);
+  const databases = count(true);
+  const found = [plan.files || !plan.databases ? `${plan.files} files` : "",
+    plan.databases ? `${plan.databases} ${APP_NAME} databases` : ""].filter(Boolean).join(", ");
+  const taken = [files || !databases ? `${files} files` : "", databases ? `${databases} databases` : ""]
+    .filter(Boolean).join(" and ");
+  const owner = !plan.databases ? "by the format of every file" : !plan.files ? "the one of every database" :
+    "by the format of every file, the one of every database";
+  byId("disk-summary").textContent = `${plan.root}: ${found}, ${formatBytes(plan.size)}. ` +
+    `${taken} in ${plan.groups.length} groups, ${plan.skipped.length} skipped. ` +
+    `Provider: ${plan.provider ? desk.providerName(plan.provider) : owner}. ` +
     `A symbol that exists: ${byId("disk-separate").checked ? "a separate database with the import date" :
       "the data is added to it"}.`;
   const table = byId("disk-groups");
@@ -3731,7 +3746,8 @@ function renderDiskPlan() {
   table.append(body);
   const skipped = byId("disk-skipped");
   skipped.hidden = plan.skipped.length === 0;
-  skipped.querySelector("summary").textContent = `${plan.skipped.length} skipped files`;
+  skipped.querySelector("summary").textContent = `${plan.skipped.length} skipped ` +
+    `${plan.databases ? "files and databases" : "files"}`;
   const list = skipped.querySelector("ul");
   list.replaceChildren(...plan.skipped.map((file) =>
     element("li", "", `${file.path} (${formatBytes(file.size)}): ${file.reason}`)));

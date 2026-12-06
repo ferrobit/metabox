@@ -17,6 +17,7 @@ import (
 type fileRecord struct {
 	Name     string    `json:"name"`
 	Kind     string    `json:"kind"`
+	Database bool      `json:"database,omitempty"`
 	Size     int64     `json:"size"`
 	Modified time.Time `json:"modified"`
 }
@@ -64,7 +65,8 @@ func readFolder(path string, hidden bool) (folderRecord, error) {
 			continue
 		} else if info.IsDir() {
 			result.Entries = append(result.Entries, fileRecord{Name: entry.Name(),
-				Kind: FileKindDirectory, Modified: info.ModTime().UTC()})
+				Kind: FileKindDirectory, Database: catalog.IsDatabase(filepath.Join(path,
+					entry.Name())), Modified: info.ModTime().UTC()})
 		} else if info.Mode().IsRegular() {
 			kind := FileKindFile
 			if walker.IsArchive(entry.Name()) {

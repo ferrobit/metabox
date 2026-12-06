@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -487,6 +488,44 @@ func ageDatabase(t *testing.T, path string) {
 	data = []byte(strings.Replace(string(data), current,
 		fmt.Sprintf("version = %v", series.CurrentVersion-1), 1))
 	require.NoError(t, os.WriteFile(name, data, 0o644))
+}
+
+func makeDatabaseRoot(t *testing.T) (string, string) {
+	root := t.TempDir()
+	source := NewCatalog(root)
+	defer source.Free()
+	dictionary, err := symbols.Defaults()
+	require.NoError(t, err)
+	source.SetDictionary(dictionary)
+	_, err = source.CreateProvider(KindTest, "mt5")
+	require.NoError(t, err)
+	bars, err := providers.NewFactory().Find(quote.FormatMetaTrader5Bars, "")
+	require.NoError(t, err)
+	_, _, err = source.ImportSymbol(KindTest, "mt5", "eurusd", "ticks.csv", metaTrader5(t),
+		strings.NewReader(ticks))
+	require.NoError(t, err)
+	_, _, err = source.ImportSymbol(KindTest, "mt5", "eurusd", "bars.csv", bars,
+		strings.NewReader(mt5Bars))
+	require.NoError(t, err)
+	variant, _, err := source.ImportSymbolWith(KindTest, "mt5", "eurusd", "ticks.csv",
+		ImportOptions{Database: source.Database(), Separate: true}, metaTrader5(t),
+		strings.NewReader(strings.ReplaceAll(ticks, "2024.01.02", "2024.01.03")))
+	require.NoError(t, err)
+	_, _, err = source.ImportSymbol(KindTest, "mt5", "gbpusd", "ticks.csv", metaTrader5(t),
+		strings.NewReader(ticks))
+	require.NoError(t, err)
+	source.Free()
+	ageDatabase(t, filepath.Join(root, KindTest, "mt5", "gbpusd"))
+	_, freeFunc, err := series.New(filepath.Join(root, KindTest, "odd", "usdchf"),
+		series.ModeReadWrite|series.ModeCreate, series.Config{RecordSize: 12, Provider: "odd"})
+	require.NoError(t, err)
+	freeFunc()
+	_, freeFunc, err = series.New(filepath.Join(root, KindTest, "usdjpy"),
+		series.ModeReadWrite|series.ModeCreate, series.Config{RecordSize: TickSize,
+			Symbol: "USDJPY"})
+	require.NoError(t, err)
+	freeFunc()
+	return root, variant
 }
 
 func makeScanRoot(t *testing.T) string {
@@ -1222,6 +1261,107 @@ func TestScan_Plan(t *testing.T) {
 	}
 }
 
+func TestScan_Databases(t *testing.T) {
+	root, variant := makeDatabaseRoot(t)
+	catalog := NewCatalog(t.TempDir())
+	defer catalog.Free()
+	dictionary, err := symbols.Defaults()
+	require.NoError(t, err)
+	factory := providers.NewFactory()
+	catalog.SetDictionary(dictionary)
+	_, err = catalog.CreateProvider(KindTest, "mt5")
+	require.NoError(t, err)
+	_, err = catalog.CreateProvider(KindTest, "kibot")
+	require.NoError(t, err)
+	importText(t, catalog, "EURUSD", quote.FormatMetaTrader5, ticks)
+	skipped := func(plan Plan) map[string]string {
+		result := map[string]string{}
+		for _, file := range plan.Skipped {
+			result[file.Path] = file.Reason
+		}
+		return result
+	}
+	targets := func(plan Plan) []string {
+		result := []string{}
+		for _, group := range plan.Groups {
+			require.Equal(t, DatabaseFormat, group.Format)
+			require.Equal(t, DatabaseTitle, group.Title)
+			paths := []string{}
+			for _, file := range group.Files {
+				paths = append(paths, file.Path)
+			}
+			result = append(result, fmt.Sprintf("%v/%v %v %v %v", group.Provider, group.Target,
+				group.Data, group.Exists, strings.Join(paths, ",")))
+		}
+		return result
+	}
+	{
+		plan, err := catalog.Scan(context.Background(), KindTest, "", root, factory, dictionary)
+		require.NoError(t, err)
+		require.Equal(t, 6, plan.Databases)
+		require.Zero(t, plan.Files)
+		require.Equal(t, []string{"mt5/EURUSD ticks true test/mt5/eurusd",
+			"mt5/EURUSD.m5 candles false test/mt5/eurusd.m5",
+			"mt5/" + variant + " ticks false test/mt5/" + strings.ToLower(variant)}, targets(plan))
+		require.Equal(t, symbols.CategoryCurrency, plan.Groups[0].Category)
+		require.Equal(t, "m5", plan.Groups[1].Timeframe)
+		require.Equal(t, quote.Version(fmt.Sprintf("v%v", series.CurrentVersion)),
+			plan.Groups[0].Version)
+		require.Equal(t, map[string]string{"test/mt5/gbpusd": fmt.Sprintf("format %v, MetaBox "+
+			"reads format %v", series.CurrentVersion-1, series.CurrentVersion),
+			"test/odd/usdchf": "records of 12 bytes are neither ticks nor candles",
+			"test/usdjpy":     "provider of the database is not known"}, skipped(plan))
+	}
+	{
+		plan, err := catalog.Scan(context.Background(), KindTest, "Kibot", root, factory,
+			dictionary)
+		require.NoError(t, err)
+		require.Equal(t, []string{"kibot/EURUSD ticks false test/mt5/eurusd",
+			"kibot/EURUSD.m5 candles false test/mt5/eurusd.m5",
+			"kibot/" + variant + " ticks false test/mt5/" + strings.ToLower(variant),
+			"kibot/USDJPY ticks false test/usdjpy"}, targets(plan))
+		require.Len(t, plan.Skipped, 2)
+	}
+	{
+		plan, err := catalog.Scan(context.Background(), KindTest, "",
+			filepath.Join(root, KindTest, "mt5", "eurusd.m5", series.ConfigName), factory, dictionary)
+		require.NoError(t, err)
+		require.Equal(t, 1, plan.Databases)
+		require.Equal(t, []string{"mt5/EURUSD.m5 candles false eurusd.m5"}, targets(plan))
+		require.Empty(t, plan.Skipped)
+	}
+	{
+		plan, err := catalog.Scan(context.Background(), KindTest, "", catalog.Root(), factory,
+			dictionary)
+		require.NoError(t, err)
+		require.Empty(t, plan.Groups)
+		require.Equal(t, "it is a database of this data folder",
+			skipped(plan)["test/mt5/eurusd"])
+	}
+	{
+		folder := makeScanRoot(t)
+		require.NoError(t, os.CopyFS(filepath.Join(folder, "base"),
+			os.DirFS(filepath.Join(root, KindTest, "mt5"))))
+		require.NoError(t, os.Rename(filepath.Join(folder, "base", strings.ToLower(variant)),
+			filepath.Join(folder, "base", "copy")))
+		plan, err := catalog.Scan(context.Background(), KindTest, "", folder, factory, dictionary)
+		require.NoError(t, err)
+		require.Equal(t, 5, plan.Files)
+		require.Equal(t, 4, plan.Databases)
+		require.Equal(t, []string{"base/gbpusd", "readme.txt"}, slices.Sorted(maps.Keys(skipped(plan))))
+		require.Len(t, plan.Groups, 5)
+		require.Equal(t, []string{"mt5/EURUSD ticks true base/copy,base/eurusd",
+			"mt5/EURUSD.m5 candles false base/eurusd.m5"}, targets(Plan{Groups: plan.Groups[:2]}))
+		require.Equal(t, quote.FormatHistData, plan.Groups[2].Format)
+	}
+	{
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		_, err := catalog.Scan(ctx, KindTest, "", root, factory, dictionary)
+		require.ErrorContains(t, err, "failed to find databases")
+	}
+}
+
 func TestSpellSymbol_Timeframe(t *testing.T) {
 	dictionary, err := symbols.Defaults()
 	require.NoError(t, err)
@@ -1767,6 +1907,104 @@ func TestStartImport_Candles(t *testing.T) {
 		info, err := catalog.SymbolInfo(KindTest, "mixed", "eurusd.m1")
 		require.NoError(t, err)
 		require.Equal(t, "m1", info.Timeframe)
+	}
+}
+
+func TestStartImport_Databases(t *testing.T) {
+	root, variant := makeDatabaseRoot(t)
+	source := NewCatalog(root)
+	expected, rates := make([]quote.Tick, 10), make([]quote.MqlRate, 10)
+	count, err := source.ReadQuotes(KindTest, "mt5", "eurusd", 0, expected)
+	require.NoError(t, err)
+	expected = expected[:count]
+	count, err = source.ReadRates(KindTest, "mt5", "eurusd.m5", 0, rates)
+	require.NoError(t, err)
+	rates = rates[:count]
+	source.Free()
+	catalog := NewCatalog(t.TempDir())
+	defer catalog.Free()
+	factory := providers.NewFactory()
+	dictionary, err := symbols.Defaults()
+	require.NoError(t, err)
+	catalog.SetDictionary(dictionary)
+	_, err = catalog.CreateProvider(KindTest, "single")
+	require.NoError(t, err)
+	stamp := time.Now().Format(VariantFormat)
+	run := func(request ImportRequest) JobStatus {
+		request.Kind = KindTest
+		status, err := catalog.StartImport(request, factory, dictionary)
+		require.NoError(t, err)
+		status = waitJob(t, catalog, status.ID)
+		require.Equal(t, JobDone, status.State)
+		return status
+	}
+	{
+		for range 2 {
+			status := run(ImportRequest{Root: root, Auto: true})
+			require.Equal(t, 6, status.Files)
+			require.Equal(t, 3, status.Skipped)
+			require.Zero(t, status.Failed)
+			require.Equal(t, []string{"mt5"}, status.Providers)
+			require.Equal(t, []string{"EURUSD", "EURUSD.m5", variant}, status.Symbols)
+			require.Equal(t, int64(8), status.Ticks)
+			require.Equal(t, int64(3), status.Candles)
+			require.Equal(t, []string{fmt.Sprintf("test/mt5/gbpusd: format %v, MetaBox reads "+
+				"format %v", series.CurrentVersion-1, series.CurrentVersion),
+				"test/odd/usdchf: records of 12 bytes are neither ticks nor candles",
+				"test/usdjpy: provider of the database is not known"}, status.Ignored)
+			require.Equal(t, JobEntry{Provider: "mt5", Symbol: "EURUSD.m5", Format: DatabaseFormat,
+				Title: DatabaseTitle, Data: quote.DataCandles, Files: 1, Records: 3},
+				status.Entries[1])
+		}
+		ticks, candles := make([]quote.Tick, 10), make([]quote.MqlRate, 10)
+		count, err := catalog.ReadQuotes(KindTest, "mt5", "EURUSD", 0, ticks)
+		require.NoError(t, err)
+		require.Equal(t, expected, ticks[:count])
+		count, err = catalog.ReadRates(KindTest, "mt5", "EURUSD.m5", 0, candles)
+		require.NoError(t, err)
+		require.Equal(t, rates, candles[:count])
+		require.NoDirExists(t, filepath.Join(catalog.Root(), KindTest, "usdjpy"))
+		require.NoFileExists(t, filepath.Join(root, KindTest, "mt5", "eurusd", "series.lock"))
+	}
+	{
+		status := run(ImportRequest{Root: root, Auto: true, Separate: true})
+		require.Zero(t, status.Failed)
+		require.Equal(t, []string{"EURUSD@" + stamp + "-2", "EURUSD@" + stamp + ".m5",
+			"EURUSD@" + stamp + "-3"}, status.Symbols)
+	}
+	{
+		status := run(ImportRequest{Root: root, Groups: []ImportGroup{{Provider: "Kibot",
+			Symbol: "gbpusd", Format: DatabaseFormat, Files: []string{"test/mt5/eurusd"}},
+			{Provider: "mt5", Symbol: "EURUSD", Format: DatabaseFormat,
+				Files: []string{"test/mt5/" + strings.ToLower(variant)}},
+			{Provider: "kibot", Symbol: "audusd", Format: DatabaseFormat,
+				Files: []string{"test/mt5/eurusd.m5"}}}})
+		require.Equal(t, 3, status.Files)
+		require.Zero(t, status.Failed)
+		require.Equal(t, []string{"kibot", "mt5"}, status.Providers)
+		require.Equal(t, []string{"GBPUSD", "AUDUSD.m5", "EURUSD"}, status.Symbols)
+		count, err := catalog.ReadQuotes(KindTest, "mt5", "EURUSD", 0, make([]quote.Tick, 20))
+		require.NoError(t, err)
+		require.Equal(t, 8, count)
+		opened, freeFunc, err := series.New(filepath.Join(catalog.Root(), KindTest, "kibot",
+			"gbpusd"), series.ModeReadOnly, series.Config{})
+		defer freeFunc()
+		require.NoError(t, err)
+		require.Equal(t, "kibot", opened.Config().Provider)
+		require.Equal(t, "GBPUSD", opened.Config().Symbol)
+		freeFunc()
+	}
+	{
+		status := run(ImportRequest{Provider: "single", Root: root, Auto: true})
+		require.Equal(t, 1, status.Failed)
+		require.Equal(t, []string{"single"}, status.Providers)
+		require.Len(t, status.Errors, 1)
+		require.Contains(t, status.Errors[0], "database has no records")
+		status = run(ImportRequest{Provider: "single", Root: filepath.Join(root, KindTest, "mt5",
+			"eurusd.m5", series.ConfigName), Auto: true})
+		require.Equal(t, 1, status.Files)
+		require.Equal(t, []string{"EURUSD.m5"}, status.Symbols)
+		require.Equal(t, int64(3), status.Candles)
 	}
 }
 

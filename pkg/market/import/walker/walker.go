@@ -20,6 +20,9 @@ type File struct {
 
 type VisitFunc func(file *File) error
 
+// NOTE: A folder the function accepts is not read, with all it holds.
+type SkipFunc func(directory string) bool
+
 type FreeFunc func() // NOTE: Always call returned FreeFunc with defer.
 
 type Kind int
@@ -32,6 +35,7 @@ type signature struct {
 
 type walker struct {
 	visitFunc VisitFunc
+	skipFunc  SkipFunc
 }
 
 const (
@@ -81,17 +85,28 @@ func NilFreeFunc() {
 }
 
 func Walk(root string, visitFunc VisitFunc) error {
-	state := &walker{visitFunc: visitFunc}
-	if info, err := os.Stat(root); err != nil {
-		return fmt.Errorf("walker.Walk failed to stat '%v': %w", root, err)
-	} else if info.IsDir() {
-		if err = state.walkDirectory(root); err != nil {
-			return fmt.Errorf("walker.Walk failed: %w", err)
-		}
-	} else if err = state.walkPath(root, filepath.Base(root)); err != nil {
+	if err := internalWalk(root, visitFunc, nil); err != nil {
 		return fmt.Errorf("walker.Walk failed: %w", err)
 	}
 	return nil
+}
+
+func WalkSkipping(root string, visitFunc VisitFunc, skipFunc SkipFunc) error {
+	if err := internalWalk(root, visitFunc, skipFunc); err != nil {
+		return fmt.Errorf("walker.WalkSkipping failed: %w", err)
+	}
+	return nil
+}
+
+func internalWalk(root string, visitFunc VisitFunc, skipFunc SkipFunc) error {
+	state := &walker{visitFunc: visitFunc, skipFunc: skipFunc}
+	if info, err := os.Stat(root); err != nil {
+		return fmt.Errorf("failed to stat '%v': %w", root, err)
+	} else if info.IsDir() {
+		return state.walkDirectory(root)
+	} else {
+		return state.walkPath(root, filepath.Base(root))
+	}
 }
 
 func IsArchive(name string) bool {
@@ -142,6 +157,8 @@ func (self *walker) walkDirectory(root string) error {
 				return filepath.SkipDir
 			}
 			return nil
+		} else if entry.IsDir() && self.skipFunc != nil && self.skipFunc(current) {
+			return filepath.SkipDir
 		} else if !entry.Type().IsRegular() {
 			return nil
 		} else if relative, err := filepath.Rel(root, current); err != nil {

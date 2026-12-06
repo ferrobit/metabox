@@ -91,6 +91,7 @@ type importTask struct {
 	symbol     string
 	instrument string
 	importer   imports.Importer
+	database   bool
 }
 
 type importRun struct {
@@ -105,6 +106,7 @@ type importRun struct {
 	factory    *imports.Factory
 	dictionary *symbols.Database
 	tasks      map[string]importTask
+	databases  bool
 	database   config.Database
 	ring       *importRing
 	pipe       *importPipe
@@ -180,7 +182,7 @@ func (self *Catalog) internalStartImport(request ImportRequest, factory *imports
 	run := &importRun{catalog: self, job: job, kind: request.Kind, provider: provider,
 		auto: request.Auto, separate: request.Separate, started: time.Now(),
 		targets: make(map[string]string), factory: factory, dictionary: dictionary, tasks: tasks,
-		database: database, ring: makeImportRing()}
+		databases: hasDatabases(tasks), database: database, ring: makeImportRing()}
 	self.running.Add(1)
 	go func() {
 		defer self.running.Done()
@@ -271,23 +273,34 @@ func makeTasks(groups []ImportGroup, factory *imports.Factory) (map[string]impor
 				return nil, fmt.Errorf("failed to check provider of group %v: %w", index+1, err)
 			}
 		}
-		importer, err := factory.Find(group.Format, group.Version)
-		if err != nil {
-			return nil, fmt.Errorf("failed to find importer of group %v: %w: %w", index+1,
-				ErrInvalidName, err)
+		var importer imports.Importer
+		if group.Format != DatabaseFormat {
+			if importer, err = factory.Find(group.Format, group.Version); err != nil {
+				return nil, fmt.Errorf("failed to find importer of group %v: %w: %w", index+1,
+					ErrInvalidName, err)
+			}
 		}
 		for _, file := range group.Files {
 			if _, ok := result[file]; ok {
 				return nil, fmt.Errorf("%w: file '%v' is in several groups", ErrInvalidName, file)
 			}
 			result[file] = importTask{provider: provider, symbol: symbol,
-				instrument: group.Symbol, importer: importer}
+				instrument: group.Symbol, importer: importer, database: importer == nil}
 		}
 	}
 	if len(result) == 0 {
 		return nil, fmt.Errorf("%w: nothing to import", ErrInvalidName)
 	}
 	return result, nil
+}
+
+func hasDatabases(tasks map[string]importTask) bool {
+	for _, task := range tasks {
+		if task.database {
+			return true
+		}
+	}
+	return false
 }
 
 func (self *Job) Status() JobStatus {
@@ -318,6 +331,13 @@ func (self *Job) enter(provider, symbol string, importer imports.Importer) {
 	defer self.mutex.Unlock()
 	self.status.Active = JobEntry{Provider: provider, Symbol: symbol, Format: info.Format,
 		Title: info.Title, Data: imports.DataOf(importer)}
+}
+
+func (self *Job) enterDatabase(provider, symbol string, data quote.Data) {
+	self.mutex.Lock()
+	defer self.mutex.Unlock()
+	self.status.Active = JobEntry{Provider: provider, Symbol: symbol, Format: DatabaseFormat,
+		Title: DatabaseTitle, Data: data}
 }
 
 func (self *Job) advance(count int) {
@@ -410,14 +430,18 @@ func (self *Job) end(err error) {
 }
 
 func (self *importRun) run(ctx context.Context, root string) {
-	err := self.walk(ctx, root)
+	err := self.copyDatabases(ctx, root)
+	if err == nil && !isDatabaseConfig(root) {
+		err = self.walk(ctx, root)
+	}
 	self.closePipe()
 	self.job.end(err)
 }
 
+// NOTE: The files of a database are read through the database library, never as files.
 func (self *importRun) walk(ctx context.Context, root string) error {
 	base := sourceBase(root)
-	return walker.Walk(root, func(file *walker.File) error {
+	return walker.WalkSkipping(root, func(file *walker.File) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		} else if self.acceptFunc != nil && !self.acceptFunc(file.Path) {
@@ -429,7 +453,7 @@ func (self *importRun) walk(ctx context.Context, root string) error {
 			if task, ok = self.detect(file, sourcePath(base, file.Path)); !ok {
 				return nil
 			}
-		} else if !ok {
+		} else if !ok || task.database {
 			return nil
 		} else {
 			self.job.begin(file.Path, false)
@@ -448,7 +472,7 @@ func (self *importRun) walk(ctx context.Context, root string) error {
 		self.job.finish(file.Path, task.provider, symbol, imports.DataOf(task.importer), count,
 			err)
 		return nil
-	})
+	}, IsDatabase)
 }
 
 func (self *importRun) detect(file *walker.File, source string) (importTask, bool) {

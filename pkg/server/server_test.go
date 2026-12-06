@@ -27,6 +27,7 @@ import (
 	"orion.io/tools/metabox/pkg/log"
 	imports "orion.io/tools/metabox/pkg/market/import"
 	"orion.io/tools/metabox/pkg/market/import/download"
+	"orion.io/tools/metabox/pkg/market/import/providers"
 	"orion.io/tools/metabox/pkg/market/import/providers/histdata"
 	"orion.io/tools/metabox/pkg/market/import/symbols"
 	"orion.io/tools/metabox/pkg/market/quote"
@@ -85,6 +86,25 @@ func makeTerminals(t *testing.T, library *catalog.Catalog) *desk.Manager {
 		require.NoError(t, terminals.Close())
 	})
 	return terminals
+}
+
+func waitImport(t *testing.T, url, request string) catalog.JobStatus {
+	status, body := doRequest(t, "POST", url+"/api/import/run", request)
+	require.Equal(t, http.StatusAccepted, status)
+	var result catalog.JobStatus
+	require.NoError(t, json.Unmarshal([]byte(body), &result))
+	jobURL := url + "/api/import/jobs/" + strconv.Itoa(result.ID)
+	for range 500 {
+		status, body = doRequest(t, "GET", jobURL, "")
+		require.Equal(t, http.StatusOK, status)
+		if require.NoError(t, json.Unmarshal([]byte(body), &result)); result.State !=
+			catalog.JobRunning {
+			return result
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	require.Fail(t, "import did not finish")
+	return result
 }
 
 func TestNewHandler_About(t *testing.T) {
@@ -819,6 +839,65 @@ func TestNewHandler_Import(t *testing.T) {
 		require.Contains(t, body, `"count":2`)
 		require.DirExists(t, filepath.Join(root, catalog.RemovedFolder, catalog.KindTest, "mt5",
 			"eurusd"))
+	}
+}
+
+func TestNewHandler_ImportDatabase(t *testing.T) {
+	source := catalog.NewCatalog(t.TempDir())
+	_, err := source.CreateProvider(catalog.KindTest, "mt5")
+	require.NoError(t, err)
+	importer, err := providers.NewFactory().Find(quote.FormatMetaTrader5, quote.VersionV1)
+	require.NoError(t, err)
+	_, _, err = source.ImportSymbol(catalog.KindTest, "mt5", "eurusd", "ticks.csv", importer,
+		strings.NewReader(ticks))
+	require.NoError(t, err)
+	source.Free()
+	root := source.Root()
+	library := catalog.NewCatalog(t.TempDir())
+	defer library.Free()
+	server := httptest.NewServer(NewHandler(library, makeDictionary(t), makeTerminals(t, library)))
+	defer server.Close()
+	{
+		status, body := doRequest(t, "GET", server.URL+"/api/files?path="+
+			filepath.Join(root, catalog.KindTest, "mt5"), "")
+		require.Equal(t, http.StatusOK, status)
+		var folder folderRecord
+		require.NoError(t, json.Unmarshal([]byte(body), &folder))
+		require.Len(t, folder.Entries, 1)
+		require.True(t, folder.Entries[0].Database)
+		status, body = doRequest(t, "GET", server.URL+"/api/files?path="+root, "")
+		require.Equal(t, http.StatusOK, status)
+		require.NotContains(t, body, `"database"`)
+	}
+	{
+		status, body := doRequest(t, "POST", server.URL+"/api/import/scan",
+			`{"kind":"test","path":`+strconv.Quote(root)+`}`)
+		require.Equal(t, http.StatusOK, status)
+		var plan catalog.Plan
+		require.NoError(t, json.Unmarshal([]byte(body), &plan))
+		require.Equal(t, 1, plan.Databases)
+		require.Len(t, plan.Groups, 1)
+		require.Equal(t, "EURUSD", plan.Groups[0].Symbol)
+		require.Equal(t, catalog.DatabaseFormat, plan.Groups[0].Format)
+		require.Equal(t, []catalog.PlanFile{{Path: "test/mt5/eurusd",
+			Size: plan.Groups[0].Size}}, plan.Groups[0].Files)
+	}
+	{
+		job := waitImport(t, server.URL, `{"kind":"test","root":`+strconv.Quote(root)+
+			`,"groups":[{"provider":"mt5","symbol":"EURUSD","format":"series","version":"v5",`+
+			`"files":["test/mt5/eurusd"]}]}`)
+		require.Equal(t, catalog.JobDone, job.State)
+		require.Equal(t, []string{"EURUSD"}, job.Symbols)
+		require.Equal(t, int64(2), job.Ticks)
+		job = waitImport(t, server.URL, `{"kind":"test","auto":true,"root":`+
+			strconv.Quote(filepath.Join(root, catalog.KindTest, "mt5", "eurusd",
+				series.ConfigName))+`}`)
+		require.Equal(t, catalog.JobDone, job.State)
+		require.Equal(t, []string{"EURUSD"}, job.Symbols)
+		status, body := doRequest(t, "GET", server.URL+"/api/test/providers/mt5/symbols/EURUSD",
+			"")
+		require.Equal(t, http.StatusOK, status)
+		require.Contains(t, body, `"count":2`)
 	}
 }
 

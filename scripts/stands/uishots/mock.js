@@ -316,6 +316,37 @@ function planFor(provider) {
     groups: PLAN.groups.map((group) => Object.assign({}, group, { provider })) });
 }
 
+// NOTE: The data folder of another computer: every database brings its provider, symbol and timeframe.
+function databaseGroup(provider, symbol, category, data, timeframe, path, size) {
+  return { provider, symbol, category, title: 'MetaBox database', format: 'series', version: 'v5', data, timeframe,
+    size, score: 100, alternatives: [], files: [{ path, size }] };
+}
+
+const DATABASE_PLAN = { root: '/media/backup/metabox/data', provider: '', files: 0, databases: 6, size: 6234567890,
+  symbols: [], stored: PLAN_STORED,
+  groups: [
+    databaseGroup('histdata', 'EURUSD', 'currency', 'ticks', '', 'test/histdata/eurusd', 3123456789),
+    databaseGroup('histdata', 'EURUSD', 'currency', 'candles', 'm1', 'test/histdata/eurusd.m1', 123456789),
+    databaseGroup('histdata', 'EURUSD@20261127', 'currency', 'ticks', '', 'test/histdata/eurusd@20261127',
+      1023456789),
+    databaseGroup('dukascopy', 'XAUUSD', 'metal', 'ticks', '', 'test/dukascopy/xauusd', 1823456789),
+  ],
+  skipped: [{ path: 'test/histdata/gbpusd', size: 123456789, reason: 'format 4, MetaBox reads format 5' },
+    { path: 'test/usdjpy', size: 23456789, reason: 'provider of the database is not known' }] };
+
+function databaseJob() {
+  const entry = (provider, symbol, data, records) => ({ provider, symbol, format: 'series',
+    title: 'MetaBox database', data, files: 1, failed: 0, records });
+  return { id: 1, state: 'done', files: 6, done: 6, skipped: 2, failed: 0, bytes: 6087654321, ticks: 254345678,
+    candles: 2345678, providers: ['histdata', 'dukascopy'], symbols: ['EURUSD', 'EURUSD.m1', 'EURUSD@20261127',
+      'XAUUSD'], current: '', active: { provider: '', symbol: '', format: '', title: '', data: '', files: 0,
+      failed: 0, records: 0 },
+    entries: [entry('histdata', 'EURUSD', 'ticks', 130123456), entry('histdata', 'EURUSD.m1', 'candles', 2345678),
+      entry('histdata', 'EURUSD@20261127', 'ticks', 42345678), entry('dukascopy', 'XAUUSD', 'ticks', 81876544)],
+    errors: [], replaced: [], ignored: ['test/histdata/gbpusd: format 4, MetaBox reads format 5',
+      'test/usdjpy: provider of the database is not known'], error: '' };
+}
+
 function jobStatus(state) {
   return { id: 1, state, files: 214, done: state === 'running' ? 87 : 214, skipped: 2, failed: 1,
     bytes: state === 'running' ? 7423456789 : 18234567890, ticks: state === 'running' ? 412345678 : 1012345678,
@@ -2471,6 +2502,6 @@ function respond(method, url, overrides, delivered, body) {
   return { status: UNKNOWN_STATUS, json: { error: `no mock for ${key}` } };
 }
 
-module.exports = { respond, SYNAPSE_MA_CROSS, SYNAPSE_STANDARD_MINIMAX, UNKNOWN_STATUS, benchmarkStatus, jobStatus, webStatus, emulator, demoTerminals, metatraderTerminals, metatraderMonitor, bench, broke, stopped, pair, waiting, schemePanes, plots, SYNAPSE_WAVES_PANE, SYNAPSE_FOURIER_FILTER, spectra, planFor,
+module.exports = { respond, DATABASE_PLAN, databaseJob, SYNAPSE_MA_CROSS, SYNAPSE_STANDARD_MINIMAX, UNKNOWN_STATUS, benchmarkStatus, jobStatus, webStatus, emulator, demoTerminals, metatraderTerminals, metatraderMonitor, bench, broke, stopped, pair, waiting, schemePanes, plots, SYNAPSE_WAVES_PANE, SYNAPSE_FOURIER_FILTER, spectra, planFor,
   schemeRobot, schemeState, stateOf, parseScheme,
   MESSAGES, PROVIDERS, PLAN, SETTINGS };

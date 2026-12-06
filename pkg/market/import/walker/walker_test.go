@@ -94,6 +94,51 @@ func collect(t *testing.T, root string) map[string]string {
 	return result
 }
 
+func TestWalkSkipping_Folders(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"eurusd/plain.csv", "base/series.toml", "base/00000001",
+		"deep/inner/base/series.toml", "deep/inner/data.csv"} {
+		require.NoError(t, os.MkdirAll(filepath.Join(root, filepath.Dir(name)), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(root, name), []byte(name), 0o644))
+	}
+	skipped := []string{}
+	skipFunc := func(directory string) bool {
+		_, err := os.Stat(filepath.Join(directory, "series.toml"))
+		if err == nil {
+			skipped = append(skipped, directory)
+		}
+		return err == nil
+	}
+	{
+		files := []string{}
+		require.NoError(t, WalkSkipping(root, func(file *File) error {
+			files = append(files, file.Path)
+			return nil
+		}, skipFunc))
+		require.Equal(t, []string{"deep/inner/data.csv", "eurusd/plain.csv"}, files)
+		require.Equal(t, []string{filepath.Join(root, "base"),
+			filepath.Join(root, "deep", "inner", "base")}, skipped)
+	}
+	{
+		count := 0
+		require.NoError(t, WalkSkipping(filepath.Join(root, "base"), func(file *File) error {
+			count++
+			return nil
+		}, skipFunc))
+		require.Zero(t, count)
+		require.NoError(t, WalkSkipping(filepath.Join(root, "eurusd", "plain.csv"),
+			func(file *File) error {
+				count++
+				return nil
+			}, skipFunc))
+		require.Equal(t, 1, count)
+		require.ErrorContains(t, WalkSkipping(filepath.Join(root, "missing"),
+			func(file *File) error {
+				return nil
+			}, skipFunc), "walker.WalkSkipping failed")
+	}
+}
+
 func TestWalk_Directory(t *testing.T) {
 	root := t.TempDir()
 	inner := makeZip(t, map[string]string{"b.csv": "zip b", "a.csv": "zip a", "dir/": ""},

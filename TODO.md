@@ -6,6 +6,29 @@ The running plan of the current work: every request and every remark found
 on the way goes here first. Done items stay until the next commit, then
 move to the sections below.
 
+### Now: import of our own databases from a folder (2026-12-06)
+
+Asked (2026-12-06 12:47): open an existing folder, read our own databases there and import them.
+12:59: the card File takes `series.toml` and imports the database of its folder.
+
+- [x] Cause: a folder walk read the files of a database (`series.toml`, `00000001`, …) as files
+      of quotes and skipped them all as unknown.
+- [x] `pkg/catalog/databases.go`: find databases (`series.toml`), plan groups of format
+      `series`, read them read-only through `go-series`, write through the import pipe; merge
+      into an existing symbol or a separate `@date` database; provider from the dialog, then
+      `series.toml`, then the parent folder.
+- [x] `walker.WalkSkipping`: folders of databases stay out of the walk of files.
+- [x] Dialog: hints of File and Folder, the plan counts databases, names with `@date` are
+      valid, the path list marks a database; uishots scenes `dialog-disk-databases`,
+      `dialog-disk-series-file`, `dialog-disk-databases-done`.
+- [x] Tests: `TestScan_Databases`, `TestStartImport_Databases`,
+      `TestNewHandler_ImportDatabase`, `TestWalkSkipping_Folders`.
+- [ ] Remark: databases inside archives (zip of a data folder) are not read.
+- [ ] Remark: the read-only open writes `series.lock`: a database on a read-only disk or share
+      fails to open. Needs a lock-free read mode in `go-series`.
+- [ ] Remark: the kind is the one of the dialog; `realtime` databases of another computer
+      become test data. Not checked with a real data folder of another computer.
+
 ### Now: every package of the build in one list (2026-12-06)
 
 Asked (2026-12-06 09:23): a file `docs/prerequisites.txt` with every package that has to be

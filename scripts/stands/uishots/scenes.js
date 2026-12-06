@@ -1969,6 +1969,17 @@ const scenes = [
     run: steps(disk('Folder', '/home/user/quotes', 'dukascopy'), scanDisk) },
   { group: 'Dialogs', name: 'dialog-disk-plan-separate', title: 'Import test data: preview without merging',
     run: steps(disk('Folder', '/home/user/quotes'), (page) => page.locator('#disk-separate').check(), scanDisk) },
+  { group: 'Dialogs', name: 'dialog-disk-databases', title: 'Import test data: preview of MetaBox databases',
+    mock: { 'POST /api/import/scan$': mock.DATABASE_PLAN },
+    run: steps(disk('Folder', '/media/backup/metabox/data'), scanDisk) },
+  { group: 'Dialogs', name: 'dialog-disk-series-file', title: 'Import test data: series.toml of one database',
+    run: disk('File', '/media/backup/metabox/data/test/histdata/eurusd/series.toml') },
+  { group: 'Dialogs', name: 'dialog-disk-databases-done', title: 'Import test data: MetaBox databases imported',
+    mock: { 'POST /api/import/scan$': mock.DATABASE_PLAN, 'GET /api/import/jobs/1$': mock.databaseJob() },
+    run: steps(disk('Folder', '/media/backup/metabox/data'), scanDisk, async (page) => {
+      await page.locator('#disk-run').click();
+      await page.waitForFunction(() => /^done/i.test(document.getElementById('disk-status').textContent));
+    }) },
   { group: 'Dialogs', name: 'dialog-disk-progress', title: 'Import test data: running', run: steps(disk('Folder',
     '/home/user/quotes'), async (page) => {
     await page.locator('#disk-scan').click();

@@ -1185,7 +1185,7 @@ dialog input[type="file"]::file-selector-button {
 }
 
 .disk-groups input[type="text"] {
-  width: 120px;
+  width: 132px;
 }
 
 .disk-target.disk-existing {

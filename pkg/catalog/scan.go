@@ -45,15 +45,16 @@ type SkippedFile struct {
 }
 
 type Plan struct {
-	Kind     string              `json:"kind"`
-	Provider string              `json:"provider"`
-	Root     string              `json:"root"`
-	Symbols  []string            `json:"symbols"`
-	Stored   map[string][]string `json:"stored"`
-	Groups   []PlanGroup         `json:"groups"`
-	Skipped  []SkippedFile       `json:"skipped"`
-	Files    int                 `json:"files"`
-	Size     int64               `json:"size"`
+	Kind      string              `json:"kind"`
+	Provider  string              `json:"provider"`
+	Root      string              `json:"root"`
+	Symbols   []string            `json:"symbols"`
+	Stored    map[string][]string `json:"stored"`
+	Groups    []PlanGroup         `json:"groups"`
+	Skipped   []SkippedFile       `json:"skipped"`
+	Files     int                 `json:"files"`
+	Databases int                 `json:"databases"`
+	Size      int64               `json:"size"`
 }
 
 type symbolGuess struct {
@@ -104,12 +105,21 @@ func (self *Catalog) internalScan(ctx context.Context, kind, provider, root stri
 	if name != "" {
 		result.Symbols = builder.stored(name)
 	}
-	if err = walker.Walk(result.Root, func(file *walker.File) error {
+	databases, err := self.findDatabases(ctx, result.Root)
+	if err != nil {
+		return Plan{}, fmt.Errorf("failed to find databases in '%v': %w", result.Root, err)
+	}
+	for _, source := range databases {
+		builder.addDatabase(source)
+	}
+	if isDatabaseConfig(result.Root) {
+		return result, nil
+	} else if err = walker.WalkSkipping(result.Root, func(file *walker.File) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		return builder.add(file)
-	}); err != nil {
+	}, IsDatabase); err != nil {
 		return Plan{}, fmt.Errorf("failed to scan '%v': %w", result.Root, err)
 	}
 	return result, nil
