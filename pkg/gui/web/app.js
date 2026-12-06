@@ -248,6 +248,25 @@ function log(text, level, origin) {
   eachView("output", (view) => view.render());
 }
 
+// NOTE: An error of the window goes to the log file too: the desktop window has no console. A
+// failure while the error is written is dropped, so that it cannot raise the next error.
+function logWindowError(text) {
+  try {
+    log(`Window error: ${text}`, "error");
+  } catch (failure) {
+    return;
+  }
+}
+
+window.addEventListener("error", (event) => {
+  const where = event.filename ? ` (${event.filename}:${event.lineno}:${event.colno})` : "";
+  logWindowError(event.error && event.error.stack ? `${event.error.stack}${where}` : `${event.message}${where}`);
+});
+window.addEventListener("unhandledrejection", (event) => {
+  const reason = event.reason;
+  logWindowError(reason && reason.stack ? reason.stack : String(reason));
+});
+
 function eachView(name, callback) {
   for (const view of views.values()) {
     if (view.name === name) {

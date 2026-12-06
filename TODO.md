@@ -16,7 +16,12 @@ of these files a click on the symbol opens no chart.
       absolute times, not over the stored deltas (USDJPY 2019.12: all days). Both are accepted;
       the times are summed up in place while checking.
 - [x] USDJPY 2011.12, 2014.06, 2019.12, 2026.12 read: 77.7, 101.8, 109.5, 159.6 yen.
-- [ ] A click on an imported symbol opens no chart: being reproduced.
+- [ ] A click on an imported symbol opens no chart. Not reproduced with the browser (server,
+      import of USDJPY, click on the row: chart in 0.3 s). In the window of the user no chart
+      logs anything since 19:55, EURUSD too. Errors of the window now go to `metabox.log`
+      (`window` error and `unhandledrejection` in `app.js`): the next click shows the cause.
+- [ ] Remark: `ticks.dat` in every `ticks/<symbol>` folder is another MT5 file (header 0x1FC,
+      MetaQuotes copyright): skipped as unknown.
 
 ### Now: packed history of MetaTrader 5, hcs files (2026-12-06)
 
