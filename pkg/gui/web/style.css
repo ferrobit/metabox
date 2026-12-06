@@ -679,7 +679,7 @@ button.data-stat.active {
 
 .output-time {
   color: var(--muted);
-  margin-right: var(--space-12);
+  margin-right: var(--space-4);
 }
 
 /* The empty editor area: the sign of the program pressed into the background and the commands to

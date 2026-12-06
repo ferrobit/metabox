@@ -97,7 +97,7 @@ async function reducedSeries(path) {
   if (!LITTLE_ENDIAN) {
     throw new Error("binary quotes need a little-endian browser");
   }
-  const response = await fetch(path);
+  const response = await watchRequest("GET", path, () => fetch(path));
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));
     throw new Error(data.error || response.statusText);

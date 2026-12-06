@@ -38,6 +38,7 @@ const DEFAULT_LIGHT_THEME = "themeModernLight";
 const SIDEBAR_WIDTH = 304;
 const PANEL_HEIGHT = 232;
 const LOG_LIMIT = 500;
+const SLOW_REQUEST = 15000;
 const SIDE_PREFIX = "side:";
 const WATERMARK_COMMANDS = ["view.palette", "view.home", "file.importDisk", "trade.newOrder", "view.sidebar",
   "view.panel"];
@@ -148,6 +149,23 @@ function iconButton(icon, title, action) {
   return button;
 }
 
+// NOTE: A request that hangs logs nothing by itself: after SLOW_REQUEST milliseconds it is named
+// in the log, and so is its late answer, so that a stuck server shows up in metabox.log.
+async function watchRequest(method, path, request) {
+  const started = Date.now();
+  const timer = setTimeout(() => log(`${method} ${path}: no answer for ${SLOW_REQUEST / 1000} s`, "error"),
+    SLOW_REQUEST);
+  try {
+    return await request();
+  } finally {
+    clearTimeout(timer);
+    const spent = Date.now() - started;
+    if (spent >= SLOW_REQUEST) {
+      log(`${method} ${path}: answered after ${(spent / 1000).toFixed(1)} s`);
+    }
+  }
+}
+
 async function api(method, path, body, contentType) {
   if (desk.handles(path)) {
     return desk.request(method, path);
@@ -157,7 +175,7 @@ async function api(method, path, body, contentType) {
     options.body = body;
     options.headers["Content-Type"] = contentType || "application/json";
   }
-  const response = await fetch(path, options);
+  const response = await watchRequest(method, path, () => fetch(path, options));
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
     throw new Error(data.error || response.statusText);
@@ -210,7 +228,7 @@ async function apiSeries(path) {
   } else if (!LITTLE_ENDIAN) {
     throw new Error("binary quotes need a little-endian browser");
   }
-  const response = await fetch(path);
+  const response = await watchRequest("GET", path, () => fetch(path));
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));
     throw new Error(data.error || response.statusText);
@@ -1580,14 +1598,24 @@ class OutputView {
     this.element = element("div", "view output");
     this.list = element("div", "output-list");
     this.element.append(this.list);
-    this.element.addEventListener("contextmenu", (event) => menus.context(event, () => [
-      { label: "Clear Output", action: () => {
-        state.logs = [];
-        eachView("output", (view) => view.render());
-      } },
-      "-",
-      ...panelLayoutItems(dock.getPanel(this.id)),
-    ]));
+    this.element.addEventListener("contextmenu", (event) => {
+      const row = event.target.closest(".output-line");
+      const selected = this.selectedText();
+      menus.context(event, () => [
+        { label: "Copy", shortcut: "Ctrl+C", disabled: selected === "",
+          action: () => this.copy(selected) },
+        { label: "Copy Line", disabled: !row, action: () => this.copy(row.textContent) },
+        { label: "Copy All", disabled: state.logs.length === 0,
+          action: () => this.copy(state.logs.map((line) => `${line.time} ${line.text}`).join("\n")) },
+        "-",
+        { label: "Clear Output", action: () => {
+          state.logs = [];
+          eachView("output", (view) => view.render());
+        } },
+        "-",
+        ...panelLayoutItems(dock.getPanel(this.id)),
+      ]);
+    });
   }
 
   init(parameters) {
@@ -1600,11 +1628,34 @@ class OutputView {
     const fragment = document.createDocumentFragment();
     for (const line of state.logs) {
       const row = element("div", `output-line ${line.level}`);
-      row.append(element("span", "output-time", line.time), element("span", "", line.text));
+      row.append(element("span", "output-time", line.time), " ", element("span", "", line.text));
       fragment.append(row);
     }
     this.list.replaceChildren(fragment);
     this.list.scrollTop = this.list.scrollHeight;
+  }
+
+  selectedText() {
+    const selection = this.element.ownerDocument.getSelection();
+    if (!selection || selection.isCollapsed || !this.list.contains(selection.anchorNode) ||
+        !this.list.contains(selection.focusNode)) {
+      return "";
+    }
+    return selection.toString();
+  }
+
+  // NOTE: The copied text is not repeated in the log: it may be the whole output. The clipboard of
+  // the window of the view is taken, because a popped out view has its own focused document.
+  copy(text) {
+    const clipboard = this.element.ownerDocument.defaultView.navigator.clipboard;
+    const count = text.split("\n").length;
+    const lines = count === 1 ? "1 line" : `${count} lines`;
+    if (!clipboard) {
+      log("Clipboard is not available.", "error");
+      return;
+    }
+    clipboard.writeText(text).then(() => log(`Copied ${lines} of the output.`),
+      (error) => log(`Clipboard is not available: ${error.message}`, "error"));
   }
 
   dispose() {

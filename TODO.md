@@ -6,6 +6,23 @@ The running plan of the current work: every request and every remark found
 on the way goes here first. Done items stay until the next commit, then
 move to the sections below.
 
+### Now: copy from the Output panel (2026-12-06)
+
+Asked (2026-12-06 21:17 local): copy in the context menu of Output; later copy in every place
+with text input, as a task of its own.
+
+- [x] Output: Copy (the selected text, Ctrl+C), Copy Line (the line under the mouse), Copy All;
+      a line is copied as "time text". The log says only how many lines were copied.
+- [x] Checked in headless Chrome: items off without a selection, a line or lines; texts of
+      Copy, Copy Line and Copy All in the clipboard.
+
+### Next: Cut, Copy, Paste in the context menu of every text field (2026-12-06)
+
+Asked (2026-12-06 21:17 local) as a task of its own, after Output.
+
+- [ ] Inputs, text areas, editors of the dialogs and views: Cut, Copy, Paste, Select All in
+      the context menu; the text views (journal, Help samples, messages): Copy and Copy All.
+
 ### Now: tick files that failed CRC32, charts of imported MT5 symbols (2026-12-06)
 
 Asked (2026-12-06 19:5x local): the folders `ticks/EURUSD`, `NZDUSD`, `USDJPY` of the terminal
@@ -16,10 +33,12 @@ of these files a click on the symbol opens no chart.
       absolute times, not over the stored deltas (USDJPY 2019.12: all days). Both are accepted;
       the times are summed up in place while checking.
 - [x] USDJPY 2011.12, 2014.06, 2019.12, 2026.12 read: 77.7, 101.8, 109.5, 159.6 yen.
-- [ ] A click on an imported symbol opens no chart. Not reproduced with the browser (server,
-      import of USDJPY, click on the row: chart in 0.3 s). In the window of the user no chart
-      logs anything since 19:55, EURUSD too. Errors of the window now go to `metabox.log`
-      (`window` error and `unhandledrejection` in `app.js`): the next click shows the cause.
+- [x] A click on an imported symbol opens no chart. Errors of the window now go to
+      `metabox.log` (`window` error and `unhandledrejection` in `app.js`); the log of the user
+      showed the cause: `desk.bench` (`desk.js`) read `settings.sources` of a MetaTrader
+      terminal that has none, and the chart panel failed. Fixed by the task about scheme robots.
+- [x] A request of the window without an answer for 15 s is logged, and so is its late answer
+      (`watchRequest` in `app.js`, `series.js`).
 - [ ] Remark: `ticks.dat` in every `ticks/<symbol>` folder is another MT5 file (header 0x1FC,
       MetaQuotes copyright): skipped as unknown.
 
