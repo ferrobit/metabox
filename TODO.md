@@ -52,7 +52,7 @@ GitHub.
 - [x] `README.md`: one page: what MetaBox is, five features, the make commands, links to `docs/`.
 - [x] `docs/assets/social-preview.png`: 1280x640, 290 KB: the name, one line about the program,
       the desk (scene `main-desk`) and a scheme (scene `scheme-page`) shot by
-      `scripts/uishots.js`; it is also the picture at the top of the README.
+      `scripts/stands/uishots.js`; it is also the picture at the top of the README.
 - [ ] Remark: the picture is put together by hand (an HTML page over two shots of the stand);
       after a big change of the interface it has to be redrawn, a `make` target could do it.
 - [ ] Remark: GitHub takes the picture only by hand: Settings, Social preview, Edit.
@@ -176,7 +176,7 @@ that one sees where which data is".
 - [x] Side view Inspector (`Ctrl+Alt+8`) at the right edge: the blocks of the scheme of the
       chart in front, their settings, inputs and outputs, read once a second. Stand: scenes
       `chart-inspector`, `-light`, `-block`, `-folded`, `-empty`.
-- [x] `scripts/deskcheck.js` runs robots of schemes (`--robots standard:noise-peaks`): no
+- [x] `scripts/stands/deskcheck.js` runs robots of schemes (`--robots standard:noise-peaks`): no
       input `lots` for them, a curve of a pane is not held against the prices.
 - [ ] Remark: the inspector shows values, it does not change them; a click on a block does
       not show it on the scheme page or on the chart yet.
@@ -321,7 +321,7 @@ begins. Then commit.
       samples only. The probe (a random walk through a sample, the miss by the time since the
       start, the shift by cross-correlation) is not a stand yet: it belongs in `scripts/` or
       behind a switch of `go test`.
-- [ ] Remark: `node scripts/deskcheck.js` with all robots stops on main too: it gives
+- [ ] Remark: `node scripts/stands/deskcheck.js` with all robots stops on main too: it gives
       `lots=0.01` to every robot and `standard:ma-cross` has no inputs ("robot
       'standard:ma-cross' has no input 'lots'"); `--robots minimax,ma-cross` passes.
 
@@ -514,7 +514,7 @@ all windows are saved on close and come back with their content at start.
 - [x] Theme, title, window buttons, shortcuts and menus in the windows.
 - [x] Windows saved in the layout and restored at start with content;
       without window support they become floating groups.
-- [x] Stand: scripts/windowcheck.js.
+- [x] Stand: scripts/stands/windowcheck.js.
 - [ ] Windows (WebView2): popout.html in NewWindowRequested of
       gui_windows.c and docking on WM_EXITSIZEMOVE.
 - [ ] Check on the real KDE desktop of the user (X11 and XWayland).
@@ -721,7 +721,7 @@ Asked: do everything the review of the blocks proposed.
 
 - [x] Press and move on a menu, a tool or a window button of the own title
       bar drags the window; a plain click stays a click (Electron, WebKitGTK).
-- [x] Stand `scripts/dragcheck.js` (Electron under X11).
+- [x] Stand `scripts/stands/dragcheck.js` (Electron under X11).
 - [ ] Not checked: WebKitGTK window, KWin on the user's desktop.
 
 ### Now: Minimax as a scheme, lanes of long links, demo robots apart (2026-12-01)
@@ -1075,7 +1075,7 @@ Asked: do everything the review of the blocks proposed.
       wavelets waits very long. Warn in the dialog or in the journal.
 - [ ] Stand scene `chart-test-robot-waits`: the mocked pane still shows a
       picked period although the robot waits for a dip.
-- [ ] `scripts/deskcheck.js`, `scripts/uishots/mock.js` have a few lines
+- [ ] `scripts/stands/deskcheck.js`, `scripts/stands/uishots/mock.js` have a few lines
       longer than 120 characters from before.
 - [ ] The still panes and the shaded window are checked in Chromium of the
       stands only, not in WebKitGTK and Electron.

@@ -2243,12 +2243,12 @@ const SYNAPSE_STANDARD_MINIMAX = {
 };
 
 // NOTE: The scheme of the sample file, as the server reads it.
-const SYNAPSE_FOURIER_FILTER = JSON.parse(require('fs').readFileSync(require('path').join(__dirname, '..', '..',
+const SYNAPSE_FOURIER_FILTER = JSON.parse(require('fs').readFileSync(require('path').join(__dirname, '..', '..', '..',
   'docs', 'scheme_samples', 'fourier-filter.msh'), 'utf8'));
 
 // NOTE: The test schemes are the files of docs/scheme_samples: pkg/synapse/standard names each after its file
 // ("fourier-filter.msh" is "Fourier Filter") and tells it by its blocks and its file.
-const SAMPLES_FOLDER = require('path').join(__dirname, '..', '..', 'docs', 'scheme_samples');
+const SAMPLES_FOLDER = require('path').join(__dirname, '..', '..', '..', 'docs', 'scheme_samples');
 const SYNAPSE_TESTS = require('fs').readdirSync(SAMPLES_FOLDER).filter((file) => file.endsWith('.msh')).sort()
   .map((file) => {
     const key = file.slice(0, -'.msh'.length);

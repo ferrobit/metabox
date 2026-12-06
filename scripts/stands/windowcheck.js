@@ -2,10 +2,10 @@
 
 // Stand: windows of dock groups in the Electron window (pkg/gui/web/popouts.js, pkg/gui/electron/main.js).
 // Run under X11 (Xvfb + a window manager is enough) with xdotool installed:
-//   Xvfb :99 -screen 0 2560x1600x24 & DISPLAY=:99 openbox & DISPLAY=:99 node scripts/windowcheck.js
+//   Xvfb :99 -screen 0 2560x1600x24 & DISPLAY=:99 openbox & DISPLAY=:99 node scripts/stands/windowcheck.js
 // Electron: METABOX_ELECTRON or `electron` on PATH; METABOX_SCALE=1.25 runs with that scale factor;
 // --shots DIR writes a screenshot of the screen after every stage. The web UI is served from pkg/gui/web
-// with the mocked API of the screenshot stand (scripts/uishots/mock.js), the Go server is not needed.
+// with the mocked API of the screenshot stand (scripts/stands/uishots/mock.js), the Go server is not needed.
 // Checks: a tab dropped outside of the window gets a window of its own there; the window dragged by its
 // tab strip over the main window docks its tab into the group under the cursor (middle: among the tabs,
 // edge: next to the group); Ctrl held keeps it floating; a window dropped on another window joins it;
@@ -20,7 +20,7 @@ const path = require("node:path");
 const { _electron } = require("playwright");
 const mock = require("./uishots/mock");
 
-const root = path.join(__dirname, "..");
+const root = path.join(__dirname, "..", "..");
 const web = path.join(root, "pkg/gui/web");
 const shell = path.join(root, "pkg/gui/electron");
 const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml",

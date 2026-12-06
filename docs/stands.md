@@ -1,32 +1,34 @@
 # Stands
 
-A stand is a saved check, reproduction or measurement in `scripts/`. The rules for stands are in
-`AGENTS.md` ("Stands").
+A stand is a saved check, reproduction or measurement in `scripts/stands/`. The rules for stands
+are in `AGENTS.md` ("Stands").
 
 ## The stands
 
-- `scripts/uishots.js`: every screen of the UI with a mocked API, scenes in
-  `scripts/uishots/scenes.js`, mocks in `scripts/uishots/mock.js`, `make shots`. It shoots into
-  `/tmp/metabox-ui/shots` and builds a gallery there (`index.html`). Shoot a set before the change
-  with `--tag before`; keys 1-9 in the gallery switch between the sets.
-  `node scripts/uishots.js <filter>` shoots some scenes, `--serve` opens the UI with mocked data.
-- `scripts/deskcheck.js`: robots, replay and chart on the real server, `make deskcheck` (below).
-- `scripts/uiaudit.js`: prints the heights, paddings, radii and font sizes of the controls.
-- `scripts/dragcheck.js`: drag of the window by its title bar (X11, xdotool, Electron).
-- `scripts/windowcheck.js`: windows of dock groups: tear-off, docking, restore (X11, xdotool,
+- `scripts/stands/uishots.js`: every screen of the UI with a mocked API, scenes in
+  `scripts/stands/uishots/scenes.js`, mocks in `scripts/stands/uishots/mock.js`, `make shots`.
+  It shoots into `/tmp/metabox-ui/shots` and builds a gallery there (`index.html`). Shoot a set
+  before the change with `--tag before`; keys 1-9 in the gallery switch between the sets.
+  `node scripts/stands/uishots.js <filter>` shoots some scenes, `--serve` opens the UI with
+  mocked data.
+- `scripts/stands/deskcheck.js`: robots, replay and chart on the real server, `make deskcheck`
+  (below).
+- `scripts/stands/uiaudit.js`: prints the heights, paddings, radii and font sizes of the controls.
+- `scripts/stands/dragcheck.js`: drag of the window by its title bar (X11, xdotool, Electron).
+- `scripts/stands/windowcheck.js`: windows of dock groups: tear-off, docking, restore (X11, xdotool,
   Electron).
 - The Go tests and benchmarks: `make test`, `make stress`, `make profile`.
 - `make textwidth`: no line of a Markdown file is longer than 100 characters.
 
 ## Check stand of the robots
 
-`scripts/deskcheck.js` is the repeatable check of robots on the real server; run it after every
-change of a robot, of `pkg/desk`, of `/api/desk` or of the robot lines on the chart, before
-reporting the change.
+`scripts/stands/deskcheck.js` is the repeatable check of robots on the real server; run it after
+every change of a robot, of `pkg/desk`, of `/api/desk` or of the robot lines on the chart,
+before reporting the change.
 
 - Build first: `go build -o /tmp/metabox ./cmd/metabox` (needs `pkg/gui/icon.png`), then
-  `node scripts/deskcheck.js --binary /tmp/metabox`. On the computer of the user `make deskcheck`
-  does both. Playwright is found as in `scripts/uishots.js`.
+  `node scripts/stands/deskcheck.js --binary /tmp/metabox`. On the computer of the user
+  `make deskcheck` does both. Playwright is found as in `scripts/stands/uishots.js`.
 - It starts the server on its own port (8820, `--address` of `metabox --serve`) with its own
   config folder under `/tmp/metabox-deskcheck` (`--work`), so a running metabox and the data of
   the user are not touched. Nothing is written into the source tree.
@@ -61,5 +63,5 @@ reporting the change.
 - A new robot needs no change of the stand. A new kind of thing a robot gives to the window
   gets its check in `run` or `shoot` of the script in the same change. The static look of the
   lines (two robots on one chart, the switch off) is in the scenes `chart-test-robots-two`,
-  `chart-test-robot-lines-off` of `scripts/uishots/scenes.js`.
+  `chart-test-robot-lines-off` of `scripts/stands/uishots/scenes.js`.
 - `docs/robots.md` tells how to change MA Cross and how to add a robot; keep it short and current.

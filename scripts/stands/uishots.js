@@ -1,15 +1,15 @@
 'use strict';
 
 // NOTE: Screenshot stand of the web UI. It loads pkg/gui/web/ in headless Chromium with a mocked API
-// (scripts/uishots/mock.js), shoots every scene of scripts/uishots/scenes.js in parallel and
+// (scripts/stands/uishots/mock.js), shoots every scene of scripts/stands/uishots/scenes.js in parallel and
 // writes PNG files, report.json and a gallery (index.html) outside of the source tree.
 //
-//   node scripts/uishots.js                     all scenes into /tmp/metabox-ui/shots/current
-//   node scripts/uishots.js settings dialog-    only scenes whose name contains a filter
-//   node scripts/uishots.js --tag before        another set, the gallery compares sets (keys 1-9)
-//   node scripts/uishots.js --watch main-       shoot again after every change in pkg/gui/web/
-//   node scripts/uishots.js --serve             the UI with mocked data at http://127.0.0.1:8810/
-//   node scripts/uishots.js --list              print scene names
+//   node scripts/stands/uishots.js                     all scenes into /tmp/metabox-ui/shots/current
+//   node scripts/stands/uishots.js settings dialog-    only scenes whose name contains a filter
+//   node scripts/stands/uishots.js --tag before        another set, the gallery compares sets (keys 1-9)
+//   node scripts/stands/uishots.js --watch main-       shoot again after every change in pkg/gui/web/
+//   node scripts/stands/uishots.js --serve             the UI with mocked data at http://127.0.0.1:8810/
+//   node scripts/stands/uishots.js --list              print scene names
 
 const fs = require('fs');
 const os = require('os');
@@ -32,7 +32,7 @@ const WATCH_DELAY = 200;
 const OVERFLOW_LIMIT = 6;
 const BAR_LIMIT = 0.5;
 const SERVE_PORT = 8810;
-const USAGE = `usage: node scripts/uishots.js [options] [filter ...]
+const USAGE = `usage: node scripts/stands/uishots.js [options] [filter ...]
   --list          print scene names and exit
   --tag NAME      name of the screenshot set (default: current)
   --out DIR       output folder (default: $OUT or ${path.join(os.tmpdir(), 'metabox-ui', 'shots')})
@@ -48,7 +48,7 @@ const USAGE = `usage: node scripts/uishots.js [options] [filter ...]
 
 function parseArguments(list) {
   const options = { tag: 'current', out: process.env.OUT || path.join(os.tmpdir(), 'metabox-ui', 'shots'),
-    root: path.join(__dirname, '..', 'pkg', 'gui', 'web'), size: [1400, 860], scale: 1, theme: '',
+    root: path.join(__dirname, '..', '..', 'pkg', 'gui', 'web'), size: [1400, 860], scale: 1, theme: '',
     jobs: Math.max(1, Math.min(os.cpus().length, 8)), port: 0, watch: false, open: false, list: false, serve: false,
     filters: [] };
   for (let index = 0; index < list.length; index++) {

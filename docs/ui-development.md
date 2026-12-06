@@ -241,7 +241,7 @@ Rules of the code:
   (`remoteSeries` in `desk.js`), and grows by the new records after every answer of the server
   (`SymbolView.extend`).
 - Test data is real already: `api("GET", "/api/...")` in `pkg/gui/web/app.js`. A new endpoint gets a
-  mock in `scripts/uishots/mock.js` in the same change.
+  mock in `scripts/stands/uishots/mock.js` in the same change.
 
 ## 7. The chart
 
@@ -420,14 +420,14 @@ go build ./web                             the embed list is complete
 make shots SHOTS="dialog settings"         shoot the scenes whose name has one of the words
 make shots SHOTS="keys"                    the keyboard: the editor of keys and the keys at work
 make shots                                 shoot everything
-node scripts/uiaudit.js                    heights, paddings, radii, font sizes of the controls
+node scripts/stands/uiaudit.js             heights, paddings, radii, font sizes of the controls
 ```
 
 - The stand serves `pkg/gui/web/` with a mocked API and a frozen demo desk, so the screenshots
   repeat. Output: `/tmp/metabox-ui/shots/<tag>/*.png`, the gallery
   `/tmp/metabox-ui/shots/index.html`.
 - Shoot `--tag before` first, then the default tag; keys 1–9 of the gallery switch the sets.
-- A new dialog, page, popover or state gets a scene in `scripts/uishots/scenes.js`:
+- A new dialog, page, popover or state gets a scene in `scripts/stands/uishots/scenes.js`:
 
   ```js
   { group: 'Dialogs', name: 'dialog-pause', title: 'Pause a robot', run: (page) =>
@@ -485,8 +485,8 @@ node scripts/uiaudit.js                    heights, paddings, radii, font sizes 
   Chromium (the stand) drops such bars, so only the program showed it. A box sized by script is
   `overflow: hidden`; a box as tall as its content (`.card-body`) scrolls sideways only
   (`overflow-x: auto; overflow-y: hidden`). A layout change of the window frame is looked at in
-  WebKitGTK too: MiniBrowser of `libwebkit2gtk-4.1-0` under Xvfb with `node scripts/uishots.js
-  --serve`.
+  WebKitGTK too: MiniBrowser of `libwebkit2gtk-4.1-0` under Xvfb with
+  `node scripts/stands/uishots.js --serve`.
 - An example of a file typed by hand into the UI. The examples of Help → Supported Import Formats
   are the files of `docs/tick_samples` and `docs/candle_samples`, the same ones the importers are
   tested with. `make samples` (`node scripts/websamples.js`) packs them into

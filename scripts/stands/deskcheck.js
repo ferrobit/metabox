@@ -8,11 +8,11 @@
 // terminals (POST /api/desk/demo) and checks that they play by the clock with their robots. Nothing is
 // written into the source tree and the config of the user is not touched.
 //
-//   node scripts/deskcheck.js                          every robot of the catalog on synthetic EURUSD ticks
-//   node scripts/deskcheck.js --robots minimax         only the named robots (a name twice: two instances)
-//   node scripts/deskcheck.js --input minimax.lots=0.01 --input ma-cross.fast=5
-//   node scripts/deskcheck.js --file ticks.csv --symbol GBPUSD     a tick file of MetaTrader 5 instead
-//   node scripts/deskcheck.js --keep                   leave the server running to look at it by hand
+//   node scripts/stands/deskcheck.js                          every robot of the catalog on synthetic EURUSD ticks
+//   node scripts/stands/deskcheck.js --robots minimax         only the named robots (a name twice: two instances)
+//   node scripts/stands/deskcheck.js --input minimax.lots=0.01 --input ma-cross.fast=5
+//   node scripts/stands/deskcheck.js --file ticks.csv --symbol GBPUSD     a tick file of MetaTrader 5 instead
+//   node scripts/stands/deskcheck.js --keep                   leave the server running to look at it by hand
 //
 // The exit code is 0 when every check passed, 1 when one failed, 2 when the stand could not run.
 
@@ -40,7 +40,7 @@ const DEBUG_DRAG = 120;
 const DEMO_TIMEOUT = 30000;
 const DEMO_LAG = 5 * 60000;
 const DEMO_WAIT = 4000;
-const USAGE = `usage: node scripts/deskcheck.js [options]
+const USAGE = `usage: node scripts/stands/deskcheck.js [options]
   --binary PATH     the built server (default: ../metabox-build/metabox, then ./metabox)
   --work DIR        scratch folder: config, data, log, screenshots (default: ${path.join(os.tmpdir(), 'metabox-deskcheck')})
   --port N          port of the server of the stand (default: ${DEFAULT_PORT})

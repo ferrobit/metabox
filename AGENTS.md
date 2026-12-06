@@ -38,7 +38,7 @@ Rules for agents. How things work: `docs/`.
 - Files and folders: system dialog only (`metaboxGui.chooseFile`, `chooseFolder`).
 - Panel DOM: `element.ownerDocument`, not `document`.
 - Before reporting: `make shots`. New screen, dialog or state: a scene in
-  `scripts/uishots/scenes.js`; new endpoint: a mock in `scripts/uishots/mock.js`.
+  `scripts/stands/uishots/scenes.js`; new endpoint: a mock in `scripts/stands/uishots/mock.js`.
 - Shown name `MetaBox`: `app.Name`, `APP_NAME`, never a literal. Files, ids, binary: `metabox`.
 
 ## Database
@@ -69,9 +69,9 @@ Rules for agents. How things work: `docs/`.
 
 ## Stands
 
-- A check needed twice becomes a stand in `scripts/` (scene, option or script) in the same
-  change; look for one first. It prints `ok`/`FAIL`, exits non-zero on a failure, writes outside
-  the tree. Tell the user how to run it. List: `docs/stands.md`.
+- A check needed twice becomes a stand in `scripts/stands/` (scene, option or script) in the
+  same change; look for one first. It prints `ok`/`FAIL`, exits non-zero on a failure, writes
+  outside the tree. Tell the user how to run it. List: `docs/stands.md`.
 
 ## User
 

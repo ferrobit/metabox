@@ -104,7 +104,7 @@ function chips(target, items, active, choose) {
 function render() {
   const set = sets[state.set];
   if (!set) {
-    byId("list").replaceChildren(element("p", "", "No screenshots yet. Run: node scripts/uishots.js"));
+    byId("list").replaceChildren(element("p", "", "No screenshots yet. Run: node scripts/stands/uishots.js"));
     return;
   }
   const groups = [...new Set(set.scenes.map((record) => record.group))];

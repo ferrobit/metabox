@@ -433,11 +433,11 @@ One chart is one price plot with linked panes below it. The code is `ChartStudy`
 
 ## 9. How to check a change
 
-1. `make shots` (or `node scripts/uishots.js <filter>`) shoots every scene with a mocked API
+1. `make shots` (or `node scripts/stands/uishots.js <filter>`) shoots every scene with a mocked API
    into `/tmp/metabox-ui/shots` and builds a gallery. Shoot `--tag before` first; keys 1–9 in the
    gallery switch between the sets. The demo desk is frozen on the stand, screenshots repeat.
-2. A new screen, dialog, popover or state gets a scene in `scripts/uishots/scenes.js`; a new
-   endpoint gets a mock in `scripts/uishots/mock.js`.
+2. A new screen, dialog, popover or state gets a scene in `scripts/stands/uishots/scenes.js`; a new
+   endpoint gets a mock in `scripts/stands/uishots/mock.js`.
 3. Look at the screenshots, not at the code: dark and light theme, 1000×640 and 1920×1080.
 
 ### Review checklist

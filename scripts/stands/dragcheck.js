@@ -2,7 +2,7 @@
 
 // Stand: dragging the Electron window by the buttons of the title bar.
 // Run under X11 (Xvfb + a window manager is enough) with xdotool installed:
-//   Xvfb :99 -screen 0 2560x1600x24 & DISPLAY=:99 openbox & DISPLAY=:99 node scripts/dragcheck.js
+//   Xvfb :99 -screen 0 2560x1600x24 & DISPLAY=:99 openbox & DISPLAY=:99 node scripts/stands/dragcheck.js
 // Electron: METABOX_ELECTRON or `electron` on PATH; METABOX_SCALE=1.25 runs with that scale factor
 // (fractional scales made the window grow on every step of a drag). The web UI is served from pkg/gui/web without
 // the Go server, so API calls fail; only the title bar is checked.
@@ -17,7 +17,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { _electron } = require("playwright");
 
-const root = path.join(__dirname, "..");
+const root = path.join(__dirname, "..", "..");
 const web = path.join(root, "pkg/gui/web");
 const shell = path.join(root, "pkg/gui/electron");
 const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml",

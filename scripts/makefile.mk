@@ -219,13 +219,13 @@ NODE := node
 SHOTS :=
 
 shots:
-	@$(SAY) stream "Take the UI screenshots" $(NODE) scripts/uishots.js $(SHOTS)
+	@$(SAY) stream "Take the UI screenshots" $(NODE) scripts/stands/uishots.js $(SHOTS)
 
 DESKCHECK :=
 
 deskcheck: metabox
 	@$(SAY) stream "Check the robots on the real server" \
-		$(NODE) scripts/deskcheck.js --binary $(METABOX) \
+		$(NODE) scripts/stands/deskcheck.js --binary $(METABOX) \
 		$(DESKCHECK)
 
 samples: prepare
