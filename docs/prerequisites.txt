@@ -1,0 +1,68 @@
+# Packages of Manjaro and Arch that metabox needs, one a line: <group> <package> <what needs it>.
+# `make prerequisites` (scripts/prerequisites.sh) installs the missing ones and updates the
+# others: the group base always, then the groups of PREREQUISITES, every group by default.
+# What is no package (golangci-lint, Playwright, MetaTrader 5): docs/prerequisites.md.
+
+base     bash              shell of make and of the scripts
+base     coreutils         du, stat, mktemp, timeout, nproc, md5sum of the scripts
+base     findutils         find of the scripts and of the fingerprint of make ex5
+base     grep              grep of the scripts
+base     sed               sed of the scripts
+base     gawk              awk of scripts/prerequisites.sh
+base     glibc             iconv: the UTF-16 log of MetaEditor
+base     util-linux        script: the progress of pacman in scripts/prerequisites.sh
+base     procps-ng         pgrep, pkill: make run, make serve, the lock of pacman
+base     curl              make run, make serve wait for the page; mt5setup.exe is downloaded
+base     sudo              scripts/prerequisites.sh installs as root
+
+build    make              make
+build    git               the commit of make, git describe of the version
+build    go                Go of go.mod or newer (an older one downloads that version itself)
+build    gcc               cgo of the Linux metabox: pkg/gui, pkg/market/import/walker
+build    pkgconf           pkg-config of cgo for libarchive
+build    libarchive        archives of the import (pkg/market/import/walker, cgo)
+build    clang             clang-format of make mql5, make format
+build    mingw-w64-gcc     metabox.exe, metabox.dll, metabox_udp.dll; brings windres
+build    nodejs            make samples (scripts/websamples.js)
+
+push     git               make push
+push     libsecret         git-credential-libsecret of make push (the helper comes with git)
+
+lint     go                go install of golangci-lint, see docs/prerequisites.md
+
+dist     upx               make dist
+
+stands   nodejs            node of the stands
+stands   npm               npm install -g playwright
+stands   electron          dragcheck.js, windowcheck.js: Playwright starts Electron
+stands   xdotool           dragcheck.js, windowcheck.js move the pointer and the windows
+stands   xorg-server-xvfb  Xvfb: dragcheck.js, windowcheck.js without a screen
+stands   openbox           window manager on Xvfb for dragcheck.js, windowcheck.js
+stands   imagemagick       import: screenshots of windowcheck.js --shots
+stands   xdg-utils         xdg-open: uishots.js --open shows the gallery
+stands   nss               Chromium of Playwright (make shots, make deskcheck): libnss3
+stands   at-spi2-core      Chromium of Playwright: libatk-1.0, libatk-bridge-2.0, libatspi
+stands   libcups           Chromium of Playwright: libcups
+stands   libdrm            Chromium of Playwright: libdrm
+stands   mesa              Chromium of Playwright: libgbm
+stands   libxkbcommon      Chromium of Playwright: libxkbcommon
+stands   libxcomposite     Chromium of Playwright: libXcomposite
+stands   libxdamage        Chromium of Playwright: libXdamage
+stands   libxrandr         Chromium of Playwright: libXrandr
+stands   pango             Chromium of Playwright: libpango-1.0
+stands   cairo             Chromium of Playwright: libcairo
+stands   alsa-lib          Chromium of Playwright: libasound
+
+desktop  electron          make run: --engine electron, the default
+desktop  webkit2gtk-4.1    --engine native and the fallback window (pkg/gui loads it by dlopen)
+
+mt5      wine              make ex5, make mt5, make udpcheck: the Windows programs
+mt5      wine-mono         .NET of Wine
+mt5      wine-gecko        HTML engine of Wine
+mt5      gnutls            HTTPS of Wine: the installer of MetaTrader 5 downloads the terminal
+mt5      xorg-server-xvfb  Xvfb, xvfb-run: the install and MetaEditor without a screen
+mt5      xorg-xwd          xwd: a picture of the virtual screen when a step fails
+mt5      imagemagick       magick: that picture as PNG (an .xwd file without it)
+mt5      mingw-w64-gcc     the expert of make udpcheck
+
+# make sysconfig takes pacman-mirrors, a part of Manjaro; on Arch it skips that step.

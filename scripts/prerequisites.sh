@@ -1,25 +1,28 @@
 #!/usr/bin/env bash
 # Installs the programs that the build and the stands of metabox need (docs/prerequisites.md) on
-# Manjaro or Arch. A missing program is installed, one that is there is updated to the newest
-# version of its source; nothing is installed again. `make prerequisites` runs it.
+# Manjaro or Arch; the packages of every group are listed in docs/prerequisites.txt. A missing
+# program is installed, one that is there is updated to the newest version of its source; nothing
+# is installed again. `make prerequisites` runs it.
 #
 #   scripts/prerequisites.sh              every group
 #   scripts/prerequisites.sh build lint   only the named groups
 #
-# Groups: build (plain make), push (git-credential-libsecret of make push), lint (make lint),
-# dist (make dist), stands (make shots, make deskcheck, dragcheck.js, windowcheck.js), desktop
-# (make run: Electron, WebKitGTK), mt5 (make ex5, make mt5: Wine, MetaTrader 5 and MetaEditor in
-# the Wine prefix ~/.wine or WINEPREFIX). Without a screen the install runs in the background on
-# the virtual screen of Xvfb (XVFB=auto; yes always, no never).
+# Groups: base (tools of the scripts, always installed), build (plain make), push
+# (git-credential-libsecret of make push), lint (make lint), dist (make dist), stands (make shots,
+# make deskcheck, dragcheck.js, windowcheck.js), desktop (make run: Electron, WebKitGTK), mt5
+# (make ex5, make mt5: Wine, MetaTrader 5 and MetaEditor in the Wine prefix ~/.wine or
+# WINEPREFIX). Without a screen the install runs in the background on the virtual screen of Xvfb
+# (XVFB=auto; yes always, no never).
 # NOTE: Manjaro and Arch support no partial upgrades, so the packages come with a system upgrade
 # (pacman -Syu).
 
 set -u
 
-GROUPS_ALL=(build push lint dist stands desktop mt5)
+GROUPS_ALL=(base build push lint dist stands desktop mt5)
 GOLANGCI_LINT_MODULE=github.com/golangci/golangci-lint/v2
 MT5_SETUP=https://download.mql5.com/cdn/web/metaquotes.software.corp/mt5/mt5setup.exe
 PACMAN_LOCK=/var/lib/pacman/db.lck
+PACKAGES=docs/prerequisites.txt
 
 export npm_config_update_notifier=false
 
@@ -38,23 +41,16 @@ asroot() {
 	fi
 }
 
-# packages <group>: prints the packages of the group, one a line.
+# packages <group>: prints the packages of the group in $PACKAGES, one a line.
 packages() {
-	case $1 in
-	build) echo go make git bash gcc clang mingw-w64-gcc libarchive pkgconf nodejs npm ;;
-	push) echo git libsecret ;;
-	lint) echo go ;;
-	dist) echo upx ;;
-	stands) echo nodejs npm xdotool ;;
-	desktop) echo electron webkit2gtk-4.1 ;;
-	mt5) echo wine wine-mono wine-gecko curl xorg-server-xvfb xorg-xwd ;;
-	esac | tr ' ' '\n' | grep -v '^$'
+	awk -v group="$1" '$1 == group { print $2 }' "$root/$PACKAGES"
 }
 
-# system <group...>: installs the missing packages of the groups and updates the others.
+# system <group...>: installs the missing packages of the group base and of the groups and
+# updates the others.
 system() {
 	local list
-	mapfile -t list < <(for group in "$@"; do packages "$group"; done | sort -u)
+	mapfile -t list < <(for group in base "$@"; do packages "$group"; done | sort -u)
 	if [ "${#list[@]}" = 0 ]; then
 		return 0
 	fi
@@ -69,7 +65,8 @@ system() {
 		return 1
 	fi
 	if printf '%s\n' "${list[@]}" | grep -qx wine && ! pacman -Si wine > /dev/null 2>&1; then
-		fail "No package wine: enable the repository [multilib] in /etc/pacman.conf"
+		fail "No package wine in the databases of pacman (repository [extra]): update them" \
+			"(make sysconfig)"
 		return 1
 	fi
 	# NOTE: pacman draws its download progress only on a terminal; script gives it one, so the
@@ -319,6 +316,10 @@ main() {
 			return 2
 		fi
 	done
+	if [ ! -f "$root/$PACKAGES" ]; then
+		fail "No $PACKAGES, the list of the packages"
+		return 1
+	fi
 	if ! command -v pacman > /dev/null; then
 		fail "No pacman: this script is for Manjaro and Arch, see docs/prerequisites.md"
 		return 1

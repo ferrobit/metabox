@@ -13,8 +13,8 @@ How `make` builds, checks, commits and pushes the project. The rules for agents 
   like the generated MQL5 files. It has no timestamp: the same compiler builds the same bytes.
 - Checks (`test`, `shots`, `deskcheck`, `udpcheck`, `lint`, `textwidth`) and long runs (`stress`,
   `profile`) are targets of their own; `textwidth` also runs in `all`, before `commit`.
-- `make prerequisites` runs `scripts/prerequisites.sh`: installs the missing programs of
-  `docs/prerequisites.md` and updates the others (Manjaro, Arch); `PREREQUISITES` names groups.
+- `make prerequisites` runs `scripts/prerequisites.sh`: installs the missing packages of
+  `docs/prerequisites.txt` and updates the others (Manjaro, Arch); `PREREQUISITES` names groups.
 - `make sysconfig` sets up pacman in `/etc/pacman.conf`: `ParallelDownloads = 8` and `Color`
   (`pacmanoption` in `scripts/makefile.sh`); a line already there is not touched. On Manjaro it
   keeps the `MIRRORS` (5) fastest mirrors with fresh databases (`pacman-mirrors --fasttrack`) and

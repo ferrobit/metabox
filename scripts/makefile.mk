@@ -284,7 +284,7 @@ lint:
 textwidth:
 	@$(SAY) run "Check the width of the text files" textwidth 100 . $(addprefix lib/,$(LIBRARIES))
 
-# NOTE: Installs the missing programs of docs/prerequisites.md and updates the others (Manjaro,
+# NOTE: Installs the missing packages of docs/prerequisites.txt and updates the others (Manjaro,
 # Arch); `make prerequisites PREREQUISITES="build lint"` takes only the named groups.
 PREREQUISITES :=
 

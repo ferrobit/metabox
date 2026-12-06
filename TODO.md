@@ -6,6 +6,21 @@ The running plan of the current work: every request and every remark found
 on the way goes here first. Done items stay until the next commit, then
 move to the sections below.
 
+### Now: every package of the build in one list (2026-12-06)
+
+Asked (2026-12-06 09:23): a file `docs/prerequisites.txt` with every package that has to be
+installed for the build to pass; at least the one of the virtual screen seemed missing.
+
+- [x] `docs/prerequisites.txt`: `<group> <package> <what needs it>`, 47 packages in 8 groups (new
+      group base: tools of the scripts and `sudo`, always installed); `scripts/prerequisites.sh`
+      reads it instead of its own list.
+- [x] Missing before: stands had no Electron, Xvfb, openbox, ImageMagick, xdg-utils and no
+      libraries of the Chromium of Playwright; mt5 had no gnutls (HTTPS of Wine), no ImageMagick.
+- [x] Wine, wine-mono, wine-gecko are in `[extra]` since the WoW64 Wine of Arch (2025), not in
+      `[multilib]`: the message of the script and `docs/prerequisites.md` say so now.
+- [ ] Check in the device container: every name by `pacman -Si`, `make prerequisites
+      PREREQUISITES="build mt5"`, `make` with MetaEditor on Xvfb.
+
 ### Now: instant answer of the MT5 connector to the ping (2026-12-06)
 
 Asked (2026-12-06 08:45): threads inside an MQL5 program; a thread that calls no function of the
