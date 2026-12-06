@@ -89,8 +89,8 @@ const SCHEME_OPTION_DEFAULTS = { labels: false, thick: true, legend: true, shape
 const SCHEME_SWITCHES = [
   ["labels", "Types on the Links", "Every output writes the type of its data beside its link. Off: the type shows " +
     "beside the link under the mouse only. The color of a link tells its type either way."],
-  ["thick", "Thick Links for Series", "A link that carries a series (Array) is drawn thicker than a link of one " +
-    "value."],
+  ["thick", "Thick Links for Series", "A link that carries a series ([]Point, []Wave) is drawn thicker than a " +
+    "link of one value."],
   ["legend", "Legend of Types", "The colors of the types of the scheme in its lower left corner."],
   ["shapes", "Shapes by the Kind of a Block", "Math and logic blocks are compact gates with their sign, sources " +
     "are tags, the rest are cards. Off: every block is a card."],
@@ -317,8 +317,16 @@ function synapseBase(block) {
   return `${block.group}.${block.name}`;
 }
 
+// NOTE: A type is written without its packages and a series as in Go: synapse.Array[quote.Point] is []Point,
+// a series of series [][]Point. The inner series are rewritten first, with a mark in place of the brackets.
 function synapseShort(type) {
-  return type.replace(/^\*/, "").replace(/\b[a-z][a-z0-9]*\./g, "");
+  let result = type.replace(/^\*/, "").replace(/\b[a-z][a-z0-9]*\./g, "");
+  let before = "";
+  while (result !== before) {
+    before = result;
+    result = result.replace(/\bArray\[([^[\]]*)\]/g, "\u0001$1");
+  }
+  return result.replace(/\u0001/g, "[]");
 }
 
 function synapseGroup(group) {
@@ -375,7 +383,7 @@ function synapseKind(block) {
 }
 
 function synapseArray(type) {
-  return synapseShort(type).startsWith("Array[");
+  return synapseShort(type).startsWith("[]");
 }
 
 // NOTE: The pictogram of a block as a small picture of its shape: the palette, the hints and the lists show it.
@@ -577,12 +585,13 @@ function synapseOpenType(variant, type) {
   return letters.reduce((result, [parameter, letter]) => result.split(parameter).join(letter), type);
 }
 
-// NOTE: The title of a block with several parameters names each one without its own parameters (Sub[Array,
-// Array] for two series of points): the whole type does not fit the head, the ports tell it by their colors.
+// NOTE: The title of a block with several parameters names each one without its own parameters (Sub[[]Point,
+// []Point] for two series of points, Sub[History, Double] for a History[Point]): the whole type does not fit
+// the head, the ports tell it by their colors.
 function synapseTitle(block, type) {
   const parameters = type ? synapseParameters(type) : [];
   if (parameters.length > 1) {
-    return `${block.name}[${parameters.map((parameter) => synapseShort(parameter).replace(/\[.*$/, ""))
+    return `${block.name}[${parameters.map((parameter) => synapseShort(parameter).replace(/(\w)\[.*$/, "$1"))
       .join(", ")}]`;
   } else if (type) {
     return synapseShort(type);

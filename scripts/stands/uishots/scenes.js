@@ -2612,12 +2612,12 @@ const scenes = [
   { group: 'Scheme', name: 'scheme-blocks-hint',
     title: 'The hint of a tile: what Fourier does, its inputs, outputs and values',
     run: steps(minimax, restTile('transform.Fourier'), hintShown('Fourier', 'Transform · transform.Fourier',
-      'The spectrum of a series', 'Inputs', 'In Array[Point]', 'Outputs', 'Out Array[Wave]', 'Values', 'Waves 64',
+      'The spectrum of a series', 'Inputs', 'In []Point', 'Outputs', 'Out []Wave', 'Values', 'Waves 64',
       'Drag it onto the scheme')) },
   { group: 'Scheme', name: 'scheme-blocks-hint-generic',
     title: 'The hint of a generic block: Add takes its type from the links',
     run: steps(minimax, restTile('math.Add'), hintShown('Add[T, U]', 'A T', 'B U', 'optional',
-      'The type comes from the links: (Array[Point], Double), (Double, Double), (Array[Point], Array[Point])')) },
+      'The type comes from the links: ([]Point, Double), (Double, Double), ([]Point, []Point)')) },
   { group: 'Scheme', name: 'scheme-blocks-hint-off', title: 'Settings, Schemes: the hints are switched off',
     storage: SCHEME_NO_HINTS, run: steps(minimax, restTile('transform.Fourier'), hintHidden) },
   { group: 'Scheme', name: 'scheme-blocks-about',
@@ -2655,7 +2655,7 @@ const scenes = [
       if (names !== 'Const,Add,Sub,Mul,Div,Mod,Pow,Min,Max,Function') {
         throw new Error(`the group Math lists ${names}`);
       } else if (!rows[1][1].includes('T, U → T') || !rows[1][1].includes('3 types') ||
-        !rows[1][1].includes('Array[Point], Double')) {
+        !rows[1][1].includes('[]Point, Double')) {
         throw new Error(`Add must tell its ports and types: ${rows[1][1]}`);
       }
     }) },
@@ -2747,14 +2747,14 @@ const scenes = [
     }, 'the buttons must stand in their groups')) },
   { group: 'Scheme', name: 'scheme-hint-block', title: 'The hint of a block: what it is, its links and its values',
     run: steps(minimax, restPart('history1', '.scheme-block-head'), hintShown('History[Point]',
-      'history1 · Series · series.History', 'In Point', '← bid1.Bid', 'Out Array[Point]', '→ 2 links', 'Span 10m',
+      'history1 · Series · series.History', 'In Point', '← bid1.Bid', 'Out []Point', '→ 2 links', 'Span 10m',
       'A click on a value changes it in place')) },
   { group: 'Scheme', name: 'scheme-hint-gate', title: 'The hint of a gate: Sub dropped open tells its types',
     run: steps(minimax, schemeDrop('math.Sub', 1000, 560), restPart('sub1', '.scheme-block-body'),
       hintShown('Sub[T, U]', 'not linked', 'The type comes from the first link')) },
   { group: 'Scheme', name: 'scheme-hint-port', title: 'The hint of an output: its type and where it goes',
     run: steps(minimax, restPort('history1', 'out:Out'), hintShown('history1.Out', 'Output of History[Point]',
-      'Type Array[Point]', 'to fourier1.In, wavelet1.In', 'Drag from the output')) },
+      'Type []Point', 'to fourier1.In, wavelet1.In', 'Drag from the output')) },
   { group: 'Scheme', name: 'scheme-hint-input', title: 'The hint of an input that is not linked',
     run: steps(minimax, restPort('wavelet1', 'in:In'), hintShown('wavelet1.In', 'Input of Wavelet',
       'from history1.Out')) },
@@ -2762,9 +2762,9 @@ const scenes = [
     run: steps(minimax, restPart('fourier1', '[data-conf="Waves"]'), hintShown('Waves = 64', 'Value of fourier1',
       'A click changes it in place')) },
   { group: 'Scheme', name: 'scheme-hint-link', title: 'The hint of a link: its ends and the type it carries',
-    run: steps(minimax, restLink('history1', 'fourier1'), hintShown('history1.Out → fourier1.In', 'Type Array[Point]',
+    run: steps(minimax, restLink('history1', 'fourier1'), hintShown('history1.Out → fourier1.In', 'Type []Point',
       'a series', 'Delete removes it'), keysExpect(() => [...document.querySelectorAll(
-      '.scheme-view .scheme-surface .scheme-link-label')].map((item) => item.textContent).join() === 'Array[Point]',
+      '.scheme-view .scheme-surface .scheme-link-label')].map((item) => item.textContent).join() === '[]Point',
     'the link under the mouse must be labelled with its type')) },
   { group: 'Scheme', name: 'scheme-hint-standard', title: 'Standard scheme: the hints tell that it is read-only',
     run: steps(maCross, restPart('trade', '.scheme-block-head'), hintShown('trade · Trade · trade.Trade',
@@ -2772,7 +2772,7 @@ const scenes = [
   { group: 'Scheme', name: 'scheme-link-types', title: 'Settings, Schemes: the type is written beside the links',
     storage: SCHEME_LABELS, run: steps(minimax, keysExpect(() => [...document.querySelectorAll(
       '.scheme-view .scheme-surface .scheme-link-label')].map((item) => item.textContent).join() ===
-      'Point,Point,Array[Point],Array[Wave]' && document.querySelector('.scheme-view .view-toolbar ' +
+      'Point,Point,[]Point,[]Wave' && document.querySelector('.scheme-view .view-toolbar ' +
       'button[aria-pressed]').getAttribute('aria-pressed') === 'true',
     'one label per output and the button of the toolbar is pressed'), schemeLabels(4)) },
   { group: 'Scheme', name: 'scheme-link-types-beside',
@@ -2801,7 +2801,7 @@ const scenes = [
   { group: 'Scheme', name: 'scheme-legend', title: 'The legend of a scheme: the types by their colors, a series is thick',
     run: steps(wavesLab, keysExpect(() => {
       const legend = document.querySelector('.scheme-view .scheme-legend');
-      return !legend.hidden && legend.textContent.includes('Array[Point]') &&
+      return !legend.hidden && legend.textContent.includes('[]Point') &&
         legend.querySelectorAll('.scheme-legend-line.many').length >= 2;
     }, 'the legend must name the types')) },
   { group: 'Scheme', name: 'scheme-plain', title: 'Settings, Schemes: all blocks as cards, no shadows, thin links, no legend',
@@ -2888,23 +2888,23 @@ const scenes = [
       await mouseDrag(page, point, { x: point.x + 60, y: point.y + 200 });
     }, editExpect((field) => field === null, 'a drag must not open the field')) },
   { group: 'Scheme', name: 'scheme-math-link',
-    title: 'Sub dropped open (Sub[T, U]), linked from a series (Sub[Array, Double]), then from another one ' +
-      '(Sub[Array, Array])',
+    title: 'Sub dropped open (Sub[T, U]), linked from a series (Sub[[]Point, Double]), then from another one ' +
+      '(Sub[[]Point, []Point])',
     run: steps(minimax, schemeDrop('math.Sub', 1000, 560),
       schemeTyped('sub1', 'Sub[T, U]', { 'in:A': '*T', 'in:B': '*U', 'out:Out': 'T' }),
       schemeLink('bid1', 'out:Bid', 'sub1', 'in:A'),
       schemeTyped('sub1', 'Sub[T, U]', { 'in:A': '*T' }),
       schemeLink('history1', 'out:Out', 'sub1', 'in:A'),
-      schemeTyped('sub1', 'Sub[Array, Double]', { 'in:A': '*synapse.Array[quote.Point]', 'in:B': '*quote.Double',
+      schemeTyped('sub1', 'Sub[[]Point, Double]', { 'in:A': '*synapse.Array[quote.Point]', 'in:B': '*quote.Double',
         'out:Out': 'synapse.Array[quote.Point]' }),
       schemeLink('history2', 'out:Out', 'sub1', 'in:B'),
-      schemeTyped('sub1', 'Sub[Array, Array]', { 'in:B': '*synapse.Array[quote.Point]',
+      schemeTyped('sub1', 'Sub[[]Point, []Point]', { 'in:B': '*synapse.Array[quote.Point]',
         'out:Out': 'synapse.Array[quote.Point]' }),
       (page) => page.waitForTimeout(LAYOUT_PAUSE)) },
   { group: 'Scheme', name: 'scheme-waves-lab',
     title: 'Scheme Waves lab: History, Fourier, Hann, Dip, Filter, Restore, Sub and the chart blocks Pane, Curve and ' +
       'Spectrum',
-    run: steps(wavesLab, schemeTyped('sub1', 'Sub[Array, Array]', {}), schemeTyped('restore1', 'Restore', {}),
+    run: steps(wavesLab, schemeTyped('sub1', 'Sub[[]Point, []Point]', {}), schemeTyped('restore1', 'Restore', {}),
       schemeRoutes(12)) },
   { group: 'Scheme', name: 'scheme-waves-lab-arrange', title: 'Arrange of Waves lab keeps the links off the blocks',
     run: steps(wavesLab, schemeArrange, schemeRoutes(12)) },

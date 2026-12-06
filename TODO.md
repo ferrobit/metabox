@@ -6,6 +6,17 @@ The running plan of the current work: every request and every remark found
 on the way goes here first. Done items stay until the next commit, then
 move to the sections below.
 
+### Now: series written as in Go (2026-12-06)
+
+Asked (2026-12-06 22:39 local): write arrays as in Go, `[]Point`, every type of array.
+
+- [x] `synapseShort`: `synapse.Array[quote.Point]` is written `[]Point`, `[]Wave`, `[]Tick`,
+      a series of series `[][]Point`: on the links, in the legend, the hints, the palette, the
+      inspector, the titles of generic blocks (`Sub[[]Point, Double]`).
+- [x] Checked: all 490 scenes.
+- [ ] Remark: texts of the server (errors of a scheme file, descriptions of blocks) still name
+      the Go type `synapse.Array[...]`.
+
 ### Now: types beside the links of a scheme (2026-12-06)
 
 Asked (2026-12-06 22:13 local): with the types shown, a type lies right on the lines of a
