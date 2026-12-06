@@ -22,6 +22,19 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+func TestArgumentPath_Forms(t *testing.T) {
+	installation := Installation{Prefix: "/wine"}
+	folder := "/wine/drive_c/Program Files/MetaTrader 5"
+	require.Equal(t, `config\metabox.ini`, installation.argumentPath(folder+"/config/metabox.ini",
+		folder))
+	require.Equal(t, `..\Other\metabox.ini`, installation.argumentPath(
+		"/wine/drive_c/Program Files/Other/metabox.ini", folder))
+	require.Equal(t, `C:\users\xen\metabox.ini`, installation.argumentPath(
+		"/wine/drive_c/users/xen/metabox.ini", folder))
+	require.Equal(t, `C:\users\x y\metabox.ini`, installation.argumentPath(
+		"/wine/drive_c/users/x y/metabox.ini", folder))
+}
+
 func TestCleanOutput_Lines(t *testing.T) {
 	require.Equal(t, "no output", cleanOutput(nil))
 	require.Equal(t, "no output", cleanOutput([]byte("MESA-EGL: warning: pci id\n"+
@@ -674,7 +687,7 @@ func TestStart_Portable(t *testing.T) {
 	config := filepath.Join(installation.Folder, "config", ConfigName)
 	arguments, err := os.ReadFile(config + ".args")
 	require.NoError(t, err)
-	require.Equal(t, "/config:"+config+"\n/portable", string(arguments))
+	require.Equal(t, `/config:config\`+ConfigName+"\n/portable", string(arguments))
 	require.FileExists(t, filepath.Join(installation.Folder, "MQL5", "Presets", "custom.set"))
 }
 
@@ -725,7 +738,14 @@ func fakeProgram(mode string, arguments []string) int {
 			return fakeCompile(mode, path, root)
 		} else if path, ok := strings.CutPrefix(argument, "/config:"); ok {
 			os.Stdout.WriteString("started\n")
+			if strings.Contains(path, " ") {
+				return 0
+			}
 			config := hostPath(prefix, path)
+			if config == "" || !filepath.IsAbs(config) {
+				folder, _ := os.Getwd()
+				config = filepath.Join(folder, filepath.FromSlash(strings.ReplaceAll(path, `\`, "/")))
+			}
 			if err := os.WriteFile(config+".args", []byte(strings.Join(arguments, "\n")),
 				0o644); err != nil {
 				return 1

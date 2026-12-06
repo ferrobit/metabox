@@ -98,7 +98,7 @@ func (self Installation) Start(options Options) (*os.Process, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to write start config: %w", err)
 	}
-	arguments := []string{"/config:" + self.WindowsPath(config)}
+	arguments := []string{"/config:" + self.argumentPath(config, self.Folder)}
 	if self.Portable {
 		arguments = append(arguments, "/portable")
 	}
@@ -113,6 +113,21 @@ func (self Installation) Start(options Options) (*os.Process, error) {
 		return nil, fmt.Errorf("failed to start '%v': %w", self.Terminal, err)
 	}
 	return command.Process, nil
+}
+
+// NOTE: argumentPath gives a path for a key of a program of MetaTrader without a space: Wine and
+// NOTE: Windows put an argument with a space in quotes whole, and the terminal sees no key in
+// NOTE: "/config:C:\Program Files\...", so it starts without the expert. A full path with a space
+// NOTE: becomes relative to folder, the folder the program runs in.
+func (self Installation) argumentPath(path, folder string) string {
+	result := self.WindowsPath(path)
+	if !strings.ContainsAny(result, " \t") {
+		return result
+	} else if relative, err := filepath.Rel(folder, path); err == nil &&
+		!strings.ContainsAny(relative, " \t") {
+		return backslashes(relative)
+	}
+	return result
 }
 
 func (self Installation) WriteConfig(options Options) (string, error) {

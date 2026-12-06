@@ -34,6 +34,9 @@ Settings; a separate connector script.
 - [x] Log file `metabox.log` next to the program (Settings → Miscellaneous: on by default, path,
       Default): loggers, server messages, Output of the window.
 - [x] Wine Debug Mode in Settings → Miscellaneous, off by default.
+- [x] The terminal started without the expert and asked about DLL: `/config:C:\Program Files\...`
+      was quoted whole by Wine too, the terminal read no start config. Now a path without spaces
+      (`/config:config\metabox.ini` from the terminal folder).
 - [ ] Not checked: the compile on the user's host after this fix.
 - [ ] Not checked on a live terminal: the user's MetaTrader 5 in `~/.wine`.
 - [ ] Remark: robots, orders and positions on a MetaTrader terminal are not there yet.
