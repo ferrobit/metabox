@@ -626,6 +626,8 @@ func (self *MetaTrader) listen() error {
 // NOTE: launch starts the terminal with the connector: installs its sources into the data folder,
 // NOTE: compiles them when they changed and starts terminal64.exe with a config of [StartUp]. The
 // NOTE: port of the terminal goes to the expert as an input. A stopped terminal stops the launch.
+// NOTE: A running terminal gets the new connector compiled too, so Restart brings a connector of
+// NOTE: another version up to date; the terminal itself is not started twice.
 func (self *MetaTrader) launch() {
 	started := time.Now()
 	err := self.internalLaunch()
@@ -656,12 +658,8 @@ func (self *MetaTrader) internalLaunch() error {
 	self.say(robots.LevelInfo, fmt.Sprintf("terminal %v, data folder %v", installation.Terminal,
 		installation.Data))
 	installation.Debug = options.WineDebug
-	if installation.Screen = launcher.ScreenOf(options.Screen); installation.Running() {
-		self.record(robots.LevelWarning, fmt.Sprintf("%v already runs: the connector of metabox "+
-			"must be on a chart, expert %v with input InpServerPort=%v", launcher.TerminalName,
-			mql5.Connector, settings.Port))
-		return nil
-	}
+	installation.Screen = launcher.ScreenOf(options.Screen)
+	running := installation.Running()
 	if _, _, ok = self.begin("installing the connector"); !ok {
 		return nil
 	}
@@ -684,6 +682,12 @@ func (self *MetaTrader) internalLaunch() error {
 			}
 		}
 		self.record(robots.LevelInfo, fmt.Sprintf("connector compiled in %v", since(started)))
+	}
+	if running {
+		self.record(robots.LevelWarning, fmt.Sprintf("%v already runs: the connector of metabox "+
+			"must be on a chart, expert %v with input InpServerPort=%v", launcher.TerminalName,
+			mql5.Connector, settings.Port))
+		return nil
 	}
 	if settings, options, ok = self.begin("starting the terminal"); !ok {
 		return nil
@@ -1238,7 +1242,8 @@ func pingText(duration time.Duration) string {
 
 func problemHint(problem string) string {
 	if strings.Contains(problem, "protocol hash") || strings.Contains(problem, "protocol version") {
-		return " (the connector is of another version of metabox: Restart compiles it again)"
+		return " (the connector is of another version of metabox: Restart compiles it again, " +
+			"close terminal64.exe first if the terminal keeps the old one)"
 	}
 	return ""
 }

@@ -45,8 +45,11 @@ Settings; a separate connector script.
       connector of another version refused; Settings → Terminals: Process and Ping, the ping in
       the lists, lines in the journal. Scenes `main-metatrader-monitor`,
       `settings-terminals-mt5-monitor`, `settings-terminals-mt5-monitor-end`.
-- [ ] Not checked on the user's host: the ping of the real connector and the command line of
-      `terminal64.exe` under Wine as `/proc` shows it.
+- [x] Wine shows a Windows program in `/proc/<pid>/cmdline` by its Windows path, then its
+      arguments and empty fields (checked in the container with `ping.exe`).
+- [x] Restart of a running terminal compiles the connector too (a connector of another version).
+- [ ] Not checked on the user's host: the ping of the real connector; whether the terminal reloads
+      the connector compiled while it runs.
 - [ ] Remark (user not sure, "separately"): restart of a `terminal64.exe` that runs without the
       start config of metabox (close it and start it with the connector).
 - [ ] Remark: the home page scrolls by 6 px at 1400x1000 with four MetaTrader terminals behind

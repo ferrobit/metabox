@@ -735,7 +735,7 @@ function metatraderMonitor() {
       problem: 'failed to load event packet: unexpected protocol hash \'0xd31ae98f3ea80eb9\'' }),
     journal: note('MetaTrader 5 (old connector)', 'metabox refuses the events of the connector: failed to load ' +
       'event packet: unexpected protocol hash \'0xd31ae98f3ea80eb9\' (the connector is of another version of ' +
-      'metabox: Restart compiles it again)', 'error') });
+      'metabox: Restart compiles it again, close terminal64.exe first if the terminal keeps the old one)', 'error') });
   const silent = Object.assign({}, main, { id: 'mt5-4', name: 'Office PC', path: '', address: '192.168.1.20',
     port: 8903, note: 'connected from 192.168.1.20:52011', remote: '192.168.1.20:52011',
     monitor: monitor({ ping: 38.4, pings: 120, answered: 112, lost: 8, answer: 4.2, event: 0.4 }),
