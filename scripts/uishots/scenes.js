@@ -2185,6 +2185,9 @@ const scenes = [
     run: settings('misc') },
   { group: 'Settings', name: 'settings-misc-off', title: 'Settings: miscellaneous, the demo mode is off',
     storage: NO_DEMO, run: settings('misc') },
+  { group: 'Settings', name: 'settings-misc-log', title: 'Settings: log file and Wine debug mode',
+    run: steps(settings('misc'), (page) => page.locator('.settings-row', { hasText: 'Wine Debug Mode' })
+      .scrollIntoViewIfNeeded()) },
 
   ...THEMES.map((theme) => ({ group: 'Themes', name: `theme-${theme.replace(/^theme/, '').toLowerCase()}`,
     title: `Theme ${theme.replace(/^theme/, '')}: workbench`, theme, run: workspace })),

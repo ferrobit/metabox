@@ -15,7 +15,8 @@ import (
 // NOTE: MetaTrader holds the settings of the real MetaTrader 5 terminals: the UDP ports metabox
 // NOTE: gives them one by one, the folders where the system import looks for terminal64.exe, the
 // NOTE: symbol the connector expert is started on, its timer, the Wine program and the screen of
-// NOTE: MetaEditor (auto: Xvfb only where there is no screen, real, virtual).
+// NOTE: MetaEditor (auto: Xvfb only where there is no screen, real, virtual); WineDebug turns on
+// NOTE: the debug output of Wine for MetaEditor and the terminal.
 type MetaTrader struct {
 	FirstPort int      `toml:"first_port" json:"firstPort"`
 	LastPort  int      `toml:"last_port" json:"lastPort"`
@@ -24,6 +25,7 @@ type MetaTrader struct {
 	Timer     int      `toml:"timer_ms" json:"timerMs"`
 	Wine      string   `toml:"wine" json:"wine"`
 	Screen    string   `toml:"screen" json:"screen"`
+	WineDebug bool     `toml:"wine_debug" json:"wineDebug"`
 }
 
 const (

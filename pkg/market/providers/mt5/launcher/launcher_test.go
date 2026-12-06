@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -19,6 +20,13 @@ func TestMain(m *testing.M) {
 		os.Exit(fakeProgram(mode, os.Args[1:]))
 	}
 	os.Exit(m.Run())
+}
+
+func TestCleanOutput_Lines(t *testing.T) {
+	require.Equal(t, "no output", cleanOutput(nil))
+	require.Equal(t, "no output", cleanOutput([]byte("MESA-EGL: warning: pci id\n"+
+		"0024:fixme:ntdll:x\n0024:err:winediag:y\n0024:warn:z\n\n")))
+	require.Equal(t, "output: b; c; d", cleanOutput([]byte("a\nMESA: x\nb\nc\r\nd\n")))
 }
 
 func TestCommand_Group(t *testing.T) {
@@ -39,6 +47,57 @@ func TestCommand_Group(t *testing.T) {
 		data, err := os.ReadFile(filepath.Join(ProcFolder, string(child), "stat"))
 		return err != nil || strings.Contains(string(data), ") Z ")
 	}, 5*time.Second, 10*time.Millisecond)
+}
+
+func TestCompilePaths_Forms(t *testing.T) {
+	data := "/wine/drive_c/Program Files/MetaTrader 5"
+	installation := Installation{Prefix: "/wine", Data: data}
+	root, source, folder := installation.compilePaths(data + "/MQL5/Experts/metabox/x.mq5")
+	require.Equal(t, []string{"MQL5", `MQL5\Experts\metabox\x.mq5`, data},
+		[]string{root, source, folder})
+	root, source, folder = installation.compilePaths("/wine/drive_c/x.mq5")
+	require.Equal(t, []string{`C:\Program Files\MetaTrader 5\MQL5`, `C:\x.mq5`, ""},
+		[]string{root, source, folder})
+	root, source, folder = installation.compilePaths(data + "/MQL5/My Experts/x.mq5")
+	require.Equal(t, `C:\Program Files\MetaTrader 5\MQL5\My Experts\x.mq5`, source)
+	require.Empty(t, folder)
+	installation.Data = ""
+	_, source, folder = installation.compilePaths("/wine/drive_c/x.mq5")
+	require.Equal(t, `C:\x.mq5`, source)
+	require.Empty(t, folder)
+	installation.Data = "relative"
+	_, source, folder = installation.compilePaths("/wine/drive_c/x.mq5")
+	require.Equal(t, `C:\x.mq5`, source)
+	require.Empty(t, folder)
+}
+
+func TestCompile_Again(t *testing.T) {
+	installation, programs := installFake(t)
+	var lines []string
+	installation.Output = func(text string) {
+		lines = append(lines, text)
+	}
+	t.Setenv("LAUNCHER_FAKE", "again")
+	warnings, err := installation.Compile(programs[0])
+	require.NoError(t, err)
+	require.Empty(t, warnings)
+	require.True(t, installation.Compiled(programs[:1]))
+	require.Contains(t, lines, EditorName+": updating")
+	require.Contains(t, lines, EditorName+": exit code 0")
+	require.Contains(t, lines, "remote.log: Result: 0 errors, 0 warnings")
+	require.True(t, slices.ContainsFunc(lines, func(line string) bool {
+		return strings.HasPrefix(line, "run: ") && strings.Contains(line, "/compile:")
+	}))
+	arguments, err := os.ReadFile(strings.TrimSuffix(programs[0], ".mq5") + ".args")
+	require.NoError(t, err)
+	require.NotContains(t, string(arguments), "/portable")
+	installation.Portable = true
+	t.Setenv("LAUNCHER_FAKE", "ok")
+	_, err = installation.Compile(programs[0])
+	require.NoError(t, err)
+	arguments, err = os.ReadFile(strings.TrimSuffix(programs[0], ".mq5") + ".args")
+	require.NoError(t, err)
+	require.Contains(t, string(arguments), "/portable")
 }
 
 func TestCompile_Errors(t *testing.T) {
@@ -72,42 +131,6 @@ func TestCompile_Errors(t *testing.T) {
 	}
 }
 
-func TestCompile_Again(t *testing.T) {
-	installation, programs := installFake(t)
-	var lines []string
-	installation.Output = func(text string) {
-		lines = append(lines, text)
-	}
-	t.Setenv("LAUNCHER_FAKE", "again")
-	warnings, err := installation.Compile(programs[0])
-	require.NoError(t, err)
-	require.Empty(t, warnings)
-	require.True(t, installation.Compiled(programs[:1]))
-	require.Contains(t, lines, EditorName+": updating")
-	require.Contains(t, lines, EditorName+": exit code 0")
-	require.Contains(t, lines, "remote.log: Result: 0 errors, 0 warnings")
-	require.True(t, slices.ContainsFunc(lines, func(line string) bool {
-		return strings.HasPrefix(line, "run: ") && strings.Contains(line, "/compile:")
-	}))
-	arguments, err := os.ReadFile(strings.TrimSuffix(programs[0], ".mq5") + ".args")
-	require.NoError(t, err)
-	require.NotContains(t, string(arguments), "/portable")
-	installation.Portable = true
-	t.Setenv("LAUNCHER_FAKE", "ok")
-	_, err = installation.Compile(programs[0])
-	require.NoError(t, err)
-	arguments, err = os.ReadFile(strings.TrimSuffix(programs[0], ".mq5") + ".args")
-	require.NoError(t, err)
-	require.Contains(t, string(arguments), "/portable")
-}
-
-func TestCleanOutput_Lines(t *testing.T) {
-	require.Equal(t, "no output", cleanOutput(nil))
-	require.Equal(t, "no output", cleanOutput([]byte("MESA-EGL: warning: pci id\n"+
-		"0024:fixme:ntdll:x\n0024:err:winediag:y\n0024:warn:z\n\n")))
-	require.Equal(t, "output: b; c; d", cleanOutput([]byte("a\nMESA: x\nb\nc\r\nd\n")))
-}
-
 func TestCompile_Native(t *testing.T) {
 	installation, programs := installFake(t)
 	installation.Prefix, installation.Wine, installation.Editor = "", "", os.Args[0]
@@ -116,6 +139,30 @@ func TestCompile_Native(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, warnings)
 	require.True(t, installation.Compiled(programs[:1]))
+}
+
+func TestCompile_Portable(t *testing.T) {
+	installation, _ := installFake(t)
+	installation.Data, installation.Portable = installation.Folder, true
+	programs, changed, err := installation.Install(filepath.Join(installation.Prefix, "sources"))
+	require.NoError(t, err)
+	require.True(t, changed)
+	require.Contains(t, programs[0], "Program Files")
+	var lines []string
+	installation.Output = func(text string) {
+		lines = append(lines, text)
+	}
+	t.Setenv("LAUNCHER_FAKE", "ok")
+	warnings, err := installation.Compile(programs[0])
+	require.NoError(t, err)
+	require.Empty(t, warnings)
+	require.True(t, installation.Compiled(programs[:1]))
+	require.True(t, slices.ContainsFunc(lines, func(line string) bool {
+		return strings.Contains(line, `'/compile:MQL5\Experts\metabox\remote.mq5'`)
+	}))
+	arguments, err := os.ReadFile(strings.TrimSuffix(programs[0], ".mq5") + ".args")
+	require.NoError(t, err)
+	require.Contains(t, string(arguments), "/portable")
 }
 
 func TestCompile_Screen(t *testing.T) {
@@ -356,6 +403,22 @@ func TestInstall_Errors(t *testing.T) {
 	}
 }
 
+func TestLineWriter_Lines(t *testing.T) {
+	var lines []string
+	writer := &lineWriter{name: "terminal64.exe", output: func(text string) {
+		lines = append(lines, text)
+	}}
+	count, err := writer.Write([]byte("a\nb"))
+	require.NoError(t, err)
+	require.Equal(t, 3, count)
+	_, err = writer.Write([]byte(" c\r\n\n"))
+	require.NoError(t, err)
+	_, err = writer.Write([]byte(strings.Repeat("x", MaxLineLength+1)))
+	require.NoError(t, err)
+	require.Equal(t, []string{"terminal64.exe: a", "terminal64.exe: b c",
+		"terminal64.exe: " + strings.Repeat("x", MaxLineLength+1)}, lines)
+}
+
 func TestLocate_Paths(t *testing.T) {
 	home := t.TempDir()
 	prefix := filepath.Join(home, "prefix")
@@ -397,6 +460,25 @@ func TestLocate_Paths(t *testing.T) {
 	}
 }
 
+func TestReport_Lines(t *testing.T) {
+	var lines []string
+	installation := Installation{}
+	installation.report("none", []byte("a"))
+	installation.Output = func(text string) {
+		lines = append(lines, text)
+	}
+	installation.report("log", []byte("a\r\n\n b \n"))
+	require.Equal(t, []string{"log: a", "log: b"}, lines)
+	lines = nil
+	installation.report("long", []byte(strings.Repeat("x\n", MaxReportLines+5)))
+	require.Len(t, lines, MaxReportLines+1)
+	require.Equal(t, "long: 5 lines more before these", lines[0])
+	lines = nil
+	installation.Debug = true
+	installation.report("long", []byte(strings.Repeat("x\n", MaxReportLines+5)))
+	require.Len(t, lines, MaxReportLines+5)
+}
+
 func TestRunning_Process(t *testing.T) {
 	installation, _ := installFake(t)
 	require.False(t, installation.Running())
@@ -420,21 +502,6 @@ func TestRunsTerminal_Forms(t *testing.T) {
 		names))
 	require.False(t, runsTerminal([]byte("mt5run\x00-terminal\x00/wine/drive_c/mt5\x00"), names))
 	require.False(t, runsTerminal([]byte("/usr/bin/wine\x00"), names))
-}
-
-func TestReport_Lines(t *testing.T) {
-	var lines []string
-	installation := Installation{}
-	installation.report("none", []byte("a"))
-	installation.Output = func(text string) {
-		lines = append(lines, text)
-	}
-	installation.report("log", []byte("a\r\n\n b \n"))
-	require.Equal(t, []string{"log: a", "log: b"}, lines)
-	lines = nil
-	installation.report("long", []byte(strings.Repeat("x\n", MaxReportLines+5)))
-	require.Len(t, lines, MaxReportLines+1)
-	require.Equal(t, "long: 5 lines more before these", lines[0])
 }
 
 func TestScan_Folders(t *testing.T) {
@@ -495,6 +562,22 @@ func TestScreenOf_Choices(t *testing.T) {
 	require.Equal(t, "", ScreenOf(""))
 }
 
+func TestShellLine_Quotes(t *testing.T) {
+	installation := Installation{Prefix: "/home/x/.wine", Wine: "wine"}
+	command := exec.Command("wine", "/home/x/.wine/drive_c/Program Files/MT5/MetaEditor64.exe",
+		`/compile:C:\Program Files\it's.mq5`, "/log")
+	require.Equal(t, "WINEPREFIX=/home/x/.wine WINEDEBUG=-all wine "+
+		`'/home/x/.wine/drive_c/Program Files/MT5/MetaEditor64.exe' `+
+		`'/compile:C:\Program Files\it'\''s.mq5' /log`, installation.shellLine(command))
+	require.Equal(t, "''", shellQuote(""))
+	installation.Debug = true
+	require.True(t, strings.HasPrefix(installation.shellLine(command),
+		"WINEPREFIX=/home/x/.wine WINEDEBUG=+process,+loaddll,warn+all wine "))
+	installation.Wine = ""
+	require.Equal(t, "MetaEditor64.exe /log", installation.shellLine(exec.Command("MetaEditor64.exe",
+		"/log")))
+}
+
 func TestStart_Config(t *testing.T) {
 	installation, _ := installFake(t)
 	t.Setenv("LAUNCHER_FAKE", "ok")
@@ -520,6 +603,30 @@ func TestStart_Config(t *testing.T) {
 	require.Equal(t, installation.Terminal+"\n/config:"+installation.WindowsPath(config),
 		string(arguments))
 	require.True(t, strings.HasPrefix(installation.WindowsPath(config), `C:\users\xen\`))
+}
+
+func TestStart_Debug(t *testing.T) {
+	installation, _ := installFake(t)
+	var guard sync.Mutex
+	var lines []string
+	installation.Debug, installation.Output = true, func(text string) {
+		guard.Lock()
+		defer guard.Unlock()
+		lines = append(lines, text)
+	}
+	t.Setenv("LAUNCHER_FAKE", "ok")
+	process, err := installation.Start(Options{Expert: `metabox\remote`})
+	require.NoError(t, err)
+	_, err = process.Wait()
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		guard.Lock()
+		defer guard.Unlock()
+		return slices.Contains(lines, TerminalName+": started")
+	}, 5*time.Second, 10*time.Millisecond)
+	guard.Lock()
+	defer guard.Unlock()
+	require.Contains(t, lines[0], "WINEDEBUG="+WineDebug+" ")
 }
 
 func TestStart_Errors(t *testing.T) {
@@ -604,13 +711,20 @@ func fakeProgram(mode string, arguments []string) int {
 	}
 	for _, argument := range arguments {
 		if path, ok := strings.CutPrefix(argument, "/compile:"); ok {
-			path = hostPath(prefix, path)
+			if strings.Contains(path, " ") {
+				return 0
+			} else if path = hostPath(prefix, path); path == "" || !filepath.IsAbs(path) {
+				folder, _ := os.Getwd()
+				path = filepath.Join(folder, filepath.FromSlash(strings.ReplaceAll(
+					strings.TrimPrefix(argument, "/compile:"), `\`, "/")))
+			}
 			if err := os.WriteFile(strings.TrimSuffix(path, filepath.Ext(path))+".args",
 				[]byte(strings.Join(arguments, "\n")), 0o644); err != nil {
 				return 1
 			}
 			return fakeCompile(mode, path, root)
 		} else if path, ok := strings.CutPrefix(argument, "/config:"); ok {
+			os.Stdout.WriteString("started\n")
 			config := hostPath(prefix, path)
 			if err := os.WriteFile(config+".args", []byte(strings.Join(arguments, "\n")),
 				0o644); err != nil {

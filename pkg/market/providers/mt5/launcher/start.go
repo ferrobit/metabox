@@ -1,13 +1,16 @@
 package launcher
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 )
 
 type Input struct {
@@ -23,10 +26,21 @@ type Options struct {
 	Period string
 }
 
+// NOTE: lineWriter gives what a program prints to Output line by line, with a name before each.
+type lineWriter struct {
+	mutex  sync.Mutex
+	output func(text string)
+	name   string
+	buffer []byte
+}
+
 const (
-	ConfigName = "metabox.ini"
-	ProcFolder = "/proc"
+	ConfigName    = "metabox.ini"
+	ProcFolder    = "/proc"
+	MaxLineLength = 64 << 10
 )
+
+var _ io.Writer = &lineWriter{}
 
 func ExpertName(expert string) string {
 	name := strings.ReplaceAll(strings.TrimSpace(expert), "/", `\`)
@@ -90,7 +104,11 @@ func (self Installation) Start(options Options) (*os.Process, error) {
 	}
 	command := self.command(context.Background(), "", self.Terminal, arguments...)
 	command.Dir = self.Folder
-	self.report("run", []byte(strings.Join(command.Args, " ")))
+	if self.Debug && self.Output != nil {
+		output := &lineWriter{output: self.Output, name: filepath.Base(self.Terminal)}
+		command.Stdout, command.Stderr = output, output
+	}
+	self.report("run", []byte(self.shellLine(command)))
 	if err = command.Start(); err != nil {
 		return nil, fmt.Errorf("failed to start '%v': %w", self.Terminal, err)
 	}
@@ -137,4 +155,22 @@ func (self Installation) runs(program string) bool {
 		}
 	}
 	return false
+}
+
+func (self *lineWriter) Write(data []byte) (int, error) {
+	self.mutex.Lock()
+	defer self.mutex.Unlock()
+	self.buffer = append(self.buffer, data...)
+	for {
+		index := bytes.IndexByte(self.buffer, '\n')
+		if index < 0 && len(self.buffer) <= MaxLineLength {
+			return len(data), nil
+		} else if index < 0 {
+			index = len(self.buffer) - 1
+		}
+		if line := strings.TrimSpace(string(self.buffer[:index+1])); line != "" {
+			self.output(self.name + ": " + line)
+		}
+		self.buffer = self.buffer[index+1:]
+	}
 }

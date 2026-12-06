@@ -81,6 +81,55 @@ func TestLoadDatabase_Settings(t *testing.T) {
 	}
 }
 
+func TestLoadLogFile_Settings(t *testing.T) {
+	{
+		result, err := LoadLogFile("")
+		require.NoError(t, err)
+		require.Equal(t, DefaultLogFile(), result)
+		require.Equal(t, DefaultLogName, filepath.Base(result.File()))
+	}
+	directory := t.TempDir()
+	{
+		result, err := LoadLogFile(directory)
+		require.NoError(t, err)
+		require.True(t, result.Enabled)
+		require.Empty(t, result.Path)
+	}
+	{
+		path := filepath.Join(directory, "logs", "box.log")
+		saved, err := SaveLogFile(directory, LogFile{Path: " " + path + " "})
+		require.NoError(t, err)
+		require.Equal(t, LogFile{Path: path}, saved)
+		result, err := LoadLogFile(directory)
+		require.NoError(t, err)
+		require.Equal(t, saved, result)
+		require.Equal(t, path, result.File())
+	}
+	{
+		saved, err := SaveLogFile(directory, LogFile{Enabled: true, Path: DefaultLogPath()})
+		require.NoError(t, err)
+		require.Equal(t, DefaultLogFile(), saved)
+		saved, err = SaveLogFile("", LogFile{Path: "~/box.log"})
+		require.NoError(t, err)
+		require.True(t, filepath.IsAbs(saved.Path))
+	}
+	{
+		_, err := SaveLogFile(directory, LogFile{Path: "box.log"})
+		require.ErrorContains(t, err, "is not absolute")
+		_, err = SaveLogFile(directory, LogFile{Path: "/" + string(make([]byte, MaxPathLength))})
+		require.ErrorContains(t, err, "longer than")
+		require.NoError(t, os.WriteFile(filepath.Join(directory, LogFileName),
+			[]byte("path = \"box.log\"\n"), 0o644))
+		result, err := LoadLogFile(directory)
+		require.ErrorContains(t, err, "failed to check")
+		require.Equal(t, DefaultLogFile(), result)
+		require.NoError(t, os.WriteFile(filepath.Join(directory, LogFileName), []byte("path = "),
+			0o644))
+		_, err = LoadLogFile(directory)
+		require.ErrorContains(t, err, "failed to read")
+	}
+}
+
 func TestLoadMetaTrader_Settings(t *testing.T) {
 	directory := t.TempDir()
 	{

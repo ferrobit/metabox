@@ -278,10 +278,16 @@ connector expert `metabox\connector`. It has its own UDP port; the server listen
   `.set` file (`InpServerPort`); the expert sends from any port and the server learns its address
   from the first event (`remote.Server` with an empty or IP-only `Terminal`). MetaEditor gets
   `/portable` when the terminal keeps its data in its own folder; without a log it is run once
-  more (a MetaEditor just replaced by LiveUpdate may only finish its update).
+  more (a MetaEditor just replaced by LiveUpdate may only finish its update). MetaEditor runs in
+  the data folder and gets paths relative to it (`/compile:MQL5\Experts\...`, `/include:MQL5`):
+  Wine and Windows put an argument with a space in quotes whole, and MetaEditor sees no switch in
+  `"/compile:C:\Program Files\..."`, exits with code 0 and compiles nothing.
+- Wine Debug Mode (Settings → Miscellaneous, `wine_debug` of `metatrader.toml`, off by default):
+  `WINEDEBUG=+process,+loaddll,warn+all` instead of `-all`; all that MetaEditor and the terminal
+  print goes to Output.
 - Output: the journal lines of the terminal and the details of a start (data folder, command
-  lines, what MetaEditor printed, its exit code and log) go to the Output panel
-  (`Manager.SetOutput`, a server message to the console).
+  lines ready for a shell, what MetaEditor printed, its exit code and log) go to the Output panel
+  (`Manager.SetOutput`, a server message to the console) and to the log file.
 - Data: on every tick and timer event the connector reads the account and `SymbolInfoTick` of all
   symbols of the market watch (64 a call); every 10 s it reads the list of symbols and their specs
   again. A chart of a symbol of the terminal reads its ticks through `CopyTicks`; candles are made
@@ -296,12 +302,24 @@ Limits: the selection state of `virtual.Virtual` (`PositionSelect`, `OrderSelect
 shared by all robots of one terminal; the account of an emulator is not stored, so after a restart
 of metabox the replay starts from the beginning.
 
+### Log file
+
+`log.File` (`pkg/log/file.go`) is the log file of metabox: `metabox.log` next to the program by
+default, settings in `log.toml` (`config.LogFile`: `enabled`, on by default, and `path`, empty for
+the default). It gets the lines of the loggers (with the standard error), every server message
+(`server.Post`: Output and popups) and the Output lines of the window (`POST /api/log`, source
+`window`). A file over 16 MB becomes `metabox.log.old` when it is opened. Settings →
+Miscellaneous → Log File switches it and chooses the file (`GET`, `PUT /api/settings/log`); a file
+that cannot be opened is not saved.
+
 ### HTTP API
 
 - `GET /api/desk/kinds`: Kinds of terminals the server can create (`emulator`, `demo`, `mt5`).
 - `POST /api/desk/import`: Find MetaTrader 5 terminals in the search paths: found, added, missing
   and the snapshots of all MetaTrader terminals.
 - `GET`, `PUT /api/settings/metatrader`: The MetaTrader settings and their defaults.
+- `GET`, `PUT /api/settings/log`: The log file settings, the default path and the open file;
+  `POST /api/log` writes a line of the window (`level`, `text`) to the log file.
 - `POST /api/desk/demo`: The demo terminals, added first when the desk has none.
 - `GET /api/desk/robots`: Programs of `pkg/robots`.
 - `GET /api/desk/terminals`: Snapshots of all terminals.

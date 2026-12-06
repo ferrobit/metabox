@@ -36,7 +36,16 @@ const (
 	MessageWait   = 25 * time.Second
 )
 
+// NOTE: Post also writes the message to the log file, a popup with its details.
 func Post(message Message) uint64 {
+	level, text := message.Level, message.Text
+	if level == "" {
+		level = LevelInfo
+	}
+	if message.Details != "" {
+		text += "\n" + message.Details
+	}
+	hub.logs.line(level, message.Title, text)
 	return hub.messages.post(message)
 }
 

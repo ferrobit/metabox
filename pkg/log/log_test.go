@@ -2,12 +2,68 @@ package log
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 )
+
+func TestFile_Lines(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "logs", "metabox.log")
+	file := NewFile()
+	count, err := file.Write([]byte("nowhere\n"))
+	require.NoError(t, err)
+	require.Equal(t, 8, count)
+	file.Line("info", "", "nowhere")
+	require.NoError(t, file.Open(path))
+	require.Equal(t, path, file.Path())
+	file.Line("info", "MT5 Main", "run: wine\n")
+	file.Line("warning", "", "first\nsecond")
+	NewLogger(file, LevelInfo).Error("failed %v", 1)
+	require.NoError(t, file.Open(""))
+	require.Empty(t, file.Path())
+	file.Line("error", "", "closed")
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+	require.Len(t, lines, 4)
+	require.True(t, strings.HasSuffix(lines[0], " INFO [MT5 Main] run: wine"))
+	require.True(t, strings.HasSuffix(lines[1], " WARN first"))
+	require.Equal(t, "\tsecond", lines[2])
+	require.True(t, strings.HasSuffix(lines[3], " ERROR failed 1"))
+	_, err = time.Parse(TimeLayout, lines[0][:len(TimeLayout)])
+	require.NoError(t, err)
+	require.NoError(t, file.Close())
+}
+
+func TestFile_Open(t *testing.T) {
+	folder := t.TempDir()
+	path := filepath.Join(folder, "metabox.log")
+	require.NoError(t, os.WriteFile(path, make([]byte, FileLimit+1), 0o644))
+	file := NewFile()
+	require.NoError(t, file.Open(path))
+	file.Line("info", "", "fresh")
+	require.NoError(t, file.Close())
+	require.FileExists(t, path+OldSuffix)
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Contains(t, string(data), "INFO fresh")
+	require.NoError(t, file.Open(path))
+	file.Line("info", "", "again")
+	require.NoError(t, file.Close())
+	data, err = os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, 2, strings.Count(string(data), "\n"))
+	blocker := filepath.Join(folder, "file")
+	require.NoError(t, os.WriteFile(blocker, nil, 0o644))
+	require.ErrorContains(t, file.Open(filepath.Join(blocker, "metabox.log")),
+		"failed to create folder of log file")
+	require.ErrorContains(t, file.Open(folder), "failed to open log file")
+	require.NoError(t, file.Close())
+}
 
 func TestLevel_String(t *testing.T) {
 	require.Equal(t, "DEBUG", LevelDebug.String())

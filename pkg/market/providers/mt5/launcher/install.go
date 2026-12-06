@@ -25,6 +25,8 @@ const (
 	ScreenVirtual  = "virtual"
 	MaxOutputLines = 3
 	MaxReportLines = 60
+	MaxDebugLines  = 20000
+	ShellSafe      = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-./:=@%+,"
 )
 
 var sourceExtensions = []string{".mq5", ".mqh"}
@@ -185,13 +187,14 @@ func (self Installation) compile(program string) ([]string, bool, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), CompileTimeout)
 	defer cancel()
-	root := self.WindowsPath(self.MQL5())
-	arguments := []string{"/compile:" + self.WindowsPath(program), "/include:" + root, "/log"}
+	root, source, folder := self.compilePaths(program)
+	arguments := []string{"/compile:" + source, "/include:" + root, "/log"}
 	if self.Portable {
 		arguments = append(arguments, "/portable")
 	}
 	command := self.command(ctx, self.Screen, self.Editor, arguments...)
-	self.report("run", []byte(strings.Join(command.Args, " ")))
+	command.Dir = folder
+	self.report("run", []byte(self.shellLine(command)))
 	var exitError *exec.ExitError
 	// NOTE: MetaEditor exits with the number of compiled files; the log tells the result.
 	output, err := command.CombinedOutput()
@@ -214,8 +217,31 @@ func (self Installation) compile(program string) ([]string, bool, error) {
 	}
 }
 
+// NOTE: compilePaths gives the MQL5 folder and the program relative to the data folder, the folder
+// NOTE: MetaEditor runs in. Wine and Windows put an argument with a space in quotes whole, and
+// NOTE: MetaEditor sees no /compile switch in "/compile:C:\Program Files\..." and exits doing
+// NOTE: nothing. Absolute paths stay only where the relative ones have a space too.
+func (self Installation) compilePaths(program string) (string, string, string) {
+	root, source := self.WindowsPath(self.MQL5()), self.WindowsPath(program)
+	if self.Data == "" {
+		return root, source, ""
+	} else if relativeRoot, err := filepath.Rel(self.Data, self.MQL5()); err != nil {
+		return root, source, ""
+	} else if relativeSource, err := filepath.Rel(self.Data, program); err != nil ||
+		strings.HasPrefix(relativeSource, "..") || strings.ContainsAny(relativeRoot, " \t") ||
+		strings.ContainsAny(relativeSource, " \t") {
+		return root, source, ""
+	} else {
+		return backslashes(relativeRoot), backslashes(relativeSource), self.Data
+	}
+}
+
+func backslashes(path string) string {
+	return strings.ReplaceAll(filepath.ToSlash(path), "/", `\`)
+}
+
 // NOTE: report gives the lines of a text to Output with a name before each, the last
-// NOTE: MaxReportLines of them.
+// NOTE: MaxReportLines of them (MaxDebugLines in the debug mode).
 func (self Installation) report(name string, text []byte) {
 	if self.Output == nil {
 		return
@@ -226,9 +252,13 @@ func (self Installation) report(name string, text []byte) {
 			lines = append(lines, line)
 		}
 	}
-	if count := len(lines); count > MaxReportLines {
-		self.Output(fmt.Sprintf("%v: %v lines more before these", name, count-MaxReportLines))
-		lines = lines[count-MaxReportLines:]
+	limit := MaxReportLines
+	if self.Debug {
+		limit = MaxDebugLines
+	}
+	if count := len(lines); count > limit {
+		self.Output(fmt.Sprintf("%v: %v lines more before these", name, count-limit))
+		lines = lines[count-limit:]
 	}
 	for _, line := range lines {
 		self.Output(name + ": " + line)
@@ -263,6 +293,38 @@ func cleanOutput(output []byte) string {
 	return "output: " + strings.Join(lines[max(0, len(lines)-MaxOutputLines):], "; ")
 }
 
+// NOTE: shellLine gives a command as a line that a shell of Linux runs as it is: the variables of
+// NOTE: Wine first, an argument with other characters than safe ones in single quotes.
+func (self Installation) shellLine(command *exec.Cmd) string {
+	var result []string
+	if self.Wine != "" {
+		result = append(result, "WINEPREFIX="+shellQuote(self.Prefix),
+			"WINEDEBUG="+shellQuote(self.wineDebug()))
+	}
+	for _, argument := range command.Args {
+		result = append(result, shellQuote(argument))
+	}
+	return strings.Join(result, " ")
+}
+
+// NOTE: wineDebug gives the debug channels of Wine: none, or in the debug mode the starts of
+// NOTE: processes, the loaded libraries and the warnings and errors of all channels.
+func (self Installation) wineDebug() string {
+	if self.Debug {
+		return WineDebug
+	}
+	return WineQuiet
+}
+
+func shellQuote(text string) string {
+	if text != "" && strings.IndexFunc(text, func(char rune) bool {
+		return !strings.ContainsRune(ShellSafe, char)
+	}) < 0 {
+		return text
+	}
+	return "'" + strings.ReplaceAll(text, "'", `'\''`) + "'"
+}
+
 func (self Installation) MQL5() string {
 	return folderOf(self.Data, "MQL5")
 }
@@ -279,7 +341,7 @@ func (self Installation) command(ctx context.Context, screen, program string,
 	}
 	result := exec.CommandContext(ctx, program, arguments...)
 	if self.Wine != "" {
-		result.Env = append(os.Environ(), "WINEPREFIX="+self.Prefix, "WINEDEBUG=-all")
+		result.Env = append(os.Environ(), "WINEPREFIX="+self.Prefix, "WINEDEBUG="+self.wineDebug())
 	}
 	// NOTE: A timeout stops xvfb-run with Xvfb and Wine, not xvfb-run alone. Xvfb has no GPU, so
 	// Mesa draws in software without warnings about DRI2 and DRI3.

@@ -606,6 +606,7 @@ func (self *MetaTrader) internalLaunch() error {
 	}
 	self.say(robots.LevelInfo, fmt.Sprintf("terminal %v, data folder %v", installation.Terminal,
 		installation.Data))
+	installation.Debug = options.WineDebug
 	if installation.Screen = launcher.ScreenOf(options.Screen); installation.Running() {
 		self.record(robots.LevelWarning, fmt.Sprintf("%v already runs: the connector of metabox "+
 			"must be on a chart, expert %v with input InpServerPort=%v", launcher.TerminalName,

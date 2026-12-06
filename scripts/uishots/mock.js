@@ -663,6 +663,9 @@ const METATRADER = { firstPort: 8900, lastPort: 8999, paths: ['$WINEPREFIX', '~/
   '~/.local/share/bottles/bottles/*', '~/.PlayOnLinux/wineprefix/*', '~/Games/*'], symbol: 'EURUSD',
 timerMs: 250, wine: 'wine', screen: 'auto' };
 const SETTINGS_METATRADER = { metatrader: METATRADER, defaults: METATRADER };
+const LOG_PATH = '/home/xen/Codespace/metabox-build/metabox.log';
+const SETTINGS_LOG = { logFile: { enabled: true, path: LOG_PATH }, defaults: { enabled: true, path: LOG_PATH },
+  active: LOG_PATH };
 
 function metatraderTerminals() {
   const minute = 60000;
@@ -2333,6 +2336,12 @@ const ROUTES = [
   ['GET', /^\/api\/settings\/metatrader$/, () => SETTINGS_METATRADER],
   ['PUT', /^\/api\/settings\/metatrader$/, (match, query, body) =>
     ({ metatrader: Object.assign({}, METATRADER, JSON.parse(body || '{}')), defaults: METATRADER })],
+  ['GET', /^\/api\/settings\/log$/, () => SETTINGS_LOG],
+  ['PUT', /^\/api\/settings\/log$/, (match, query, body) => {
+    const logFile = Object.assign({}, SETTINGS_LOG.logFile, JSON.parse(body || '{}'));
+    return { logFile, defaults: SETTINGS_LOG.defaults, active: logFile.enabled ? logFile.path : '' };
+  }],
+  ['POST', /^\/api\/log$/, () => ({ status: 204 })],
   ['POST', /^\/api\/desk\/import$/, () => ({ found: 2, added: 0, missing: 1, terminals: metatraderTerminals() })],
   ['PUT', /^\/api\/settings\/database$/, () => SETTINGS],
   ['GET', /^\/api\/database\/benchmark$/, () => ({ status: 404, json: { error: 'benchmark does not exist' } })],

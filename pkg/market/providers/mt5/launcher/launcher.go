@@ -25,6 +25,7 @@ type Installation struct {
 	Data     string
 	Screen   string
 	Portable bool
+	Debug    bool
 	Output   func(text string)
 }
 
@@ -47,6 +48,8 @@ const (
 	DefaultWine  = "wine"
 	Xvfb         = "xvfb-run"
 	ScreenSize   = "1280x1024x24"
+	WineQuiet    = "-all"
+	WineDebug    = "+process,+loaddll,warn+all"
 )
 
 var winePrefixes = []string{".wine", ".wine*", ".mt5", ".local/share/wineprefixes/*",

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -60,25 +61,29 @@ func run(arguments []string) int {
 		fmt.Fprintf(os.Stderr, "metabox: %v\n", err)
 		return 1
 	}
+	logFile := openLogFile(settings.Directory)
+	defer func() { _ = logFile.Close() }()
+	logger := log.NewLogger(io.MultiWriter(os.Stderr, logFile), log.LevelInfo)
+	logger.Info("%v %v started, log file '%v'", app.Name, server.Version, logFile.Path())
 	dictionary, err := symbols.Load()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "metabox: %v\n", err)
+		logger.Error("metabox: %v", err)
 		return 1
 	}
 	library := catalog.NewCatalog(settings.DataPath)
 	defer library.Free()
-	library.SetLog(log.NewLogger(os.Stderr, log.LevelInfo))
+	library.SetLog(logger)
 	library.SetDictionary(dictionary)
 	if err = library.SetDatabase(settings.Directory, settings.Database); err != nil {
-		fmt.Fprintf(os.Stderr, "metabox: %v\n", err)
+		logger.Error("metabox: %v", err)
 		return 1
 	}
 	terminals, err := desk.NewManager(library, settings.Directory)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "metabox: %v\n", err)
+		logger.Error("metabox: %v", err)
 		return 1
 	}
-	terminals.SetLog(log.NewLogger(os.Stderr, log.LevelInfo))
+	terminals.SetLog(logger)
 	defer closeTerminals(terminals)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -94,10 +99,27 @@ func run(arguments []string) int {
 		err = runWindow(ctx, window, library, dictionary, terminals)
 	}
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "metabox: %v\n", err)
+		logger.Error("metabox: %v", err)
 		return 1
 	}
 	return 0
+}
+
+// NOTE: openLogFile opens the log file of the settings; a log file that cannot be opened is told on
+// NOTE: the standard error and metabox goes on without it.
+func openLogFile(directory string) *log.File {
+	result := log.NewFile()
+	settings, err := config.LoadLogFile(directory)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "metabox: %v\n", err)
+	}
+	if settings.Enabled {
+		if err = result.Open(settings.File()); err != nil {
+			fmt.Fprintf(os.Stderr, "metabox: %v\n", err)
+		}
+	}
+	server.SetLogFile(directory, result, settings)
+	return result
 }
 
 func runWindow(ctx context.Context, engine string, library *catalog.Catalog,

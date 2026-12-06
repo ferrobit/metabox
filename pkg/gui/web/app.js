@@ -229,7 +229,13 @@ function joinSeries(head, tail) {
   return result;
 }
 
-function log(text, level) {
+// NOTE: A line of the window goes to the log file of the server too; a line that came from the
+// server is there already.
+function log(text, level, origin) {
+  if (origin !== "server") {
+    fetch("/api/log", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ level: level || "info", text: String(text) }) }).catch(() => {});
+  }
   const now = new Date();
   state.logs.push({ time: now.toTimeString().slice(0, 8), text, level: level || "info" });
   if (state.logs.length > LOG_LIMIT) {

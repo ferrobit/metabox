@@ -24,6 +24,7 @@ import (
 	"orion.io/tools/metabox/pkg/catalog"
 	"orion.io/tools/metabox/pkg/config"
 	"orion.io/tools/metabox/pkg/desk"
+	"orion.io/tools/metabox/pkg/log"
 	imports "orion.io/tools/metabox/pkg/market/import"
 	"orion.io/tools/metabox/pkg/market/import/download"
 	"orion.io/tools/metabox/pkg/market/import/providers/histdata"
@@ -938,6 +939,52 @@ func TestNewHandler_Index(t *testing.T) {
 		status, _ := doRequest(t, "POST", server.URL+"/", "")
 		require.Equal(t, http.StatusMethodNotAllowed, status)
 	}
+}
+
+func TestNewHandler_LogFile(t *testing.T) {
+	library := catalog.NewCatalog(t.TempDir())
+	defer library.Free()
+	server := httptest.NewServer(NewHandler(library, makeDictionary(t), makeTerminals(t, library)))
+	defer server.Close()
+	directory := t.TempDir()
+	path := filepath.Join(directory, "metabox.log")
+	file := log.NewFile()
+	require.NoError(t, file.Open(path))
+	defer func() { require.NoError(t, file.Close()) }()
+	SetLogFile(directory, file, config.LogFile{Enabled: true, Path: path})
+	defer SetLogFile("", nil, config.DefaultLogFile())
+	Post(Message{Title: "MT5 Main", Text: "run: wine", Details: "more"})
+	status, _ := doRequest(t, "POST", server.URL+"/api/log",
+		`{"level":"error","text":"chart failed\n"}`)
+	require.Equal(t, http.StatusNoContent, status)
+	var record logRecord
+	status, body := doRequest(t, "GET", server.URL+"/api/settings/log", "")
+	require.Equal(t, http.StatusOK, status)
+	require.NoError(t, json.Unmarshal([]byte(body), &record))
+	require.Equal(t, config.LogFile{Enabled: true, Path: path}, record.LogFile)
+	require.Equal(t, config.LogFile{Enabled: true, Path: config.DefaultLogPath()}, record.Defaults)
+	require.Equal(t, path, record.Active)
+	status, body = doRequest(t, "PUT", server.URL+"/api/settings/log",
+		`{"enabled":false,"path":"`+path+`"}`)
+	require.Equal(t, http.StatusOK, status)
+	require.NoError(t, json.Unmarshal([]byte(body), &record))
+	require.False(t, record.LogFile.Enabled)
+	require.Empty(t, record.Active)
+	Post(Message{Text: "lost"})
+	status, body = doRequest(t, "PUT", server.URL+"/api/settings/log",
+		`{"enabled":true,"path":"relative.log"}`)
+	require.Equal(t, http.StatusBadRequest, status)
+	require.Contains(t, body, "is not absolute")
+	status, _ = doRequest(t, "PUT", server.URL+"/api/settings/log", "{")
+	require.Equal(t, http.StatusBadRequest, status)
+	status, _ = doRequest(t, "POST", server.URL+"/api/log", "[")
+	require.Equal(t, http.StatusBadRequest, status)
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Contains(t, string(data), " INFO [MT5 Main] run: wine\n\tmore\n")
+	require.Contains(t, string(data), " ERROR [window] chart failed\n")
+	require.NotContains(t, string(data), "lost")
+	require.FileExists(t, filepath.Join(directory, config.LogFileName))
 }
 
 func TestNewHandler_Remove(t *testing.T) {

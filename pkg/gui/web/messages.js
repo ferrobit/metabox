@@ -18,7 +18,7 @@ const serverMessages = (() => {
   function toConsole(message) {
     const text = [message.title, plainText(message), message.details].filter(Boolean).join(": ");
     if (typeof log === "function") {
-      log(text, message.level === "error" ? "error" : "info");
+      log(text, message.level === "error" ? "error" : "info", "server");
     } else {
       console.log(text);
     }

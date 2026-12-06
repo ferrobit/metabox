@@ -148,6 +148,19 @@ function settingsRow(title, description, control) {
   return row;
 }
 
+function settingsSwitch(checked, onChange) {
+  const control = element("button", "switch");
+  control.type = "button";
+  control.setAttribute("role", "switch");
+  control.setAttribute("aria-checked", String(checked));
+  control.addEventListener("click", () => {
+    const next = control.getAttribute("aria-checked") !== "true";
+    control.setAttribute("aria-checked", String(next));
+    onChange(next);
+  });
+  return control;
+}
+
 function settingsSelect(options, value, onChange) {
   const select = element("select", "settings-select");
   for (const [key, label] of options) {
@@ -958,13 +971,86 @@ function buildMiscSettings(page) {
     control.setAttribute("aria-checked", String(desk.demo));
     state.textContent = desk.demo ? "shown" : "hidden";
   };
+  const files = element("div", "database-settings");
+  files.append(element("p", "settings-description", "Loading…"));
+  Promise.all([api("GET", "/api/settings/log"), api("GET", "/api/settings/metatrader")]).then(([record, wine]) => {
+    if (files.isConnected) {
+      renderLogSettings(files, record, wine.metatrader);
+    }
+  }).catch((error) => {
+    files.replaceChildren(alertBox("error", error.message));
+  });
   page.append(settingsRow("Demo Mode", "Fills the desk with generated terminals, quotes, robots, test runs and " +
     "trades, so that every part of the window can be tried. Switch it off to see only what the server really " +
-    "does. The change applies at once.", control),
+    "does. The change applies at once.", control), files,
     demo, settingsFacts(DEMO_PARTS),
     settingsCaption("server-process", "Real with or without the Demo"), settingsFacts(REAL_PARTS));
   paint();
   settings.watch.push(desk.on("demo", paint));
+}
+
+function renderLogSettings(body, record, wine) {
+  let saved = record;
+  let queue = Promise.resolve();
+  const state = pill("");
+  const status = element("p", "error settings-status");
+  const wineStatus = element("p", "error settings-status");
+  const path = element("input", "settings-path");
+  path.type = "text";
+  path.spellcheck = false;
+  path.setAttribute("aria-label", "Log file");
+  const enabled = settingsSwitch(record.logFile.enabled, () => save());
+  const paint = () => {
+    enabled.setAttribute("aria-checked", String(saved.logFile.enabled));
+    path.value = saved.logFile.path;
+    path.placeholder = saved.defaults.path;
+    path.title = saved.logFile.path;
+    state.textContent = saved.active ? "writing" : "off";
+    state.title = saved.active || "";
+  };
+  const save = () => {
+    queue = queue.then(async () => {
+      try {
+        saved = await api("PUT", "/api/settings/log", JSON.stringify({
+          enabled: enabled.getAttribute("aria-checked") === "true", path: path.value.trim() }));
+        status.textContent = "";
+        paint();
+      } catch (error) {
+        status.textContent = error.message;
+      }
+    });
+    return queue;
+  };
+  path.addEventListener("change", save);
+  const reset = settingsButton("Default", () => {
+    path.value = saved.defaults.path;
+    save();
+  });
+  const file = element("div", "settings-inline");
+  file.append(path, reset);
+  const debug = settingsSwitch(wine.wineDebug, (value) => {
+    queue = queue.then(async () => {
+      try {
+        const result = await api("PUT", "/api/settings/metatrader", JSON.stringify({ ...wine, wineDebug: value }));
+        wine = result.metatrader;
+        wineStatus.textContent = "";
+      } catch (error) {
+        wineStatus.textContent = error.message;
+      }
+      debug.setAttribute("aria-checked", String(wine.wineDebug));
+    });
+  });
+  const caption = settingsCaption("output", "Log File");
+  caption.children[1].after(state);
+  body.replaceChildren(caption, settingsRow("Write Log File", `${APP_NAME} writes the lines of Output, the ` +
+    "messages of the server and the details of the starts of the terminals to a file. On by default.", enabled),
+  settingsRow("Log File", "Where the log goes: by default metabox.log next to the program. A file over 16 MB " +
+    "becomes metabox.log.old at the next start.", file), status,
+  settingsCaption("debug", "Wine"),
+  settingsRow("Wine Debug Mode", "Runs MetaEditor and the MetaTrader 5 terminals with the debug output of Wine " +
+    "(WINEDEBUG=+process,+loaddll,warn+all): the programs started, the libraries loaded, warnings and errors go " +
+    "to Output and the log file. Makes them slower and the log long. Off by default.", debug), wineStatus);
+  paint();
 }
 
 function previewCandles(seed) {

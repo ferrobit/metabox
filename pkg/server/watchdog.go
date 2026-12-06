@@ -19,6 +19,7 @@ const (
 var hub struct {
 	watchdog pingWatchdog
 	messages messageQueue
+	logs     logBook
 }
 
 func WaitIdle(startTimeout, idleTimeout time.Duration) {

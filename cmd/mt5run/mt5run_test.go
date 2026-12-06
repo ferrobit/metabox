@@ -308,7 +308,7 @@ func fakeProgram(arguments []string) int {
 		}
 	}
 	for _, argument := range arguments {
-		if path, ok := strings.CutPrefix(argument, "/compile:"); ok {
+		if path, ok := strings.CutPrefix(argument, "/compile:"); ok && !strings.Contains(path, " ") {
 			program := strings.TrimSuffix(hostPath(prefix, path), ".mq5")
 			line := root + `\Experts\metabox\remote.mq5(3,1) : warning 31: unused variable`
 			if os.Getenv("MT5RUN_FAKE") == "error" {
@@ -325,6 +325,10 @@ func fakeProgram(arguments []string) int {
 }
 
 func hostPath(prefix, windows string) string {
+	if len(windows) < 2 || windows[1] != ':' {
+		folder, _ := os.Getwd()
+		return filepath.Join(folder, strings.ReplaceAll(windows, `\`, "/"))
+	}
 	return filepath.Join(prefix, "drive_c", strings.ReplaceAll(windows[3:], `\`, "/"))
 }
 
