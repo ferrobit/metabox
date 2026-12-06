@@ -10,6 +10,8 @@
 #define METABOX_SO_RCVTIMEO 0x1006
 #define METABOX_INVALID_SOCKET 0xFFFFFFFFFFFFFFFF
 #define METABOX_DATAGRAM 65504
+#define METABOX_FIONREAD 0x4004667F
+#define METABOX_PING_SIZE (METABOX_HEADER_SIZE + METABOX_RECORD_SIZE)
 
 #import "ws2_32.dll"
 int WSAStartup(ushort version, uchar &data[]);
@@ -23,6 +25,7 @@ int sendto(ulong handle, uchar &buffer[], int length, int flags, uchar &address[
 int recvfrom(ulong handle, uchar &buffer[], int length, int flags, uchar &address[],
              int &addressLength);
 int setsockopt(ulong handle, int level, int name, int &value, int length);
+int ioctlsocket(ulong handle, int command, uint &value);
 uint inet_addr(uchar &text[]);
 #import
 
@@ -32,6 +35,7 @@ public:
     bool started;
     uchar server[];
     uchar source[];
+    uchar scratch[];
 
     CMetaboxRemote() : handle(METABOX_INVALID_SOCKET), started(false) {}
     ~CMetaboxRemote() {
@@ -102,10 +106,46 @@ public:
             int size = recvfrom(handle, response.data, METABOX_DATAGRAM, 0, source, length);
             if (size <= 0)
                 return false;
-            if (Same())
+            if (Same() && !Answer(response.data, size))
                 return response.Load(size);
         }
         return false;
+    }
+
+    // NOTE: Answer sends a ping of metabox back as a pong: metabox measures the time. The hash
+    // NOTE: and the version are not checked, a connector of another version answers too.
+    bool Answer(uchar &packet[], const int size) {
+        if (size != METABOX_PING_SIZE)
+            return false;
+        MetaboxHeader header;
+        if (!CharArrayToStruct(header, packet, 0) || header.magic != METABOX_MAGIC ||
+            header.size != METABOX_PING_SIZE || header.kind != METABOX_KIND_PING)
+            return false;
+        header.kind = METABOX_KIND_PONG;
+        uchar bytes[];
+        StructToCharArray(header, bytes);
+        ArrayCopy(packet, bytes, 0, 0, METABOX_HEADER_SIZE);
+        sendto(handle, packet, size, 0, server, 16);
+        return true;
+    }
+
+    // NOTE: Poll answers the pings that came while the expert waited for its next event and drops
+    // NOTE: the rest: a late answer of metabox must not be taken for the answer of the next event.
+    void Poll() {
+        if (handle == METABOX_INVALID_SOCKET)
+            return;
+        if (ArraySize(scratch) < METABOX_DATAGRAM)
+            ArrayResize(scratch, METABOX_DATAGRAM);
+        ArrayResize(source, 16);
+        uint pending = 0;
+        while (ioctlsocket(handle, METABOX_FIONREAD, pending) == 0 && pending > 0) {
+            int length = 16;
+            int size = recvfrom(handle, scratch, METABOX_DATAGRAM, 0, source, length);
+            if (size <= 0)
+                return;
+            if (Same())
+                Answer(scratch, size);
+        }
     }
 };
 

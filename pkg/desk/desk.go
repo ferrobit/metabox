@@ -215,6 +215,7 @@ type Snapshot struct {
 	Resume    uint64           `json:"resume"`
 	Note      string           `json:"note,omitempty"`
 	Remote    string           `json:"remote,omitempty"`
+	Monitor   *Monitor         `json:"monitor,omitempty"`
 }
 
 type TradeRequest struct {

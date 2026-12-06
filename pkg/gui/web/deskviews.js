@@ -281,7 +281,26 @@ function terminalPill(item) {
 }
 
 function terminalNote(item) {
+  if (item.kind === desk.MT5_KIND) {
+    return metaTraderNote(item);
+  }
   return item.remote ? item.note : item.status === "connected" ? `${item.ping} ms` : "offline";
+}
+
+// NOTE: A MetaTrader terminal in a list says its state in a few words: the ping of its connector when it is
+// connected, as the other terminals do; the whole story is on its card in Settings and in the journal.
+function metaTraderNote(item) {
+  const monitor = item.monitor || {};
+  if (item.state === "error" || item.settings.paused) {
+    return item.note;
+  } else if (item.status === "connected") {
+    return monitor.answered ? desk.pingLabel(monitor.ping) : "connected";
+  } else if (monitor.process === "stopped") {
+    return "terminal64.exe is not running";
+  } else if (monitor.problem) {
+    return "the connector of another version";
+  }
+  return item.note;
 }
 
 // NOTE: A demo terminal plays by the clock and has no replay: it is paused, started and restarted itself. A

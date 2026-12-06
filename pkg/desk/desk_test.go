@@ -15,9 +15,11 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"orion.io/tools/metabox/pkg/catalog"
+	"orion.io/tools/metabox/pkg/config"
 	"orion.io/tools/metabox/pkg/log"
 	"orion.io/tools/metabox/pkg/market/import/providers"
 	"orion.io/tools/metabox/pkg/market/import/symbols"
+	"orion.io/tools/metabox/pkg/market/providers/mt5/launcher"
 	"orion.io/tools/metabox/pkg/market/providers/mt5/remote"
 	"orion.io/tools/metabox/pkg/market/providers/mt5/terminal"
 	"orion.io/tools/metabox/pkg/market/providers/mt5/types"
@@ -1969,6 +1971,11 @@ func TestManager_MetaTrader(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, StateRunning, snapshot.State)
 	require.Equal(t, link.Address().String(), snapshot.Remote)
+	require.NotNil(t, snapshot.Monitor)
+	require.Equal(t, "", snapshot.Monitor.Process)
+	require.Equal(t, uint64(1), snapshot.Monitor.Answered)
+	require.Greater(t, snapshot.Monitor.Ping, 0.0)
+	require.GreaterOrEqual(t, snapshot.Monitor.Event, 0.0)
 	require.Equal(t, 10000.0, snapshot.Account.Balance)
 	require.Equal(t, int64(100), snapshot.Account.Leverage)
 	require.True(t, snapshot.Account.Hedging)
@@ -2269,6 +2276,59 @@ func TestManager_Terminals(t *testing.T) {
 		require.Equal(t, "emu-3", snapshot.ID)
 		require.NoError(t, manager.Close())
 	}
+}
+
+func TestMetaTrader_Monitor(t *testing.T) {
+	var lines []string
+	trader := makeMetaTrader(Settings{Kind: KindMetaTrader, Name: "Main", Port: 8901,
+		Path: "/x/terminal64.exe"}, config.DefaultMetaTrader(),
+		func(level, title, text string) {
+			lines = append(lines, level+" "+text)
+		})
+	now := time.Now()
+	trader.listened = now.Add(-10 * time.Second)
+	ours := launcher.Process{PID: 42, Arguments: []string{`/config:config\metabox.ini`,
+		"/portable"}, Ours: true}
+	trader.noteProcesses([]launcher.Process{ours}, true)
+	trader.noteProcesses([]launcher.Process{ours}, true)
+	require.Equal(t, []string{"info terminal64.exe runs: PID 42, started by metabox with the " +
+		"connector"}, lines)
+	health := remote.Health{Sent: 5, Answered: 4, Lost: 1, RoundTrip: 420 * time.Microsecond,
+		Answer: now.Add(-time.Second)}
+	require.Equal(t, Monitor{Process: ProcessRunning, PID: 42,
+		Arguments: `/config:config\metabox.ini /portable`, Ours: true, Count: 1, Ping: 0.42,
+		Pings: 5, Answered: 4, Lost: 1, Answer: 1, Event: -1}, trader.monitorRecord(health, now))
+	require.Equal(t, "terminal64.exe runs (PID 42), waiting for the connector on port 8901",
+		trader.waiting(health, now))
+	trader.seen = now.Add(-12 * time.Second)
+	require.Contains(t, trader.waiting(health, now), "the connector is silent for 12s")
+	health.Problem = "failed to load event packet: unexpected protocol hash '0x1'"
+	require.Contains(t, trader.waiting(health, now), "the connector answers ping, its events are "+
+		"refused: failed to load event packet")
+	lines = nil
+	trader.noteHealth(remote.Health{Sent: 9, Answered: 4, Answer: now.Add(-5 * time.Second)}, now)
+	trader.noteHealth(remote.Health{Sent: 10, Answered: 4, Answer: now.Add(-6 * time.Second)}, now)
+	trader.noteHealth(remote.Health{Sent: 11, Answered: 5, RoundTrip: 3100 * time.Microsecond,
+		Answer: now}, now)
+	trader.noteHealth(health, now)
+	trader.noteHealth(health, now)
+	require.Len(t, lines, 3)
+	require.Equal(t, "warning the connector does not answer ping for 3s", lines[0])
+	require.Equal(t, "info the connector answers ping again: 3.1 ms", lines[1])
+	require.Contains(t, lines[2], "error metabox refuses the events of the connector")
+	require.Contains(t, lines[2], "Restart compiles it again")
+	lines = nil
+	trader.noteProcesses(nil, true)
+	require.Equal(t, []string{"warning terminal64.exe exited (PID 42)"}, lines)
+	require.Equal(t, ProcessStopped, trader.monitorRecord(health, now).Process)
+	trader.noteProcesses(nil, false)
+	require.Equal(t, ProcessUnknown, trader.process)
+	trader.settings.Path = ""
+	trader.noteProcesses(nil, false)
+	require.Equal(t, "", trader.process)
+	require.Equal(t, "38 ms", pingText(38*time.Millisecond))
+	require.Equal(t, "", problemHint("failed to load event packet: truncated record header"))
+	require.Equal(t, -1.0, age(time.Time{}, now))
 }
 
 func TestPriceDigits_Values(t *testing.T) {

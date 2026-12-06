@@ -1874,6 +1874,32 @@ function terminalCard(item) {
   return card;
 }
 
+// NOTE: processFacts tells the terminal64.exe that metabox sees of a MetaTrader terminal: its PID, whether
+// NOTE: metabox started it with the connector (the start config metabox.ini) and its command line.
+function processFacts(monitor) {
+  if (monitor.process === "unknown") {
+    return [`the processes of this system cannot be seen`];
+  } else if (monitor.process !== "running") {
+    return ["terminal64.exe is not running"];
+  }
+  const more = monitor.count > 1 ? ` (+${monitor.count - 1} more)` : "";
+  const text = `runs · PID ${monitor.pid}${more} · ` + (monitor.ours ? `started by ${APP_NAME} with the connector` :
+    `started without the start config of ${APP_NAME}`);
+  return monitor.arguments ? [text, element("br"), element("code", "mono", monitor.arguments)] : [text];
+}
+
+// NOTE: pingFact tells the ping of the connector: metabox sends it a ping every second and waits for its pong.
+function pingFact(monitor) {
+  if (!monitor.pings) {
+    return "not measured yet: the connector has not been seen";
+  } else if (!monitor.answered) {
+    return "no answer yet";
+  }
+  const lost = monitor.lost ? `${monitor.lost} lost` : "none lost";
+  const silent = monitor.answer > desk.PING_TIMEOUT ? ` · no answer for ${Math.round(monitor.answer)} s` : "";
+  return `${desk.pingLabel(monitor.ping)} · ${lost}${silent}`;
+}
+
 // NOTE: A MetaTrader terminal of this computer is started with the connector expert on its own UDP port. A
 // terminal added by hand waits for the connector that the user starts in a terminal elsewhere.
 function metaTraderCard(item) {
@@ -1894,6 +1920,13 @@ function metaTraderCard(item) {
     (item.funds.company ? ` · ${item.funds.company}` : "") : "not connected yet");
   providerFact(facts, "Symbols", item.symbols.length ? `${item.symbols.length} in the market watch, ` +
     `${item.ticks} ticks read` : "none yet");
+  const monitor = item.monitor;
+  if (options.path && monitor && monitor.process) {
+    providerFact(facts, "Process", ...processFacts(monitor));
+  }
+  if (monitor && item.status !== "disconnected") {
+    providerFact(facts, "Ping", pingFact(monitor));
+  }
   providerFact(facts, "State", item.note);
   const actions = element("div", "provider-actions");
   actions.append(settingsButton(active ? "Disconnect" : "Connect", () =>

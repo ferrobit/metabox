@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -26,6 +27,14 @@ type Options struct {
 	Period string
 }
 
+// NOTE: Process is a running program of an installation: Ours tells a terminal started with the
+// NOTE: start config of metabox (/config:...\metabox.ini), the one that puts the connector on.
+type Process struct {
+	PID       int
+	Arguments []string
+	Ours      bool
+}
+
 // NOTE: lineWriter gives what a program prints to Output line by line, with a name before each.
 type lineWriter struct {
 	mutex  sync.Mutex
@@ -36,6 +45,7 @@ type lineWriter struct {
 
 const (
 	ConfigName    = "metabox.ini"
+	ConfigKey     = "/config:"
 	ProcFolder    = "/proc"
 	MaxLineLength = 64 << 10
 )
@@ -78,12 +88,52 @@ func presetText(inputs []Input) string {
 	return result.String()
 }
 
-func runsTerminal(cmdline []byte, names []string) bool {
-	arguments := strings.Split(strings.ToLower(strings.TrimRight(string(cmdline), "\x00")), "\x00")
+// NOTE: processArguments gives the arguments of a process of the program, whose command line
+// NOTE: starts with its path of the host or of Windows (Wine shows that one), after wine or not.
+// NOTE: windows tells the second: the path of Windows is the same in every Wine prefix.
+func processArguments(cmdline []byte, host, windows string) ([]string, bool, bool) {
+	arguments := strings.Split(strings.TrimRight(string(cmdline), "\x00"), "\x00")
 	if len(arguments) > 1 && strings.Contains(filepath.Base(arguments[0]), "wine") {
 		arguments = arguments[1:]
 	}
-	return slices.Contains(names, arguments[0])
+	switch program := strings.ToLower(arguments[0]); program {
+	case host:
+		return arguments[1:], false, true
+	case windows:
+		return arguments[1:], true, true
+	}
+	return nil, false, false
+}
+
+func startedByUs(arguments []string) bool {
+	return slices.ContainsFunc(arguments, func(argument string) bool {
+		if !strings.HasPrefix(strings.ToLower(argument), ConfigKey) {
+			return false
+		}
+		path := strings.ReplaceAll(argument[len(ConfigKey):], `\`, "/")
+		return strings.EqualFold(path[strings.LastIndex(path, "/")+1:], ConfigName)
+	})
+}
+
+// NOTE: processPrefix gives the Wine prefix of a process: WINEPREFIX of its environment, else
+// NOTE: .wine in its home; "" when the environment cannot be read.
+func processPrefix(folder string) string {
+	data, err := os.ReadFile(filepath.Join(folder, "environ"))
+	if err != nil {
+		return ""
+	}
+	home := ""
+	for _, line := range strings.Split(string(data), "\x00") {
+		if value, ok := strings.CutPrefix(line, "WINEPREFIX="); ok && value != "" {
+			return value
+		} else if value, ok = strings.CutPrefix(line, "HOME="); ok {
+			home = value
+		}
+	}
+	if home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".wine")
 }
 
 func (self Installation) Start(options Options) (*os.Process, error) {
@@ -156,20 +206,45 @@ func (self Installation) Running() bool {
 	return self.runs(self.Terminal)
 }
 
+// NOTE: Processes gives the running terminals of the installation; an error when the processes
+// NOTE: of the system cannot be read (no /proc: Windows, macOS).
+func (self Installation) Processes() ([]Process, error) {
+	return self.processes(ProcFolder, self.Terminal)
+}
+
 func (self Installation) runs(program string) bool {
-	entries, err := os.ReadDir(ProcFolder)
-	if err != nil || program == "" {
-		return false
+	processes, err := self.processes(ProcFolder, program)
+	return err == nil && len(processes) != 0
+}
+
+func (self Installation) processes(folder, program string) ([]Process, error) {
+	entries, err := os.ReadDir(folder)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read processes '%v': %w", folder, err)
+	} else if program == "" {
+		return nil, nil
 	}
-	names := []string{pathKey(program), strings.ToLower(self.WindowsPath(program))}
+	host, windows := pathKey(program), strings.ToLower(self.WindowsPath(program))
+	var result []Process
 	for _, entry := range entries {
-		path := filepath.Join(ProcFolder, entry.Name(), "cmdline")
-		if data, err := os.ReadFile(path); err == nil && len(data) != 0 &&
-			runsTerminal(data, names) {
-			return true
+		pid, err := strconv.Atoi(entry.Name())
+		if err != nil {
+			continue
+		}
+		place := filepath.Join(folder, entry.Name())
+		if data, err := os.ReadFile(filepath.Join(place, "cmdline")); err != nil || len(data) == 0 {
+			continue
+		} else if arguments, shared, ok := processArguments(data, host, windows); !ok {
+			continue
+		} else if prefix := processPrefix(place); shared && self.Prefix != "" && prefix != "" &&
+			realKey(prefix) != realKey(self.Prefix) {
+			continue
+		} else {
+			result = append(result, Process{PID: pid, Arguments: arguments,
+				Ours: startedByUs(arguments)})
 		}
 	}
-	return false
+	return result, nil
 }
 
 func (self *lineWriter) Write(data []byte) (int, error) {

@@ -164,6 +164,8 @@ const NO_DEMO = { 'metabox.demo': 'off' };
 const DEMO_SERVER = { 'POST /api/desk/demo$': mock.demoTerminals(), 'GET /api/desk/terminals$': mock.demoTerminals() };
 // NOTE: A scene with the MetaTrader 5 terminals of the server: imported, added by hand and gone.
 const METATRADER = { 'GET /api/desk/terminals$': mock.metatraderTerminals() };
+// NOTE: A scene with the states of the monitor of real terminals: not running, started by hand, refused, silent.
+const METATRADER_MONITOR = { 'GET /api/desk/terminals$': mock.metatraderMonitor() };
 const MT5 = { kind: 'live', provider: 'mt5-1', symbol: 'EURUSD' };
 const connected = (page) => page.waitForFunction(() => desk.model.terminals.filter((item) => item.kind === 'mt5')
   .length === 3);
@@ -1224,6 +1226,10 @@ const scenes = [
       page.waitForFunction(() => !desk.model.terminals.some((item) => item.kind === 'demo'))) },
   { group: 'Workbench', name: 'main-metatrader', title: 'MetaTrader 5 terminals: connected, waiting and gone',
     storage: NO_DEMO, mock: METATRADER, run: steps(connected, side('terminals'), bottom('journal')) },
+  { group: 'Workbench', name: 'main-metatrader-monitor', title: 'MetaTrader 5 terminals: not running, started ' +
+    'by hand, refused events, silent ping', storage: NO_DEMO, mock: METATRADER_MONITOR, run: steps((page) =>
+      page.waitForFunction(() => desk.model.terminals.filter((item) => item.kind === 'mt5').length === 4),
+    side('terminals'), bottom('journal')) },
   { group: 'Workbench', name: 'main-metatrader-market', title: 'MetaTrader 5 terminal: symbols of its market watch',
     storage: NO_DEMO, mock: METATRADER, run: steps(connected, side('market')) },
   { group: 'Workbench', name: 'main-demo-switched', title: 'Demo mode switched off in a full window', run: steps(desk,
@@ -2050,6 +2056,15 @@ const scenes = [
     storage: NO_DEMO, mock: METATRADER, run: steps(connected, settings('terminals'), (page) =>
       page.locator('.provider-toolbar button', { hasText: 'Import from System' }).click(), (page) =>
       page.locator('.settings-status', { hasText: 'Found 2 terminals' }).waitFor()) },
+  { group: 'Settings', name: 'settings-terminals-mt5-monitor', title: 'Settings: MetaTrader 5 terminals: ' +
+    'process and ping', storage: NO_DEMO, mock: METATRADER_MONITOR, run: steps((page) =>
+      page.waitForFunction(() => desk.model.terminals.filter((item) => item.kind === 'mt5').length === 4),
+    settings('terminals')) },
+  { group: 'Settings', name: 'settings-terminals-mt5-monitor-end', title: 'Settings: MetaTrader 5 terminals: ' +
+    'refused events, silent ping', storage: NO_DEMO, mock: METATRADER_MONITOR, run: steps((page) =>
+      page.waitForFunction(() => desk.model.terminals.filter((item) => item.kind === 'mt5').length === 4),
+    settings('terminals'), (page) => page.locator('.provider-card[data-terminal="mt5-4"]').scrollIntoViewIfNeeded())
+  },
   { group: 'Settings', name: 'settings-metatrader', title: 'Settings: MetaTrader ports, search paths, connector',
     size: TALL, run: steps(settings('metatrader'), (page) => page.locator('.settings-paths').waitFor()) },
   { group: 'Settings', name: 'settings-metatrader-connector', title: 'Settings: MetaTrader connector and screen',

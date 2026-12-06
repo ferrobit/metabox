@@ -77,8 +77,8 @@ All integers are little-endian. A packet is 8-byte aligned and starts with a 24-
 | 8 | `Magic` | uint32 | `0x3558424D` ("MBX5"). |
 | 12 | `Size` | uint32 | Packet size in bytes, header included, multiple of 8. |
 | 16 | `Count` | uint32 | Number of records. |
-| 20 | `Version` | uint16 | `1`. |
-| 22 | `Kind` | uint16 | `1` Event, `2` Calls, `3` Results, `4` Done. |
+| 20 | `Version` | uint16 | `2` (ping added). |
+| 22 | `Kind` | uint16 | `1` Event, `2` Calls, `3` Results, `4` Done, `5` Ping, `6` Pong. |
 
 Each record has a 16-byte header, then the fixed part (one wire struct), then the dynamic part
 (text bytes), padded with zeros to 8 bytes:
@@ -146,6 +146,15 @@ Each record has a 16-byte header, then the fixed part (one wire struct), then th
   terminal address. An Event datagram starts `Proxy.Handle`; `Exchange` sends Calls and
   blocks until the Results datagram arrives, so no stack switching is needed. A packet must fit
   into one datagram (65504 bytes); loss is reported as a timeout.
+- **ping** (remote only): once a second (`remote.Config.Ping`) the server sends a Ping, a packet
+  of one empty record whose `Sequence` is the number of the ping; the expert sends the same bytes
+  back as a Pong. The expert reads its socket only in its own events: a ping due goes while it
+  waits for the Done of an event (it answers at once, the time is the true round trip); without
+  events for a second it goes anyway and waits until the connector polls its socket in its timer
+  (`CMetaboxRemote::Poll`, `ioctlsocket(FIONREAD)`), which also drops late answers. Neither side
+  checks the hash of a ping, so a connector of another version answers too.
+  `remote.Server.Health` gives the pings sent, answered and lost, the last round trip, the time
+  of the last pong and why the last event was refused.
 - **loopback**: `terminal.NewLoopbackLink(proxy)` joins a `terminal.Terminal` and a `proxy.Proxy`
   inside one process, without a DLL and without a socket. The packets are the same, so a robot
   behind a loopback link goes through the whole protocol. Terminal emulators use it.
@@ -294,6 +303,14 @@ connector expert `metabox\connector`. It has its own UDP port; the server listen
   of the ticks.
 - The connector is quiet while the server is away: it tries again every 2 s and writes one line
   to the journal of the terminal.
+- Monitor (every second, `MetaTrader.monitor`): the processes of `terminal64.exe` of the path
+  (`launcher.Processes`: `/proc/<pid>/cmdline`, the Windows path of Wine or the path of the host,
+  the Wine prefix from `WINEPREFIX` of the process; none on Windows: "unknown"), whether metabox
+  started it (`/config:...\metabox.ini`), its arguments; the ping of the connector; the silence
+  of its events. The snapshot has them in `monitor`, the card in Settings → Terminals shows
+  Process and Ping, the lists show the ping. A terminal that does not run is shown disconnected
+  ("Connect starts it"); the journal gets "runs", "exited", "does not answer ping", "answers
+  ping again" and "refuses the events" (a connector of another version: Restart compiles it).
 
 Limits: robots and orders do not run on a MetaTrader terminal yet; candles of a long period are
 made of at most 262144 ticks (`CopyRates` is not in the bridge).

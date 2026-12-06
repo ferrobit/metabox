@@ -275,6 +275,67 @@ func TestChain_RemoteLearn(t *testing.T) {
 	}
 }
 
+func TestChain_RemotePing(t *testing.T) {
+	link, err := terminal.DialRemote("127.0.0.1:0", "127.0.0.1:1", 300*time.Millisecond)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, link.Close()) }()
+	config := remote.DefaultConfig()
+	config.Listen, config.Terminal, config.Ping = "127.0.0.1:0", link.Address().String(),
+		20*time.Millisecond
+	server, err := remote.Listen(config)
+	require.NoError(t, err)
+	link.SetServer(server.Address())
+	server.Proxy().SetHandler(&recorder{api: server.Proxy()})
+	served := make(chan error, 1)
+	go func() {
+		served <- server.Serve()
+	}()
+	require.Eventually(t, func() bool {
+		return server.Health().Sent > 2
+	}, 5*time.Second, 5*time.Millisecond)
+	require.Eventually(t, func() bool {
+		return link.Poll() == nil && server.Health().Answered != 0
+	}, 5*time.Second, 5*time.Millisecond)
+	health := server.Health()
+	require.Greater(t, health.Lost, uint64(0))
+	require.False(t, health.Answer.IsZero())
+	emulator, err := terminal.New(makeChainVirtual(t), link, config.Proxy)
+	require.NoError(t, err)
+	answered := server.Health().Answered
+	for range 5 {
+		time.Sleep(25 * time.Millisecond)
+		emulator.OnTimer()
+		require.NoError(t, emulator.Err())
+	}
+	health = server.Health()
+	require.Greater(t, health.Answered, answered)
+	require.Greater(t, health.RoundTrip, time.Duration(0))
+	require.Less(t, health.RoundTrip, time.Second)
+	require.Empty(t, health.Problem)
+	packet := proxy.MakePing(make([]byte, proxy.PingSize), proxy.KindEvent, 1)
+	copy(packet, "badhash!")
+	_, err = link.Exchange(packet)
+	require.ErrorContains(t, err, "failed to receive packet")
+	require.Contains(t, server.Health().Problem, "unexpected protocol hash")
+	emulator.OnTimer()
+	require.NoError(t, emulator.Err())
+	require.Empty(t, server.Health().Problem)
+	require.NoError(t, server.Close())
+	require.NoError(t, <-served)
+	kind, sequence, ok := proxy.ReadPing(proxy.MakePing(make([]byte, proxy.PingSize),
+		proxy.KindPong, 7))
+	require.True(t, ok)
+	require.Equal(t, proxy.KindPong, kind)
+	require.Equal(t, uint32(7), sequence)
+	_, _, ok = proxy.ReadPing(packet)
+	require.False(t, ok)
+	_, _, ok = proxy.ReadPing(packet[:8])
+	require.False(t, ok)
+	config.Ping = -time.Second
+	_, err = remote.Listen(config)
+	require.ErrorContains(t, err, "invalid ping period")
+}
+
 func (self *loopbackLink) Exchange(packet []byte) ([]byte, error) {
 	self.buffer = append(self.buffer[:0], packet...)
 	return self.proxy.Handle(self.buffer)

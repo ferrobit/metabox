@@ -13,6 +13,7 @@ input int InpRetry = 2000;
 
 bool connected = false;
 ulong retry = 0;
+CMetaboxRemote *link = NULL;
 
 // NOTE: The connector lives as long as the chart does: when metabox does not answer, events wait
 // NOTE: for InpRetry milliseconds and the journal gets one line, not one line per event.
@@ -38,6 +39,7 @@ int OnInit() {
     }
     Metabox.SetTransport(remote);
     Metabox.quiet = true;
+    link = remote;
     if (InpTimer > 0)
         EventSetMillisecondTimer(InpTimer);
     int failures = Metabox.failures;
@@ -50,10 +52,19 @@ void OnDeinit(const int reason) {
     EventKillTimer();
     if (connected)
         MetaboxOnDeinit(reason);
+    link = NULL;
     Metabox.SetTransport(NULL);
 }
 
+// NOTE: Poll answers the pings of metabox that came between the events, also while the connector
+// NOTE: waits after a failure: metabox sees the connector alive even when its events fail.
+void Poll() {
+    if (CheckPointer(link) != POINTER_INVALID)
+        link.Poll();
+}
+
 void OnTick() {
+    Poll();
     if (!Ready())
         return;
     int failures = Metabox.failures;
@@ -62,6 +73,7 @@ void OnTick() {
 }
 
 void OnTimer() {
+    Poll();
     if (!Ready())
         return;
     int failures = Metabox.failures;

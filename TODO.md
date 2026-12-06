@@ -37,8 +37,22 @@ Settings; a separate connector script.
 - [x] The terminal started without the expert and asked about DLL: `/config:C:\Program Files\...`
       was quoted whole by Wine too, the terminal read no start config. Now a path without spaces
       (`/config:config\metabox.ini` from the terminal folder).
-- [ ] Not checked: the compile on the user's host after this fix.
-- [ ] Not checked on a live terminal: the user's MetaTrader 5 in `~/.wine`.
+- [x] Checked by the user (03:03): the terminal in `~/.wine` started with the connector.
+- [x] Stands moved to `scripts/stands/` (user 03:06).
+- [x] Monitor of a real terminal (user 03:03): a ping every second (Ping and Pong in the remote
+      protocol, version 2; `Poll` in the connector), the processes of `terminal64.exe` (PID,
+      arguments, started by metabox or not, the Wine prefix), "not running", the events of a
+      connector of another version refused; Settings → Terminals: Process and Ping, the ping in
+      the lists, lines in the journal. Scenes `main-metatrader-monitor`,
+      `settings-terminals-mt5-monitor`, `settings-terminals-mt5-monitor-end`.
+- [ ] Not checked on the user's host: the ping of the real connector and the command line of
+      `terminal64.exe` under Wine as `/proc` shows it.
+- [ ] Remark (user not sure, "separately"): restart of a `terminal64.exe` that runs without the
+      start config of metabox (close it and start it with the connector).
+- [ ] Remark: the home page scrolls by 6 px at 1400x1000 with four MetaTrader terminals behind
+      the Settings window.
+- [ ] Remark: `go test -race` finds a race in `TestRemote_Scenario` (also before the ping): the test
+      reads what the handler wrote in the goroutine of the server; only the UDP orders them.
 - [ ] Remark: robots, orders and positions on a MetaTrader terminal are not there yet.
 - [ ] Remark: `CopyRates` is not in the bridge: long candles are made of at most 262144 ticks.
 - [ ] Remark: `TestManager_Demo` failed once under `-race` with all packages at once (balance

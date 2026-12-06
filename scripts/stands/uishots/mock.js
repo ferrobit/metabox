@@ -684,18 +684,63 @@ function metatraderTerminals() {
     account: { balance: 10000, equity: 10000, profit: 0, margin: 0, free: 10000, level: 0, currency: 'USD',
       leverage: 100, hedging: true, login: 5034567, server: 'MetaQuotes-Demo', company: 'MetaQuotes Ltd.',
       mode: 'demo' },
+    monitor: monitor({ process: 'running', pid: 48213, arguments: '/config:config\\metabox.ini /portable', ours: true,
+      count: 1, ping: 0.42, pings: 312, answered: 310, lost: 2, answer: 0.3, event: 0.1 }),
     journal: [line(1, 6, 'MetaTrader 5', 'listening on UDP port 8900'),
       line(2, 6, 'MetaTrader 5', 'compiling the connector with MetaEditor'),
       line(3, 5, 'MetaTrader 5', 'terminal started with the connector on EURUSD M1'),
-      line(4, 5, 'MetaTrader 5', 'connector connected from 127.0.0.1:41873: account 5034567 on ' +
+      line(4, 5, 'MetaTrader 5', 'terminal64.exe runs: PID 48213, started by metabox with the connector'),
+      line(5, 5, 'MetaTrader 5', 'connector connected from 127.0.0.1:41873: account 5034567 on ' +
         'MetaQuotes-Demo, 4 symbols')] });
   const office = base('mt5-2', 'Office PC', { address: '192.168.1.20', port: 8901,
-    note: 'waiting for the connector on port 8901',
+    note: 'waiting for the connector on port 8901', monitor: monitor({}),
     journal: [line(1, 2, 'Office PC', 'listening on UDP port 8901')] });
   const gone = base('mt5-3', 'MetaTrader 5 (.mt5)', { path: '/home/user/.mt5/drive_c/Program Files/' +
     'MetaTrader 5/terminal64.exe', port: 8902, paused: true, state: 'error',
   error: 'terminal64.exe is not found at \'/home/user/.mt5/drive_c/Program Files/MetaTrader 5/terminal64.exe\'' });
   return [main, office, gone];
+}
+
+// NOTE: monitor is what the server sees of a real terminal every second (pkg/desk Monitor).
+function monitor(values) {
+  return Object.assign({ process: '', pid: 0, arguments: '', ours: false, count: 0, ping: 0, pings: 0, answered: 0,
+    lost: 0, answer: -1, event: -1, problem: '' }, values);
+}
+
+// NOTE: The states the monitor of a real terminal tells apart: terminal64.exe is not running, it runs without
+// the start config of metabox (started by hand), its connector answers pings but metabox refuses its events
+// (a connector of another version), and a connected one whose pings get no answer for a while.
+function metatraderMonitor() {
+  const [main] = metatraderTerminals();
+  const note = (source, text, level) => [{ id: 1, time: DESK_TIME - 60000, source, robot: '', level, text }];
+  const path = (name) => `/home/user/${name}/drive_c/Program Files/MetaTrader 5/terminal64.exe`;
+  const stopped = Object.assign({}, main, { id: 'mt5-1', name: 'MetaTrader 5', state: 'paused', remote: '',
+    note: 'terminal64.exe is not running, Connect starts it with the connector', symbols: [], ticks: 0,
+    monitor: monitor({ process: 'stopped' }),
+    journal: [...main.journal, Object.assign({}, main.journal[3], { id: 9, text: 'terminal64.exe exited (PID 48213)',
+      level: 'warning' })] });
+  const hand = Object.assign({}, main, { id: 'mt5-2', name: 'MetaTrader 5 (.mt5)', path: path('.mt5'), port: 8901,
+    state: 'connecting', remote: '', symbols: [], ticks: 0, account: Object.assign({}, main.account, { login: 0 }),
+    note: 'terminal64.exe runs (PID 5120), waiting for the connector on port 8901',
+    journal: note('MetaTrader 5 (.mt5)', 'terminal64.exe runs: PID 5120, started without the start config of ' +
+      'metabox', 'info'),
+    monitor: monitor({ process: 'running', pid: 5120, count: 1, arguments: '/portable' }) });
+  const refused = Object.assign({}, main, { id: 'mt5-3', name: 'MetaTrader 5 (old connector)', path: path('.wine2'),
+    port: 8902, state: 'connecting', remote: '', symbols: [], ticks: 0,
+    account: Object.assign({}, main.account, { login: 0 }),
+    note: 'terminal64.exe runs (PID 7311), the connector answers ping, its events are refused: failed to load ' +
+      'event packet: unexpected protocol hash \'0xd31ae98f3ea80eb9\'',
+    monitor: monitor({ process: 'running', pid: 7311, count: 1, ours: true, arguments: '/config:config\\metabox.ini',
+      ping: 0.61, pings: 40, answered: 38, lost: 2, answer: 0.6,
+      problem: 'failed to load event packet: unexpected protocol hash \'0xd31ae98f3ea80eb9\'' }),
+    journal: note('MetaTrader 5 (old connector)', 'metabox refuses the events of the connector: failed to load ' +
+      'event packet: unexpected protocol hash \'0xd31ae98f3ea80eb9\' (the connector is of another version of ' +
+      'metabox: Restart compiles it again)', 'error') });
+  const silent = Object.assign({}, main, { id: 'mt5-4', name: 'Office PC', path: '', address: '192.168.1.20',
+    port: 8903, note: 'connected from 192.168.1.20:52011', remote: '192.168.1.20:52011',
+    monitor: monitor({ ping: 38.4, pings: 120, answered: 112, lost: 8, answer: 4.2, event: 0.4 }),
+    journal: note('Office PC', 'the connector does not answer ping for 3s', 'warning') });
+  return [stopped, hand, refused, silent];
 }
 
 // NOTE: The bench of a test data chart: an emulator that replays EURUSD of dukascopy alone, paused
@@ -2420,6 +2465,6 @@ function respond(method, url, overrides, delivered, body) {
   return { status: UNKNOWN_STATUS, json: { error: `no mock for ${key}` } };
 }
 
-module.exports = { respond, SYNAPSE_MA_CROSS, SYNAPSE_STANDARD_MINIMAX, UNKNOWN_STATUS, benchmarkStatus, jobStatus, webStatus, emulator, demoTerminals, metatraderTerminals, bench, broke, stopped, pair, waiting, schemePanes, plots, SYNAPSE_WAVES_PANE, SYNAPSE_FOURIER_FILTER, spectra, planFor,
+module.exports = { respond, SYNAPSE_MA_CROSS, SYNAPSE_STANDARD_MINIMAX, UNKNOWN_STATUS, benchmarkStatus, jobStatus, webStatus, emulator, demoTerminals, metatraderTerminals, metatraderMonitor, bench, broke, stopped, pair, waiting, schemePanes, plots, SYNAPSE_WAVES_PANE, SYNAPSE_FOURIER_FILTER, spectra, planFor,
   schemeRobot, schemeState, stateOf, parseScheme,
   MESSAGES, PROVIDERS, PLAN, SETTINGS };

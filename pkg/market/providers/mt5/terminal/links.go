@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"os"
 	"time"
 
 	"orion.io/tools/metabox/pkg/market/providers/mt5/direct"
@@ -32,7 +33,10 @@ type RemoteLink struct {
 	timeout time.Duration
 }
 
-const MaxDatagram = 65504
+const (
+	MaxDatagram = 65504
+	PollWait    = time.Millisecond
+)
 
 var (
 	_ proxy.Transport = &DirectLink{}
@@ -105,8 +109,44 @@ func (self *RemoteLink) Exchange(packet []byte) ([]byte, error) {
 	for {
 		if size, source, err := self.conn.ReadFromUDPAddrPort(self.buffer); err != nil {
 			return nil, fmt.Errorf("failed to receive packet from '%v': %w", self.server, err)
-		} else if netip.AddrPortFrom(source.Addr().Unmap(), source.Port()) == self.server {
+		} else if netip.AddrPortFrom(source.Addr().Unmap(), source.Port()) != self.server {
+			continue
+		} else if ping, err := self.answer(self.buffer[:size]); err != nil {
+			return nil, err
+		} else if !ping {
 			return self.buffer[:size], nil
 		}
 	}
+}
+
+// NOTE: Poll answers the pings that came while the link waited for its next event, as the
+// NOTE: connector does in its timer, and drops the rest. A read with a deadline in the past reads
+// NOTE: nothing, so the deadline is PollWait ahead.
+func (self *RemoteLink) Poll() error {
+	if err := self.conn.SetReadDeadline(time.Now().Add(PollWait)); err != nil {
+		return fmt.Errorf("failed to set read deadline: %w", err)
+	}
+	for {
+		if size, source, err := self.conn.ReadFromUDPAddrPort(self.buffer); errors.Is(err,
+			os.ErrDeadlineExceeded) {
+			return nil
+		} else if err != nil {
+			return fmt.Errorf("failed to poll packets from '%v': %w", self.server, err)
+		} else if netip.AddrPortFrom(source.Addr().Unmap(), source.Port()) != self.server {
+			continue
+		} else if _, err = self.answer(self.buffer[:size]); err != nil {
+			return err
+		}
+	}
+}
+
+func (self *RemoteLink) answer(packet []byte) (bool, error) {
+	if kind, _, ok := proxy.ReadPing(packet); !ok || kind != proxy.KindPing {
+		return false, nil
+	}
+	proxy.SetKind(packet, proxy.KindPong)
+	if _, err := self.conn.WriteToUDPAddrPort(packet, self.server); err != nil {
+		return true, fmt.Errorf("failed to send pong to '%v': %w", self.server, err)
+	}
+	return true, nil
 }

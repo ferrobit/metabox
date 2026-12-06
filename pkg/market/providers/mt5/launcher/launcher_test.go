@@ -473,6 +473,59 @@ func TestLocate_Paths(t *testing.T) {
 	}
 }
 
+func TestProcessArguments_Forms(t *testing.T) {
+	host, windows := "/wine/drive_c/mt5/terminal64.exe", `c:\mt5\terminal64.exe`
+	arguments, shared, ok := processArguments([]byte("C:\\MT5\\terminal64.exe\x00/config:x\x00"),
+		host, windows)
+	require.True(t, ok)
+	require.True(t, shared)
+	require.Equal(t, []string{"/config:x"}, arguments)
+	arguments, shared, ok = processArguments(
+		[]byte("/usr/bin/wine\x00/wine/drive_c/MT5/terminal64.exe\x00"), host, windows)
+	require.True(t, ok)
+	require.False(t, shared)
+	require.Empty(t, arguments)
+	_, _, ok = processArguments([]byte("mt5run\x00-terminal\x00/wine/drive_c/mt5\x00"), host,
+		windows)
+	require.False(t, ok)
+	_, _, ok = processArguments([]byte("/usr/bin/wine\x00"), host, windows)
+	require.False(t, ok)
+}
+
+func TestProcesses_Folder(t *testing.T) {
+	installation, _ := installFake(t)
+	folder := t.TempDir()
+	windows := installation.WindowsPath(installation.Terminal)
+	writeFile(t, filepath.Join(folder, "101", "cmdline"),
+		windows+"\x00/config:config\\metabox.ini\x00/portable\x00")
+	writeFile(t, filepath.Join(folder, "101", "environ"),
+		"HOME=/nowhere\x00WINEPREFIX="+installation.Prefix+"\x00")
+	writeFile(t, filepath.Join(folder, "102", "cmdline"),
+		"/usr/bin/wine\x00"+installation.Terminal+"\x00")
+	writeFile(t, filepath.Join(folder, "103", "cmdline"), windows+"\x00")
+	writeFile(t, filepath.Join(folder, "103", "environ"), "WINEPREFIX=/other/prefix\x00")
+	writeFile(t, filepath.Join(folder, "104", "cmdline"), "bash\x00")
+	writeFile(t, filepath.Join(folder, "105", "cmdline"), "")
+	writeFile(t, filepath.Join(folder, "self", "cmdline"), windows+"\x00")
+	processes, err := installation.processes(folder, installation.Terminal)
+	require.NoError(t, err)
+	require.Equal(t, []Process{{PID: 101, Arguments: []string{`/config:config\metabox.ini`,
+		"/portable"}, Ours: true}, {PID: 102, Arguments: []string{}}}, processes)
+	processes, err = installation.processes(folder, "")
+	require.NoError(t, err)
+	require.Empty(t, processes)
+	_, err = installation.processes(filepath.Join(folder, "missing"), installation.Terminal)
+	require.ErrorContains(t, err, "failed to read processes")
+	writeFile(t, filepath.Join(folder, "106", "environ"), "HOME=/home/x\x00")
+	require.Equal(t, filepath.Join("/home/x", ".wine"), processPrefix(filepath.Join(folder, "106")))
+	require.Equal(t, "", processPrefix(filepath.Join(folder, "104")))
+	writeFile(t, filepath.Join(folder, "107", "environ"), "USER=x\x00")
+	require.Equal(t, "", processPrefix(filepath.Join(folder, "107")))
+	processes, err = installation.Processes()
+	require.NoError(t, err)
+	require.Empty(t, processes)
+}
+
 func TestReport_Lines(t *testing.T) {
 	var lines []string
 	installation := Installation{}
@@ -506,15 +559,6 @@ func TestRunning_Process(t *testing.T) {
 	require.Eventually(t, installation.Running, 5*time.Second, 10*time.Millisecond)
 	_, err := installation.Start(Options{Expert: `metabox\remote`})
 	require.ErrorContains(t, err, "is already running")
-}
-
-func TestRunsTerminal_Forms(t *testing.T) {
-	names := []string{"/wine/drive_c/mt5/terminal64.exe", `c:\mt5\terminal64.exe`}
-	require.True(t, runsTerminal([]byte("C:\\MT5\\terminal64.exe\x00/config:x\x00"), names))
-	require.True(t, runsTerminal([]byte("/usr/bin/wine\x00/wine/drive_c/MT5/terminal64.exe\x00"),
-		names))
-	require.False(t, runsTerminal([]byte("mt5run\x00-terminal\x00/wine/drive_c/mt5\x00"), names))
-	require.False(t, runsTerminal([]byte("/usr/bin/wine\x00"), names))
 }
 
 func TestScan_Folders(t *testing.T) {
@@ -689,6 +733,15 @@ func TestStart_Portable(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, `/config:config\`+ConfigName+"\n/portable", string(arguments))
 	require.FileExists(t, filepath.Join(installation.Folder, "MQL5", "Presets", "custom.set"))
+}
+
+func TestStartedByUs_Forms(t *testing.T) {
+	require.True(t, startedByUs([]string{`/config:config\metabox.ini`}))
+	require.True(t, startedByUs([]string{"/portable", `/CONFIG:C:\MT5\Config\METABOX.INI`}))
+	require.True(t, startedByUs([]string{"/config:metabox.ini"}))
+	require.False(t, startedByUs([]string{`/config:config\common.ini`}))
+	require.False(t, startedByUs([]string{"metabox.ini"}))
+	require.False(t, startedByUs(nil))
 }
 
 func TestWindowsPath_Drives(t *testing.T) {

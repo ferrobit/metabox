@@ -3,6 +3,7 @@ package desk
 import (
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"net/netip"
 	"os"
@@ -54,6 +55,33 @@ type MetaTrader struct {
 	ticks     uint64
 	time      int64
 	output    OutputFunc
+	stop      chan struct{}
+	listened  time.Time
+	located   string
+	install   launcher.Installation
+	process   string
+	processes []launcher.Process
+	silent    bool
+	problem   string
+}
+
+// NOTE: Monitor is what metabox sees of a real terminal every second: the processes of its
+// NOTE: terminal64.exe (Process is "running", "stopped", "unknown" where processes cannot be
+// NOTE: read, "" without a path), the ping of the connector in milliseconds and the seconds since
+// NOTE: its last pong and its last event (-1: none yet), Problem is why metabox refuses its events.
+type Monitor struct {
+	Process   string  `json:"process"`
+	PID       int     `json:"pid"`
+	Arguments string  `json:"arguments"`
+	Ours      bool    `json:"ours"`
+	Count     int     `json:"count"`
+	Ping      float64 `json:"ping"`
+	Pings     uint64  `json:"pings"`
+	Answered  uint64  `json:"answered"`
+	Lost      uint64  `json:"lost"`
+	Answer    float64 `json:"answer"`
+	Event     float64 `json:"event"`
+	Problem   string  `json:"problem"`
 }
 
 type liveHandler struct {
@@ -101,6 +129,11 @@ const (
 	MetaTraderProvider = "metatrader5"
 	MetaTraderPeriod   = "M1"
 	ConnectTimeout     = 5 * time.Second
+	MonitorPeriod      = time.Second
+	PingTimeout        = 3 * time.Second
+	ProcessRunning     = "running"
+	ProcessStopped     = "stopped"
+	ProcessUnknown     = "unknown"
 	RefreshPeriod      = 10 * time.Second
 	AccountPeriod      = time.Second
 	RemoteTimeout      = 15 * time.Second
@@ -319,11 +352,17 @@ func (self *MetaTrader) Settings() Settings {
 func (self *MetaTrader) Snapshot() Snapshot {
 	self.mutex.Lock()
 	defer self.mutex.Unlock()
-	self.watch(time.Now())
+	now := time.Now()
+	self.watch(now)
+	var health remote.Health
+	if self.server != nil {
+		health = self.server.Health()
+	}
+	monitor := self.monitorRecord(health, now)
 	result := Snapshot{Settings: cloneSettings(self.settings), Time: self.time, Ticks: self.ticks,
 		Account: self.account, Symbols: slices.Clone(self.symbols), Positions: []PositionRecord{},
 		Orders: []OrderRecord{}, Deals: []DealRecord{}, Instances: []RobotRecord{},
-		Journal: slices.Clone(self.journal), Remote: self.address}
+		Journal: slices.Clone(self.journal), Remote: self.address, Monitor: &monitor}
 	switch {
 	case self.missing:
 		result.State, result.Error = StateError, fmt.Sprintf("%v is not found at '%v'",
@@ -336,9 +375,11 @@ func (self *MetaTrader) Snapshot() Snapshot {
 		result.State, result.Note = StateRunning, fmt.Sprintf("connected from %v", self.address)
 	case self.step != "":
 		result.State, result.Note = StateConnecting, self.step
+	case self.process == ProcessStopped:
+		result.State, result.Note = StatePaused, launcher.TerminalName+" is not running, Connect "+
+			"starts it with the connector"
 	default:
-		result.State = StateConnecting
-		result.Note = fmt.Sprintf("waiting for the connector on port %v", self.settings.Port)
+		result.State, result.Note = StateConnecting, self.waiting(health, now)
 	}
 	return result
 }
@@ -367,13 +408,17 @@ func (self *MetaTrader) Start(launch bool) error {
 func (self *MetaTrader) Stop() {
 	self.mutex.Lock()
 	self.settings.Paused = true
-	server := self.server
-	self.server, self.step = nil, ""
+	server, stop := self.server, self.stop
+	self.server, self.step, self.stop = nil, "", nil
 	if self.connected {
 		self.write(robots.LevelInfo, "disconnected from the connector")
 	}
-	self.connected = false
+	self.connected, self.process, self.processes, self.silent, self.problem = false, "", nil,
+		false, ""
 	self.mutex.Unlock()
+	if stop != nil {
+		close(stop)
+	}
 	if server != nil {
 		_ = server.Close()
 	}
@@ -559,9 +604,13 @@ func (self *MetaTrader) listen() error {
 	handler := &liveHandler{owner: self, server: server, api: server.Proxy(),
 		ticks: make([]proxy.SymbolInfoTickResult, SymbolChunk)}
 	server.Proxy().SetHandler(handler)
-	self.server, self.step = server, ""
+	self.server, self.step, self.stop, self.listened = server, "", make(chan struct{}), time.Now()
 	self.write(robots.LevelInfo, fmt.Sprintf("listening on UDP port %v", settings.Port))
-	self.serving.Add(1)
+	self.serving.Add(2)
+	go func(stop chan struct{}) {
+		defer self.serving.Done()
+		self.monitor(server, stop)
+	}(self.stop)
 	go func() {
 		defer self.serving.Done()
 		if err := server.Serve(); err != nil {
@@ -706,6 +755,131 @@ func (self *MetaTrader) watch(now time.Time) {
 		self.write(robots.LevelWarning, fmt.Sprintf("the connector is silent for %v",
 			ConnectTimeout))
 	}
+}
+
+// NOTE: monitor looks at the terminal every second: its processes, the pings of the connector, the
+// NOTE: silence of its events. A change goes into the journal once.
+func (self *MetaTrader) monitor(server *remote.Server, stop chan struct{}) {
+	ticker := time.NewTicker(MonitorPeriod)
+	defer ticker.Stop()
+	self.check(server, time.Now())
+	for {
+		select {
+		case <-stop:
+			return
+		case now := <-ticker.C:
+			self.check(server, now)
+		}
+	}
+}
+
+func (self *MetaTrader) check(server *remote.Server, now time.Time) {
+	processes, known := self.scan()
+	health := server.Health()
+	self.mutex.Lock()
+	defer self.mutex.Unlock()
+	if self.server != server {
+		return
+	}
+	self.watch(now)
+	self.noteProcesses(processes, known)
+	self.noteHealth(health, now)
+}
+
+// NOTE: scan reads the processes of terminal64.exe of the path; false when they cannot be read.
+func (self *MetaTrader) scan() ([]launcher.Process, bool) {
+	self.mutex.Lock()
+	path, installation, located := self.settings.Path, self.install, self.located
+	self.mutex.Unlock()
+	if path == "" {
+		return nil, false
+	} else if located != path {
+		var err error
+		if installation, err = launcher.Locate(path, launcher.Systems()); err != nil {
+			return nil, false
+		}
+		self.mutex.Lock()
+		self.install, self.located = installation, path
+		self.mutex.Unlock()
+	}
+	processes, err := installation.Processes()
+	return processes, err == nil
+}
+
+func (self *MetaTrader) noteProcesses(processes []launcher.Process, known bool) {
+	state := ProcessUnknown
+	if self.settings.Path == "" {
+		state = ""
+	} else if known && len(processes) != 0 {
+		state = ProcessRunning
+	} else if known {
+		state = ProcessStopped
+	}
+	switch {
+	case state == ProcessRunning && (self.process != ProcessRunning ||
+		self.processes[0].PID != processes[0].PID):
+		self.write(robots.LevelInfo, fmt.Sprintf("%v runs: PID %v, %v", launcher.TerminalName,
+			processes[0].PID, startedText(processes[0])))
+	case state == ProcessStopped && self.process == ProcessRunning:
+		self.write(robots.LevelWarning, fmt.Sprintf("%v exited (PID %v)", launcher.TerminalName,
+			self.processes[0].PID))
+	}
+	self.process, self.processes = state, processes
+}
+
+// NOTE: noteHealth tells when the connector that answered pings stops answering them and when
+// NOTE: it answers again, and why metabox refuses its events.
+func (self *MetaTrader) noteHealth(health remote.Health, now time.Time) {
+	last := health.Answer
+	if last.IsZero() {
+		last = self.listened
+	}
+	silent := health.Sent != 0 && now.Sub(last) > PingTimeout
+	switch {
+	case silent && !self.silent && health.Answered != 0:
+		self.write(robots.LevelWarning, fmt.Sprintf("the connector does not answer ping for %v",
+			PingTimeout))
+	case !silent && self.silent:
+		self.write(robots.LevelInfo, fmt.Sprintf("the connector answers ping again: %v",
+			pingText(health.RoundTrip)))
+	}
+	if self.silent = silent; health.Problem != self.problem && health.Problem != "" {
+		self.write(robots.LevelError, "metabox refuses the events of the connector: "+
+			health.Problem+problemHint(health.Problem))
+	}
+	self.problem = health.Problem
+}
+
+func (self *MetaTrader) monitorRecord(health remote.Health, now time.Time) Monitor {
+	result := Monitor{Process: self.process, Count: len(self.processes), Pings: health.Sent,
+		Answered: health.Answered, Lost: health.Lost, Answer: age(health.Answer, now),
+		Event: age(self.seen, now), Problem: health.Problem}
+	if health.Answered != 0 {
+		result.Ping = math.Round(float64(health.RoundTrip)/float64(time.Microsecond)) / 1000
+	}
+	if len(self.processes) != 0 {
+		process := self.processes[0]
+		result.PID, result.Ours = process.PID, process.Ours
+		result.Arguments = strings.Join(process.Arguments, " ")
+	}
+	return result
+}
+
+// NOTE: waiting says what the terminal waits for when the connector is not connected.
+func (self *MetaTrader) waiting(health remote.Health, now time.Time) string {
+	result := fmt.Sprintf("waiting for the connector on port %v", self.settings.Port)
+	if answer := health.Answer; health.Problem != "" && !answer.IsZero() &&
+		now.Sub(answer) <= PingTimeout {
+		result = "the connector answers ping, its events are refused: " + health.Problem
+	} else if !self.seen.IsZero() {
+		result = fmt.Sprintf("the connector is silent for %v", now.Sub(self.seen).Truncate(
+			time.Second))
+	}
+	if self.process == ProcessRunning {
+		result = fmt.Sprintf("%v runs (PID %v), %v", launcher.TerminalName,
+			self.processes[0].PID, result)
+	}
+	return result
 }
 
 func (self *MetaTrader) contact(address netip.AddrPort, now time.Time) {
@@ -1042,6 +1216,38 @@ func (self *liveHandler) copyTicks(request *historyRequest) historyAnswer {
 func readDouble(result proxy.SymbolInfoDoubleResult) (float64, error) {
 	value, err := result.Get()
 	return float64(value), err
+}
+
+func startedText(process launcher.Process) string {
+	if process.Ours {
+		return "started by metabox with the connector"
+	}
+	return "started without the start config of metabox"
+}
+
+// NOTE: pingText gives two digits of a ping below 10 ms: 0.42 ms, 3.1 ms, 38 ms.
+func pingText(duration time.Duration) string {
+	value, digits := float64(duration)/float64(time.Millisecond), 0
+	if value < 1 {
+		digits = 2
+	} else if value < 10 {
+		digits = 1
+	}
+	return strconv.FormatFloat(value, 'f', digits, 64) + " ms"
+}
+
+func problemHint(problem string) string {
+	if strings.Contains(problem, "protocol hash") || strings.Contains(problem, "protocol version") {
+		return " (the connector is of another version of metabox: Restart compiles it again)"
+	}
+	return ""
+}
+
+func age(moment, now time.Time) float64 {
+	if moment.IsZero() {
+		return -1
+	}
+	return math.Round(now.Sub(moment).Seconds()*10) / 10
 }
 
 func since(started time.Time) time.Duration {

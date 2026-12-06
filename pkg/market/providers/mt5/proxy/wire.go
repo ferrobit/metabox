@@ -34,11 +34,13 @@ const (
 	KindCalls   Kind = 2
 	KindResults Kind = 3
 	KindDone    Kind = 4
+	KindPing    Kind = 5
+	KindPong    Kind = 6
 )
 
 const (
 	Magic      = 0x3558424D
-	Version    = 1
+	Version    = 2
 	Alignment  = 8
 	HeaderSize = 24
 	RecordSize = 16

@@ -54,6 +54,7 @@ const desk = (() => {
   const MT5_KIND = "mt5";
   const MT5_LINK = "remote";
   const MT5_STATUS = { running: "connected", connecting: "connecting" };
+  const PING_TIMEOUT = 3;
   const REMOTE_STATUS = { running: "connected", finished: "connected" };
   const SPEED_MAX = -1;
   const BENCH_ACCOUNT = { balance: 1000, currency: "USD", leverage: 500, hedging: false, speed: SPEED_MAX };
@@ -1380,6 +1381,12 @@ const desk = (() => {
     }
   }
 
+  // NOTE: pingLabel gives two digits of a ping below 10 ms, as the journal of metabox does: 0.42 ms, 3.1 ms, 38 ms.
+  function pingLabel(milliseconds) {
+    const value = milliseconds || 0;
+    return `${value < 1 ? value.toFixed(2) : value < 10 ? value.toFixed(1) : Math.round(value)} ms`;
+  }
+
   // NOTE: A MetaTrader terminal has no replay: its state is the state of the connection, its account and quotes
   // are those of the terminal itself. Robots and orders on it are not there yet.
   function applyLive(item, snapshot, result) {
@@ -1388,9 +1395,14 @@ const desk = (() => {
     const funds = Object.assign({ balance: 0, equity: 0, profit: 0, margin: 0, free: 0 }, snapshot.account || {});
     const state = snapshot.state;
     const peer = snapshot.remote || (snapshot.address ? `from ${snapshot.address}` : "");
+    const monitor = snapshot.monitor || null;
+    const watch = monitor ? [monitor.process, monitor.pid, monitor.ours, monitor.count, monitor.arguments,
+      pingLabel(monitor.ping), monitor.answered ? 1 : 0, monitor.lost, monitor.answer > PING_TIMEOUT ?
+        Math.round(monitor.answer) : 0, monitor.problem].join(",") : "";
     const signature = [snapshot.name, state, snapshot.error, snapshot.note || "", symbols.join(","), snapshot.port,
-      peer, snapshot.path || "", funds.login || 0, funds.server || "", funds.mode || ""].join("|");
-    Object.assign(item, { name: snapshot.name, status: MT5_STATUS[state] || "disconnected", state,
+      peer, snapshot.path || "", funds.login || 0, funds.server || "", funds.mode || "", watch].join("|");
+    Object.assign(item, { name: snapshot.name, status: MT5_STATUS[state] || "disconnected", state, monitor,
+      ping: monitor && monitor.answered ? monitor.ping : 0,
       error: snapshot.error || "", halt: "", clock: snapshot.time, funds, breaks: [], stop: 0, symbols, history: [],
       ticks: snapshot.ticks || 0, resume: 0, kind: MT5_KIND, link: MT5_LINK, provider: REMOTE_PROVIDER,
       note: state === "error" ? snapshot.error || "error" : snapshot.note || state,
@@ -2355,6 +2367,7 @@ const desk = (() => {
     TIMEFRAMES, PROVIDER_KINDS, SPEEDS, SPEED_MAX, DEMO_KIND, MT5_KIND, MT5_LINK, model, on, now, spec, quote, terminal, robot, instance,
     instanceTitle, provider, providerName, account, summary, positionProfit, placeOrder, closePosition, closeAll,
     cancelOrder, setTerminalStatus, saveTerminal, importTerminals, removeTerminal, restartTerminal, setRobotStatus, setAllRobots, attachRobot,
+    pingLabel, PING_TIMEOUT,
     setRobotInputs, reloadPrograms: loadPrograms,
     removeRobot, bench, openBench, setReplayStart, setTerminalSpeed, toggleBreak, moveBreak, setBreaks, stepTerminal,
     startRun, stopRun, removeRun, runTrades, saveProvider, removeProvider, handles, request, series, tick,
