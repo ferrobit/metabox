@@ -1873,7 +1873,7 @@ const desk = (() => {
     const provider = String(params.provider).toLowerCase();
     const symbol = String(params.symbol).toLowerCase();
     return model.terminals.find((item) => {
-      const sources = item.remote && item.settings ? item.settings.sources : [];
+      const sources = item.remote && item.settings && item.settings.sources || [];
       return sources.length === 1 && String(sources[0].provider).toLowerCase() === provider &&
         (sources[0].symbols || []).length === 1 && String(sources[0].symbols[0]).toLowerCase() === symbol;
     }) || null;

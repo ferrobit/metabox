@@ -18,6 +18,7 @@ import (
 	"orion.io/tools/metabox/pkg/gui"
 	"orion.io/tools/metabox/pkg/log"
 	"orion.io/tools/metabox/pkg/market/import/symbols"
+	"orion.io/tools/metabox/pkg/robots"
 	"orion.io/tools/metabox/pkg/server"
 )
 
@@ -78,6 +79,7 @@ func run(arguments []string) int {
 		logger.Error("metabox: %v", err)
 		return 1
 	}
+	robots.SetSchemeFolder(server.SchemeFolder(settings.Directory))
 	terminals, err := desk.NewManager(library, settings.Directory)
 	if err != nil {
 		logger.Error("metabox: %v", err)

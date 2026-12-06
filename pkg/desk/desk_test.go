@@ -27,6 +27,8 @@ import (
 	"orion.io/tools/metabox/pkg/market/quote"
 	"orion.io/tools/metabox/pkg/robots"
 	"orion.io/tools/metabox/pkg/robots/minimax"
+	"orion.io/tools/metabox/pkg/synapse"
+	"orion.io/tools/metabox/pkg/synapse/standard"
 )
 
 const (
@@ -181,6 +183,16 @@ func waitRestored(t *testing.T, emulator *Emulator) Snapshot {
 		return emulator.Snapshot().State != StateRestoring
 	}, 20*time.Second, time.Millisecond)
 	return emulator.Snapshot()
+}
+
+func waitTerminal(t *testing.T, manager *Manager, id string) Snapshot {
+	require.Eventually(t, func() bool {
+		snapshot, err := manager.Terminal(id)
+		return err == nil && snapshot.State != StateRestoring
+	}, 20*time.Second, time.Millisecond)
+	snapshot, err := manager.Terminal(id)
+	require.NoError(t, err)
+	return snapshot
 }
 
 func requireSameState(t *testing.T, expected, actual Snapshot) {
@@ -1239,7 +1251,9 @@ func TestEmulator_Robot(t *testing.T) {
 		require.Equal(t, StateError, snapshot.Instances[0].State)
 		require.Contains(t, snapshot.Instances[0].Error, "unknown robot 'missing'")
 		require.Equal(t, StateStopped, snapshot.Instances[1].State)
-		require.NoError(t, other.SetRobotActive("bot-1", true))
+		err = other.SetRobotActive("bot-1", true)
+		require.ErrorIs(t, err, ErrInvalid)
+		require.ErrorContains(t, err, "unknown robot")
 		require.Equal(t, StateError, other.Snapshot().Instances[0].State)
 		_, err = other.Advance(100)
 		require.NoError(t, err)
@@ -2075,6 +2089,61 @@ func TestManager_MetaTrader(t *testing.T) {
 	require.Equal(t, "GBPUSD", terminals[1].Symbol)
 	require.NoError(t, again.Remove(id))
 	require.Len(t, again.Terminals(), 1)
+}
+
+func TestManager_SchemeRobots(t *testing.T) {
+	library := makeLibrary(t)
+	directory := filepath.Join(t.TempDir(), "config")
+	folder := t.TempDir()
+	source, err := standard.Read("Wavelet Restore")
+	require.NoError(t, err)
+	require.NoError(t, synapse.WriteScheme(folder, "wavelet-restore", source))
+	robots.SetSchemeFolder(folder)
+	defer robots.SetSchemeFolder("")
+	manager, err := NewManager(library, directory)
+	require.NoError(t, err)
+	snapshot, err := manager.Add(makeSettings(Source{Provider: "alpha",
+		Symbols: []string{"eurusd"}}))
+	require.NoError(t, err)
+	id := snapshot.ID
+	snapshot, err = manager.AttachRobot(id, Robot{Program: "scheme:wavelet-restore",
+		Symbol: "EURUSD"})
+	require.NoError(t, err)
+	require.Equal(t, StateRunning, snapshot.Instances[0].State)
+	robot := snapshot.Instances[0].ID
+	_, err = manager.Step(id, 500)
+	require.NoError(t, err)
+	require.NoError(t, manager.Close())
+	{
+		robots.SetSchemeFolder("")
+		manager, err = NewManager(library, directory)
+		require.NoError(t, err)
+		snapshot = waitTerminal(t, manager, id)
+		require.Equal(t, uint64(500), snapshot.Ticks)
+		require.Equal(t, StateError, snapshot.Instances[0].State)
+		require.Contains(t, snapshot.Instances[0].Error, "unknown robot")
+		_, err = manager.SetRobotActive(id, robot, true)
+		require.ErrorIs(t, err, ErrInvalid)
+		require.ErrorContains(t, err, "unknown robot")
+		robots.SetSchemeFolder(folder)
+		snapshot, err = manager.SetRobotActive(id, robot, true)
+		require.NoError(t, err)
+		require.Equal(t, StateRunning, snapshot.Instances[0].State)
+		require.Empty(t, snapshot.Instances[0].Error)
+		snapshot, err = manager.Step(id, 500)
+		require.NoError(t, err)
+		require.Equal(t, StateRunning, snapshot.Instances[0].State)
+		require.NoError(t, manager.Close())
+	}
+	{
+		manager, err = NewManager(library, directory)
+		require.NoError(t, err)
+		defer func() { require.NoError(t, manager.Close()) }()
+		snapshot = waitTerminal(t, manager, id)
+		require.Equal(t, uint64(1000), snapshot.Ticks)
+		require.Equal(t, StateRunning, snapshot.Instances[0].State)
+		require.Empty(t, snapshot.Instances[0].Error)
+	}
 }
 
 func TestManager_Terminals(t *testing.T) {

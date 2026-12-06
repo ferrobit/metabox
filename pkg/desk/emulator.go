@@ -664,18 +664,12 @@ func (self *Emulator) setRobotInputs(id string, inputs map[string]float64) error
 	if index < 0 {
 		return fmt.Errorf("robot '%v' %w", id, ErrNotFound)
 	}
-	previous := self.workers[index]
-	config := previous.config
+	config := self.workers[index].config
 	config.Inputs = cloneInputs(inputs)
-	self.workers = slices.Delete(self.workers, index, index+1)
-	created, err := self.makeWorker(config)
+	created, err := self.remake(index, config)
 	if err != nil {
-		self.workers = slices.Insert(self.workers, index, previous)
 		return fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
-	self.stopWorker(previous)
-	self.workers = slices.Insert(self.workers, index, created)
-	self.settings.Robots[index] = created.config
 	self.report(created, robots.LevelInfo, "robot started again with other inputs")
 	if !created.config.Stopped {
 		self.startWorker(created)
@@ -683,12 +677,24 @@ func (self *Emulator) setRobotInputs(id string, inputs map[string]float64) error
 	return nil
 }
 
+// NOTE: A robot that could not be created (see place) is created again when it is started: its
+// NOTE: program may be there now. If it is still not, the robot keeps its place with the new error.
 func (self *Emulator) setRobotActive(id string, active bool) error {
 	index := self.findWorker(id)
 	if index < 0 {
 		return fmt.Errorf("robot '%v' %w", id, ErrNotFound)
 	}
 	target := self.workers[index]
+	if active && target.stream < 0 {
+		if created, err := self.remake(index, target.config); err != nil {
+			target.failure = err.Error()
+			self.report(target, robots.LevelError, err.Error())
+			return fmt.Errorf("%w: %w", ErrInvalid, err)
+		} else {
+			target = created
+			self.report(target, robots.LevelInfo, "robot created again")
+		}
+	}
 	target.config.Stopped, self.settings.Robots[index].Stopped = !active, !active
 	if active && target.state != StateRunning {
 		self.startWorker(target)
@@ -696,6 +702,22 @@ func (self *Emulator) setRobotActive(id string, active bool) error {
 		self.stopWorker(target)
 	}
 	return nil
+}
+
+// NOTE: remake puts a new robot made of config in the place of the robot at index; the old one
+// NOTE: stays when the new one cannot be made.
+func (self *Emulator) remake(index int, config Robot) (*worker, error) {
+	previous := self.workers[index]
+	self.workers = slices.Delete(self.workers, index, index+1)
+	created, err := self.makeWorker(config)
+	if err != nil {
+		self.workers = slices.Insert(self.workers, index, previous)
+		return nil, err
+	}
+	self.stopWorker(previous)
+	self.workers = slices.Insert(self.workers, index, created)
+	self.settings.Robots[index] = created.config
+	return created, nil
 }
 
 func (self *Emulator) trade(request *TradeRequest) (TradeResult, error) {

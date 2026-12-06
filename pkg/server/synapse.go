@@ -28,11 +28,19 @@ const (
 	SynapseFileSize = 16 << 20
 )
 
+// NOTE: SchemeFolder is where the schemes of the scheme editor are kept. metabox tells it to the
+// NOTE: robots before the saved terminals are loaded: their scheme robots are created then.
+func SchemeFolder(directory string) string {
+	if directory == "" {
+		return ""
+	}
+	return filepath.Join(directory, SynapseFolder, SynapseSchemes)
+}
+
 func addSynapseRoutes(mux *http.ServeMux, directory string) {
-	api := &synapseHandler{}
+	api := &synapseHandler{schemes: SchemeFolder(directory)}
 	if directory != "" {
 		api.path = filepath.Join(directory, SynapseFolder, SynapseDefaults)
-		api.schemes = filepath.Join(directory, SynapseFolder, SynapseSchemes)
 	}
 	robots.SetSchemeFolder(api.schemes)
 	mux.HandleFunc("GET /api/synapse/blocks", api.listBlocks)
