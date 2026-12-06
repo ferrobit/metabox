@@ -33,7 +33,7 @@ const KEY_COLUMNS = [["keys-command", "Command"], ["keys-keys", "Keys"], ["keys-
 const PROVIDER_FILTERS = [["all", "All"], ["data", "With test data"], ["live", "Live trading"], ["user", "Added by you"]];
 const SETTINGS_SECTION_KEY = "metabox.settings.section";
 const BENCHMARK_SIZE_KEY = "metabox.benchmark.size";
-const PREVIEW_CANDLES = 140;
+const PREVIEW_CANDLES = 420;
 const PREVIEW_VISIBLE = 48;
 
 const settings = { dialog: null, nav: null, page: null, section: "", preview: null, observer: null, seed: 1,

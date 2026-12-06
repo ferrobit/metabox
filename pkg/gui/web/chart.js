@@ -13,7 +13,7 @@ const CHART_OPTION_DEFAULTS = { smoothing: 0, animation: true, follow: true, too
   pauses: true, pauseMarks: true, calm: true, robotLines: true, stretches: true, prices: "quotes", shape: "steps",
   bidColor: "", askColor: "", midColor: "", upColor: "", downColor: "", animationSpeed: "normal",
   animationAppear: 225, animationMove: 60, animationScale: 80, animationEasing: "cubicOut", flashSpeed: "normal",
-  dragMultiplier: 1 };
+  dragMultiplier: 3 };
 // NOTE: Everything a chart draws beyond the price itself has its own switch: [option, label, description].
 // Settings and the chart menu are built from this list, so a new decoration is one line here.
 const CHART_DECORATIONS = [
@@ -230,7 +230,7 @@ function chooseSpeed(times, option, value) {
 // NOTE: How many times farther than the mouse a drag moves the time scale of a chart, 1 to DRAG_MOST.
 function dragMultiplier() {
   const value = Math.round(Number(chartOptions.dragMultiplier));
-  return Number.isFinite(value) ? Math.min(Math.max(value, 1), DRAG_MOST) : 1;
+  return Number.isFinite(value) ? Math.min(Math.max(value, 1), DRAG_MOST) : CHART_OPTION_DEFAULTS.dragMultiplier;
 }
 
 // NOTE: A chart is dragged by this code, not by the `inside` zoom of ECharts: the time scale moves by the

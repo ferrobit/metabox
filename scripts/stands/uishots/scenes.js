@@ -587,7 +587,7 @@ const narrow = (share) => async (page, id) => {
 
 // NOTE: Drags the prices of the chart (or the preview of Settings) with the mouse by `shift` pixels and checks
 // the way of the window: the way of the mouse times the Drag Multiplier of Settings, the width kept.
-const dragBy = (shift, preview) => async (page, id) => {
+const dragBy = (shift, preview, multiplier) => async (page, id) => {
   await page.waitForFunction((preview) => !preview || (settings.preview && settings.preview.chart), preview);
   await page.waitForTimeout(LAYOUT_PAUSE);
   const read = (key) => page.evaluate(([key, preview]) => {
@@ -599,6 +599,9 @@ const dragBy = (shift, preview) => async (page, id) => {
       start, end, multiplier: dragMultiplier() };
   }, [key, !!preview]);
   const before = await read(id);
+  if (multiplier && before.multiplier !== multiplier) {
+    throw new Error(`the drag multiplier is ${before.multiplier}x, wanted ${multiplier}x`);
+  }
   await page.mouse.move(before.x, before.y);
   await page.mouse.down();
   await page.mouse.move(before.x + shift, before.y, { steps: 8 });
@@ -1600,8 +1603,11 @@ const scenes = [
   { group: 'Chart', name: 'chart-live-candles', title: 'Live candles: position lines, signals, notes',
     run: steps(chart(LIVE, 'm5'), command('view.panel')) },
   { group: 'Chart', name: 'chart-test-ticks', title: 'Test data: ticks', run: chart(EURUSD) },
-  { group: 'Chart', name: 'chart-drag', title: 'A drag moves the window as far as the mouse went (Drag Multiplier 1x)',
-    run: steps(chart(EURUSD, 'm15'), narrow(0.25), dragBy(80)) },
+  { group: 'Chart', name: 'chart-drag', title: 'Drag Multiplier 1x: the window moves as far as the mouse went',
+    storage: { 'metabox.chart.options': '{"dragMultiplier":1}' }, run: steps(chart(EURUSD, 'm15'), narrow(0.25),
+      dragBy(80)) },
+  { group: 'Chart', name: 'chart-drag-default', title: 'Drag Multiplier by default: 3x',
+    run: steps(chart(EURUSD, 'm15'), narrow(0.25), dragBy(80, false, 3)) },
   { group: 'Chart', name: 'chart-drag-multiplier', title: 'Drag Multiplier 4x: the window moves four times farther ' +
     'than the mouse', storage: { 'metabox.chart.options': '{"dragMultiplier":4}' },
   run: steps(chart(EURUSD, 'm15'), narrow(0.25), dragBy(80)) },

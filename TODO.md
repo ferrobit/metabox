@@ -74,6 +74,12 @@ drag. The dictated message was cut off at the end ("and ..."): the rest may foll
 - [ ] Remark: the scene `keys-debug` failed once in a full run of the stand ("F5, F10, F11 and F2
       must drive the replay of the chart") and passed alone and in the next full run, with the
       old code too: it depends on timing.
+- [x] Asked 2026-12-06 09:15: three times more random candles in the preview of Settings → Charts
+      (`PREVIEW_CANDLES` 140 to 420, the visible part stays 48) and Drag Multiplier 3x by
+      default; scene `chart-drag-default`. A multiplier saved before keeps its value.
+- [ ] Remark: Settings → Charts opens with the focus on the slider Drag Multiplier (the first
+      input of the page, `focus()` of `dialogs.js`), so the arrow keys move it; a range input
+      could be left out of the first focus.
 
 ### Now: MetaTrader 5 terminals of this computer (2026-12-06)
 

@@ -293,11 +293,11 @@ Rules of the code:
 - **The drag is ours.** The `inside` zoom of ECharts does not move the window
   (`moveOnMouseMove: false`); `dragWindow(chart, plots)` in `chart.js` does: by the way of the
   mouse times "Drag Multiplier" of Settings → Charts (`chartOptions.dragMultiplier`, 1 to
-  `DRAG_MOST`; 1 is the way of the mouse, as the drag of ECharts was). As in ECharts it starts
+  `DRAG_MOST`, 3 by default; 1 is the way of the mouse, as the drag of ECharts was). It starts
   with the left button inside a plot, keeps the width of the window and stops at an end of the
   axis; the window is set in percent, one shift per frame. The preview of Settings uses it too.
-  The scenes `chart-drag`, `chart-drag-multiplier`, `chart-drag-ticks` and
-  `settings-charts-drag` drag with the mouse and fail when the window moved otherwise.
+  The scenes `chart-drag`, `chart-drag-default`, `chart-drag-multiplier`, `chart-drag-ticks`
+  and `settings-charts-drag` drag with the mouse and fail when the window moved otherwise.
 - **The wheel zoom is ours.** `ChartStudy.zoomAround` keeps the record under the pointer under
   the pointer: the zoom of ECharts slides the window as soon as it is at an edge of the records
   or as narrow as `minValueSpan` (70 px per notch on candles), so the zoom of the `inside`
