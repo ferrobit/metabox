@@ -35,9 +35,12 @@ next to a MetaTrader 5 terminal. The terminal side is a small MQL5 expert; the G
   `events.mqh`, hand-written `packet.mqh`, `bridge.mqh`, `direct.mqh`, `remote.mqh`, `expert.mqh`,
   `ticks.mqh` (the manual functions).
 - `pkg/ports/mql5/experts/metabox`: Example experts: `direct.mq5` (DLL) and `remote.mq5` (UDP),
-  and `connector.mq5`, the expert of the MetaTrader 5 terminals of the desk.
-- `pkg/ports/mql5`: Package `mql5` embeds the connector and the includes (`mql5.Sources`), so the
-  server installs them into a terminal without the source tree.
+  and `connector.mq5`, the expert of the MetaTrader 5 terminals of the desk; `metabox_udp.dll`,
+  the UDP link of `remote.mqh`, lies next to them (the terminal looks for a DLL in the folder of
+  the program first).
+- `pkg/ports/mql5/dll`: `udp.c`, the source of `metabox_udp.dll` (`make mql5dll`, MinGW-w64).
+- `pkg/ports/mql5`: Package `mql5` embeds the connector, its library and the includes
+  (`mql5.Sources`), so the server installs them into a terminal without the source tree.
 
 ### Source of truth and generation
 
@@ -148,11 +151,20 @@ Each record has a 16-byte header, then the fixed part (one wire struct), then th
   into one datagram (65504 bytes); loss is reported as a timeout.
 - **ping** (remote only): once a second (`remote.Config.Ping`) the server sends a Ping, a packet
   of one empty record whose `Sequence` is the number of the ping; the expert sends the same bytes
-  back as a Pong. The expert reads its socket only in its own events: a ping due goes while it
-  waits for the Done of an event (it answers at once, the time is the true round trip); without
-  events for a second it goes anyway and waits until the connector polls its socket in its timer
-  (`CMetaboxRemote::Poll`, `ioctlsocket(FIONREAD)`), which also drops late answers. Neither side
-  checks the hash of a ping, so a connector of another version answers too.
+  back as a Pong. Neither side checks the hash of a ping, so a connector of another version
+  answers too.
+- **link library** (remote only): MQL5 has no threads of its own (one thread per expert, script
+  or service) and no UDP sockets, so `remote.mqh` imports `metabox_udp.dll`. Its thread waits in
+  the socket (`WSAEventSelect`) and answers a Ping at once, also while the expert sleeps between
+  its events: the round trip is the one of the network (it was up to the timer period, 250 ms,
+  when the expert polled its socket in its timer). The thread calls no function of the terminal;
+  the other datagrams of the server go to the expert waiting in `MetaboxUdpExchange`, a datagram
+  nobody waits for (a late answer) is dropped. Silence: when the expert has not called the
+  library for `InpSilence` (5 s, the connector calls `MetaboxUdpTouch` in its timer and ticks)
+  and does not wait in an exchange, the pings go unanswered, so a hung expert does not look
+  alive. The thread holds a reference of the library and ends by `FreeLibraryAndExitThread`, so
+  the terminal cannot unload its code under it; `MetaboxUdpClose` (in `OnDeinit`) stops it.
+  `make udpcheck` checks all this under Wine (`docs/stands.md`).
   `remote.Server.Health` gives the pings sent, answered and lost, the last round trip, the time
   of the last pong and why the last event was refused.
 - **loopback**: `terminal.NewLoopbackLink(proxy)` joins a `terminal.Terminal` and a `proxy.Proxy`
@@ -165,7 +177,8 @@ Each record has a 16-byte header, then the fixed part (one wire struct), then th
   in a terminal yet.
 - The MQL5 files are generated and written by hand without a MetaEditor build here; they need a
   compile check in MetaEditor.
-- MQL5 has no UDP sockets; `remote.mqh` imports `ws2_32.dll`, so DLL imports must be allowed.
+- MQL5 has no UDP sockets (its sockets are TCP clients); `remote.mqh` imports
+  `metabox_udp.dll`, so DLL imports must be allowed.
 - Covered so far: 45 Trading functions, 3 Account functions, `GetLastError`,
   `ResetLastError`, `SetUserError`, 7 Symbols functions (`SymbolsTotal`, `SymbolName`,
   `SymbolSelect`, `SymbolInfoTick`, `SymbolInfoInteger`, `SymbolInfoDouble`, `SymbolInfoString`),

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -71,6 +70,7 @@ type planBuilder struct {
 	factory *imports.Factory
 	words   *symbols.Database
 	head    []byte
+	base    string
 }
 
 const (
@@ -99,7 +99,8 @@ func (self *Catalog) internalScan(ctx context.Context, kind, provider, root stri
 	result := Plan{Kind: kind, Provider: name, Root: filepath.Clean(root), Symbols: []string{},
 		Stored: make(map[string][]string), Groups: []PlanGroup{}, Skipped: []SkippedFile{}}
 	builder := planBuilder{catalog: self, plan: &result, groups: make(map[string]int),
-		factory: factory, words: dictionary, head: make([]byte, imports.HeadSize)}
+		factory: factory, words: dictionary, head: make([]byte, imports.HeadSize),
+		base: sourceBase(result.Root)}
 	if name != "" {
 		result.Symbols = builder.stored(name)
 	}
@@ -135,6 +136,19 @@ func guessSymbol(dictionary *symbols.Database, decoded, filePath string) symbolG
 	return result
 }
 
+// NOTE: Importers get the whole path of a file: MetaTrader 5 history files have the symbol in
+// the name of their folder, not in their own name.
+func sourceBase(root string) string {
+	if info, err := os.Stat(root); err == nil && !info.IsDir() {
+		return filepath.Dir(root)
+	}
+	return root
+}
+
+func sourcePath(base, name string) string {
+	return filepath.Join(base, filepath.FromSlash(name))
+}
+
 func (self *Catalog) providerSymbols(kind, provider string) ([]string, string, error) {
 	path, name, err := self.providerPath(kind, provider)
 	if err != nil {
@@ -155,7 +169,7 @@ func (self *planBuilder) add(file *walker.File) error {
 	}
 	size := max(file.Size, 0)
 	self.plan.Files, self.plan.Size = self.plan.Files+1, self.plan.Size+size
-	matches := self.factory.Detect(path.Base(file.Path), self.head[:count])
+	matches := self.factory.Detect(sourcePath(self.base, file.Path), self.head[:count])
 	if len(matches) == 0 {
 		self.skip(file.Path, size, "unknown file format")
 		return nil

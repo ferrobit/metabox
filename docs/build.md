@@ -6,10 +6,13 @@ How `make` builds, checks, commits and pushes the project. The rules for agents 
 ## Targets
 
 - `make` (`all`) builds everything, so one run shows whether the whole project builds: `prepare`,
-  `mql5` (generators and `format`), `samples`, `metabox`, `metabox.exe`, `mt5expert`, `ex5`,
-  `textwidth`, `commit`, `prune`. A new generator or build target goes into `all` too.
-- Checks (`test`, `shots`, `deskcheck`, `lint`, `textwidth`) and long runs (`stress`, `profile`)
-  are targets of their own; `textwidth` also runs in `all`, before `commit`.
+  `mql5` (generators and `format`), `mql5dll`, `samples`, `metabox`, `metabox.exe`, `mt5expert`,
+  `ex5`, `textwidth`, `commit`, `prune`. A new generator or build target goes into `all` too.
+- `mql5dll` builds `metabox_udp.dll` from `pkg/ports/mql5/dll/udp.c` into
+  `pkg/ports/mql5/experts/metabox`: metabox embeds it, so it lies in the tree and is committed,
+  like the generated MQL5 files. It has no timestamp: the same compiler builds the same bytes.
+- Checks (`test`, `shots`, `deskcheck`, `udpcheck`, `lint`, `textwidth`) and long runs (`stress`,
+  `profile`) are targets of their own; `textwidth` also runs in `all`, before `commit`.
 - `make prerequisites` runs `scripts/prerequisites.sh`: installs the missing programs of
   `docs/prerequisites.md` and updates the others (Manjaro, Arch); `PREREQUISITES` names groups.
 - `make sysconfig` sets up pacman in `/etc/pacman.conf`: `ParallelDownloads = 8` and `Color`

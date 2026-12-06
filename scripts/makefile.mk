@@ -35,6 +35,8 @@ MQL5_DIR := pkg/ports/mql5
 MQL5_BUILD := $(BUILD_DIR)/mql5
 MQL5_DEPENDS := scripts/mql.depends
 MQL5_STAMP := $(MQL5_BUILD)/mql.md5
+MQL5_DLL := $(MQL5_DIR)/experts/metabox/metabox_udp.dll
+MQL5_DLL_SOURCE := $(MQL5_DIR)/dll/udp.c
 
 PORT := 8800
 URL := http://localhost:$(PORT)/
@@ -57,7 +59,7 @@ SAY := MAKE_VERBOSE=$(V) MAKE_COLOR=$(COLOR) MAKE_LIVE=$(LIVE) MAKE_BUILD_NAME=$
 	MAKE_REPO_LIST=$(REPO_LIST) && source scripts/makefile.sh &&
 
 # NOTE: `prune` runs from the recipe, so it is the last step even with `make -j`.
-all: prepare mql5 samples metabox metabox.exe mt5expert mt5run ex5 textwidth commit
+all: prepare mql5 mql5dll samples metabox metabox.exe mt5expert mt5run ex5 textwidth commit
 	@$(MAKE) --no-print-directory prune
 	@$(SAY) ok "Everything is built in $(BUILD_NAME)"
 
@@ -67,14 +69,14 @@ prepare:
 	fi
 
 # NOTE: Linux metabox runs the Electron installed in the system; Windows metabox uses WebView2.
-metabox: prepare mql5 samples
+metabox: prepare mql5 mql5dll samples
 	@mkdir -p $(BUILD_DIR)
 	@$(SAY) run --file $(METABOX) "Build metabox for Linux" \
 		$(GO) build -ldflags "$(LDFLAGS)" -o $(METABOX) ./cmd/metabox
 
 # NOTE: Go takes a .syso file only from the package folder, so the external linker adds the
 # resources instead.
-metabox.exe: prepare mql5 samples
+metabox.exe: prepare mql5 mql5dll samples
 	@mkdir -p $(dir $(WINDOWS_RESOURCES))
 	@$(SAY) run "Compile Windows resources" \
 		$(WINDRES) -I pkg/ports/windows -O coff -o $(WINDOWS_RESOURCES) pkg/ports/windows/metabox.rc
@@ -146,7 +148,7 @@ format:
 # fingerprint of the files of $(MQL5_DEPENDS) and of MetaEditor is the one of the last build.
 # Without a screen MetaEditor runs in the background on the virtual screen of Xvfb (XVFB=auto;
 # `XVFB=yes` always, `XVFB=no` never).
-ex5: prepare mql5
+ex5: prepare mql5 mql5dll
 	@$(SAY) stamp=$$(fingerprint $(MQL5_DEPENDS) "$(METAEDITOR)"); \
 	if [ "$$(cat $(MQL5_STAMP) 2> /dev/null)" = "$$stamp" ] && \
 		mql5compiled $(MQL5_DIR) $(MQL5_BUILD); then \
@@ -165,6 +167,21 @@ ex5: prepare mql5
 				mql5compile $(WINE) "$(METAEDITOR)" $(MQL5_BUILD) $$source $(MQL5_DIR) || exit 1; \
 		done && echo "$$stamp" > $(MQL5_STAMP); \
 	fi
+
+# NOTE: metabox_udp.dll is the UDP link of the connector expert: a thread of it answers the pings of
+# metabox at once. metabox carries it inside and installs it next to the connector, so it lies in
+# the source tree like the generated MQL5 files. Without a timestamp the same compiler builds the
+# same bytes.
+mql5dll: prepare
+	@$(SAY) run "Build metabox_udp.dll for MetaTrader 5" \
+		$(MT5CC) -std=c11 -O2 -s -shared -Wall -Wextra -Werror -o $(MQL5_DLL) $(MQL5_DLL_SOURCE) \
+		-lws2_32 -Wl,--no-insert-timestamp
+
+# NOTE: Checks metabox_udp.dll under Wine: the expert of the stand loads it as the connector does,
+# the stand pings it and prints the round trips (scripts/stands/udpcheck).
+udpcheck: mql5dll
+	@$(SAY) stream "Check metabox_udp.dll under Wine" \
+		$(GO) run ./scripts/stands/udpcheck -cc $(MT5CC) -wine $(WINE)
 
 mt5expert: prepare mql5
 	@mkdir -p $(BUILD_DIR)
@@ -290,6 +307,6 @@ vendor:
 	@$(SAY) run "Vendor the modules" $(GO) mod vendor
 
 .PHONY: all prepare metabox metabox.exe commit push run serve mql5 format ex5 mt5expert mt5run mt5 \
-	prune dist lint \
-	test shots deskcheck samples textwidth \
+	mql5dll prune dist lint \
+	test shots deskcheck udpcheck samples textwidth \
 	stress profile clean prerequisites sysconfig tidy vendor

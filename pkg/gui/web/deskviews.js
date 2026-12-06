@@ -527,18 +527,8 @@ class TerminalsSide {
         "No terminals yet. A terminal is a live connection: a MetaTrader 5 instance, " +
         "a broker or an exchange.", [["Add Terminal…", () => runCommand("terminals.add"), true]]));
     }
-    const catalog = element("div", "list");
-    const kinds = new Map();
-    for (const provider of desk.model.catalog) {
-      kinds.set(provider.kind, (kinds.get(provider.kind) || 0) + 1);
-    }
-    for (const [kind, count] of kinds) {
-      catalog.append(listRow({ mark: icon("library"), title: desk.PROVIDER_KINDS[kind] || kind, value: String(count),
-        sub: desk.model.catalog.filter((provider) => provider.kind === kind).map((provider) => provider.name)
-          .join(", "), open: () => runCommand("terminals.providers") }));
-    }
     this.list.replaceChildren(sideSection("Connections", desk.model.terminals.length, "terminals.list", terminals),
-      terminals, sideSection("Provider catalog", desk.model.catalog.length, "terminals.catalog", catalog), catalog);
+      terminals);
   }
 
   dispose() {

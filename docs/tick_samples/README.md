@@ -31,6 +31,7 @@ Compiled: 2026-11-25.
    - [4.1 MetaTrader 5](#41-metatrader-5)
    - [4.2 NinjaTrader 8](#42-ninjatrader-8)
    - [4.3 QuantConnect LEAN](#43-quantconnect-lean)
+   - [4.4 MetaTrader 5 history files](#44-metatrader-5-history-files)
 5. [US equities and futures vendors](#5-us-equities-and-futures-vendors)
    - [5.1 Kibot](#51-kibot)
    - [5.2 Polygon.io / Massive flat files](#52-polygonio--massive-flat-files)
@@ -121,6 +122,7 @@ Compiled: 2026-11-25.
 | 17 | [17_quantconnect_lean_20140501_spy_Trade_Tick.csv][s17] | QuantConnect LEAN | trades |
 | 18 | [18_moex_orderlog_typeA.txt][s18] | Moscow Exchange | full order log |
 | 19 | [19_exness_Exness_EURUSD_2024_01.csv][s19] | Exness | quotes |
+| 20 | [20_metatrader5_EURUSD_201707.tkc][s20] | MetaTrader 5 (binary) | quotes |
 
 Market, delimiter, header and time of each sample:
 
@@ -145,6 +147,7 @@ Market, delimiter, header and time of each sample:
 | 17 | US equities and others | `,` | no | ms since midnight | America/New_York |
 | 18 | MOEX stocks, bonds, FX | `,` | see notes | `HHMMSSZZZ[XXX]` | Moscow |
 | 19 | FX, metals, indices | `,` | yes | `yyyy-MM-dd HH:mm:ss.SSSZ` | UTC |
+| 20 | any broker symbol | binary | 17884 bytes | Unix ms, deltas | broker server |
 
 [s01]: ./01_dukascopy_EURUSD_Ticks.csv
 [s02]: ./02_histdata_DAT_ASCII_EURUSD_T_201202.csv
@@ -165,6 +168,7 @@ Market, delimiter, header and time of each sample:
 [s17]: ./17_quantconnect_lean_20140501_spy_Trade_Tick.csv
 [s18]: ./18_moex_orderlog_typeA.txt
 [s19]: ./19_exness_Exness_EURUSD_2024_01.csv
+[s20]: ./20_metatrader5_EURUSD_201707.tkc
 
 ---
 
@@ -546,6 +550,130 @@ Each quote row has one side only; the other side has price and size `0`.
 - Core data types: <https://www.quantconnect.com/docs/v2/lean-engine/data-format/core-data-types>
 - Futures: <https://www.quantconnect.com/docs/v2/lean-engine/data-format/futures>
 - Forex/CFD: <https://www.quantconnect.com/docs/v2/lean-engine/data-format/forex-and-cfd>
+
+### 4.4 MetaTrader 5 history files
+
+**Provider.** MetaQuotes Ltd. Besides the text exports of 4.1, the MetaTrader 5 terminal keeps
+the history it downloads from the broker in binary files of its data folder (File → Open Data
+Folder). MetaQuotes calls them proprietary and "not intended for direct access": the layout
+below was found by reading real files (an EURUSD `2025.hcc` and an USDCHF `201202.tkc`, terminal
+of 2026) and is checked by the importers. metabox only reads these files, never writes them.
+
+**Folder layout.**
+
+```
+Bases/<server>/history/<symbol>/<yyyy>.hcc        M1 bars of a year
+Bases/<server>/history/<symbol>/cache/<TF>.hc     bars of other timeframes (not imported)
+Bases/<server>/ticks/<symbol>/<yyyymm>.tkc        ticks of a month
+```
+
+The file name has no symbol: the header has it (UTF-16 at offset 0xA4), and so does the name
+of the folder over the file. metabox takes the header; a file with an empty header symbol takes
+the name of its folder. Import `Bases/<server>/history` or `Bases/<server>/ticks` as a folder to
+take every symbol of a server at once; one file can be imported as well.
+
+**File properties.**
+
+| Property | Value |
+|---|---|
+| Encoding | binary, little-endian; strings UTF-16 LE, zero padded |
+| Detection | `uint32` version (502 hcc, 509 tkc) and the title at 0x84 ("History", "Ticks") |
+| Time | Unix time in broker server time: seconds (hcc), milliseconds (tkc) |
+| Order | hcc: blocks by date; tkc: index and blocks from the newest day |
+
+**`.hcc` header (fixed, 0x3B28 = 15144 bytes).**
+
+| Offset | Type | Value |
+|---|---|---|
+| 0x0000 | `uint32` | file version, 502 |
+| 0x0004 | `wchar[64]` | "Copyright 2000-2026, MetaQuotes Ltd." |
+| 0x0084 | `wchar[16]` | "History" |
+| 0x00A4 | `wchar[32]` | symbol |
+| 0x00E4 | entry[366] | day index, 18 bytes per entry |
+| 0x1AA0 | `uint32` | number of used entries |
+| 0x1EA8 | `uint32` | Unix time, probably of the last update |
+
+Day index entry: `uint16` date (`(year - 1970) << 9 | month << 5 | day`), `uint16` bars,
+`uint32` time of the last sync, `uint16` unknown code, `uint32` block size
+(`bars * 60 + 189`), `uint32` block offset.
+
+**`.hcc` day block.** 189 bytes of header, then `bars` records of `MqlRates`.
+
+| Offset | Type | Value |
+|---|---|---|
+| 0 | `uint16` | block version, 129 |
+| 2 | `wchar[32]` | symbol |
+| 66 | `uint16` x 3 | code, date, date |
+| 72 | `uint32` x 2 | data size (`bars * 60`), twice; differing sizes are not supported |
+| 80 | `uint32` | data size * 8 |
+| 84 | `uint32` | bars |
+| 88 | `uint8`, `uint32` | 2, time of the last sync |
+| 93 | `uint16`, `uint16`, `uint32` | 5, 2, 1 |
+| 101 | `int32` | spread of the first bar |
+| 105 | `byte[16]` | unknown |
+| 129 | `MqlRates` | D1 bar of the day |
+| 189 | `MqlRates[bars]` | M1 bars |
+
+`MqlRates` is packed, 60 bytes: `int64` time (s), `double` open, high, low, close, `int64` tick
+volume, `int32` spread, `int64` real volume.
+
+**`.tkc` header (fixed, 0x45DC = 17884 bytes).** Version 509 at 0, copyright at 0x04, "Ticks" at
+0x84, symbol at 0xA4, day index of 31 entries x 48 bytes at 0xE4, number of used entries at
+0x6B4, time of the last update at 0x6B8. Index entry: `uint16` date, `uint16` date, `uint32`
+time of the server copy, `uint32` block size (`419 + packed data`), `uint32` block offset,
+`uint32` 52 (bytes of one tick over all columns), `uint32` checksum, `uint32` ticks, 20 zero
+bytes.
+
+**`.tkc` day block.**
+
+| Offset | Type | Value |
+|---|---|---|
+| 0 | `uint16` | block version, 115 |
+| 2 | `wchar[32]` | symbol |
+| 66 | `uint16` x 2 | date, date |
+| 70 | `uint32` x 2 | size of the column table + packed data, twice |
+| 82 | `uint32` | ticks |
+| 115 | `uint32` | size of the column table, 304 |
+| 119 | `uint32` | packed data size |
+| 123 | `uint32` | ticks |
+| 163 | `uint32` | number of columns, 7 |
+| 167 | column[7] | 36 bytes each |
+| 419 | | packed data: one zlib stream per column |
+
+Column entry: `uint32` offset from the start of the packed data, `uint32` packed size, `uint32`
+raw size, `uint32` column id, `uint32` CRC32 of the raw column, 16 zero bytes.
+
+| Id | Bytes per tick | Value |
+|---|---|---|
+| 0x01 | 8 | time in ms: the first value is absolute, the next ones are deltas |
+| 0x02 | 8 | bid, `double` |
+| 0x04 | 8 | ask, `double` |
+| 0x08 | 8 | last, `double` (zero for FX) |
+| 0x10 | 8 | volume (zero for FX) |
+| 0x40 | 8 | flags as in 4.1: 2 bid changed, 4 ask changed; 0x80 is always set |
+| 0x80 | 4 | unknown (zero in the checked file) |
+
+**Parser notes.**
+
+- Columns hold full values, not "unchanged" gaps as the text export does.
+- Check the CRC32 of every unpacked column; the zlib Adler-32 then adds nothing.
+- Ticks with a zero bid or ask are skipped, as in 4.1: last and volume are not stored.
+- Not known: the 16-bit code and the 16-byte field of hcc blocks, the checksum of tkc blocks,
+  column 0x80. Files of 2010-2012 had another layout (42-byte bar records): other versions are
+  refused.
+
+**Samples:** [20_metatrader5_EURUSD_201707.tkc][s20] and
+[09_metatrader5_EURUSD_2024.hcc](../candle_samples/09_metatrader5_EURUSD_2024.hcc). Help →
+Supported Import Formats shows their records as tab separated text.
+
+**Sources.**
+
+- Files and folders of the terminal:
+  <https://www.metatrader5.com/en/terminal/help/start_advanced/structure>
+- How the terminal stores bars (hcc, hc):
+  <https://www.mql5.com/en/book/applications/timeseries/timeseries_storage_tech>
+- `MqlRates`: <https://www.mql5.com/en/docs/constants/structures/mqlrates>
+- `MqlTick`: <https://www.mql5.com/en/docs/constants/structures/mqltick>
 
 ---
 
@@ -1211,6 +1339,9 @@ loses microseconds in a double. Split the string.
 | 6 fields, first < 86400000, second integer, fourth one letter | QuantConnect LEAN equity trades |
 | `NO,SECCODE,BUYSELL,TIME,ORDERNO,ACTION,...` | MOEX order log type A |
 
+Binary MetaTrader 5 files (4.4) are recognized before the text formats: by the `uint32`
+version at offset 0 (502 or 509) and the UTF-16 title at 0x84 ("History" or "Ticks").
+
 ---
 
 ## 10. Provenance of the sample rows
@@ -1236,8 +1367,12 @@ partly real, partly synthetic:
 | 15, 16 Finam | - | all |
 | 17 LEAN | row 1 (QuantConnect docs) | the rest |
 | 18 MOEX | all (MOEX specification samples) | - |
+| 20 MetaTrader 5 tkc | bid/ask of day 1 are the rows of 04 | day 2 |
+| candle 09 MetaTrader 5 hcc | day 1 are the bars of candle sample 01 | day 2 |
 
-Synthetic rows are for parser tests only: prices and IDs are illustrative.
+Synthetic rows are for parser tests only: prices and IDs are illustrative. The binary samples
+(20 and candle 09) are written by a script after the layout of 4.4: their headers, sizes and
+CRC32 values are real, their prices are the rows named above; no broker data is copied.
 
 ---
 
@@ -1268,6 +1403,8 @@ All importers are `v1` now.
 | 15, 16 | `finam` | `v1` | trades | `<TICKER>` column, when present |
 | 17 | `lean` | `v1` | trades | file name (`<yyyyMMdd>_<ticker>_Trade_Tick`) |
 | 18 | `moex-orderlog` | `v1` | orders, trades | `SECCODE` column; rows of one security only |
+| 20 | `metatrader5-tkc` | `v1` | quotes | file header; its folder when the header has none |
+| candle 09 | `metatrader5-hcc` | `v1` | quotes (M1 bars) | as `metatrader5-tkc` |
 
 How metabox stores the rows:
 

@@ -12,7 +12,8 @@ const CHART_OPTION_DEFAULTS = { smoothing: 0, animation: true, follow: true, too
   trades: true, signals: true, notes: true, lines: true, last: true, flashHold: 0.1, flashFade: 0.25, muted: [],
   pauses: true, pauseMarks: true, calm: true, robotLines: true, stretches: true, prices: "quotes", shape: "steps",
   bidColor: "", askColor: "", midColor: "", upColor: "", downColor: "", animationSpeed: "normal",
-  animationAppear: 225, animationMove: 60, animationScale: 80, animationEasing: "cubicOut", flashSpeed: "normal" };
+  animationAppear: 225, animationMove: 60, animationScale: 80, animationEasing: "cubicOut", flashSpeed: "normal",
+  dragMultiplier: 1 };
 // NOTE: Everything a chart draws beyond the price itself has its own switch: [option, label, description].
 // Settings and the chart menu are built from this list, so a new decoration is one line here.
 const CHART_DECORATIONS = [
@@ -120,6 +121,7 @@ const HANDLE_STAMP = 23;
 const REVEAL_EDGE = 0.04;
 const REVEAL_PLACE = 0.7;
 const PAN_START = 4;
+const DRAG_MOST = 10;
 const PANE_HEIGHT = 104;
 const PANE_MIN = 48;
 const PANE_GAP = 8;
@@ -225,6 +227,56 @@ function chooseSpeed(times, option, value) {
   setChartOption(option, value);
 }
 
+// NOTE: How many times farther than the mouse a drag moves the time scale of a chart, 1 to DRAG_MOST.
+function dragMultiplier() {
+  const value = Math.round(Number(chartOptions.dragMultiplier));
+  return Number.isFinite(value) ? Math.min(Math.max(value, 1), DRAG_MOST) : 1;
+}
+
+// NOTE: A chart is dragged by this code, not by the `inside` zoom of ECharts: the time scale moves by the
+// way of the mouse times the drag multiplier, 1 is the way of the mouse itself. As in ECharts a drag starts
+// with the left button inside a plot (`plots()` gives their rectangles), the window keeps its width, stops
+// at an end of the axis and is set in percent ("Follow the Latest Price"). The moves of one frame make one
+// shift.
+function dragWindow(chart, plots) {
+  const zr = chart.getZr();
+  let last = null;
+  let way = 0;
+  let frame = 0;
+  const shift = () => {
+    frame = 0;
+    const zoom = chart.isDisposed() ? null : chart.getModel().getComponent("dataZoom", 0);
+    const [start, end] = (zoom && zoom.getPercentRange()) || [];
+    const offset = Math.min(Math.max(-way * (end - start) * dragMultiplier(), -start), 100 - end);
+    way = 0;
+    if (Number.isFinite(offset) && offset !== 0) {
+      chart.dispatchAction({ type: "dataZoom", start: start + offset, end: end + offset });
+    }
+  };
+  zr.on("mousedown", (event) => {
+    const plot = event.event.button > 0 ? null :
+      plots().find((rect) => rect.contain(event.offsetX, event.offsetY));
+    last = plot ? { x: event.offsetX, width: plot.width } : null;
+  });
+  zr.on("mousemove", (event) => {
+    if (!last || event.gestureEvent === "pinch") {
+      return;
+    } else if (event.event.buttons === 0) {
+      last = null;
+      return;
+    }
+    way += (event.offsetX - last.x) / last.width;
+    last.x = event.offsetX;
+    event.event.preventDefault();
+    if (!frame) {
+      frame = requestAnimationFrame(shift);
+    }
+  });
+  zr.on("mouseup", () => {
+    last = null;
+  });
+}
+
 function animationTime(name) {
   return speedTime(ANIMATION_TIMES, "animationSpeed", name);
 }
@@ -256,6 +308,8 @@ function setChartOption(name, value) {
   chartStore(CHART_OPTIONS_KEY, chartOptions);
   if (name === "flashHold" || name === "flashFade" || name === "flashSpeed") {
     applyHighlight();
+    return;
+  } else if (name === "dragMultiplier") {
     return;
   }
   eachView("chart", (view) => view.syncOptions());
@@ -1818,6 +1872,7 @@ class ChartStudy {
       this.link(null);
     });
     const zr = this.chart.getZr();
+    dragWindow(this.chart, () => this.plots());
     zr.on("mousedown", (event) => {
       this.origin = [event.offsetX, event.offsetY];
       this.touch(true);
@@ -3024,7 +3079,7 @@ class ChartStudy {
       yAxis,
       dataZoom: [
         { id: "inside", type: "inside", xAxisIndex: all, filterMode: "filter", zoomLock: true,
-          moveOnMouseMove: true, preventDefaultMouseMove: true,
+          moveOnMouseMove: false,
           minValueSpan: candles ? CANDLES_LEAST : undefined, throttle: ZOOM_THROTTLE },
         { id: "slider", type: "slider", show: chartOptions.slider, xAxisIndex: all, height: 16, bottom: 6,
           left: info.left, right: info.right,
@@ -3178,6 +3233,13 @@ class ChartStudy {
     this.view.refine(zoom);
   }
 
+  // NOTE: The rectangles of the plots of the prices and of every pane, in pixels of the chart.
+  plots() {
+    const model = this.chart && this.info ? this.chart.getModel() : null;
+    return model ? this.info.grids.map((grid, index) => model.getComponent("grid", index)).filter(Boolean)
+      .map((grid) => grid.coordinateSystem.getRect()) : [];
+  }
+
   // NOTE: The wheel zooms around the pointer: the record under it stays under it. The zoom of ECharts
   // slides the window instead, as soon as the window is at an edge of the records or as narrow as it
   // may be. Here the window keeps its place: at an edge the axis gets an empty margin, at a limit the
@@ -3203,9 +3265,7 @@ class ChartStudy {
     if (!bounds || !zoom || !Number.isFinite(zoom.startValue) || !Number.isFinite(zoom.endValue)) {
       return;
     }
-    const model = this.chart.getModel();
-    const rect = this.info.grids.map((grid, index) => model.getComponent("grid", index))
-      .filter(Boolean).map((grid) => grid.coordinateSystem.getRect()).find((item) => item.contain(x, y));
+    const rect = this.plots().find((item) => item.contain(x, y));
     if (!rect) {
       return;
     }

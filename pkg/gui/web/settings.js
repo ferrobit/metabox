@@ -461,6 +461,9 @@ function buildChartSettings(page) {
   const host = element("div", "settings-chart");
   preview.append(toolbar, host);
   page.append(preview, settingsCaption("settings-gear", "Behavior"),
+    settingsRow("Drag Multiplier", "A drag moves the time scale this many times farther than the mouse went. " +
+      "1×: the chart follows the mouse.", settingsSlider(dragMultiplier(), 1, DRAG_MOST, 1, (value) => `${value}×`,
+      (value) => setChartOption("dragMultiplier", value))),
     settingsRow("Smoothing", "Ticks drawn as lines are averaged, candles become Heikin-Ashi, indicator lines are " +
       "rounded. Ticks drawn as steps stay as they came.",
       settingsSelect(SMOOTHING_LABELS.map((label, level) => [String(level), label]), String(chartOptions.smoothing),
@@ -1084,6 +1087,7 @@ function drawSettingsPreview(reset = false) {
   if (!preview.chart) {
     preview.chart = echarts.init(preview.host, null, { renderer: "canvas",
       devicePixelRatio: window.devicePixelRatio || 1 });
+    dragWindow(preview.chart, () => [preview.chart.getModel().getComponent("grid", 0).coordinateSystem.getRect()]);
   }
   if (!settings.previewData) {
     settings.previewData = previewCandles(settings.seed);
@@ -1122,7 +1126,7 @@ function drawSettingsPreview(reset = false) {
       axisLabel: { color: colors.text, hideOverlap: true, formatter: label }, splitLine: { show: false } },
     yAxis: { type: "value", scale: true, position: "right", axisLabel: { color: colors.text,
       formatter: (value) => value.toFixed(4) }, splitLine: { lineStyle: { color: colors.grid } } },
-    dataZoom: [{ type: "inside", xAxisIndex: 0, filterMode: "filter", minValueSpan: 10 }],
+    dataZoom: [{ type: "inside", xAxisIndex: 0, filterMode: "filter", minValueSpan: 10, moveOnMouseMove: false }],
     series: [{ type: "custom", dimensions: CANDLE_FIELDS, data, animation: false, clip: true,
       encode: { x: "index", y: ["open", "close", "low", "high"], tooltip: ["open", "close", "low", "high"] },
       renderItem: candleRenderer(state.candleStyle, colors) }],

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -417,6 +416,7 @@ func (self *importRun) run(ctx context.Context, root string) {
 }
 
 func (self *importRun) walk(ctx context.Context, root string) error {
+	base := sourceBase(root)
 	return walker.Walk(root, func(file *walker.File) error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -426,7 +426,7 @@ func (self *importRun) walk(ctx context.Context, root string) error {
 		task, ok := self.tasks[file.Path]
 		if self.auto {
 			self.job.begin(file.Path, true)
-			if task, ok = self.detect(file); !ok {
+			if task, ok = self.detect(file, sourcePath(base, file.Path)); !ok {
 				return nil
 			}
 		} else if !ok {
@@ -441,7 +441,7 @@ func (self *importRun) walk(ctx context.Context, root string) error {
 			task.provider = provider
 		}
 		self.job.enter(task.provider, self.catalog.SymbolName(task.symbol), task.importer)
-		symbol, count, err := self.importFile(ctx, task, file)
+		symbol, count, err := self.importFile(ctx, task, file, sourcePath(base, file.Path))
 		if errors.Is(err, context.Canceled) {
 			return err
 		}
@@ -451,13 +451,13 @@ func (self *importRun) walk(ctx context.Context, root string) error {
 	})
 }
 
-func (self *importRun) detect(file *walker.File) (importTask, bool) {
+func (self *importRun) detect(file *walker.File, source string) (importTask, bool) {
 	head, err := file.Reader.Peek(imports.HeadSize)
 	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, bufio.ErrBufferFull) {
 		self.job.skip(file.Path, fmt.Sprintf("failed to read file head: %v", err))
 		return importTask{}, false
 	}
-	matches := self.factory.Detect(path.Base(file.Path), head)
+	matches := self.factory.Detect(source, head)
 	if len(matches) == 0 {
 		self.job.skip(file.Path, "unknown file format")
 		return importTask{}, false
@@ -504,11 +504,11 @@ func (self *importRun) target(provider, name string) (string, error) {
 	return result, nil
 }
 
-func (self *importRun) importFile(ctx context.Context, task importTask,
-	file *walker.File) (string, int, error) {
+func (self *importRun) importFile(ctx context.Context, task importTask, file *walker.File,
+	source string) (string, int, error) {
 	task.symbol = self.catalog.SymbolName(task.symbol)
-	stream, err := imports.Open(task.importer, imports.Source{Name: path.Base(file.Path),
-		Symbol: task.symbol}, &countingReader{reader: file.Reader, job: self.job})
+	stream, err := imports.Open(task.importer, imports.Source{Name: source, Symbol: task.symbol},
+		&countingReader{reader: file.Reader, job: self.job})
 	if err != nil {
 		return task.symbol, 0, fmt.Errorf("failed to open stream: %w", err)
 	} else if stream.Data() == quote.DataCandles {

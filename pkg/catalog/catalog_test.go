@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -15,6 +16,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf16"
 
 	"github.com/ferrobit/go-series"
 	"github.com/stretchr/testify/require"
@@ -1862,6 +1864,92 @@ func TestStartImport_Groups(t *testing.T) {
 			series.MakeSlice(buffer.ticks[:1]))
 		require.ErrorIs(t, err, ErrInvalidName)
 		require.Len(t, run.ring.free, ImportBuffers)
+	}
+}
+
+func withSymbol(data []byte, symbol string) []byte {
+	result := bytes.Clone(data)
+	clear(result[0xA4:0xE4])
+	for index, char := range utf16.Encode([]rune(symbol)) {
+		binary.LittleEndian.PutUint16(result[0xA4+index*2:], char)
+	}
+	return result
+}
+
+func TestStartImport_MetaTrader5(t *testing.T) {
+	root := t.TempDir()
+	rates, err := os.ReadFile(filepath.Join("..", "..", "docs", "candle_samples",
+		"09_metatrader5_EURUSD_2024.hcc"))
+	require.NoError(t, err)
+	ticks, err := os.ReadFile(filepath.Join("..", "..", "docs", "tick_samples",
+		"20_metatrader5_EURUSD_201707.tkc"))
+	require.NoError(t, err)
+	server := filepath.Join(root, "Bases", "Demo")
+	for name, data := range map[string][]byte{"history/XAUUSD/2024.hcc": withSymbol(rates, "XAUUSD"),
+		"history/XAUUSD/cache/M5.hc": []byte("cache"), "ticks/GBPUSD/201707.tkc": withSymbol(ticks,
+			"GBPUSD"), "ticks/USDJPY/201707.tkc": withSymbol(ticks, ""), "../../2024.hcc": rates} {
+		path := filepath.Join(server, filepath.FromSlash(name))
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		require.NoError(t, os.WriteFile(path, data, 0o644))
+	}
+	catalog := NewCatalog(t.TempDir())
+	defer catalog.Free()
+	factory := providers.NewFactory()
+	dictionary, err := symbols.Defaults()
+	require.NoError(t, err)
+	catalog.SetDictionary(dictionary)
+	{
+		plan, err := catalog.Scan(context.Background(), KindTest, "", server, factory, dictionary)
+		require.NoError(t, err)
+		require.Equal(t, []SkippedFile{{Path: "history/XAUUSD/cache/M5.hc", Size: 5,
+			Reason: "unknown file format"}}, plan.Skipped)
+		groups := map[string]string{}
+		for _, group := range plan.Groups {
+			groups[group.Target] = fmt.Sprintf("%v %v %v %v", group.Provider, group.Format,
+				group.Timeframe, group.Files)
+		}
+		require.Equal(t, map[string]string{
+			"XAUUSD.m1": "metatrader5 metatrader5-hcc m1 [{history/XAUUSD/2024.hcc 16002}]",
+			"GBPUSD":    "metatrader5 metatrader5-tkc  [{ticks/GBPUSD/201707.tkc 19029}]",
+			"USDJPY":    "metatrader5 metatrader5-tkc  [{ticks/USDJPY/201707.tkc 19029}]"}, groups)
+	}
+	{
+		status, err := catalog.StartImport(ImportRequest{Kind: KindTest, Root: server, Auto: true},
+			factory, dictionary)
+		require.NoError(t, err)
+		status = waitJob(t, catalog, status.ID)
+		require.Equal(t, JobDone, status.State)
+		require.Zero(t, status.Failed)
+		require.Equal(t, 1, status.Skipped)
+		require.Equal(t, []string{"metatrader5"}, status.Providers)
+		require.Equal(t, []string{"XAUUSD.m1", "GBPUSD", "USDJPY"}, status.Symbols)
+		require.Equal(t, int64(8), status.Candles)
+		require.Equal(t, int64(20), status.Ticks)
+		result := make([]quote.Tick, 20)
+		count, err := catalog.ReadQuotes(KindTest, "metatrader5", "gbpusd", 0, result)
+		require.NoError(t, err)
+		require.Equal(t, 10, count)
+		require.Equal(t, quote.Price{Ask: 1.14210, Bid: 1.14175}, result[0].Price)
+		require.Equal(t, quote.Price{Ask: 1.13621, Bid: 1.13605}, result[9].Price)
+	}
+	{
+		_, err = catalog.CreateProvider(KindTest, "single")
+		require.NoError(t, err)
+		status, err := catalog.StartImport(ImportRequest{Kind: KindTest, Provider: "single",
+			Root: filepath.Join(server, "ticks", "USDJPY", "201707.tkc"), Auto: true}, factory,
+			dictionary)
+		require.NoError(t, err)
+		status = waitJob(t, catalog, status.ID)
+		require.Equal(t, JobDone, status.State)
+		require.Equal(t, []string{"USDJPY"}, status.Symbols)
+		require.Equal(t, int64(10), status.Ticks)
+		status, err = catalog.StartImport(ImportRequest{Kind: KindTest, Provider: "single",
+			Root: filepath.Join(root, "2024.hcc"), Auto: true}, factory, dictionary)
+		require.NoError(t, err)
+		status = waitJob(t, catalog, status.ID)
+		require.Equal(t, JobDone, status.State)
+		require.Equal(t, []string{"EURUSD.m1"}, status.Symbols)
+		require.Equal(t, int64(8), status.Candles)
 	}
 }
 

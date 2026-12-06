@@ -485,12 +485,13 @@ upxparallel() {
 	return $failed
 }
 
-# ex5copy <build> <folder>: copies the EX5 programs of <build> into <folder> with their subfolders
-# and prints how many there are.
+# ex5copy <build> <folder>: copies the EX5 programs of <build> and the libraries (DLL) they import
+# into <folder> with their subfolders and prints how many programs there are.
 ex5copy() (
 	local folder=$2
 	cd "$1" || return 1
-	mkdir -p "$folder" && find . -type f -name '*.ex5' -exec cp --parents {} "$folder" \; &&
+	mkdir -p "$folder" && find . -type f \( -name '*.ex5' -o -name '*.dll' \) \
+		-exec cp --parents {} "$folder" \; &&
 		echo "$(find "$folder" -type f -name '*.ex5' | wc -l) EX5 programs"
 )
 

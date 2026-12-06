@@ -10,6 +10,7 @@ input ushort InpLocalPort = 0;
 input int InpTimeout = 5000;
 input int InpTimer = 250;
 input int InpRetry = 2000;
+input int InpSilence = 5000;
 
 bool connected = false;
 ulong retry = 0;
@@ -33,7 +34,8 @@ bool Ready() {
 
 int OnInit() {
     CMetaboxRemote *remote = new CMetaboxRemote();
-    if (!remote.Open(InpLocalPort, InpServer, InpServerPort, InpTimeout)) {
+    if (!remote.Open(InpLocalPort, InpServer, InpServerPort, InpTimeout,
+                     InpTimer > 0 ? InpSilence : 0)) {
         delete remote;
         return INIT_FAILED;
     }
@@ -56,15 +58,16 @@ void OnDeinit(const int reason) {
     Metabox.SetTransport(NULL);
 }
 
-// NOTE: Poll answers the pings of metabox that came between the events, also while the connector
-// NOTE: waits after a failure: metabox sees the connector alive even when its events fail.
-void Poll() {
+// NOTE: The thread of the link answers the pings of metabox at once; Touch tells it that the
+// NOTE: expert lives, also while it waits after a failure. Silent for InpSilence milliseconds (no
+// NOTE: timer, no ticks), the connector leaves the pings unanswered.
+void Touch() {
     if (CheckPointer(link) != POINTER_INVALID)
-        link.Poll();
+        link.Touch();
 }
 
 void OnTick() {
-    Poll();
+    Touch();
     if (!Ready())
         return;
     int failures = Metabox.failures;
@@ -73,7 +76,7 @@ void OnTick() {
 }
 
 void OnTimer() {
-    Poll();
+    Touch();
     if (!Ready())
         return;
     int failures = Metabox.failures;

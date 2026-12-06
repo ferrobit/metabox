@@ -17,6 +17,13 @@ are in `AGENTS.md` ("Stands").
 - `scripts/stands/dragcheck.js`: drag of the window by its title bar (X11, xdotool, Electron).
 - `scripts/stands/windowcheck.js`: windows of dock groups: tear-off, docking, restore (X11, xdotool,
   Electron).
+- `scripts/stands/udpcheck`: `metabox_udp.dll` under Wine, `make udpcheck`. It builds the C
+  expert of the stand (`expert/expert.c`, MinGW-w64), which loads the library from its own folder
+  as the connector does, and pings it every 50 ms over UDP. It prints the round trips of an idle
+  expert (median must be at most 10 ms) and checks that an expert waiting in a long exchange
+  answers, that a silent one (no `MetaboxUdpTouch` for its silence) and a closed link do not, and
+  that a late answer is dropped. Work folder `/tmp/metabox-udpcheck`; `-dll`, `-silence`,
+  `-idle`, `-period` change the run.
 - The Go tests and benchmarks: `make test`, `make stress`, `make profile`.
 - `make textwidth`: no line of a Markdown file is longer than 100 characters.
 

@@ -27,6 +27,7 @@ Rules for agents. How things work: `docs/`.
 - Never edit generated files (their first line says so): change `cmd/mql5gen/`, run `make mql5`.
 - Not "arguments in, values out": list in `manual` of `cmd/mql5gen/mql5gen.go`, write both sides.
 - After editing MQL5: `make format`.
+- After changing `pkg/ports/mql5/dll/` or `remote.mqh`: `make udpcheck` (Wine).
 
 ## UI (`pkg/gui/web/`)
 

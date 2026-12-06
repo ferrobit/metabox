@@ -69,15 +69,24 @@ func (self *Factory) Find(format quote.Format, version quote.Version) (Importer,
 }
 
 func (self *Factory) Detect(name string, head []byte) []Match {
+	result := []Match{}
+	for _, importer := range self.importers {
+		if importer, ok := importer.(BinaryImporter); !ok {
+			continue
+		} else if match, ok := importer.Probe(name, head); ok {
+			result = append(result, match)
+		}
+	}
 	complete := len(head) < HeadSize
-	if head = decodeHead(head); !complete {
+	if len(result) != 0 {
+		return result
+	} else if head = decodeHead(head); !complete {
 		if index := bytes.LastIndexByte(head, '\n'); index >= 0 {
 			head = head[:index]
 		} else {
 			return nil
 		}
 	}
-	result := []Match{}
 	for _, importer := range self.importers {
 		if match, ok := probe(importer, name, head); ok {
 			result = append(result, match)
@@ -89,6 +98,8 @@ func (self *Factory) Detect(name string, head []byte) []Match {
 func DataOf(importer Importer) quote.Data {
 	if _, ok := importer.(RateImporter); ok {
 		return quote.DataCandles
+	} else if importer, ok := importer.(BinaryImporter); ok {
+		return importer.Info().Data
 	}
 	return quote.DataTicks
 }

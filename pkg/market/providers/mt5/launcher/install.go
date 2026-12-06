@@ -16,21 +16,24 @@ import (
 )
 
 const (
-	SourceFolder   = "metabox"
-	CompileTimeout = 5 * time.Minute
-	EditorSettle   = 30 * time.Second
-	SettlePause    = 250 * time.Millisecond
-	ScreenAuto     = "auto"
-	ScreenReal     = "real"
-	ScreenVirtual  = "virtual"
-	MaxOutputLines = 3
-	MaxReportLines = 60
-	MaxDebugLines  = 20000
-	ShellSafe      = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-./:=@%+,"
+	SourceFolder     = "metabox"
+	LibraryExtension = ".dll"
+	CompileTimeout   = 5 * time.Minute
+	EditorSettle     = 30 * time.Second
+	SettlePause      = 250 * time.Millisecond
+	ScreenAuto       = "auto"
+	ScreenReal       = "real"
+	ScreenVirtual    = "virtual"
+	MaxOutputLines   = 3
+	MaxReportLines   = 60
+	MaxDebugLines    = 20000
+	ShellSafe        = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-./:=@%+,"
 )
 
-var sourceExtensions = []string{".mq5", ".mqh"}
+var sourceExtensions = []string{".mq5", ".mqh", LibraryExtension}
 
+// NOTE: copyTree tells whether a program or an include changed: a library (DLL) is copied too, but
+// NOTE: the programs import it at run time and need no new compile for it.
 func copyTree(sources fs.FS, source, target string) ([]string, bool, error) {
 	var programs []string
 	changed := false
@@ -45,7 +48,7 @@ func copyTree(sources fs.FS, source, target string) ([]string, bool, error) {
 			source+"/")))
 		if written, err := copyFile(sources, path, destination); err != nil {
 			return err
-		} else if changed = changed || written; extension == ".mq5" {
+		} else if changed = changed || written && extension != LibraryExtension; extension == ".mq5" {
 			programs = append(programs, destination)
 		}
 		return nil

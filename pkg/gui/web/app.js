@@ -2725,8 +2725,9 @@ function sampleBlock(info) {
     }
   });
   const bar = element("div", "sample-bar");
+  const decoded = /\.(hcc|tkc)$/i.test(info.sample) ? ", decoded from the binary file" : "";
   bar.append(icon("file"), element("span", "sample-name", info.sample),
-    element("span", "sample-note", `${lines.length} lines, ${delimiterName}`), copy);
+    element("span", "sample-note", `${lines.length} lines, ${delimiterName}${decoded}`), copy);
   const root = element("div", "sample");
   root.append(bar, code);
   return root;
@@ -3239,10 +3240,11 @@ const DISK_COMPLETE_DELAY = 150;
 const DISK_ENTRIES = 500;
 const SYMBOL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const DISK_SOURCES = {
-  file: { label: "File", icon: "file", text: "One CSV or text file, plain or compressed.",
+  file: { label: "File", icon: "file", text: "One CSV, text or MetaTrader 5 file, plain or compressed.",
     choose: "chooseFile", placeholder: "/home/user/quotes/EURUSD_Ticks.csv",
-    hint: "One file with ticks or candles: CSV or text, plain or compressed (gz, bz2, xz, zst). " +
-      "The format is detected from the first kilobyte, the symbol from the file name." },
+    hint: "One file with ticks or candles: CSV or text, plain or compressed (gz, bz2, xz, zst), or a " +
+      "MetaTrader 5 history file (hcc, tkc). The format is detected from the first kilobyte, the symbol " +
+      "from the file name or, for MetaTrader 5 files, from the file header." },
   archive: { label: "Archive", icon: "file-zip", text: "zip, 7z, rar or tar with many symbols.",
     choose: "chooseFile", placeholder: "/home/user/quotes.zip",
     hint: "A zip, 7z, rar or tar archive. It may hold many symbols and nested archives: it is read on the " +
@@ -3250,7 +3252,8 @@ const DISK_SOURCES = {
   folder: { label: "Folder", icon: "folder", text: "Files and archives, read recursively.",
     choose: "chooseFolder", placeholder: "/home/user/quotes",
     hint: "A folder with files and archives of many symbols, read recursively on the server. Existing " +
-      "symbols of the provider are extended, new ones are created." },
+      "symbols of the provider are extended, new ones are created. MetaTrader 5: choose " +
+      "Bases/<server>/history (M1 bars, hcc) or Bases/<server>/ticks (ticks, tkc) of the terminal." },
   download: { label: "Web", icon: "cloud-download", text: "Archives straight from the provider's site.",
     choose: "", placeholder: "",
     hint: "Archives are downloaded from the site of the provider and imported one by one." },

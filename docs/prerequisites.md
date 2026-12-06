@@ -11,8 +11,8 @@ some groups. The packages come with a system upgrade (`pacman -Syu`): Arch has n
   - `make`, `git`, `bash`.
   - C compiler for cgo, `pkg/gui`: `gcc`.
   - libarchive for cgo, `pkg/market/import/walker`: `libarchive`, `pkgconf`.
-  - MinGW-w64 for `metabox.exe`, `metabox.dll`, `mt5expert` (`WINCC`, `MT5CC`, `WINDRES`):
-    `mingw-w64-gcc`.
+  - MinGW-w64 for `metabox.exe`, `metabox.dll`, `mt5expert`, `metabox_udp.dll` (`WINCC`,
+    `MT5CC`, `WINDRES`): `mingw-w64-gcc`.
   - clang-format for `make mql5`, `make format` (`CLANG_FORMAT`): `clang`.
   - Node.js for `make samples` and the stands: `nodejs`, `npm`.
 - push, `make push` when git asks for a password: `libsecret` (the helper comes with `git`).
@@ -23,12 +23,11 @@ some groups. The packages come with a system upgrade (`pacman -Syu`): Arch has n
   `scripts/dragcheck.js`, `scripts/windowcheck.js`.
 - desktop, `make run`: `electron` (`--engine electron`, the default), `webkit2gtk-4.1`
   (`--engine native` and the fallback window).
-- mt5, `make ex5`, `make mt5`: `wine`, `wine-mono`, `wine-gecko` (the repository `[multilib]`),
-  MetaTrader 5 with MetaEditor installed by `mt5setup.exe /auto` into the Wine prefix `~/.wine`
-  (`WINEPREFIX`, `METAEDITOR`), the proxy of the environment (`https_proxy`) in the prefix;
-  `xorg-server-xvfb`: without a screen the install and MetaEditor run in the background on its
-  virtual screen (`XVFB`); `xorg-xwd` saves that screen to `/tmp/mt5-screen-*.png` when a step
-  fails or hangs (timeouts of 5 to 30 minutes). The terminal that the installer starts is
-  stopped. MetaTrader 5 updates itself at start. `mt5setup.exe` and the files it downloads
-  (`WebInstall`, about 120 MB) stay in the cache `~/.cache/metabox/downloads` and are not
-  downloaded again.
+- mt5, `make ex5`, `make mt5`, `make udpcheck`: `wine`, `wine-mono`, `wine-gecko` (the repository
+  `[multilib]`), MetaTrader 5 with MetaEditor installed by `mt5setup.exe /auto` into the Wine prefix
+  `~/.wine` (`WINEPREFIX`, `METAEDITOR`), the proxy of the environment (`https_proxy`) in the
+  prefix; `xorg-server-xvfb`: without a screen the install and MetaEditor run in the background on
+  its virtual screen (`XVFB`); `xorg-xwd` saves that screen to `/tmp/mt5-screen-*.png` when a step
+  fails or hangs (timeouts of 5 to 30 minutes). The terminal that the installer starts is stopped.
+  MetaTrader 5 updates itself at start. `mt5setup.exe` and the files it downloads (`WebInstall`,
+  about 120 MB) stay in the cache `~/.cache/metabox/downloads` and are not downloaded again.

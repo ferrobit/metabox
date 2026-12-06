@@ -114,10 +114,10 @@ func (self *Server) Health() Health {
 	return self.health
 }
 
-// NOTE: Serve pings the expert every period. The expert reads its socket only in its own events:
-// NOTE: a ping goes while it waits for "done" of an event (it answers at once, the time is the
-// NOTE: true round trip), or, when no event came for a period, it waits in the socket until the
-// NOTE: expert polls it in its timer.
+// NOTE: Serve pings the expert every period: while it waits for "done" of an event, or, when no
+// NOTE: event came for a period, at once. The connector answers in a thread of its library
+// NOTE: metabox_udp.dll at once, the time is the true round trip; an older connector answered only
+// NOTE: in its own events and its timer.
 func (self *Server) Serve() error {
 	for {
 		size, err := self.receive(self.pingTime(), true)

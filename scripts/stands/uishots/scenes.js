@@ -585,6 +585,36 @@ const narrow = (share) => async (page, id) => {
   return id;
 };
 
+// NOTE: Drags the prices of the chart (or the preview of Settings) with the mouse by `shift` pixels and checks
+// the way of the window: the way of the mouse times the Drag Multiplier of Settings, the width kept.
+const dragBy = (shift, preview) => async (page, id) => {
+  await page.waitForFunction((preview) => !preview || (settings.preview && settings.preview.chart), preview);
+  await page.waitForTimeout(LAYOUT_PAUSE);
+  const read = (key) => page.evaluate(([key, preview]) => {
+    const chart = preview ? settings.preview.chart : views.get(key).chart;
+    const rect = chart.getModel().getComponent('grid', 0).coordinateSystem.getRect();
+    const box = chart.getDom().getBoundingClientRect();
+    const [start, end] = chart.getModel().getComponent('dataZoom', 0).getPercentRange();
+    return { x: box.left + rect.x + rect.width / 2, y: box.top + rect.y + rect.height / 2, width: rect.width,
+      start, end, multiplier: dragMultiplier() };
+  }, [key, !!preview]);
+  const before = await read(id);
+  await page.mouse.move(before.x, before.y);
+  await page.mouse.down();
+  await page.mouse.move(before.x + shift, before.y, { steps: 8 });
+  await page.mouse.up();
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const after = await read(id);
+  const span = before.end - before.start;
+  const way = (before.start - after.start) / span;
+  const wanted = shift / before.width * before.multiplier;
+  if (Math.abs(way - wanted) > wanted * 0.01 || Math.abs(after.end - after.start - span) > span * 1e-6) {
+    throw new Error(`a drag by ${shift} px at ${before.multiplier}x moved the window by ${way.toFixed(4)} of ` +
+      `its width, wanted ${wanted.toFixed(4)}`);
+  }
+  return id;
+};
+
 // NOTE: Clicks a pane of the chart with the mouse, at a share of its width and at its middle.
 const clickPane = (pane, share) => async (page, id) => {
   await page.waitForTimeout(LAYOUT_PAUSE);
@@ -1202,7 +1232,14 @@ const scenes = [
       await page.locator('.data-stat.candles').click();
       await page.locator('.data-filter input').fill('usd');
     }) },
-  { group: 'Workbench', name: 'main-terminals', title: 'Terminals and the provider catalog', run: side('terminals') },
+  // NOTE: The provider catalog is not a part of the side view: it opens from Tools → Provider Catalog.
+  { group: 'Workbench', name: 'main-terminals', title: 'Terminals: only the connections, no provider catalog',
+    run: steps(side('terminals'), async (page) => {
+      const sections = await page.locator('.side-section').allInnerTexts();
+      if (sections.length !== 1 || !/Connections/i.test(sections[0])) {
+        throw new Error(`the terminals must show only the section Connections: ${JSON.stringify(sections)}`);
+      }
+    }) },
   { group: 'Workbench', name: 'main-terminals-offline', title: 'All terminals disconnected', run: steps(
     side('terminals'), command('terminals.disconnectAll')) },
   { group: 'Workbench', name: 'main-emulator', title: 'Terminal emulator: terminals and positions', mock: EMULATOR,
@@ -1563,6 +1600,13 @@ const scenes = [
   { group: 'Chart', name: 'chart-live-candles', title: 'Live candles: position lines, signals, notes',
     run: steps(chart(LIVE, 'm5'), command('view.panel')) },
   { group: 'Chart', name: 'chart-test-ticks', title: 'Test data: ticks', run: chart(EURUSD) },
+  { group: 'Chart', name: 'chart-drag', title: 'A drag moves the window as far as the mouse went (Drag Multiplier 1x)',
+    run: steps(chart(EURUSD, 'm15'), narrow(0.25), dragBy(80)) },
+  { group: 'Chart', name: 'chart-drag-multiplier', title: 'Drag Multiplier 4x: the window moves four times farther ' +
+    'than the mouse', storage: { 'metabox.chart.options': '{"dragMultiplier":4}' },
+  run: steps(chart(EURUSD, 'm15'), narrow(0.25), dragBy(80)) },
+  { group: 'Chart', name: 'chart-drag-ticks', title: 'Drag Multiplier 3x on a tick chart',
+    storage: { 'metabox.chart.options': '{"dragMultiplier":3}' }, run: steps(chart(EURUSD), narrow(0.25), dragBy(60)) },
   { group: 'Chart', name: 'chart-test-ticks-history', title: 'Test data: the whole history of ticks, reduced by the server',
     run: steps(chart(EURUSD), wholeHistory()) },
   { group: 'Chart', name: 'chart-pauses', title: 'Ticks with pauses and spikes: the pauses are cut out, the scale ' +
@@ -1715,6 +1759,14 @@ const scenes = [
   { group: 'Menus', name: 'menu-robots', title: 'Robots menu', run: menu('Robots') },
   { group: 'Menus', name: 'menu-tester', title: 'Tester menu without a replay: its commands disabled',
     run: menu('Tester') },
+  { group: 'Menus', name: 'menu-tools', title: 'Tools menu: Provider Catalog opens Settings → Providers',
+    run: steps(menu('Tools'), async (page) => {
+      const labels = await page.locator('.menu-item').allInnerTexts();
+      if (!labels.some((label) => label.includes('Provider Catalog'))) {
+        throw new Error(`the Tools menu must hold Provider Catalog: ${JSON.stringify(labels)}`);
+      }
+      await item(page, 'Provider Catalog');
+    }) },
   { group: 'Menus', name: 'menu-tools-theme', title: 'Tools menu with the Theme submenu', run: steps(menu('Tools'),
     (page) => item(page, 'Theme')) },
   { group: 'Menus', name: 'menu-window-color', title: 'Window menu with the Color submenu', run: steps(desk,
@@ -1982,6 +2034,9 @@ const scenes = [
   { group: 'Dialogs', name: 'dialog-formats-tabs', title: 'Import formats: example of a tab separated file',
     run: steps(command('help.formats'), (page) =>
       page.locator('#formats-list .side-nav-item', { hasText: 'MetaTrader 5 exported ticks' }).click()) },
+  { group: 'Dialogs', name: 'dialog-formats-binary', title: 'Import formats: MetaTrader 5 tick file decoded from binary',
+    run: steps(command('help.formats'), (page) =>
+      page.locator('#formats-list .side-nav-item', { hasText: 'MetaTrader 5 tick file' }).click()) },
   { group: 'Dialogs', name: 'dialog-formats-wide', title: 'Import formats: example with long lines, light theme',
     theme: 'themeModernLight', run: steps(command('help.formats'), (page) =>
       page.locator('#formats-list .side-nav-item', { hasText: 'Binance klines' }).click()) },
@@ -2035,6 +2090,9 @@ const scenes = [
       await page.locator('.theme-card', { hasText: 'Night Owl' }).locator('.icon-button').click();
     }) },
   { group: 'Settings', name: 'settings-charts', title: 'Settings: charts', run: settings('charts') },
+  { group: 'Settings', name: 'settings-charts-drag', title: 'Settings: Drag Multiplier 3x, the preview is dragged ' +
+    'three times farther than the mouse', storage: { 'metabox.chart.options': '{"dragMultiplier":3}' },
+  run: steps(settings('charts'), dragBy(60, true)) },
   { group: 'Settings', name: 'settings-charts-prices', title: 'Settings: prices of a tick chart and colors',
     storage: { 'metabox.chart.options': '{"askColor":"#b388ff"}' },
     run: steps(settings('charts'), (page) => page.locator('.settings-row', { hasText: 'Falling Candle' })

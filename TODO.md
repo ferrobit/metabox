@@ -6,6 +6,75 @@ The running plan of the current work: every request and every remark found
 on the way goes here first. Done items stay until the next commit, then
 move to the sections below.
 
+### Now: instant answer of the MT5 connector to the ping (2026-12-06)
+
+Asked (2026-12-06 08:45): threads inside an MQL5 program; a thread that calls no function of the
+terminal answers the ping of metabox at once, not in the timer of the expert. 08:46: a standard
+way to start threads is better.
+
+- [x] Research: MQL5 has no API for threads (one thread per expert, script or service; the
+      indicators of a symbol share one), its sockets are TCP clients only, timer events come
+      not more often than every 10-16 ms, `[StartUp]` has no key for a service. So: a DLL thread.
+- [x] `metabox_udp.dll` (`pkg/ports/mql5/dll/udp.c`, `make mql5dll`): its thread answers pings
+      at once; an expert silent for `InpSilence` (5 s) gets no pongs.
+- [x] `remote.mqh` on the DLL instead of `ws2_32`, `Touch` in the connector, the installer
+      copies the DLL, stand `make udpcheck` (Wine).
+- [ ] Not checked in a real terminal: MT5 loads the DLL from the folder of the connector, the
+      ping in Settings → MetaTrader (about 1 ms expected instead of up to 250 ms).
+- [ ] Remark: a pong could tell how long the expert is busy in an event (the DLL knows it).
+
+### Now: provider catalog out of the Terminals side view (2026-12-06)
+
+Asked (2026-12-06 08:55): remove the section "Provider catalog" at the bottom of the Terminals
+side view (under Connections); the catalog belongs to the Tools menu, add it there if missing.
+
+- [x] Tools → Provider Catalog… was already there (`terminals.providers`, Settings → Providers).
+- [x] The side view shows only Connections; the icon "Provider Catalog…" in its header stays.
+- [x] Scenes `main-terminals` (only Connections) and `menu-tools` (the command in Tools); the
+      old code fails `main-terminals`. Full stand: 471 scenes, 0 problems, 171 s.
+
+### Now: history of MetaTrader 5 from its hcc and tkc files (2026-12-06)
+
+Asked (2026-12-06 03:20, 08:33): import the history of the terminal from its own files (`.hcc`,
+`.tkc`), one file or a whole folder; add them to Help → Supported Import Formats and to the
+reference of the formats. 08:53: the symbol is read from the file header; the folder only when
+the header has none.
+
+- [x] Layout found on the user's files (`2025.hcc` EURUSD, `201202.tkc` USDCHF):
+      `docs/tick_samples/README.md`, section 4.4.
+- [x] `metatrader5.HCCImporter` (M1 bars) and `TKCImporter` (bid and ask): new
+      `imports.BinaryImporter`, detected by version and title before the text formats; tkc
+      columns unpacked with a CRC32 check; no allocations while reading.
+- [x] The catalog gives importers the whole path of a file (folder, archive, one file).
+- [x] Samples tick 20 (tkc) and candle 09 (hcc), written by a script after the layout; Help
+      shows their records as text (`scripts/websamples.js`); hints of the import dialog; scene
+      `dialog-formats-binary`.
+- [x] Checked on the user's files: 370 639 bars of `2025.hcc` (low and high as the market),
+      1 362 639 ticks of `201202.tkc`.
+- [ ] Remark: `cache/*.hc` (bars of other timeframes) are not read: their layout is not checked.
+- [ ] Remark: last and volume of exchange symbols in tkc are not stored (`quote.Tick` has bid and
+      ask only); ticks with a zero bid or ask are skipped, as with the text export.
+- [ ] Remark: every server goes to the provider `metatrader5`; the name of the server
+      (`Bases/<server>`) could become the provider.
+- [ ] Not checked: an import of the real `Bases` folder of the user's terminal in the window.
+
+### Now: drag multiplier of a chart (2026-12-06)
+
+Asked (2026-12-06): Settings → Charts → Behavior, first row "Drag Multiplier": a drag moves the
+time scale by the way of the mouse times a factor; a slider 1 to 10, always shown, 1 is the old
+drag. The dictated message was cut off at the end ("and ..."): the rest may follow.
+
+- [x] Own drag of a chart, `dragWindow` in `chart.js`, instead of the `inside` zoom of ECharts;
+      the factor is `chartOptions.dragMultiplier` (default 1).
+- [x] Row "Drag Multiplier" first in Behavior (slider 1x to 10x); the preview of Settings is
+      dragged the same way.
+- [x] Stand scenes `chart-drag` (1x: the way of the mouse; the old drag of ECharts passes it
+      too), `chart-drag-multiplier` (4x), `chart-drag-ticks` (3x), `settings-charts-drag` (3x
+      in the preview). The old code fails the three scenes with a factor.
+- [ ] Remark: the scene `keys-debug` failed once in a full run of the stand ("F5, F10, F11 and F2
+      must drive the replay of the chart") and passed alone and in the next full run, with the
+      old code too: it depends on timing.
+
 ### Now: MetaTrader 5 terminals of this computer (2026-12-06)
 
 Asked (2026-12-05): find the installed MetaTrader 5 terminals (`terminal64.exe` in the Wine
