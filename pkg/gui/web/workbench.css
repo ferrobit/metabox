@@ -893,6 +893,10 @@ html[data-window-edge="ne"] *, html[data-window-edge="sw"] * { cursor: nesw-resi
   color: var(--link);
 }
 
+.mb-tab.offline .mb-tab-icon {
+  color: var(--warning-color);
+}
+
 .mb-tab-label {
   overflow: hidden;
   text-overflow: ellipsis;

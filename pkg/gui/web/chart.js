@@ -123,6 +123,8 @@ const REVEAL_PLACE = 0.7;
 const PAN_START = 4;
 const DRAG_MOST = 10;
 const PANE_HEIGHT = 104;
+const EMPTY_LINE = 20;
+const EMPTY_TOP = 56;
 const PANE_MIN = 48;
 const PANE_GAP = 8;
 const PANE_DRAG = 4;
@@ -2901,6 +2903,15 @@ class ChartStudy {
       markLine: { silent: true, symbol: "none", animation: false, label: { show: false }, data: links } };
   }
 
+  // NOTE: What a chart without records says stands in the middle of the prices, clear of the legend.
+  emptyNote(colors, info) {
+    const text = this.view.emptyText();
+    const grid = info.grids[0];
+    const height = text.split("\n").length * EMPTY_LINE;
+    return { type: "text", left: "center", top: Math.max(grid.top + EMPTY_TOP, grid.top + (grid.height - height) / 2),
+      style: { text, fill: colors.text, lineHeight: EMPTY_LINE, textAlign: "center" } };
+  }
+
   option(colors, info, reset) {
     const view = this.view;
     const source = this.source;
@@ -3093,8 +3104,7 @@ class ChartStudy {
             areaStyle: { color: colors.accent, opacity: 0.12 } } },
       ],
       series,
-      graphic: count === 0 && !span ? [{ type: "text", left: 12, top: 40,
-        style: { text: view.info ? "No records" : "Symbol is not available", fill: colors.text } }] : [],
+      graphic: count === 0 && !span ? [this.emptyNote(colors, info)] : [],
     };
     // NOTE: A chart that opens with the last month shows the whole month when its candles are few
     // enough to tell apart, else the latest candles.
@@ -3349,12 +3359,13 @@ class ChartStudy {
 
   draw(reset, still) {
     const view = this.view;
-    if (!view.host || !view.host.isConnected || typeof echarts === "undefined") {
+    if (!view.host || typeof echarts === "undefined") {
       return;
     }
     this.still = !!still && !reset;
-    // NOTE: A chart in a background tab has no size yet: it is drawn when the tab is shown.
-    if (view.host.clientHeight === 0) {
+    // NOTE: A chart in a background tab has no size yet: it is drawn when the tab is shown. So is a chart
+    // whose panel is not in the window yet (a view that had nothing to wait for when it was made).
+    if (!view.host.isConnected || view.host.clientHeight === 0) {
       this.waiting = true;
       this.fresh = this.fresh || reset;
       return;
@@ -3458,7 +3469,7 @@ class ChartStudy {
     const info = this.info;
     const key = JSON.stringify([this.items.map((item) => [item.id, this.label(item, true), item.hidden, item.placement,
       item.direction, item.color]), info.grids.map((grid) => [grid.top, grid.height]), info.right,
-    view.params.symbol, view.mode, view.timeframe, view.params.kind]);
+    view.params.symbol, view.mode, view.timeframe, view.params.kind, view.offline ? view.link.label : ""]);
     if (key !== this.legendKey) {
       this.legendKey = key;
       this.overlay.replaceChildren();
@@ -3473,7 +3484,15 @@ class ChartStudy {
           this.ohlc = element("span", "chart-ohlc");
           title.append(element("strong", "", symbolBase(view.params.symbol)),
             element("span", "muted", view.params.kind === "live" ? `${terminalName(view.params.provider)} · ${frame}` :
-              `${desk.providerName(view.params.provider)} · ${frame}`), this.ohlc);
+              `${desk.providerName(view.params.provider)} · ${frame}`));
+          if (view.offline) {
+            // NOTE: The terminal of the chart is not connected: what is drawn is what was read before.
+            const mark = pill(view.link.label, "warn chart-link");
+            mark.prepend(icon(OFFLINE_ICON));
+            mark.title = view.linkTitle();
+            title.append(mark);
+          }
+          title.append(this.ohlc);
           legend.append(title);
           for (const item of this.items.filter((entry) => entry.placement === "main" || entry.hidden)) {
             legend.append(this.chip(item, colors));
@@ -3606,7 +3625,8 @@ class ChartStudy {
 
   updateTrade() {
     const view = this.view;
-    const live = view.params.kind === "live" && !!view.info;
+    // NOTE: A terminal that is not connected takes no orders and its prices are old: no trade buttons.
+    const live = view.params.kind === "live" && !!view.info && !view.offline;
     this.trade.hidden = !live;
     if (!live) {
       return;

@@ -48,6 +48,7 @@ const BOTTOM_PANELS = [["positions", "Positions"], ["orders", "Orders"], ["histo
 const BOTTOM_IDS = BOTTOM_PANELS.map(([id]) => id);
 const TAB_ICONS = { home: "home", chart: "graph-line", quotes: "table", robot: "robot", run: "beaker",
   scheme: SCHEME_ICON };
+const OFFLINE_ICON = "debug-disconnect";
 
 const ACCENTS = [
   ["None", ""],
@@ -925,6 +926,9 @@ class SymbolView {
     this.detail = null;
     this.redrawn = 0;
     this.redrawTimer = 0;
+    this.link = null;
+    this.opening = false;
+    this.attempt = "";
     this.element = element("div", `view symbol-view ${name}`);
     const toolbar = element("div", "view-toolbar");
     this.modes = element("div", "segmented series-modes");
@@ -1029,6 +1033,9 @@ class SymbolView {
     applyAccent(this.element, this.params.accent);
     if (this.params.kind === "live") {
       this.stopLive = desk.on("quotes", (changed) => this.onLive(changed));
+      this.stopLink = desk.on("terminals", () => this.followLink());
+      this.link = desk.link(this.params.provider);
+      this.showLink(true);
     }
     if (this.study) {
       this.study.restore(this.params.indicators);
@@ -1059,6 +1066,85 @@ class SymbolView {
       return;
     }
     this.draw(false);
+  }
+
+  get offline() {
+    return !!this.link && !this.link.online && !this.link.pending;
+  }
+
+  // NOTE: What the connection of the terminal and its symbol were when the chart was opened last: the chart is
+  // opened again only when one of them has changed.
+  linkKey() {
+    return `${!!this.link && this.link.online}/${!!desk.quote(this.params.provider, this.params.symbol)}`;
+  }
+
+  // NOTE: The view of a terminal follows its connection, so nothing is reloaded by hand. A view opened before
+  // the terminal told its symbols (a start of the program: the connector comes back some seconds later) is
+  // opened when they are there. A view whose terminal is connected again reads its history when it has none,
+  // else the records that came while the terminal was away.
+  followLink() {
+    const before = this.link;
+    this.link = desk.link(this.params.provider);
+    if (this.disposed) {
+      return;
+    }
+    const changed = !before || before.online !== this.link.online || before.pending !== this.link.pending ||
+      before.label !== this.link.label;
+    if (changed || before.note !== this.link.note) {
+      this.showLink(changed);
+    }
+    const quote = desk.quote(this.params.provider, this.params.symbol);
+    if (!this.info) {
+      if (quote && !this.opening && this.linkKey() !== this.attempt) {
+        this.open();
+      }
+    } else if (this.link.online && before && !before.online && !this.loading && this.done) {
+      if (this.count === 0) {
+        this.done = false;
+        this.reload();
+      } else if (quote && quote.info.source) {
+        this.extend();
+      }
+    }
+  }
+
+  // NOTE: A view whose terminal is not connected says so in three places: its tab (icon and hint), the badge of
+  // its toolbar and, on a chart, a pill next to the title; an empty chart tells the reason in words. The reason
+  // may change every second (the time the connector is silent): the hints take it, a chart with records is
+  // drawn again only when the connection itself has changed.
+  showLink(changed) {
+    this.element.classList.toggle("offline", this.offline);
+    markTab(this.id);
+    this.updateControls();
+    if (!this.study) {
+      return;
+    }
+    const mark = this.host.querySelector(".chart-link");
+    if (mark) {
+      mark.title = this.linkTitle();
+    }
+    if (this.info && this.count > 0) {
+      if (changed) {
+        this.schedule();
+      }
+    } else if (this.chart) {
+      this.draw(false);
+    }
+  }
+
+  linkTitle() {
+    return this.offline ? `${this.link.label} · ${this.link.name}: ${this.link.note}` : "";
+  }
+
+  // NOTE: What a chart without records says instead of them.
+  emptyText() {
+    if (this.offline) {
+      return `${this.link.label} · ${this.link.name}\n${this.link.note}\n` +
+        "The chart loads by itself when the terminal connects.";
+    } else if (this.info) {
+      return "No records";
+    }
+    return this.opening || (this.link && this.link.pending) ? "" : "Symbol is not available";
   }
 
   onLive(changed) {
@@ -1211,12 +1297,27 @@ class SymbolView {
     return this.name === "chart" ? CHART_PAGE_SIZE : PAGE_SIZE;
   }
 
+  // NOTE: A terminal that is not connected and has not told this symbol yet is not asked: the view waits for it
+  // (followLink) instead of failing.
   async open() {
+    if (this.opening) {
+      return;
+    }
+    this.opening = true;
+    this.attempt = this.linkKey();
+    const waits = this.params.kind === "live" && !this.link.online &&
+      !desk.quote(this.params.provider, this.params.symbol);
     try {
-      this.info = await api("GET", symbolPath(this.params));
+      this.info = waits ? null : await api("GET", symbolPath(this.params));
     } catch (error) {
       this.info = null;
       log(`${this.params.symbol}: ${error.message}`, "error");
+    } finally {
+      this.opening = false;
+    }
+    if (this.disposed) {
+      return;
+    } else if (!this.info) {
       this.updateControls();
       this.render(true);
       return;
@@ -1321,14 +1422,20 @@ class SymbolView {
     this.interval.hidden = !this.info || !this.candles;
     this.interval.disabled = this.interval.options.length < 2;
     this.interval.value = this.timeframe;
-    this.badge.classList.toggle("live", !!this.info && this.params.kind === "live" && !this.candles);
-    if (!this.info) {
+    this.badge.classList.toggle("live", !!this.info && this.params.kind === "live" && !this.candles &&
+      !this.offline);
+    this.badge.classList.toggle("offline", this.offline);
+    if (this.offline) {
+      this.badge.textContent = this.link.label.toLowerCase();
+      this.badge.title = this.linkTitle();
+    } else if (!this.info) {
       this.badge.textContent = "";
     } else if (this.detail) {
       this.badge.textContent = this.detail.label();
       this.badge.title = this.detail.title();
     } else if (this.params.kind === "live") {
       this.badge.textContent = this.candles ? "candles from ticks" : "live ticks";
+      this.badge.title = this.candles ? "Candles made of the ticks of the terminal" : "Ticks of the terminal as they come";
     } else if (stored === "candles") {
       this.badge.textContent = `candles ${this.info.timeframe.toUpperCase()}`;
     } else {
@@ -1575,6 +1682,9 @@ class SymbolView {
     if (this.stopLive) {
       this.stopLive();
     }
+    if (this.stopLink) {
+      this.stopLink();
+    }
     if (this.observer) {
       this.observer.disconnect();
     }
@@ -1663,6 +1773,15 @@ class OutputView {
   }
 }
 
+// NOTE: A view and its tab are made in any order: whichever comes second marks the tab.
+function markTab(id) {
+  const tab = tabs.get(id);
+  const view = views.get(id);
+  if (tab && view && view.link) {
+    tab.setOffline(view.offline, view.linkTitle());
+  }
+}
+
 class TabView {
   constructor() {
     this.element = element("div", "mb-tab");
@@ -1684,6 +1803,7 @@ class TabView {
     this.api = parameters.api;
     const [kind, name] = parameters.api.id.split(":");
     const glyph = kind === "side" && SIDE_VIEWS[name] ? SIDE_VIEWS[name].icon : TAB_ICONS[kind];
+    this.glyph = glyph;
     this.icon.hidden = !glyph;
     if (glyph) {
       this.icon.classList.add(`codicon-${glyph}`);
@@ -1697,6 +1817,19 @@ class TabView {
     });
     tabs.set(parameters.api.id, this);
     applyAccent(this.element, parameters.params && parameters.params.accent);
+    markTab(parameters.api.id);
+  }
+
+  // NOTE: The tab of a view whose terminal is not connected: the icon of a broken connection in the warning
+  // color and the reason as a hint.
+  setOffline(offline, title) {
+    if (!this.glyph) {
+      return;
+    }
+    this.element.classList.toggle("offline", offline);
+    this.icon.classList.toggle(`codicon-${this.glyph}`, !offline);
+    this.icon.classList.toggle(`codicon-${OFFLINE_ICON}`, offline);
+    this.element.title = title;
   }
 
   update(event) {

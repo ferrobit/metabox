@@ -585,6 +585,12 @@ button.data-stat.active {
   color: var(--up);
 }
 
+.series-badge.offline {
+  border-color: transparent;
+  background: var(--warning-soft);
+  color: var(--warning-color);
+}
+
 .view-toolbar .series-modes {
   margin: 0;
 }

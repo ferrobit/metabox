@@ -1218,6 +1218,22 @@ const desk = (() => {
     return !!item && !!item.remote;
   }
 
+  // NOTE: The connection of a terminal as a chart of its symbol shows it. A MetaTrader terminal and a generated
+  // terminal are connected or not; an emulator and a demo terminal of the server play by themselves and have
+  // no connection to lose. Before the first answer of the server its terminals are not known yet (`pending`):
+  // a chart then waits and marks nothing.
+  function link(id) {
+    const item = terminal(id);
+    if (!item) {
+      return { online: false, pending: remote.applied === 0, label: "No terminal", name: String(id),
+        note: "the terminal is not in the list of terminals" };
+    } else if (item.status === "connected" || (item.remote && item.kind !== MT5_KIND)) {
+      return { online: true, pending: false, label: "", name: item.name, note: "" };
+    }
+    return { online: false, pending: false, label: "No connection", name: item.name,
+      note: item.remote ? item.note || item.status : "the terminal is disconnected" };
+  }
+
   function speedLabel(speed) {
     return speed === SPEED_MAX ? "maximum speed" : `×${speed}`;
   }
@@ -1516,8 +1532,8 @@ const desk = (() => {
   }
 
   // NOTE: Without the demo the demo terminals of the server are hidden: they go on playing there.
-  function applyAll(list) {
-    const result = { quotes: [], terminals: false, trade: false, robots: false, journal: false };
+  function applyAll(list, first) {
+    const result = { quotes: [], terminals: !!first, trade: false, robots: false, journal: false };
     list = list.filter((snapshot) => demo || snapshot.kind !== DEMO_KIND);
     const seen = new Set(list.map((snapshot) => snapshot.id));
     for (const snapshot of list) {
@@ -1784,8 +1800,10 @@ const desk = (() => {
     try {
       const list = await call("GET", "/terminals");
       if (sequence > remote.applied && Array.isArray(list)) {
+        // NOTE: The first answer tells the charts which of their terminals are there, even when it has none.
+        const first = remote.applied === 0;
         remote.applied = sequence;
-        applyAll(list);
+        applyAll(list, first);
       }
     } catch (error) {
       delay = REMOTE_RETRY;
@@ -2373,7 +2391,7 @@ const desk = (() => {
 
   start();
   return {
-    TIMEFRAMES, PROVIDER_KINDS, SPEEDS, SPEED_MAX, DEMO_KIND, MT5_KIND, MT5_LINK, model, on, now, spec, quote, terminal, robot, instance,
+    TIMEFRAMES, PROVIDER_KINDS, SPEEDS, SPEED_MAX, DEMO_KIND, MT5_KIND, MT5_LINK, model, on, now, spec, quote, terminal, link, robot, instance,
     instanceTitle, provider, providerName, account, summary, positionProfit, placeOrder, closePosition, closeAll,
     cancelOrder, setTerminalStatus, saveTerminal, importTerminals, removeTerminal, restartTerminal, setRobotStatus, setAllRobots, attachRobot,
     pingLabel, busyLabel, PING_TIMEOUT, BUSY_SHOWN,

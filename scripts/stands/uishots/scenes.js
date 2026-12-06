@@ -167,6 +167,63 @@ const METATRADER = { 'GET /api/desk/terminals$': mock.metatraderTerminals() };
 // NOTE: A scene with the states of the monitor of real terminals: not running, started by hand, refused, silent.
 const METATRADER_MONITOR = { 'GET /api/desk/terminals$': mock.metatraderMonitor() };
 const MT5 = { kind: 'live', provider: 'mt5-1', symbol: 'EURUSD' };
+// NOTE: A scene whose MetaTrader 5 terminal changes its connection while the scene runs: `stage` picks what
+// GET /api/desk/terminals answers from then on (mock.metatraderLink) and the desk asks at once. The history of
+// a symbol is given only by a connected terminal, as the server does.
+const linkStages = () => {
+  const stages = mock.metatraderLink();
+  const state = { now: 'connected' };
+  const stage = (name) => async (page) => {
+    state.now = name;
+    await page.evaluate(() => desk.refresh());
+    await page.waitForFunction((online) => desk.link('mt5-1').online === online &&
+      !desk.link('mt5-1').pending, name === 'connected');
+  };
+  const history = (symbol) => (query) => state.now === 'connected' ? mock.respond('GET',
+    new URL(`http://stand/api/desk/terminals/mt5-1/symbols/${symbol}/quotes?${query}`), {}, [], '') :
+    { status: 400, json: { error: 'bad request: terminal is not connected' } };
+  // NOTE: The window is loaded again with its layout while the terminal is at the given stage: a start of the
+  // program with charts that were open, which are made before the desk has heard of any terminal.
+  const restart = (name) => async (page) => {
+    state.now = name;
+    await page.evaluate(() => saveLayout());
+    await page.reload();
+    await page.waitForFunction(() => typeof views !== 'undefined' && typeof desk !== 'undefined' &&
+      [...views.values()].some((view) => view.name === 'chart') && !desk.link('mt5-1').pending);
+  };
+  const overrides = { 'GET /api/desk/terminals$': () => stages[state.now] };
+  for (const symbol of ['EURUSD', 'GBPUSD', 'USDJPY']) {
+    overrides[`GET /api/desk/terminals/mt5-1/symbols/${symbol}/quotes$`] = history(symbol);
+  }
+  return { mock: overrides, stage, restart };
+};
+const LINK_LOST = linkStages();
+const LINK_WAITING = linkStages();
+const LINK_BACK = linkStages();
+const mt5Chart = (symbol) => Object.assign({}, MT5, { symbol });
+// NOTE: A chart that waits for its terminal: opened, not loaded, marked as not connected.
+const waitingChart = (symbol) => async (page) => {
+  const id = await open('chart', mt5Chart(symbol))(page);
+  await page.waitForFunction((id) => views.get(id) && views.get(id).offline && !views.get(id).info &&
+    !!views.get(id).chart, id);
+  return id;
+};
+// NOTE: A chart opened while the terminal is silent: its symbol is known, its history was refused.
+const emptyChart = (symbol) => async (page) => {
+  const id = await open('chart', mt5Chart(symbol))(page);
+  await page.waitForFunction((id) => views.get(id) && views.get(id).offline && views.get(id).info &&
+    views.get(id).count === 0 && !views.get(id).loading && !!views.get(id).chart, id);
+  return id;
+};
+const markedCharts = (count) => (page) => page.waitForFunction((count) =>
+  document.querySelectorAll('.mb-tab.offline').length === count, count);
+// NOTE: The charts were opened while the terminal was away and nobody reloads them: each must have read its
+// history by itself and must not be marked any more.
+const loadedCharts = (count) => (page) => page.waitForFunction((count) => {
+  const list = [...views.values()].filter((view) => view.name === 'chart' && view.params.provider === 'mt5-1');
+  return list.length === count && list.every((view) => view.info && view.count > 0 && !view.offline && !view.loading) &&
+    document.querySelectorAll('.mb-tab.offline, .series-badge.offline, .chart-link').length === 0;
+}, count);
 const connected = (page) => page.waitForFunction(() => desk.model.terminals.filter((item) => item.kind === 'mt5')
   .length === 3);
 const served = (page) => page.waitForFunction(() => desk.model.terminals.some((item) => item.kind === 'demo') &&
@@ -1462,6 +1519,21 @@ const scenes = [
     mock: DEMO_SERVER, run: steps(served, chart(LIVE)) },
   { group: 'Chart', name: 'chart-metatrader', title: 'MetaTrader 5 terminal: the history of EURUSD of the terminal',
     storage: NO_DEMO, mock: METATRADER, run: steps(connected, chart(MT5)) },
+  { group: 'Chart', name: 'chart-metatrader-lost', title: 'MetaTrader 5 terminal: the connection is lost, the ' +
+    'chart, its tab and its badge say so, the trade buttons are gone', storage: NO_DEMO, mock: LINK_LOST.mock,
+  run: steps(LINK_LOST.stage('connected'), connected, chart(MT5), LINK_LOST.stage('lost'), (page) =>
+    page.waitForSelector('.chart-link')) },
+  { group: 'Chart', name: 'chart-metatrader-waiting', title: 'MetaTrader 5 terminal: a chart opened before the ' +
+    'terminal connected waits for it', storage: NO_DEMO, mock: LINK_WAITING.mock,
+  run: steps(LINK_WAITING.stage('waiting'), connected, waitingChart('EURUSD')) },
+  { group: 'Chart', name: 'chart-metatrader-back', title: 'MetaTrader 5 terminal: check that every chart loads ' +
+    'by itself when the terminal connects: opened before its symbols, after a lost connection, without history, ' +
+    'after a start of the program',
+  storage: NO_DEMO, mock: LINK_BACK.mock,
+  run: steps(LINK_BACK.stage('waiting'), connected, waitingChart('GBPUSD'), waitingChart('EURUSD'),
+    LINK_BACK.stage('connected'), loadedCharts(2), LINK_BACK.stage('lost'), markedCharts(2), emptyChart('USDJPY'),
+    LINK_BACK.stage('connected'), loadedCharts(3), LINK_BACK.restart('waiting'), markedCharts(3),
+    LINK_BACK.stage('connected'), loadedCharts(3)) },
   { group: 'Chart', name: 'chart-demo-terminal-candles', title: 'Demo terminal: candles with deals of a robot',
     mock: DEMO_SERVER, run: steps(served, chart(LIVE, 'm5')) },
   { group: 'Chart', name: 'chart-emulator-ticks', title: 'Terminal emulator: ticks of the test data up to its clock',

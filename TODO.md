@@ -6,6 +6,28 @@ The running plan of the current work: every request and every remark found
 on the way goes here first. Done items stay until the next commit, then
 move to the sections below.
 
+### Now: charts follow the connection of their terminal (2026-12-07)
+
+Asked (2026-12-07 00:16 local): after a restart of the program a chart of a MetaTrader 5
+terminal stays "Symbol is not available" though the terminal connects again; only Reload by
+hand helps. 00:17: for every open chart; show the state of the connection on the charts.
+
+- [x] Cause: a chart is made before the terminal has told its symbols and never asked again.
+- [x] `SymbolView.followLink` (desk event `terminals`, `desk.link`): a chart opened before the
+      symbols opens when they come; after a lost connection it reads its history when it has
+      none, else the records it missed. Charts and quotes tables, every open one.
+- [x] Marks while not connected: the icon and the hint of the tab, the badge `no connection`,
+      a pill next to the title of the chart, the reason in words on an empty chart; no trade
+      buttons. A chart whose panel is not in the window yet is drawn when it gets there.
+- [x] Scenes `chart-metatrader-lost`, `chart-metatrader-waiting` and the check
+      `chart-metatrader-back` (four ways to come back, with a start of the program).
+- [x] Checked: all 493 scenes, 0 problems.
+- [ ] Not checked: a real MetaTrader 5 terminal (the stand mocks the server).
+- [ ] Remark: a chart that has more pages to read (opened from a time by hand) reads nothing
+      after a lost connection, as it takes no live ticks either.
+- [ ] Remark: a history request that hangs while the connection comes back is not asked
+      again; the next tick of the symbol reads it.
+
 ### Now: series written as in Go (2026-12-06)
 
 Asked (2026-12-06 22:39 local): write arrays as in Go, `[]Point`, every type of array.

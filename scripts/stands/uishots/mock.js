@@ -740,6 +740,19 @@ function metatraderTerminals() {
   return [main, office, gone];
 }
 
+// NOTE: The terminal of a chart through a loss of its connection: not connected yet after a start of metabox
+// (it has told no symbols), connected, and silent (the symbols it told before are kept).
+function metatraderLink() {
+  const [main, office, gone] = metatraderTerminals();
+  const away = { state: 'connecting', remote: '', monitor: monitor({ process: 'running', pid: 48213, ours: true,
+    count: 1, arguments: main.monitor.arguments }) };
+  const waiting = Object.assign({}, main, away, { symbols: [], ticks: 0,
+    note: 'terminal64.exe runs (PID 48213), waiting for the connector on port 8900' });
+  const lost = Object.assign({}, main, away,
+    { note: 'terminal64.exe runs (PID 48213), the connector is silent for 12s' });
+  return { waiting: [waiting, office, gone], connected: [main, office, gone], lost: [lost, office, gone] };
+}
+
 // NOTE: monitor is what the server sees of a real terminal every second (pkg/desk Monitor).
 function monitor(values) {
   return Object.assign({ process: '', pid: 0, arguments: '', ours: false, count: 0, ping: 0, busy: 0, pings: 0,
@@ -2505,6 +2518,6 @@ function respond(method, url, overrides, delivered, body) {
   return { status: UNKNOWN_STATUS, json: { error: `no mock for ${key}` } };
 }
 
-module.exports = { respond, DATABASE_PLAN, databaseJob, SYNAPSE_MA_CROSS, SYNAPSE_STANDARD_MINIMAX, UNKNOWN_STATUS, benchmarkStatus, jobStatus, webStatus, emulator, demoTerminals, metatraderTerminals, metatraderMonitor, bench, broke, stopped, pair, waiting, schemePanes, plots, SYNAPSE_WAVES_PANE, SYNAPSE_FOURIER_FILTER, spectra, planFor,
+module.exports = { respond, DATABASE_PLAN, databaseJob, SYNAPSE_MA_CROSS, SYNAPSE_STANDARD_MINIMAX, UNKNOWN_STATUS, benchmarkStatus, jobStatus, webStatus, emulator, demoTerminals, metatraderTerminals, metatraderMonitor, metatraderLink, bench, broke, stopped, pair, waiting, schemePanes, plots, SYNAPSE_WAVES_PANE, SYNAPSE_FOURIER_FILTER, spectra, planFor,
   schemeRobot, schemeState, stateOf, parseScheme,
   MESSAGES, PROVIDERS, PLAN, SETTINGS };

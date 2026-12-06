@@ -419,6 +419,15 @@ One chart is one price plot with linked panes below it. The code is `ChartStudy`
   fading animation on anything that changes with the ticks; a live chart is redrawn at most twice
   a second and without animation; a hidden chart is not redrawn. Measure in WebKitGTK (the engine
   of the desktop window), not only in Chromium: `docs/ui-development.md`, section 7.
+- **A chart follows the connection of its terminal** (`desk.link`, `SymbolView.followLink`):
+  nothing is reloaded by hand. A chart opened before the terminal told its symbols (a start of
+  the program) opens when they come; a chart whose terminal is connected again reads its history
+  when it has none, else the records it missed. While the terminal is not connected the chart
+  says so in three places: the icon of its tab (a broken connection in the warning color, the
+  reason as a hint), the badge of its toolbar (`no connection`) and a pill next to its title.
+  The records read before stay, the trade buttons are gone. A chart without records tells the
+  reason in words in the middle of the prices (`SymbolView.emptyText`). An emulator and a demo
+  terminal of the server play by themselves and are never marked.
 
 ## 8. Demo data and the real server
 
