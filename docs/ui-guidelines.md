@@ -225,6 +225,11 @@ footer      notes and secondary buttons on the left · Cancel · primary button
 - A popover is the answer to "what is this mark?". It always offers the way further: the journal
   entry, the robot page, the dialog of the next action.
 - Context menus repeat the actions of the row or of the view, with the same labels as elsewhere.
+- Every text field has the menu of text, as in any program: Undo, Redo, Cut, Copy, Paste, Delete,
+  Select All, in this order, with the keys. A field that cannot be changed and text that is only
+  read (an example of a file, the details of a message, a list of problems) have Copy and Select
+  All; selected text has Copy under the pointer, in a dialog and as the first row of the menu of
+  a view. `menu.js` does it for every view (`docs/ui-development.md`, "The menu of text").
 - A hint card (`hintCard` in `pkg/gui/web/synapse.js`) is the answer to "what is this?" for a thing
   that has more to tell than one line: a block, a port, a link, an item of the palette. It has a
   mark and a title, one line of what it is, the text, lists of facts and a last line that tells

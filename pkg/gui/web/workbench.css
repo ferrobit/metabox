@@ -1549,12 +1549,20 @@ progress::-moz-progress-bar {
   border-bottom-color: var(--mb-accent);
 }
 
+/* Text that is only read and worth copying: the menu of text (menu.js) gives it Copy and Select All. */
+
+.text-block {
+  user-select: text;
+}
+
 /* Menus and the command palette. */
 
 .menu {
   position: fixed;
-  z-index: 10000;
+  z-index: 10002;
   min-width: 220px;
+  max-height: calc(100vh - 4 * var(--space-4) - 2px);
+  overflow-y: auto;
   padding: var(--space-4);
   border: 1px solid var(--mb-popup-border);
   border-radius: var(--radius-inner);

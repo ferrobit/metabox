@@ -48,7 +48,7 @@ const serverMessages = (() => {
       content.push(details);
     }
     const body = document.createElement("div");
-    body.className = "dialog-body server-message-body";
+    body.className = "dialog-body server-message-body text-block";
     body.append(messageBody(tone, "", ...content));
     const menu = document.createElement("menu");
     const button = document.createElement("button");

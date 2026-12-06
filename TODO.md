@@ -16,12 +16,30 @@ with text input, as a task of its own.
 - [x] Checked in headless Chrome: items off without a selection, a line or lines; texts of
       Copy, Copy Line and Copy All in the clipboard.
 
-### Next: Cut, Copy, Paste in the context menu of every text field (2026-12-06)
+### Now: the menu of text fields (2026-12-06)
 
-Asked (2026-12-06 21:17 local) as a task of its own, after Output.
+Asked (2026-12-06 21:19 local): every text field of the UI, a read-only one too, gets the usual
+context menu: copy, select all, and cut, paste, delete where the text can be edited.
 
-- [ ] Inputs, text areas, editors of the dialogs and views: Cut, Copy, Paste, Select All in
-      the context menu; the text views (journal, Help samples, messages): Copy and Copy All.
+- [x] `menu.js`: a text field (input, textarea, editable element) gets Undo, Redo, Cut, Copy,
+      Paste, Delete, Select All with the keys; a field that cannot be changed gets Copy and
+      Select All. In the main window, in the windows of dialogs and of dock groups.
+- [x] Text that is only read (`pre`, class `text-block`: examples of Import Formats, server
+      messages, problems of a scheme file): Copy and Select All. Selected text gets Copy under
+      the pointer: in a dialog, and as the first row of the menu of a view (Journal, tables).
+- [x] A menu opened inside a modal dialog is a child of the dialog (it was dead and hidden
+      there); a menu is drawn above the command palette; a menu taller than its window scrolls.
+- [x] The page draws the menu of a field only in the Electron window (it has none). WebKitGTK,
+      WebView2 and a browser keep their own menu of a field: there a page may not read the
+      clipboard without a question to the user.
+- [x] Checked: 8 scenes `menu-text-*`; all 484 scenes; `scripts/stands/textmenucheck.js` in
+      Electron 45.6.1 under Xvfb with the clipboard of the system (28 checks).
+- [ ] Not checked on Windows (WebView2) and in the WebKitGTK window: only the menu of read text
+      is new there. Our menu of a field there needs the clipboard without a question:
+      `PermissionRequested` in `gui_windows.c`, `javascript-can-access-clipboard` in `gui.c`.
+- [ ] Remark: the menu of Output types its key (`"Ctrl+C"`) instead of `keybindings.format`.
+- [ ] Remark: the scene `keys-debug` fails about once in 12 runs in the cloud, without this
+      change too (F5, F10, F11, F2 pressed before the replay strip is ready?).
 
 ### Now: tick files that failed CRC32, charts of imported MT5 symbols (2026-12-06)
 

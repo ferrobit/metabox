@@ -36,7 +36,8 @@ Style sheets, in this order (a later file may refine an earlier one, never the o
 
 Scripts, in this order:
 
-- `menu.js`: menu engine: `menus.context`, `menus.dropdown`
+- `menu.js`: menu engine: `menus.context`, `menus.dropdown`; the menu of text (fields and text
+  that is only read) for every window given to `menus.watch`
 - `keybindings.js`: `keybindings`: the keys of the commands, the rules of the user, the contexts of
   `when`, the dispatcher of key presses
 - `workbench.js`: own dockview themes, activity bar, window buttons of the desktop window
@@ -110,6 +111,32 @@ space are a chord: `"Ctrl+K Ctrl+S"`. Keys are matched by the place of the key o
   F11 ten ticks, F2 Restart Replay, the rest without keys) with `when: "replayChart"`; they drive
   the active chart, else the first chart with a replay (`replayStrip()` in app.js).
 - A key must be free: Settings → Keyboard → Conflicts lists the keys that two commands share.
+
+### The menu of text
+
+`menu.js` gives text its menu by itself; a view writes nothing for it.
+
+- A text field (`input` of a text type, `textarea`, an editable element) gets Undo, Redo, Cut,
+  Copy, Paste, Delete and Select All with their keys; what cannot run now is disabled. A field
+  that cannot be changed gets Copy and Select All; a password is never cut or copied.
+- The page draws the menu of a field only in the Electron window, which gives a page no menu.
+  WebKitGTK, WebView2 and a browser keep their own menu there: it pastes without asking the user
+  for the clipboard. `menus.fields(true)` draws ours anywhere (the scenes do).
+- Text that is only read and worth copying is a `pre` or an element of the class `text-block`
+  (`workbench.css`): it gets Copy and Select All of that text, the outermost such element. This
+  menu is drawn in every window. Selected text anywhere else gets Copy under the pointer.
+- A menu of a view (`menus.context`) wins over the menu of read text, never over a field. Over
+  selected text it gets Copy as its first row by itself, unless the view has a row "Copy" of its
+  own (Output).
+- A menu opened inside a modal dialog becomes a child of that dialog (the rest of the page is
+  dead there), so `menus.context` and `menus.dropdown` work in dialogs and in their windows. A new
+  window of the program is given to `menus.watch(window)` once.
+- Paste tries the command of the editor, then reads the clipboard and types the text in as one
+  step of Undo; a field of one line takes the lines in one line. Where the window allows neither,
+  the Output tells to paste with the keys.
+- Checks: the scenes `menu-text-*` (each keeps a clipboard of its own, the scenes run side by
+  side) and `scripts/stands/textmenucheck.js`: the Electron window, the window of a dialog, the
+  window of a dock group, the clipboard of the system.
 
 ## 4. A dialog
 
@@ -468,6 +495,10 @@ node scripts/stands/uiaudit.js             heights, paddings, radii, font sizes 
   page asked for again with every change of the mode: a chart could show 200 000 ticks at most and
   each of them travelled as 24 bytes. See "The server thins the ticks".
 - An object returned from `page.evaluate` in a scene: return nothing or plain data.
+- Text for the menu of text found by the computed `user-select: text`: a browser gives that style
+  to every modal dialog, so the whole dialog became one text. The mark is the class `text-block`.
+- A menu drawn under the command palette (`z-index`): a menu is above everything but a dialog
+  shade.
 - A handler left on `desk` after the view is closed.
 - A color of the page used inside the status bar (`--up`, `--text-secondary`): unreadable when a
   theme paints the status bar blue. The status bar has its own tokens.

@@ -398,6 +398,12 @@ const dialogs = (() => {
     copyStyles(target);
     target.title = titleText(portal.dialog);
     target.body.style.visibility = "hidden";
+    target.addEventListener("contextmenu", (event) => {
+      if (!event.target.closest("input, textarea")) {
+        event.preventDefault();
+      }
+    });
+    menus.watch(child);
     const dialog = portal.dialog;
     dialog.classList.remove("dialog-pending");
     dialog.removeAttribute("open");

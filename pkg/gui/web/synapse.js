@@ -843,7 +843,7 @@ function schemeFileName(fileName) {
 }
 
 function schemeProblemList(problems) {
-  const list = element("ul", "scheme-problems");
+  const list = element("ul", "scheme-problems text-block");
   for (const problem of problems) {
     const item = element("li", "scheme-problem");
     item.append(element("span", "scheme-problem-place", problem.place),

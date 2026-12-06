@@ -1085,6 +1085,52 @@ const clickPart = (id, selector, double) => async (page) => {
   await (double ? page.mouse.dblclick(point.x, point.y) : page.mouse.click(point.x, point.y));
   await page.waitForTimeout(LAYOUT_PAUSE);
 };
+// NOTE: The page draws the menu of a text field only in the Electron window (pkg/gui/web/menu.js); a scene
+// of that menu asks for it. `menuRows` tells the open menu: "+" a row that works, "-" a disabled one.
+const textMenus = (page) => page.evaluate(() => menus.fields(true));
+const menuRows = (expected) => async (page) => {
+  const rows = await page.evaluate(() => [...document.querySelectorAll('.menu .menu-item')].map((row) =>
+    `${row.classList.contains('disabled') ? '-' : '+'}${row.querySelector('.menu-label').textContent}`).join(' '));
+  if (rows !== expected) {
+    throw new Error(`the menu is "${rows}", expected "${expected}"`);
+  }
+};
+const menuPick = (label) => (page) => page.locator('.menu-item', { hasText: label }).click();
+const rightClick = (selector, x, y) => (page) => page.locator(selector).first().click({ button: 'right',
+  position: { x, y } });
+const fieldValue = (selector, expected) => async (page) => {
+  const value = await page.locator(selector).first().inputValue();
+  if (value !== expected) {
+    throw new Error(`${selector} holds "${value}", expected "${expected}"`);
+  }
+};
+const clipboardText = (expected) => async (page) => {
+  const value = await page.evaluate(() => window.clipboardNote);
+  if (value !== expected) {
+    throw new Error(`the clipboard holds "${value}", expected "${expected}"`);
+  }
+};
+// NOTE: The scenes run side by side and the clipboard of the system is one for all of them, so a scene keeps
+// a clipboard of its own: what the page cuts or copies is noted from the events, a paste reads that note.
+// The real clipboard is checked in the Electron window by scripts/stands/textmenucheck.js.
+const withClipboard = (...list) => steps((page) => page.evaluate(() => {
+  const note = () => {
+    const field = document.activeElement;
+    window.clipboardNote = field && typeof field.selectionStart === 'number' ?
+      field.value.slice(field.selectionStart, field.selectionEnd) : String(getSelection());
+  };
+  window.clipboardNote = '';
+  document.addEventListener('copy', note, true);
+  document.addEventListener('cut', note, true);
+  navigator.clipboard.readText = () => Promise.resolve(window.clipboardNote);
+}), ...list);
+const PROVIDER_NAME = 'dialog[open] input[required]';
+const typeName = (text) => async (page) => {
+  await page.locator(PROVIDER_NAME).first().click();
+  await page.keyboard.type(text);
+};
+const selectChars = (selector, from, to) => (page) => page.locator(selector).first().evaluate((field, [from, to]) =>
+  field.setSelectionRange(from, to), [from, to]);
 const hintShown = (...texts) => async (page) => {
   await page.waitForSelector('.hint-card:not([hidden])', { timeout: 3000 });
   const text = (await page.locator('.hint-card').innerText()).replace(/\s+/g, ' ');
@@ -1832,6 +1878,164 @@ const scenes = [
     theme: 'system', scheme: 'light', run: (page) => page.locator('#status-theme').click() },
   { group: 'Menus', name: 'menu-status-theme', title: 'Theme menu of the status bar', run: (page) =>
     page.locator('#status-theme').click() },
+  { group: 'Menus', name: 'menu-text-field', title: 'Text field of a dialog: Undo, Redo, Cut, Copy, Paste, ' +
+    'Delete, Select All; the menu belongs to the dialog and Escape closes only the menu',
+    run: steps(textMenus, command('file.newProvider'), typeName('Dukascopy Bank'), selectChars(PROVIDER_NAME, 0, 9),
+      rightClick(PROVIDER_NAME, 24, 12), menuRows('+Undo -Redo +Cut +Copy +Paste +Delete +Select All'),
+      async (page) => {
+        const problem = await page.evaluate(() => {
+          const menu = document.querySelector('.menu');
+          const rect = menu.getBoundingClientRect();
+          const top = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+          if (menu.parentElement.tagName !== 'DIALOG') {
+            return 'the menu is not inside the dialog';
+          } else if (!menu.contains(top)) {
+            return 'the menu is covered';
+          }
+          return document.activeElement.matches('dialog[open] input[required]') ? '' : 'the field lost the focus';
+        });
+        if (problem) {
+          throw new Error(problem);
+        }
+        await page.keyboard.press('Escape');
+        if (await page.locator('.menu').count() !== 0 || await page.locator('dialog[open]').count() !== 1) {
+          throw new Error('Escape must close the menu and leave the dialog open');
+        }
+      }, rightClick(PROVIDER_NAME, 24, 12)) },
+  { group: 'Menus', name: 'menu-text-field-edit', title: 'Text field: Cut, Paste, Undo, Redo, Delete and ' +
+    'Select All of the menu do what the keys do',
+    run: withClipboard(textMenus, command('file.newProvider'), typeName('Alpha Beta'),
+      selectChars(PROVIDER_NAME, 0, 6), rightClick(PROVIDER_NAME, 12, 12), menuPick('Cut'),
+      fieldValue(PROVIDER_NAME, 'Beta'), clipboardText('Alpha '),
+      (page) => page.keyboard.press('End'), rightClick(PROVIDER_NAME, 120, 12),
+      menuRows('+Undo -Redo -Cut -Copy +Paste -Delete +Select All'), menuPick('Paste'),
+      (page) => page.waitForFunction((selector) => document.querySelector(selector).value === 'BetaAlpha ',
+        PROVIDER_NAME),
+      rightClick(PROVIDER_NAME, 120, 12), menuPick('Undo'), fieldValue(PROVIDER_NAME, 'Beta'),
+      rightClick(PROVIDER_NAME, 120, 12), menuPick('Redo'), fieldValue(PROVIDER_NAME, 'BetaAlpha '),
+      (page) => page.evaluate(() => {
+        window.clipboardNote = 'one\r\ntwo\n';
+      }),
+      selectChars(PROVIDER_NAME, 4, 10), rightClick(PROVIDER_NAME, 40, 12), menuPick('Delete'),
+      fieldValue(PROVIDER_NAME, 'Beta'), rightClick(PROVIDER_NAME, 120, 12), menuPick('Paste'),
+      (page) => page.waitForFunction((selector) => document.querySelector(selector).value === 'Betaone two',
+        PROVIDER_NAME),
+      rightClick(PROVIDER_NAME, 120, 12), menuPick('Select All'), async (page) => {
+        const picked = await page.locator(PROVIDER_NAME).first().evaluate((field) =>
+          `${field.selectionStart}-${field.selectionEnd}`);
+        if (picked !== '0-11') {
+          throw new Error(`Select All picked ${picked}`);
+        }
+      }, rightClick(PROVIDER_NAME, 24, 12), menuRows('+Undo -Redo +Cut +Copy +Paste +Delete +Select All')) },
+  { group: 'Menus', name: 'menu-text-field-locked', title: 'A field that cannot be changed: only Copy and ' +
+    'Select All; a password is never copied',
+    size: TALL, storage: NO_DEMO, mock: METATRADER, run: withClipboard(textMenus, connected,
+      call('openTerminalDialog', 'mt5-1'), rightClick('dialog[open] input[readonly]', 200, 12),
+      menuRows('-Copy +Select All'), menuPick('Select All'), rightClick('dialog[open] input[readonly]', 24, 12),
+      menuRows('+Copy +Select All'), menuPick('Copy'), async (page) => {
+        const path = await page.locator('dialog[open] input[readonly]').first().inputValue();
+        await clipboardText(path)(page);
+        const secret = page.locator('dialog[open] input[type=password]').first();
+        if (await secret.isVisible()) {
+          await secret.fill('secret');
+          await secret.evaluate((field) => field.select());
+          await secret.click({ button: 'right', position: { x: 12, y: 12 } });
+          await menuRows('+Undo -Redo -Cut -Copy +Paste +Delete +Select All')(page);
+          await page.keyboard.press('Escape');
+        }
+      }, rightClick('dialog[open] input[readonly]', 24, 12)) },
+  { group: 'Menus', name: 'menu-text-field-system', title: 'In a browser a text field keeps the menu of the ' +
+    'browser: the page draws none',
+    run: steps(command('file.newProvider'), typeName('Dukascopy'), rightClick(PROVIDER_NAME, 24, 12),
+      async (page) => {
+        if (await page.locator('.menu').count() !== 0) {
+          throw new Error('the page must not draw a menu over the one of the browser');
+        }
+      }) },
+  { group: 'Menus', name: 'menu-text-field-main', title: 'Text field of the main window: the command palette ' +
+    'stays open under the menu of its field',
+    run: steps(textMenus, command('view.palette'), (page) => page.keyboard.type('robot'),
+      rightClick('#palette-input', 24, 12), menuRows('+Undo -Redo -Cut -Copy +Paste -Delete +Select All'),
+      async (page) => {
+        const problem = await page.evaluate(() => {
+          const menu = document.querySelector('.menu');
+          const rows = [...menu.querySelectorAll('.menu-item')].map((row) => row.getBoundingClientRect());
+          if (menu.parentElement !== document.body) {
+            return 'the menu is not a child of the page';
+          } else if (rows.some((rect) => !menu.contains(document.elementFromPoint(rect.left + rect.width / 2,
+            rect.top + rect.height / 2)))) {
+            return 'the palette covers the menu';
+          }
+          return byId('palette').hidden ? 'the palette closed' : '';
+        });
+        if (problem) {
+          throw new Error(problem);
+        }
+      }) },
+  { group: 'Menus', name: 'menu-text-block', title: 'Text that is only read (an example of a file): Copy and ' +
+    'Select All of that text',
+    run: withClipboard(command('help.formats'), rightClick('dialog[open] .sample-code', 60, 30),
+      menuRows('-Copy +Select All'), menuPick('Select All'), rightClick('dialog[open] .sample-code', 60, 30),
+      menuRows('+Copy +Select All'), menuPick('Copy'), async (page) => {
+        const lines = await page.evaluate(() => window.clipboardNote.trim().split('\n').length);
+        const expected = await page.locator('dialog[open] .sample-code .sample-line').count();
+        if (lines !== expected || expected < 2) {
+          throw new Error(`${lines} lines are copied of ${expected}`);
+        }
+      }, rightClick('dialog[open] .sample-code', 60, 30)) },
+  { group: 'Menus', name: 'menu-text-selection', title: 'Selected text of a dialog: Copy under the pointer, ' +
+    'no menu next to it',
+    run: withClipboard(command('file.newProvider'), async (page) => {
+      const lead = page.locator('dialog[open] .dialog-lead').first();
+      const text = (await lead.innerText()).trim();
+      await lead.evaluate((node) => getSelection().selectAllChildren(node));
+      await page.locator('dialog[open] h2').first().click({ button: 'right' });
+      if (await page.locator('.menu').count() !== 0) {
+        throw new Error('no menu is expected next to the selected text');
+      }
+      await lead.click({ button: 'right', position: { x: 100, y: 24 } });
+      await menuRows('+Copy')(page);
+      await menuPick('Copy')(page);
+      const copied = (await page.evaluate(() => window.clipboardNote)).trim();
+      if (copied !== text) {
+        throw new Error(`copied "${copied}", expected "${text}"`);
+      }
+      await lead.click({ button: 'right', position: { x: 100, y: 24 } });
+    }) },
+  { group: 'Menus', name: 'menu-text-view', title: 'Selected text of a view: Copy goes first in the menu of ' +
+    'the view; Output keeps its own Copy',
+    run: withClipboard(bottom('journal'), async (page) => {
+      const cell = page.locator('.journal-list .output-line span:last-child').first();
+      const text = (await cell.innerText()).trim();
+      await cell.evaluate((node) => getSelection().selectAllChildren(node));
+      const box = await cell.evaluate((node) => {
+        const rect = getSelection().getRangeAt(0).getClientRects()[0];
+        const own = node.getBoundingClientRect();
+        return { x: rect.left - own.left + 4, y: rect.top - own.top + rect.height / 2 };
+      });
+      await cell.click({ button: 'right', position: box });
+      const first = await page.evaluate(() => {
+        const rows = [...document.querySelectorAll('.menu .menu-item .menu-label')].map((row) => row.textContent);
+        return rows.length > 1 ? rows[0] : `only ${rows.join()}`;
+      });
+      if (first !== 'Copy') {
+        throw new Error(`the first row is "${first}", not Copy`);
+      }
+      await menuPick('Copy')(page);
+      await clipboardText(text)(page);
+      await bottom('output')(page);
+      const line = page.locator('.output-line').last();
+      await line.evaluate((node) => getSelection().selectAllChildren(node));
+      await line.click({ button: 'right', position: { x: 20, y: 8 } });
+      const copies = await page.locator('.menu .menu-label', { hasText: /^Copy$/ }).count();
+      if (copies !== 1) {
+        throw new Error(`Output shows Copy ${copies} times`);
+      }
+      await page.keyboard.press('Escape');
+      await bottom('journal')(page);
+      await cell.evaluate((node) => getSelection().selectAllChildren(node));
+      await cell.click({ button: 'right', position: box });
+    }) },
   { group: 'Menus', name: 'palette', title: 'Command palette', run: command('view.palette') },
   { group: 'Menus', name: 'palette-filter', title: 'Command palette with a filter', run: async (page) => {
     await command('view.palette')(page);

@@ -17,6 +17,10 @@ are in `AGENTS.md` ("Stands").
 - `scripts/stands/dragcheck.js`: drag of the window by its title bar (X11, xdotool, Electron).
 - `scripts/stands/windowcheck.js`: windows of dock groups: tear-off, docking, restore (X11, xdotool,
   Electron).
+- `scripts/stands/textmenucheck.js`: the menu of text in the Electron window with the clipboard
+  of the system: a field of the main window, of the window of a dialog and of the window of a
+  dock group (cut, copy, paste, undo, redo, delete, select all), selected text, text that is only
+  read (X11, Electron; `--shots DIR`).
 - `scripts/stands/udpcheck`: `metabox_udp.dll` under Wine, `make udpcheck`. It builds the C expert
   of the stand (`expert/expert.c`, MinGW-w64), which loads the library from its own folder as the
   connector does, and pings it every 50 ms over UDP. It prints the round trips of an idle expert

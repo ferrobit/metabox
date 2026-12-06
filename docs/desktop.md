@@ -44,6 +44,9 @@ groups. The rules for the web UI are in `docs/ui-guidelines.md` and `docs/ui-dev
   `beforeunload` and then frozen, because dockview closes popouts on unload. Where windows are
   not supported (WebKitGTK, WebView2) `popouts.adapt` turns them into floating groups. In a
   browser the menu item "Move to New Window" works, tear-off by drag may hit the popup blocker.
-- Menus of `menu.js` open in the document of their target (`menus.watch(window)` per window);
-  new code that builds DOM for a panel uses `element.ownerDocument`, not `document`.
+- Menus of `menu.js` open in the document of their target (`menus.watch(window)` per window:
+  the main one, a window of a dock group, a window of a dialog); inside a modal dialog a menu is
+  a child of the dialog. Electron gives a page no menu in a text field, so `menu.js` draws it
+  there; WebKitGTK and WebView2 keep their own. Stand: `scripts/stands/textmenucheck.js`.
+  New code that builds DOM for a panel uses `element.ownerDocument`, not `document`.
   Stand: `scripts/windowcheck.js` (X11, xdotool, Electron).
