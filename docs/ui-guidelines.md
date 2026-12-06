@@ -425,9 +425,12 @@ One chart is one price plot with linked panes below it. The code is `ChartStudy`
   when it has none, else the records it missed. While the terminal is not connected the chart
   says so in three places: the icon of its tab (a broken connection in the warning color, the
   reason as a hint), the badge of its toolbar (`no connection`) and a pill next to its title.
-  The records read before stay, the trade buttons are gone. A chart without records tells the
-  reason in words in the middle of the prices (`SymbolView.emptyText`). An emulator and a demo
-  terminal of the server play by themselves and are never marked.
+  The records read before stay, the trade buttons are gone. A chart without records shows what
+  it waits for in the middle of the prices (`ChartStudy.renderWaiting`): a picture of the
+  terminal and the program with an unplugged wire between them, the reason, and that it loads
+  by itself. The plug moves only while the animation of charts is on (and never with reduced
+  motion); a low chart has the words alone. An emulator and a demo terminal of the server play
+  by themselves and are never marked.
 
 ## 8. Demo data and the real server
 

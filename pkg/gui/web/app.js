@@ -1136,11 +1136,11 @@ class SymbolView {
     return this.offline ? `${this.link.label} · ${this.link.name}: ${this.link.note}` : "";
   }
 
-  // NOTE: What a chart without records says instead of them.
+  // NOTE: What a chart without records says instead of them. A chart that waits for its terminal has a picture
+  // with the reason instead (`ChartStudy.renderWaiting`).
   emptyText() {
     if (this.offline) {
-      return `${this.link.label} · ${this.link.name}\n${this.link.note}\n` +
-        "The chart loads by itself when the terminal connects.";
+      return "";
     } else if (this.info) {
       return "No records";
     }

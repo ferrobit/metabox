@@ -22,7 +22,13 @@ hand helps. 00:17: for every open chart; show the state of the connection on the
 - [x] Scenes `chart-metatrader-lost`, `chart-metatrader-waiting` and the check
       `chart-metatrader-back` (four ways to come back, with a start of the program).
 - [x] Checked: all 493 scenes, 0 problems.
+- [x] Asked 00:40: a nice picture on the chart that waits, 00:41: with animation.
+      `ChartStudy.renderWaiting`: the windows of the terminal and of the program, an unplugged
+      wire between them, the reason, "loads by itself". The plug reaches for the socket and
+      falls back, dashes run along the wire: only with the animation of charts on, never
+      with reduced motion. A low chart has the words alone. Checked: 119 scenes of Chart.
 - [ ] Not checked: a real MetaTrader 5 terminal (the stand mocks the server).
+- [ ] Not measured: the processor load of the moving picture in WebKitGTK.
 - [ ] Remark: a chart that has more pages to read (opened from a time by hand) reads nothing
       after a lost connection, as it takes no live ticks either.
 - [ ] Remark: a history request that hangs while the connection comes back is not asked

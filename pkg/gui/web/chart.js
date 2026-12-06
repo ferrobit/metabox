@@ -125,6 +125,53 @@ const DRAG_MOST = 10;
 const PANE_HEIGHT = 104;
 const EMPTY_LINE = 20;
 const EMPTY_TOP = 56;
+const WAITING_HEIGHT = 260;
+const WAITING_NAME = 22;
+// NOTE: The picture of a chart that waits for its terminal: the window of the terminal with candles, the window
+// of the program with an empty chart, and between them a wire with an unplugged plug. Colors and the animation
+// come from chart.css (the plug of the program reaches for the socket and falls back, dashes run along the
+// wire); the wires lie under the windows, so the moving one has no loose end. The two texts are the names
+// under the windows.
+const WAITING_PICTURE = `<svg class="chart-waiting-picture" viewBox="0 0 264 104" aria-hidden="true">
+  <path class="waiting-wire" d="M90 40h20"/>
+  <g class="waiting-jack">
+    <path class="waiting-wire" d="M154 40h34"/>
+    <g class="waiting-plug">
+      <rect x="140" y="32" width="14" height="16" rx="3"/>
+      <path d="M146 37v6"/>
+    </g>
+  </g>
+  <g class="waiting-plug">
+    <rect x="110" y="32" width="12" height="16" rx="3"/>
+    <path d="M122 36h5M122 44h5"/>
+    <path class="waiting-spark" d="M133 27v-5M129 29l-3-4M137 29l3-4"/>
+  </g>
+  <g class="waiting-window">
+    <rect x="6" y="8" width="84" height="64" rx="6"/>
+    <path d="M6 22h84"/>
+    <circle cx="14" cy="15" r="1.5"/><circle cx="20" cy="15" r="1.5"/><circle cx="26" cy="15" r="1.5"/>
+  </g>
+  <g class="waiting-candles">
+    <path class="up" d="M22 34v26M36 30v22M64 32v20"/>
+    <rect class="up" x="19" y="40" width="6" height="14" rx="1"/>
+    <rect class="up" x="33" y="34" width="6" height="12" rx="1"/>
+    <rect class="up" x="61" y="36" width="6" height="10" rx="1"/>
+    <path class="down" d="M50 32v28M78 36v26"/>
+    <rect class="down" x="47" y="38" width="6" height="16" rx="1"/>
+    <rect class="down" x="75" y="42" width="6" height="14" rx="1"/>
+  </g>
+  <g class="waiting-window">
+    <rect x="174" y="8" width="84" height="64" rx="6"/>
+    <path d="M174 22h84"/>
+    <circle cx="182" cy="15" r="1.5"/><circle cx="188" cy="15" r="1.5"/><circle cx="194" cy="15" r="1.5"/>
+  </g>
+  <g class="waiting-blank">
+    <path d="M184 34h64M184 46h64M184 58h64"/>
+    <path class="waiting-trace" d="M184 54l12-8 10 5 12-12 10 6 10-9 10 4"/>
+  </g>
+  <text x="48" y="92"></text>
+  <text x="216" y="92"></text>
+</svg>`;
 const PANE_MIN = 48;
 const PANE_GAP = 8;
 const PANE_DRAG = 4;
@@ -1614,6 +1661,10 @@ function timeTicks(gaps, low, high, step) {
     }
   }
   return result;
+}
+
+function shortName(name, limit) {
+  return name.length > limit ? `${name.slice(0, limit - 1)}…` : name;
 }
 
 class ChartStudy {
@@ -3511,8 +3562,50 @@ class ChartStudy {
       this.trade.style.right = `${info.right + 8}px`;
       this.overlay.append(this.trade);
     }
+    this.renderWaiting(info);
     this.updateValues();
     this.updateTrade();
+  }
+
+  // NOTE: A chart without records whose terminal is not connected shows what it waits for: a picture of the
+  // terminal and the program with the link between them broken, the reason and what happens next. The picture
+  // moves while the animation of charts is on. A low chart has the words alone.
+  renderWaiting(info) {
+    const view = this.view;
+    const shown = view.offline && this.source.count === 0 && !view.span;
+    if (!shown) {
+      if (this.waitingNote) {
+        this.waitingNote.remove();
+        this.waitingNote = null;
+      }
+      return;
+    }
+    const link = view.link;
+    const key = `${link.label}|${link.name}`;
+    if (!this.waitingNote || this.waitingNote.dataset.key !== key) {
+      if (this.waitingNote) {
+        this.waitingNote.remove();
+      }
+      const known = link.label === "No connection";
+      this.waitingNote = element("div", "chart-waiting");
+      this.waitingNote.dataset.key = key;
+      this.waitingNote.innerHTML = WAITING_PICTURE;
+      const [left, right] = this.waitingNote.querySelectorAll("text");
+      left.textContent = shortName(link.name, WAITING_NAME);
+      right.textContent = APP_NAME;
+      this.waitingNote.append(element("strong", "", known ? `Waiting for ${link.name}` : link.label),
+        element("span", "chart-waiting-reason"),
+        element("span", "muted", "The chart loads by itself when the terminal connects."));
+    }
+    const grid = info.grids[0];
+    this.waitingNote.children[2].textContent = link.note;
+    this.waitingNote.classList.toggle("low", grid.height < WAITING_HEIGHT);
+    this.waitingNote.classList.toggle("animated", !!chartOptions.animation);
+    Object.assign(this.waitingNote.style, { top: `${grid.top}px`, height: `${grid.height}px`,
+      left: `${info.left}px`, right: `${info.right}px` });
+    if (this.waitingNote.parentNode !== this.overlay) {
+      this.overlay.append(this.waitingNote);
+    }
   }
 
   chip(item, colors) {
