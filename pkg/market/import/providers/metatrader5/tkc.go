@@ -24,7 +24,6 @@ type tkcReader struct {
 	block    int
 	count    int
 	index    int
-	time     int64
 	times    []byte
 	bids     []byte
 	asks     []byte
@@ -125,18 +124,14 @@ func (self *tkcReader) Read(target []quote.Tick) (int, error) {
 			continue
 		}
 		offset := self.index * tkcValueSize
-		if delta := int64(binary.LittleEndian.Uint64(self.times[offset:])); self.index == 0 {
-			self.time = delta
-		} else {
-			self.time += delta
-		}
+		time := int64(binary.LittleEndian.Uint64(self.times[offset:]))
 		self.index++
 		bid := math.Float64frombits(binary.LittleEndian.Uint64(self.bids[offset:]))
 		ask := math.Float64frombits(binary.LittleEndian.Uint64(self.asks[offset:]))
-		if bid == 0 || ask == 0 || self.time <= 0 {
+		if bid == 0 || ask == 0 || time <= 0 {
 			continue
 		}
-		target[result] = quote.Tick{Time: quote.NewTime(uint64(self.time)*1000, 0),
+		target[result] = quote.Tick{Time: quote.NewTime(uint64(time)*1000, 0),
 			Price: quote.Price{Ask: quote.Double(ask), Bid: quote.Double(bid)}}
 		result++
 	}
@@ -212,7 +207,7 @@ func (self *tkcReader) next() error {
 		} else if err := self.inflate(packed[offset:offset+length], target, raw); err != nil {
 			return fmt.Errorf("failed to unpack column %v of day %v: %w", index,
 				packedDate(block.date), err)
-		} else if crc32.ChecksumIEEE(*target) != binary.LittleEndian.Uint32(column[16:]) {
+		} else if !checkColumn(id, *target, binary.LittleEndian.Uint32(column[16:])) {
 			return fmt.Errorf("column %v of day %v failed CRC32 check", index,
 				packedDate(block.date))
 		}
@@ -247,4 +242,19 @@ func (self *tkcReader) inflate(packed []byte, target *[]byte, size int) error {
 		return fmt.Errorf("failed to finish column: %w", err)
 	}
 	return nil
+}
+
+// NOTE: A column keeps the CRC32 of its stored bytes, but some files keep the CRC32 of the time
+// column over the absolute times, before they became deltas. The times are summed up in place.
+func checkColumn(id uint32, column []byte, checksum uint32) bool {
+	matched := crc32.ChecksumIEEE(column) == checksum
+	if id != tkcColumnTime {
+		return matched
+	}
+	time := int64(0)
+	for offset := 0; offset+tkcValueSize <= len(column); offset += tkcValueSize {
+		time += int64(binary.LittleEndian.Uint64(column[offset:]))
+		binary.LittleEndian.PutUint64(column[offset:], uint64(time))
+	}
+	return matched || crc32.ChecksumIEEE(column) == checksum
 }

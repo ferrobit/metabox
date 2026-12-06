@@ -2,8 +2,10 @@ package providers
 
 import (
 	"bytes"
+	"compress/zlib"
 	"encoding/binary"
 	"fmt"
+	"hash/crc32"
 	"io"
 	"os"
 	"path/filepath"
@@ -545,6 +547,33 @@ func TestOpen_Filter(t *testing.T) {
 		require.Empty(t, readAll(t, match.Importer, imports.Source{Name: name, Symbol: "nlmk"},
 			string(data)))
 	}
+}
+
+func TestOpen_TimeChecksum(t *testing.T) {
+	name, data := readSample(t, "20")
+	importer, err := NewFactory().Find(quote.FormatMetaTrader5TKC, quote.VersionV1)
+	require.NoError(t, err)
+	expected := readAll(t, importer, imports.Source{Name: name}, string(data))
+	table, block := 0x45DC+115, 0x45DC+419
+	for index := range int(binary.LittleEndian.Uint32(data[table+48:])) {
+		column := data[table+52+index*36:]
+		if binary.LittleEndian.Uint32(column[12:]) != 1 {
+			continue
+		}
+		offset := block + int(binary.LittleEndian.Uint32(column))
+		reader, err := zlib.NewReader(bytes.NewReader(data[offset : offset+
+			int(binary.LittleEndian.Uint32(column[4:]))]))
+		require.NoError(t, err)
+		times, err := io.ReadAll(reader)
+		require.NoError(t, err)
+		sum := uint64(0)
+		for offset := 0; offset < len(times); offset += 8 {
+			sum += binary.LittleEndian.Uint64(times[offset:])
+			binary.LittleEndian.PutUint64(times[offset:], sum)
+		}
+		binary.LittleEndian.PutUint32(column[16:], crc32.ChecksumIEEE(times))
+	}
+	require.Equal(t, expected, readAll(t, importer, imports.Source{Name: name}, string(data)))
 }
 
 func TestStream_Allocations(t *testing.T) {

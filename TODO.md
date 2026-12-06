@@ -6,6 +6,18 @@ The running plan of the current work: every request and every remark found
 on the way goes here first. Done items stay until the next commit, then
 move to the sections below.
 
+### Now: tick files that failed CRC32, charts of imported MT5 symbols (2026-12-06)
+
+Asked (2026-12-06 19:5x local): the folders `ticks/EURUSD`, `NZDUSD`, `USDJPY` of the terminal
+import with 62 of 181 files failed (CRC errors); check the yen (3 digits). 20:01: after an import
+of these files a click on the symbol opens no chart.
+
+- [x] Cause of the CRC errors: in some files the CRC32 of the time column is taken over the
+      absolute times, not over the stored deltas (USDJPY 2019.12: all days). Both are accepted;
+      the times are summed up in place while checking.
+- [x] USDJPY 2011.12, 2014.06, 2019.12, 2026.12 read: 77.7, 101.8, 109.5, 159.6 yen.
+- [ ] A click on an imported symbol opens no chart: being reproduced.
+
 ### Now: packed history of MetaTrader 5, hcs files (2026-12-06)
 
 Asked (2026-12-06 13:21): study the `.hcs` file of the terminal (M1 bars) and import it. There

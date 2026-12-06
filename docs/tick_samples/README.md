@@ -700,7 +700,9 @@ raw size, `uint32` column id, `uint32` CRC32 of the raw column, 16 zero bytes.
 **Parser notes.**
 
 - Columns hold full values, not "unchanged" gaps as the text export does.
-- Check the CRC32 of every unpacked column; the zlib Adler-32 then adds nothing.
+- Check the CRC32 of every unpacked column; the zlib Adler-32 then adds nothing. Some files
+  (USDJPY 2019.12 of the user, all its days) keep the CRC32 of the time column over the absolute
+  times, not over the stored deltas: accept both.
 - Ticks with a zero bid or ask are skipped, as in 4.1: last and volume are not stored.
 - Not known: the 16-bit code and the 16-byte field of hcc blocks, the checksum of tkc blocks,
   column 0x80. Files of 2010-2012 had another layout (42-byte bar records): other versions are
