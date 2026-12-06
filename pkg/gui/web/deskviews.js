@@ -294,7 +294,8 @@ function metaTraderNote(item) {
   if (item.state === "error" || item.settings.paused) {
     return item.note;
   } else if (item.status === "connected") {
-    return monitor.answered ? desk.pingLabel(monitor.ping) : "connected";
+    const busy = monitor.busy >= desk.BUSY_SHOWN ? ` · busy ${desk.busyLabel(monitor.busy)}` : "";
+    return monitor.answered ? desk.pingLabel(monitor.ping) + busy : "connected";
   } else if (monitor.process === "stopped") {
     return "terminal64.exe is not running";
   } else if (monitor.problem) {

@@ -8,7 +8,7 @@
 typedef int (*OpenFunc)(unsigned short, const wchar_t *, unsigned short, unsigned int, int,
                         unsigned short, unsigned short, int);
 typedef int (*ExchangeFunc)(int, const unsigned char *, int, unsigned char *, int, int);
-typedef void (*TouchFunc)(int);
+typedef void (*MarkFunc)(int);
 typedef long long (*AnsweredFunc)(int);
 typedef void (*CloseFunc)(int);
 
@@ -28,10 +28,16 @@ static int exchange(int link, const char *request, int timeout, const char *expe
     return size == (int)strlen(expected) && memcmp(response, expected, size) == 0;
 }
 
-static void idle(TouchFunc touchFunc, int link, int duration, int period) {
+static MarkFunc beginFunc;
+static MarkFunc endFunc;
+
+// NOTE: idle sleeps between events of a timer as the connector does; without events it is silent.
+static void idle(int events, int link, int duration, int period) {
     for (int elapsed = 0; elapsed < duration; elapsed += period) {
-        if (touchFunc != NULL)
-            touchFunc(link);
+        if (events) {
+            beginFunc(link);
+            endFunc(link);
+        }
         Sleep(period);
     }
 }
@@ -53,10 +59,11 @@ int main(int count, char **arguments) {
     }
     OpenFunc openFunc = (OpenFunc)(void *)GetProcAddress(library, "MetaboxUdpOpen");
     exchangeFunc = (ExchangeFunc)(void *)GetProcAddress(library, "MetaboxUdpExchange");
-    TouchFunc touchFunc = (TouchFunc)(void *)GetProcAddress(library, "MetaboxUdpTouch");
+    beginFunc = (MarkFunc)(void *)GetProcAddress(library, "MetaboxUdpBegin");
+    endFunc = (MarkFunc)(void *)GetProcAddress(library, "MetaboxUdpEnd");
     AnsweredFunc answeredFunc = (AnsweredFunc)(void *)GetProcAddress(library, "MetaboxUdpAnswered");
     CloseFunc closeFunc = (CloseFunc)(void *)GetProcAddress(library, "MetaboxUdpClose");
-    if (!openFunc || !exchangeFunc || !touchFunc || !answeredFunc || !closeFunc) {
+    if (!openFunc || !exchangeFunc || !beginFunc || !endFunc || !answeredFunc || !closeFunc) {
         say("missing functions in metabox_udp.dll");
         return 2;
     }
@@ -67,11 +74,14 @@ int main(int count, char **arguments) {
     }
     say(exchange(link, "hello", 2000, "world") ? "step exchange ok" : "step exchange FAIL");
     say("step idle");
-    idle(touchFunc, link, duration, 250);
+    idle(1, link, duration, 250);
     say("step busy");
-    say(exchange(link, "slow", 3000, "slow done") ? "step busy ok" : "step busy FAIL");
+    beginFunc(link);
+    int slow = exchange(link, "slow", 3000, "slow done");
+    endFunc(link);
+    say(slow ? "step busy ok" : "step busy FAIL");
     say("step silent");
-    idle(NULL, link, silence * 2 + 500, 250);
+    idle(0, link, silence * 2 + 500, 250);
     say("step late");
     int late = exchange(link, "late", 300, NULL);
     Sleep(600);
@@ -81,7 +91,7 @@ int main(int count, char **arguments) {
     closeFunc(link);
     say("step closed");
     FreeLibrary(library);
-    idle(NULL, link, 1000, 250);
+    idle(0, link, 1000, 250);
     say("step end");
     return 0;
 }

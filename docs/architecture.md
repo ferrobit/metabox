@@ -151,22 +151,25 @@ Each record has a 16-byte header, then the fixed part (one wire struct), then th
   into one datagram (65504 bytes); loss is reported as a timeout.
 - **ping** (remote only): once a second (`remote.Config.Ping`) the server sends a Ping, a packet
   of one empty record whose `Sequence` is the number of the ping; the expert sends the same bytes
-  back as a Pong. Neither side checks the hash of a ping, so a connector of another version
-  answers too.
-- **link library** (remote only): MQL5 has no threads of its own (one thread per expert, script
-  or service) and no UDP sockets, so `remote.mqh` imports `metabox_udp.dll`. Its thread waits in
-  the socket (`WSAEventSelect`) and answers a Ping at once, also while the expert sleeps between
-  its events: the round trip is the one of the network (it was up to the timer period, 250 ms,
-  when the expert polled its socket in its timer). The thread calls no function of the terminal;
-  the other datagrams of the server go to the expert waiting in `MetaboxUdpExchange`, a datagram
-  nobody waits for (a late answer) is dropped. Silence: when the expert has not called the
-  library for `InpSilence` (5 s, the connector calls `MetaboxUdpTouch` in its timer and ticks)
-  and does not wait in an exchange, the pings go unanswered, so a hung expert does not look
-  alive. The thread holds a reference of the library and ends by `FreeLibraryAndExitThread`, so
-  the terminal cannot unload its code under it; `MetaboxUdpClose` (in `OnDeinit`) stops it.
-  `make udpcheck` checks all this under Wine (`docs/stands.md`).
-  `remote.Server.Health` gives the pings sent, answered and lost, the last round trip, the time
-  of the last pong and why the last event was refused.
+  back as a Pong, with the milliseconds it is in its current event in `Status` of the record (0
+  between events; `proxy.SetBusy`, `proxy.ReadBusy`). Neither side checks the hash of a ping, so
+  a connector of another version answers too (an old one tells 0).
+- **link library** (remote only): MQL5 has no threads of its own (one thread per expert, script or
+  service) and no UDP sockets, so `remote.mqh` imports `metabox_udp.dll`. Its thread waits in the
+  socket (`WSAEventSelect`) and answers a Ping at once, also while the expert sleeps between its
+  events: the round trip is the one of the network (it was up to the timer period, 250 ms, when the
+  expert polled its socket in its timer). The thread calls no function of the terminal; the other
+  datagrams of the server go to the expert waiting in `MetaboxUdpExchange`, a datagram nobody waits
+  for (a late answer) is dropped. The connector marks each of its events by `MetaboxUdpBegin` and
+  `MetaboxUdpEnd`: the pong tells how long it is in the current one. Silence: when the expert has
+  not called the library for `InpSilence` (5 s) and does not wait in an exchange, the pings go
+  unanswered, so a hung expert does not look alive. The thread holds a reference of the library and
+  ends by `FreeLibraryAndExitThread`, so the terminal cannot unload its code under it;
+  `MetaboxUdpClose` (in `OnDeinit`) stops it. `make udpcheck` checks all this under Wine
+  (`docs/stands.md`). `remote.Server.Health` gives the pings sent, answered and lost, the last round
+  trip, the time in an event the last pong told, the time of the last pong and why the last event
+  was refused. The card of a terminal in Settings shows it in the row Ping ("in an event for 35
+  ms"), a list from 1 s on ("busy 2.3 s").
 - **loopback**: `terminal.NewLoopbackLink(proxy)` joins a `terminal.Terminal` and a `proxy.Proxy`
   inside one process, without a DLL and without a socket. The packets are the same, so a robot
   behind a loopback link goes through the whole protocol. Terminal emulators use it.

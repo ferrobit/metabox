@@ -31,6 +31,7 @@ type RemoteLink struct {
 	server  netip.AddrPort
 	buffer  []byte
 	timeout time.Duration
+	busy    time.Duration
 }
 
 const (
@@ -92,6 +93,12 @@ func (self *RemoteLink) Address() netip.AddrPort {
 	return self.conn.LocalAddr().(*net.UDPAddr).AddrPort()
 }
 
+// NOTE: SetBusy sets the time in the current event that the pongs of the link tell, as the
+// NOTE: connector does.
+func (self *RemoteLink) SetBusy(busy time.Duration) {
+	self.busy = busy
+}
+
 func (self *RemoteLink) SetServer(server netip.AddrPort) {
 	self.server = netip.AddrPortFrom(server.Addr().Unmap(), server.Port())
 }
@@ -145,6 +152,7 @@ func (self *RemoteLink) answer(packet []byte) (bool, error) {
 		return false, nil
 	}
 	proxy.SetKind(packet, proxy.KindPong)
+	proxy.SetBusy(packet, self.busy)
 	if _, err := self.conn.WriteToUDPAddrPort(packet, self.server); err != nil {
 		return true, fmt.Errorf("failed to send pong to '%v': %w", self.server, err)
 	}

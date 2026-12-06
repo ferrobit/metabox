@@ -1892,7 +1892,8 @@ function processFacts(monitor) {
   return monitor.arguments ? [text, element("br"), element("code", "mono", monitor.arguments)] : [text];
 }
 
-// NOTE: pingFact tells the ping of the connector: metabox sends it a ping every second and waits for its pong.
+// NOTE: pingFact tells the ping of the connector: metabox sends it a ping every second and waits for its pong,
+// NOTE: which also tells how long the connector was in its current event.
 function pingFact(monitor) {
   if (!monitor.pings) {
     return "not measured yet: the connector has not been seen";
@@ -1901,7 +1902,8 @@ function pingFact(monitor) {
   }
   const lost = monitor.lost ? `${monitor.lost} lost` : "none lost";
   const silent = monitor.answer > desk.PING_TIMEOUT ? ` · no answer for ${Math.round(monitor.answer)} s` : "";
-  return `${desk.pingLabel(monitor.ping)} · ${lost}${silent}`;
+  const busy = monitor.busy > 0 ? ` · in an event for ${desk.busyLabel(monitor.busy)}` : "";
+  return `${desk.pingLabel(monitor.ping)} · ${lost}${silent}${busy}`;
 }
 
 // NOTE: A MetaTrader terminal of this computer is started with the connector expert on its own UDP port. A

@@ -20,14 +20,16 @@ type Config struct {
 	Ping     time.Duration
 }
 
-// NOTE: Health is what the pings tell of the expert: Answer is the time of its last pong, Lost
-// NOTE: counts the pings without a pong when the next one went, Problem is why the last event
-// NOTE: was refused (a connector of another version), empty after an event is handled.
+// NOTE: Health is what the pings tell of the expert: Answer is the time of its last pong, Busy how
+// NOTE: long the expert was in its current event then (0: between events), Lost counts the pings
+// NOTE: without a pong when the next one went, Problem is why the last event was refused (a
+// NOTE: connector of another version), empty after an event is handled.
 type Health struct {
 	Sent      uint64
 	Answered  uint64
 	Lost      uint64
 	RoundTrip time.Duration
+	Busy      time.Duration
 	Answer    time.Time
 	Problem   string
 }
@@ -268,6 +270,7 @@ func (self *Server) answer(packet []byte) bool {
 		defer self.mutex.Unlock()
 		self.health.Answered++
 		self.health.RoundTrip, self.health.Answer = now.Sub(self.sent), now
+		self.health.Busy = proxy.ReadBusy(packet)
 	}
 	return true
 }

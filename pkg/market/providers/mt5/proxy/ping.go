@@ -1,14 +1,20 @@
 package proxy
 
-import "encoding/binary"
+import (
+	"encoding/binary"
+	"math"
+	"time"
+)
 
 // NOTE: A ping is a packet of one empty record. The server sends it with KindPing and a sequence
-// NOTE: number, the expert sends the same bytes back with KindPong. Neither side checks the hash
+// NOTE: number, the expert sends the same bytes back with KindPong and in Status of the record the
+// NOTE: milliseconds it is in its current event (0: between events). Neither side checks the hash
 // NOTE: or the version: a connector of another version answers too, so the server can tell it.
 const (
 	PingSize       = HeaderSize + RecordSize
 	KindOffset     = 22
 	SequenceOffset = HeaderSize + 8
+	BusyOffset     = HeaderSize + 12
 )
 
 func MakePing(buffer []byte, kind Kind, sequence uint32) []byte {
@@ -40,4 +46,14 @@ func ReadPing(packet []byte) (Kind, uint32, bool) {
 
 func SetKind(packet []byte, kind Kind) {
 	binary.LittleEndian.PutUint16(packet[KindOffset:], uint16(kind))
+}
+
+func SetBusy(packet []byte, busy time.Duration) {
+	binary.LittleEndian.PutUint32(packet[BusyOffset:], uint32(min(max(busy.Milliseconds(), 0),
+		math.MaxInt32)))
+}
+
+func ReadBusy(packet []byte) time.Duration {
+	return time.Duration(max(int32(binary.LittleEndian.Uint32(packet[BusyOffset:])), 0)) *
+		time.Millisecond
 }

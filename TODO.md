@@ -17,11 +17,13 @@ way to start threads is better.
       not more often than every 10-16 ms, `[StartUp]` has no key for a service. So: a DLL thread.
 - [x] `metabox_udp.dll` (`pkg/ports/mql5/dll/udp.c`, `make mql5dll`): its thread answers pings
       at once; an expert silent for `InpSilence` (5 s) gets no pongs.
-- [x] `remote.mqh` on the DLL instead of `ws2_32`, `Touch` in the connector, the installer
-      copies the DLL, stand `make udpcheck` (Wine).
+- [x] `remote.mqh` on the DLL instead of `ws2_32`, the installer copies the DLL, stand
+      `make udpcheck` (Wine): 8 ok, idle pong median 0.39 ms; commit 628106a.
+- [x] Asked 09:19: the pong tells how long the connector is in its current event
+      (`MetaboxUdpBegin`/`End`, Status of the record, `Health.Busy`, `Monitor.Busy`); Settings
+      row Ping "in an event for 35 ms", a list from 1 s on "busy 2.3 s".
 - [ ] Not checked in a real terminal: MT5 loads the DLL from the folder of the connector, the
       ping in Settings → MetaTrader (about 1 ms expected instead of up to 250 ms).
-- [ ] Remark: a pong could tell how long the expert is busy in an event (the DLL knows it).
 
 ### Now: provider catalog out of the Terminals side view (2026-12-06)
 

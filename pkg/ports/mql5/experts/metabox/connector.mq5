@@ -58,28 +58,36 @@ void OnDeinit(const int reason) {
     Metabox.SetTransport(NULL);
 }
 
-// NOTE: The thread of the link answers the pings of metabox at once; Touch tells it that the
-// NOTE: expert lives, also while it waits after a failure. Silent for InpSilence milliseconds (no
-// NOTE: timer, no ticks), the connector leaves the pings unanswered.
-void Touch() {
+// NOTE: The thread of the link answers the pings of metabox at once and tells how long the
+// NOTE: connector is in its current event; Begin and End mark the events, also while the connector
+// NOTE: waits after a failure. Silent for InpSilence milliseconds (no timer, no ticks), the
+// NOTE: connector leaves the pings unanswered.
+void Begin() {
     if (CheckPointer(link) != POINTER_INVALID)
-        link.Touch();
+        link.Begin();
+}
+
+void End() {
+    if (CheckPointer(link) != POINTER_INVALID)
+        link.End();
 }
 
 void OnTick() {
-    Touch();
-    if (!Ready())
-        return;
-    int failures = Metabox.failures;
-    MetaboxOnTick();
-    Report(Metabox.failures == failures);
+    Begin();
+    if (Ready()) {
+        int failures = Metabox.failures;
+        MetaboxOnTick();
+        Report(Metabox.failures == failures);
+    }
+    End();
 }
 
 void OnTimer() {
-    Touch();
-    if (!Ready())
-        return;
-    int failures = Metabox.failures;
-    MetaboxOnTimer();
-    Report(Metabox.failures == failures);
+    Begin();
+    if (Ready()) {
+        int failures = Metabox.failures;
+        MetaboxOnTimer();
+        Report(Metabox.failures == failures);
+    }
+    End();
 }

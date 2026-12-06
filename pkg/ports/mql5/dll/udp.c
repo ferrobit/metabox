@@ -18,6 +18,7 @@
 #define METABOX_MAGIC_OFFSET 8
 #define METABOX_SIZE_OFFSET 12
 #define METABOX_KIND_OFFSET 22
+#define METABOX_BUSY_OFFSET 36
 #define METABOX_SIO_UDP_CONNRESET _WSAIOW(IOC_VENDOR, 12)
 #define METABOX_EXPORT __declspec(dllexport)
 
@@ -42,6 +43,7 @@ struct metabox_link {
     uint16_t pong;
     int silence;
     volatile LONG64 seen;
+    volatile LONG64 event;
     volatile LONG64 answered;
     volatile LONG busy;
 };
@@ -73,8 +75,18 @@ static int silent(struct metabox_link *link) {
            GetTickCount64() - (ULONGLONG)link->seen > (ULONGLONG)link->silence;
 }
 
-// NOTE: The offsets are the fields of proxy.Header (magic, size and kind); the values come from
-// NOTE: the expert, which has them from the generated wire.mqh.
+// NOTE: busy gives the milliseconds the expert is in its current event, 0 between events.
+static int32_t busy(struct metabox_link *link) {
+    ULONGLONG start = (ULONGLONG)link->event;
+    if (start == 0)
+        return 0;
+    ULONGLONG elapsed = GetTickCount64() - start;
+    return elapsed > INT32_MAX ? INT32_MAX : (int32_t)elapsed;
+}
+
+// NOTE: The offsets are the fields of proxy.Header (magic, size and kind) and Status of the
+// NOTE: record of the ping (the busy time of the pong, proxy.BusyOffset); the values come from the
+// NOTE: expert, which has them from the generated wire.mqh.
 static int answer(struct metabox_link *link, int size) {
     unsigned char *data = link->buffer;
     if (size != link->pingSize || read32(data + METABOX_MAGIC_OFFSET) != link->magic ||
@@ -83,7 +95,9 @@ static int answer(struct metabox_link *link, int size) {
         return 0;
     if (silent(link))
         return 1;
+    int32_t time = busy(link);
     memcpy(data + METABOX_KIND_OFFSET, &link->pong, sizeof(link->pong));
+    memcpy(data + METABOX_BUSY_OFFSET, &time, sizeof(time));
     if (sendto(link->socket, (const char *)data, size, 0, (const struct sockaddr *)&link->server,
                sizeof(link->server)) == size)
         InterlockedIncrement64(&link->answered);
@@ -234,7 +248,7 @@ static void finish(struct metabox_link *link) {
 METABOX_EXPORT int MetaboxUdpOpen(unsigned short localPort, const wchar_t *host,
                                   unsigned short port, unsigned int magic, int pingSize,
                                   unsigned short ping, unsigned short pong, int silence) {
-    if (pingSize < METABOX_KIND_OFFSET + 2 || pingSize > METABOX_DATAGRAM)
+    if (pingSize < METABOX_BUSY_OFFSET + 4 || pingSize > METABOX_DATAGRAM)
         return -WSAEINVAL;
     struct metabox_link *link = calloc(1, sizeof(*link));
     if (link == NULL)
@@ -289,11 +303,23 @@ METABOX_EXPORT int MetaboxUdpExchange(int id, const unsigned char *request, int 
     return result;
 }
 
-// NOTE: MetaboxUdpTouch tells the thread that the expert lives, see silent.
-METABOX_EXPORT void MetaboxUdpTouch(int id) {
+// NOTE: MetaboxUdpBegin and MetaboxUdpEnd mark an event of the expert: the pongs tell how long it
+// NOTE: is in the event, and every call tells the thread that the expert lives, see silent.
+METABOX_EXPORT void MetaboxUdpBegin(int id) {
     struct metabox_link *link = find(id);
-    if (link != NULL)
-        InterlockedExchange64(&link->seen, (LONG64)GetTickCount64());
+    if (link == NULL)
+        return;
+    LONG64 now = (LONG64)GetTickCount64();
+    InterlockedExchange64(&link->seen, now);
+    InterlockedExchange64(&link->event, now == 0 ? 1 : now);
+}
+
+METABOX_EXPORT void MetaboxUdpEnd(int id) {
+    struct metabox_link *link = find(id);
+    if (link == NULL)
+        return;
+    InterlockedExchange64(&link->event, 0);
+    InterlockedExchange64(&link->seen, (LONG64)GetTickCount64());
 }
 
 METABOX_EXPORT long long MetaboxUdpAnswered(int id) {

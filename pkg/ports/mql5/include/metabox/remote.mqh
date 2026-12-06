@@ -13,7 +13,8 @@ int MetaboxUdpOpen(ushort localPort, string host, ushort port, uint magic, int p
                    ushort ping, ushort pong, int silence);
 int MetaboxUdpExchange(int link, uchar &request[], int size, uchar &response[], int capacity,
                        int timeout);
-void MetaboxUdpTouch(int link);
+void MetaboxUdpBegin(int link);
+void MetaboxUdpEnd(int link);
 void MetaboxUdpClose(int link);
 #import
 
@@ -48,9 +49,16 @@ public:
         link = 0;
     }
 
-    void Touch() {
+    // NOTE: Begin and End mark an event of the expert: a pong tells metabox how long the expert
+    // NOTE: is in its current event.
+    void Begin() {
         if (link > 0)
-            MetaboxUdpTouch(link);
+            MetaboxUdpBegin(link);
+    }
+
+    void End() {
+        if (link > 0)
+            MetaboxUdpEnd(link);
     }
 
     virtual bool Exchange(CMetaboxPacket &request, CMetaboxPacket &response) {

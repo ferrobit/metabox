@@ -708,13 +708,14 @@ function metatraderTerminals() {
 
 // NOTE: monitor is what the server sees of a real terminal every second (pkg/desk Monitor).
 function monitor(values) {
-  return Object.assign({ process: '', pid: 0, arguments: '', ours: false, count: 0, ping: 0, pings: 0, answered: 0,
-    lost: 0, answer: -1, event: -1, problem: '' }, values);
+  return Object.assign({ process: '', pid: 0, arguments: '', ours: false, count: 0, ping: 0, busy: 0, pings: 0,
+    answered: 0, lost: 0, answer: -1, event: -1, problem: '' }, values);
 }
 
 // NOTE: The states the monitor of a real terminal tells apart: terminal64.exe is not running, it runs without
 // the start config of metabox (started by hand), its connector answers pings but metabox refuses its events
-// (a connector of another version), and a connected one whose pings get no answer for a while.
+// (a connector of another version), and a connected one whose pings get no answer for a while (its last pong
+// came while it was in an event for 2.3 s).
 function metatraderMonitor() {
   const [main] = metatraderTerminals();
   const note = (source, text, level) => [{ id: 1, time: DESK_TIME - 60000, source, robot: '', level, text }];
@@ -743,7 +744,7 @@ function metatraderMonitor() {
       'metabox: Restart compiles it again, close terminal64.exe first if the terminal keeps the old one)', 'error') });
   const silent = Object.assign({}, main, { id: 'mt5-4', name: 'Office PC', path: '', address: '192.168.1.20',
     port: 8903, note: 'connected from 192.168.1.20:52011', remote: '192.168.1.20:52011',
-    monitor: monitor({ ping: 38.4, pings: 120, answered: 112, lost: 8, answer: 4.2, event: 0.4 }),
+    monitor: monitor({ ping: 38.4, busy: 2300, pings: 120, answered: 112, lost: 8, answer: 4.2, event: 0.4 }),
     journal: note('Office PC', 'the connector does not answer ping for 3s', 'warning') });
   return [stopped, hand, refused, silent];
 }

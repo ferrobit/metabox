@@ -67,8 +67,9 @@ type MetaTrader struct {
 
 // NOTE: Monitor is what metabox sees of a real terminal every second: the processes of its
 // NOTE: terminal64.exe (Process is "running", "stopped", "unknown" where processes cannot be
-// NOTE: read, "" without a path), the ping of the connector in milliseconds and the seconds since
-// NOTE: its last pong and its last event (-1: none yet), Problem is why metabox refuses its events.
+// NOTE: read, "" without a path), the ping of the connector and the time it was in its current
+// NOTE: event at its last pong (Busy, 0 between events) in milliseconds, the seconds since its
+// NOTE: last pong and its last event (-1: none yet), Problem is why metabox refuses its events.
 type Monitor struct {
 	Process   string  `json:"process"`
 	PID       int     `json:"pid"`
@@ -76,6 +77,7 @@ type Monitor struct {
 	Ours      bool    `json:"ours"`
 	Count     int     `json:"count"`
 	Ping      float64 `json:"ping"`
+	Busy      float64 `json:"busy"`
 	Pings     uint64  `json:"pings"`
 	Answered  uint64  `json:"answered"`
 	Lost      uint64  `json:"lost"`
@@ -860,6 +862,7 @@ func (self *MetaTrader) monitorRecord(health remote.Health, now time.Time) Monit
 		Event: age(self.seen, now), Problem: health.Problem}
 	if health.Answered != 0 {
 		result.Ping = math.Round(float64(health.RoundTrip)/float64(time.Microsecond)) / 1000
+		result.Busy = float64(health.Busy.Milliseconds())
 	}
 	if len(self.processes) != 0 {
 		process := self.processes[0]

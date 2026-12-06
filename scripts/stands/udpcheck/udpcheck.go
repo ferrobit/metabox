@@ -33,6 +33,7 @@ type options struct {
 type ping struct {
 	sent   time.Time
 	trip   time.Duration
+	busy   time.Duration
 	answer bool
 }
 
@@ -55,6 +56,7 @@ const (
 	LateAnswer  = 600 * time.Millisecond
 	Margin      = 300 * time.Millisecond
 	MaxMedian   = 10 * time.Millisecond
+	MaxIdleBusy = 10 * time.Millisecond
 	MinAnswered = 0.9
 )
 
@@ -164,7 +166,8 @@ func (self *stand) receive() {
 		if kind, sequence, ok := proxy.ReadPing(buffer[:size]); ok && kind == proxy.KindPong {
 			self.mutex.Lock()
 			if item, found := self.pings[sequence]; found && !item.answer {
-				item.trip, item.answer = now.Sub(item.sent), true
+				item.trip, item.busy, item.answer = now.Sub(item.sent), proxy.ReadBusy(buffer[:size]),
+					true
 			}
 			self.mutex.Unlock()
 			continue
@@ -233,6 +236,20 @@ func (self *stand) window(from, to time.Time) (int, []time.Duration) {
 	return count, trips
 }
 
+// NOTE: busy gives the shortest and the longest time in an event that the pongs of a window told.
+func (self *stand) busy(from, to time.Time) (time.Duration, time.Duration) {
+	shortest, longest := time.Duration(-1), time.Duration(-1)
+	for _, item := range self.pings {
+		if item.sent.Before(from) || !item.sent.Before(to) || !item.answer {
+			continue
+		} else if shortest < 0 || item.busy < shortest {
+			shortest = item.busy
+		}
+		longest = max(longest, item.busy)
+	}
+	return shortest, longest
+}
+
 func (self *stand) check() {
 	self.mutex.Lock()
 	defer self.mutex.Unlock()
@@ -254,6 +271,10 @@ func (self *stand) check() {
 		self.report(float64(len(trips)) >= MinAnswered*float64(count) && median <= MaxMedian,
 			"idle expert: %v of %v pings answered, round trip median %v, max %v", len(trips),
 			count, median.Round(time.Microsecond), longest.Round(time.Microsecond))
+		_, most := self.busy(idle.Add(Margin), busy)
+		self.report(most >= 0 && most <= MaxIdleBusy,
+			"idle expert: its pongs tell at most %v in an event, %v expected at most", most,
+			MaxIdleBusy)
 	}
 	from, to := busy.Add(self.options.silence+Margin/3), busy.Add(SlowAnswer-Margin/3)
 	if count, trips := self.window(from, to); count == 0 {
@@ -262,6 +283,11 @@ func (self *stand) check() {
 		self.report(float64(len(trips)) >= MinAnswered*float64(count),
 			"expert in an exchange longer than its silence: %v of %v pings answered", len(trips),
 			count)
+		least, most := self.busy(from, to)
+		low, high := from.Sub(busy)-Margin/3, to.Sub(busy)+Margin/3
+		self.report(least >= low && most <= high,
+			"expert in an event: its pongs tell %v to %v in the event, %v to %v expected", least,
+			most, low, high)
 	}
 	if count, trips := self.window(silent.Add(self.options.silence+Margin), late); count == 0 {
 		self.report(false, "silent expert: no pings")

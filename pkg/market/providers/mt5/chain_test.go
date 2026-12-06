@@ -2,6 +2,7 @@ package mt5_test
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"sync"
 	"testing"
@@ -293,12 +294,15 @@ func TestChain_RemotePing(t *testing.T) {
 	require.Eventually(t, func() bool {
 		return server.Health().Sent > 2
 	}, 5*time.Second, 5*time.Millisecond)
+	link.SetBusy(1500 * time.Millisecond)
 	require.Eventually(t, func() bool {
 		return link.Poll() == nil && server.Health().Answered != 0
 	}, 5*time.Second, 5*time.Millisecond)
 	health := server.Health()
 	require.Greater(t, health.Lost, uint64(0))
 	require.False(t, health.Answer.IsZero())
+	require.Equal(t, 1500*time.Millisecond, health.Busy)
+	link.SetBusy(0)
 	emulator, err := terminal.New(makeChainVirtual(t), link, config.Proxy)
 	require.NoError(t, err)
 	answered := server.Health().Answered
@@ -327,6 +331,14 @@ func TestChain_RemotePing(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, proxy.KindPong, kind)
 	require.Equal(t, uint32(7), sequence)
+	pong := proxy.MakePing(make([]byte, proxy.PingSize), proxy.KindPong, 8)
+	require.Equal(t, time.Duration(0), proxy.ReadBusy(pong))
+	proxy.SetBusy(pong, 2345*time.Millisecond)
+	require.Equal(t, 2345*time.Millisecond, proxy.ReadBusy(pong))
+	proxy.SetBusy(pong, -time.Second)
+	require.Equal(t, time.Duration(0), proxy.ReadBusy(pong))
+	proxy.SetBusy(pong, 1000*time.Hour)
+	require.Equal(t, time.Duration(math.MaxInt32)*time.Millisecond, proxy.ReadBusy(pong))
 	_, _, ok = proxy.ReadPing(packet)
 	require.False(t, ok)
 	_, _, ok = proxy.ReadPing(packet[:8])

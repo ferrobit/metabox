@@ -2294,10 +2294,11 @@ func TestMetaTrader_Monitor(t *testing.T) {
 	require.Equal(t, []string{"info terminal64.exe runs: PID 42, started by metabox with the " +
 		"connector"}, lines)
 	health := remote.Health{Sent: 5, Answered: 4, Lost: 1, RoundTrip: 420 * time.Microsecond,
-		Answer: now.Add(-time.Second)}
+		Busy: 1500 * time.Millisecond, Answer: now.Add(-time.Second)}
 	require.Equal(t, Monitor{Process: ProcessRunning, PID: 42,
 		Arguments: `/config:config\metabox.ini /portable`, Ours: true, Count: 1, Ping: 0.42,
-		Pings: 5, Answered: 4, Lost: 1, Answer: 1, Event: -1}, trader.monitorRecord(health, now))
+		Busy: 1500, Pings: 5, Answered: 4, Lost: 1, Answer: 1, Event: -1},
+		trader.monitorRecord(health, now))
 	require.Equal(t, "terminal64.exe runs (PID 42), waiting for the connector on port 8901",
 		trader.waiting(health, now))
 	trader.seen = now.Add(-12 * time.Second)

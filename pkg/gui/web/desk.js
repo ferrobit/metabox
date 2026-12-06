@@ -55,6 +55,8 @@ const desk = (() => {
   const MT5_LINK = "remote";
   const MT5_STATUS = { running: "connected", connecting: "connecting" };
   const PING_TIMEOUT = 3;
+  // NOTE: A list shows how long the connector is in its current event from this many milliseconds on.
+  const BUSY_SHOWN = 1000;
   const REMOTE_STATUS = { running: "connected", finished: "connected" };
   const SPEED_MAX = -1;
   const BENCH_ACCOUNT = { balance: 1000, currency: "USD", leverage: 500, hedging: false, speed: SPEED_MAX };
@@ -1387,6 +1389,12 @@ const desk = (() => {
     return `${value < 1 ? value.toFixed(2) : value < 10 ? value.toFixed(1) : Math.round(value)} ms`;
   }
 
+  // NOTE: busyLabel gives the time the connector is in its current event: 35 ms, 2.3 s.
+  function busyLabel(milliseconds) {
+    const value = milliseconds || 0;
+    return value < 1000 ? `${Math.round(value)} ms` : `${(value / 1000).toFixed(1)} s`;
+  }
+
   // NOTE: A MetaTrader terminal has no replay: its state is the state of the connection, its account and quotes
   // are those of the terminal itself. Robots and orders on it are not there yet.
   function applyLive(item, snapshot, result) {
@@ -1397,7 +1405,8 @@ const desk = (() => {
     const peer = snapshot.remote || (snapshot.address ? `from ${snapshot.address}` : "");
     const monitor = snapshot.monitor || null;
     const watch = monitor ? [monitor.process, monitor.pid, monitor.ours, monitor.count, monitor.arguments,
-      pingLabel(monitor.ping), monitor.answered ? 1 : 0, monitor.lost, monitor.answer > PING_TIMEOUT ?
+      pingLabel(monitor.ping), busyLabel(monitor.busy), monitor.answered ? 1 : 0, monitor.lost,
+      monitor.answer > PING_TIMEOUT ?
         Math.round(monitor.answer) : 0, monitor.problem].join(",") : "";
     const signature = [snapshot.name, state, snapshot.error, snapshot.note || "", symbols.join(","), snapshot.port,
       peer, snapshot.path || "", funds.login || 0, funds.server || "", funds.mode || "", watch].join("|");
@@ -2367,7 +2376,7 @@ const desk = (() => {
     TIMEFRAMES, PROVIDER_KINDS, SPEEDS, SPEED_MAX, DEMO_KIND, MT5_KIND, MT5_LINK, model, on, now, spec, quote, terminal, robot, instance,
     instanceTitle, provider, providerName, account, summary, positionProfit, placeOrder, closePosition, closeAll,
     cancelOrder, setTerminalStatus, saveTerminal, importTerminals, removeTerminal, restartTerminal, setRobotStatus, setAllRobots, attachRobot,
-    pingLabel, PING_TIMEOUT,
+    pingLabel, busyLabel, PING_TIMEOUT, BUSY_SHOWN,
     setRobotInputs, reloadPrograms: loadPrograms,
     removeRobot, bench, openBench, setReplayStart, setTerminalSpeed, toggleBreak, moveBreak, setBreaks, stepTerminal,
     startRun, stopRun, removeRun, runTrades, saveProvider, removeProvider, handles, request, series, tick,
