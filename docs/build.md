@@ -26,7 +26,7 @@ How `make` builds, checks, commits and pushes the project. The rules for agents 
 
 - Everything the build downloads or produces lives in `../metabox-build` (`BUILD_DIR` in
   `scripts/makefile.mk`), next to the project folder, never inside it: the binaries `metabox`,
-  `metabox.exe`, `metabox.dll` (with `metabox.h`), `metabox.log` of `make run` and `make serve`,
+  `metabox.exe`, `metabox.dll` (with `metabox.h`), `metabox.out` of `make run` and `make serve`,
   the Windows resources `windows/metabox.syso` (linked by the external linker because Go takes a
   `.syso` only from the package folder). The make rules create the folder. Generated sources
   (`mql5`, `samples`) stay in the project.

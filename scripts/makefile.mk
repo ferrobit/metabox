@@ -25,7 +25,7 @@ WINDOWS_RESOURCES := $(BUILD_DIR)/windows/metabox.syso
 METABOX := $(BUILD_DIR)/metabox
 METABOX_EXE := $(BUILD_DIR)/metabox.exe
 METABOX_DLL := $(BUILD_DIR)/metabox.dll
-METABOX_LOG := $(BUILD_DIR)/metabox.log
+METABOX_OUT := $(BUILD_DIR)/metabox.out
 MT5RUN := $(BUILD_DIR)/mt5run
 MT5RUN_EXE := $(BUILD_DIR)/mt5run.exe
 MT5RUN_FLAGS :=
@@ -125,12 +125,12 @@ push:
 run:
 	@$(SAY) stop
 	@$(MAKE) --no-print-directory metabox
-	@$(SAY) start "Start metabox ($(ENGINE))" $(URL) $(METABOX_LOG) $(METABOX) --engine $(ENGINE)
+	@$(SAY) start "Start metabox ($(ENGINE))" $(URL) $(METABOX_OUT) $(METABOX) --engine $(ENGINE)
 
 serve:
 	@$(SAY) stop
 	@$(MAKE) --no-print-directory metabox
-	@$(SAY) start "Start the metabox server" $(URL) $(METABOX_LOG) $(METABOX) --serve
+	@$(SAY) start "Start the metabox server" $(URL) $(METABOX_OUT) $(METABOX) --serve
 
 mql5: prepare
 	@$(SAY) run "Generate the MQL5 API" $(GO) run ./cmd/mql5gen -clang-format $(CLANG_FORMAT)
@@ -245,7 +245,7 @@ profile:
 
 clean:
 	@$(SAY) run "Remove the build files" bash -c "find . -type d -empty -delete && \
-		rm -f $(METABOX) $(METABOX_EXE) $(METABOX_DLL) $(BUILD_DIR)/metabox.h $(METABOX_LOG) \
+		rm -f $(METABOX) $(METABOX_EXE) $(METABOX_DLL) $(BUILD_DIR)/metabox.h $(METABOX_OUT) \
 		$(MT5RUN) $(MT5RUN_EXE) $(WINDOWS_RESOURCES) metabox_debug && rm -rf $(MQL5_BUILD) $(DIST_DIR)"
 	@$(MAKE) --no-print-directory -C $(SERIES_DIR) clean
 
