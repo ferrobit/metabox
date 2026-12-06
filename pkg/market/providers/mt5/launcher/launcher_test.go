@@ -184,6 +184,46 @@ func TestFind_Native(t *testing.T) {
 		Editor: filepath.Join(folder, EditorName), Data: data}}, Find(systems))
 }
 
+func TestFind_UsedData(t *testing.T) {
+	home := t.TempDir()
+	wine := filepath.Join(home, ".wine")
+	appdata := filepath.Join(wine, "drive_c", "users", "xen", "AppData", "Roaming")
+	folder := makeTerminal(t, filepath.Join(wine, "drive_c", "Program Files", "MetaTrader 5"))
+	data := writeOrigin(t, appdata, "ABC", `C:\Program Files\MetaTrader 5`)
+	require.NoError(t, os.MkdirAll(filepath.Join(folder, "MQL5"), 0o755))
+	systems := internalSystems("linux", home, func(string) string { return "" })
+	old, journal := time.Now().Add(-time.Hour), filepath.Join(data, "logs", "20261205.log")
+	{
+		installations := Find(systems)
+		require.Len(t, installations, 1)
+		require.Equal(t, data, installations[0].Data)
+		require.False(t, installations[0].Portable)
+	}
+	{
+		writeFile(t, journal, "a")
+		require.NoError(t, os.Chtimes(journal, old, old))
+		writeFile(t, filepath.Join(folder, "Logs", "20261206.log"), "b")
+		installations := Find(systems)
+		require.Equal(t, folder, installations[0].Data)
+		require.True(t, installations[0].Portable)
+	}
+	{
+		future := time.Now().Add(time.Hour)
+		require.NoError(t, os.Chtimes(journal, future, future))
+		writeFile(t, filepath.Join(folder, "Logs", "notes.txt"), "c")
+		installations := Find(systems)
+		require.Equal(t, data, installations[0].Data)
+		require.False(t, installations[0].Portable)
+	}
+	{
+		require.NoError(t, os.RemoveAll(filepath.Join(folder, "MQL5")))
+		require.NoError(t, os.RemoveAll(filepath.Join(data, "logs")))
+		installations := Find(systems)
+		require.Equal(t, folder, installations[0].Data)
+		require.True(t, installations[0].Portable)
+	}
+}
+
 func TestFind_WinePrefixes(t *testing.T) {
 	home := t.TempDir()
 	wine := filepath.Join(home, ".wine")

@@ -22,6 +22,9 @@ Settings; a separate connector script.
 - [x] Expert `metabox\connector`: inputs `InpServer`, `InpServerPort`; quiet retries.
 - [x] Terminal kind `mt5` in `pkg/desk`: import, start with the connector, symbols, ticks of all
       symbols, account, journal; charts through `CopyTicks`; Add Terminal with "UDP connector".
+- [x] Data folder of a terminal: the one with the newest journal (`logs/*.log`). Under Wine the
+      terminal in Program Files keeps its data there, AppData has only updates, and LiveUpdate
+      starts it again with `/portable`: the connector was compiled into AppData, "not found".
 - [ ] Not checked on a live terminal: the user's MetaTrader 5 in `~/.wine`.
 - [ ] Remark: robots, orders and positions on a MetaTrader terminal are not there yet.
 - [ ] Remark: `CopyRates` is not in the bridge: long candles are made of at most 262144 ticks.

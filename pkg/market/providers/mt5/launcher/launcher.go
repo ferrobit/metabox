@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf16"
 )
 
@@ -41,6 +42,7 @@ const (
 	TerminalName = "terminal64.exe"
 	EditorName   = "MetaEditor64.exe"
 	OriginName   = "origin.txt"
+	LogsName     = "logs"
 	DefaultWine  = "wine"
 	Xvfb         = "xvfb-run"
 	ScreenSize   = "1280x1024x24"
@@ -350,12 +352,49 @@ func (self System) makeInstallation(folder, terminal string,
 	if self.Prefix != "" {
 		result.Wine = DefaultWine
 	}
+	var candidates []string
 	if origin, ok := origins[pathKey(folder)]; ok {
-		result.Data = origin.data
+		candidates = append(candidates, origin.data)
 	} else if data := self.hashedData(folder); data != "" {
-		result.Data = data
-	} else if lookup(folder, "MQL5") != "" {
-		result.Data, result.Portable = folder, true
+		candidates = append(candidates, data)
+	}
+	if lookup(folder, "MQL5") != "" || lookup(folder, LogsName) != "" {
+		candidates = append(candidates, folder)
+	}
+	result.Data = usedData(candidates)
+	result.Portable = result.Data != "" && result.Data == folder
+	return result
+}
+
+// NOTE: usedData is the data folder whose journal the terminal wrote last. Under Wine a terminal
+// NOTE: in Program Files keeps its data in its own folder, AppData has only its updates and
+// NOTE: LiveUpdate starts it again with /portable. Without journals the first one wins.
+func usedData(candidates []string) string {
+	result, newest := "", time.Time{}
+	for index, candidate := range candidates {
+		if latest := latestLog(candidate); index == 0 || latest.After(newest) {
+			result, newest = candidate, latest
+		}
+	}
+	return result
+}
+
+func latestLog(data string) time.Time {
+	var result time.Time
+	logs := lookup(data, LogsName)
+	if logs == "" {
+		return result
+	}
+	entries, err := os.ReadDir(logs)
+	if err != nil {
+		return result
+	}
+	for _, entry := range entries {
+		if !strings.EqualFold(filepath.Ext(entry.Name()), ".log") {
+			continue
+		} else if info, err := entry.Info(); err == nil && info.ModTime().After(result) {
+			result = info.ModTime()
+		}
 	}
 	return result
 }
