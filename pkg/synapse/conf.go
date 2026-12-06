@@ -189,7 +189,7 @@ func compareValues(value reflect.Value, limit reflect.Value) (int, error) {
 	case value.CanFloat():
 		return cmp.Compare(value.Float(), limit.Float()), nil
 	default:
-		return 0, fmt.Errorf("unexpected bounds of '%v'", BlockName(value.Type()))
+		return 0, fmt.Errorf("unexpected bounds of '%v'", TypeName(value.Type()))
 	}
 }
 
@@ -235,7 +235,7 @@ func parseText(target reflect.Value, text string) error {
 	case reflect.String:
 		target.SetString(text)
 	default:
-		return fmt.Errorf("unsupported type '%v'", BlockName(target.Type()))
+		return fmt.Errorf("unsupported type '%v'", TypeName(target.Type()))
 	}
 	return nil
 }

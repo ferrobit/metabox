@@ -69,6 +69,13 @@ func BlockName(class reflect.Type) string {
 	return string(result)
 }
 
+// NOTE: TypeName is the name of a type as the editor writes it for a person: no packages, no
+// pointer of an input, a series as a slice of Go: "[]Point" for synapse.Array[quote.Point],
+// "Add[[]Point,Double]". BlockName stays the name kept in the files of schemes.
+func TypeName(class reflect.Type) string {
+	return typeName(strings.TrimPrefix(BlockName(class), "*"))
+}
+
 func nameLetter(letter byte) bool {
 	return letter == '.' || letter == '-' || letter == '_' || letter >= '0' && letter <= '9' ||
 		letter >= 'a' && letter <= 'z' || letter >= 'A' && letter <= 'Z'
@@ -77,6 +84,55 @@ func nameLetter(letter byte) bool {
 func blockBase(class reflect.Type) string {
 	base, _, _ := strings.Cut(BlockName(class), "[")
 	return base
+}
+
+func typeName(text string) string {
+	if rest, ok := strings.CutPrefix(text, "[]"); ok {
+		return "[]" + typeName(rest)
+	}
+	open := strings.IndexByte(text, '[')
+	if open <= 0 || !strings.HasSuffix(text, "]") {
+		return bareName(text)
+	}
+	parameters := typeParameters(text[open+1 : len(text)-1])
+	for index, parameter := range parameters {
+		parameters[index] = typeName(parameter)
+	}
+	if text[:open] == "synapse.Array" && len(parameters) == 1 {
+		return "[]" + parameters[0]
+	}
+	return bareName(text[:open]) + "[" + strings.Join(parameters, ",") + "]"
+}
+
+func typeParameters(text string) []string {
+	var result []string
+	depth, start := 0, 0
+	for index := range len(text) {
+		switch text[index] {
+		case '[':
+			depth++
+		case ']':
+			depth--
+		case ',':
+			if depth == 0 {
+				result = append(result, text[start:index])
+				start = index + 1
+			}
+		}
+	}
+	return append(result, text[start:])
+}
+
+func bareName(text string) string {
+	result, start := make([]byte, 0, len(text)), 0
+	for index := range len(text) {
+		if letter := text[index]; letter == '.' {
+			result = result[:start]
+		} else if result = append(result, letter); !nameLetter(letter) {
+			start = len(result)
+		}
+	}
+	return string(result)
 }
 
 func describe(class reflect.Type) string {

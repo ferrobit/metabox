@@ -113,8 +113,8 @@ func connect(blocks map[string]Block, link SchemeLink) error {
 		return err
 	}
 	if target.Type() != reflect.PointerTo(source.Type()) {
-		return fmt.Errorf("input '%v' does not take '%v'", BlockName(target.Type()),
-			BlockName(source.Type()))
+		return fmt.Errorf("input '%v' does not take '%v'", TypeName(target.Type()),
+			TypeName(source.Type()))
 	}
 	target.Set(source.Addr())
 	return nil

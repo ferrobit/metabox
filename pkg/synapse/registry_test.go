@@ -686,6 +686,17 @@ func TestStateOf_Kinds(t *testing.T) {
 	require.Nil(t, stateOf(reflect.Value{}, 0))
 }
 
+func TestTypeName_Series(t *testing.T) {
+	require.Equal(t, "[]Point", TypeName(reflect.TypeFor[Array[Point]]()))
+	require.Equal(t, "[]Wave", TypeName(reflect.TypeFor[*Array[Wave]]()))
+	require.Equal(t, "[][]Double", TypeName(reflect.TypeFor[Array[Array[Double]]]()))
+	require.Equal(t, "testBlock[[]Point]", TypeName(reflect.TypeFor[testBlock[Array[Point]]]()))
+	require.Equal(t, "testBlock[Double]", TypeName(reflect.TypeFor[*testBlock[Double]]()))
+	require.Equal(t, "Point", TypeName(reflect.TypeFor[*Point]()))
+	require.Equal(t, "[]int", TypeName(reflect.TypeFor[[]int]()))
+	require.Equal(t, "map[string]int", TypeName(reflect.TypeFor[map[string]int]()))
+}
+
 func TestWriteScheme_Errors(t *testing.T) {
 	folder := t.TempDir()
 	require.ErrorContains(t, WriteScheme("", "first", Scheme{}), "unexpected empty scheme folder")

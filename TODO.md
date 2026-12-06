@@ -14,8 +14,12 @@ Asked (2026-12-06 22:39 local): write arrays as in Go, `[]Point`, every type of 
       a series of series `[][]Point`: on the links, in the legend, the hints, the palette, the
       inspector, the titles of generic blocks (`Sub[[]Point, Double]`).
 - [x] Checked: all 490 scenes.
-- [ ] Remark: texts of the server (errors of a scheme file, descriptions of blocks) still name
-      the Go type `synapse.Array[...]`.
+- [x] The server writes the same: `synapse.TypeName` (no packages, no pointer, `[]Point`) in
+      the errors of a link (`input '[]Point' does not take '[]Wave'`), of bounds and of an
+      unsupported type. `docs/synapse.md` writes series as `[]Point` too.
+- [ ] Remark: the files of schemes and the catalog keep the Go names
+      (`math.Add[synapse.Array[quote.Point],quote.Double]`): they are keys. The errors of a
+      choice keep the package (`invalid transform.Pass (4)`).
 
 ### Now: types beside the links of a scheme (2026-12-06)
 

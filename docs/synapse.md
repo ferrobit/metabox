@@ -71,6 +71,10 @@ historian how many came.
   `capacity` items, made in `Init` (`NewArray`) and dropped in `Free`. `Push` overwrites the
   oldest item when full; `Get`, `Last`, `Copy` and `First` (an `ArrayIterator`) read it. A run
   allocates nothing.
+- For a person a series is written as a slice of Go, without packages: `[]Point` is
+  `synapse.Array[quote.Point]`, `[]Wave` is `synapse.Array[synapse.Wave]`. The editor
+  (`synapseShort`), the texts of the server (`synapse.TypeName`) and this document write it so.
+  The files of schemes and the catalog keep the Go name (`synapse.BlockName`).
 - `Array.Grow(capacity)` moves the values into a new room: the blocks that point at the array
   see the new room, `Pushed` stays, `Version` counts the move. `Array.Reserve(capacity)` grows
   only when the room is smaller: a block whose output is sized by its input (math, `Filter`,
@@ -185,7 +189,7 @@ reflection.
 ## History block
 
 `series.History[T]` (`T` is `Point` or `Tick`) keeps the points of the last `Conf.Span` of
-time (10m) in its output `Array[T]`; it replaced `generic.Accum`, which kept a number of
+time (10m) in its output `[]T`; it replaced `generic.Accum`, which kept a number of
 points.
 
 - The oldest point stays until the next one is as old as the span and stands at the far edge
@@ -214,8 +218,8 @@ points.
 
 ## Fourier block
 
-`transform.Fourier` turns a series (`Array[Point]`) into the amplitudes and phases of
-`Conf.Waves` waves (`Array[Wave]`, the shortest first). `Conf.Grid` chooses the periods:
+`transform.Fourier` turns a series (`[]Point`) into the amplitudes and phases of
+`Conf.Waves` waves (`[]Wave`, the shortest first). `Conf.Grid` chooses the periods:
 
 - `window` (the default): the harmonics of the time the input covers, its whole length `L`,
   `L / 2`, ... `L / Waves`. The harmonics are a Fourier series of the window: `Restore` gives
@@ -265,7 +269,7 @@ points.
   by `Conf.Depth` dB at least (0: any fall and rise). NaN while there is none, so `Filter`
   passes every wave then. The logic of `minimax.Spectrum.FirstDip`, on any grid and in
   seconds always (`cycles.Dip` gives samples without the clock).
-- `transform.Peak`: a series in (`Array[Point]`), `Max`, `Min`, `Mean`, `Rise`, `Fall` and
+- `transform.Peak`: a series in (`[]Point`), `Max`, `Min`, `Mean`, `Rise`, `Fall` and
   `Level` (`Double`) out, measured over the last `Conf.Span` of the series: the points not
   older than `Span` before its last point (`auto`: the whole series). `Max` and `Min` are the
   largest and the smallest price, `Mean` the mean by time (a point holds its price until the
@@ -278,7 +282,7 @@ points.
 
 ## Wavelet block
 
-`transform.Wavelet` has the same ports as `Fourier` (`Array[Point]` in, `Array[Wave]` out,
+`transform.Wavelet` has the same ports as `Fourier` (`[]Point` in, `[]Wave` out,
 `Conf.Waves`, `PeriodMin`, `PeriodMax`) and `Conf.Cycles`: how many periods the memory of
 a wave lasts. By default all three are auto: `PeriodMax` is the span of the input (20 min for
 a `History` of 20 min), `PeriodMin` a 600th of it, `Waves` as many as cover the periods
@@ -306,8 +310,8 @@ waves fade and which line to add back. `Fourier` tells its trend the same way.
 
 ## Filter and Restore
 
-- `transform.Filter`: `Array[Wave]` in (any waves: `Fourier`, `Wavelet`, another `Filter`),
-  `Array[Wave]` out. Every wave gets a real gain, so the phase is kept and the price restored
+- `transform.Filter`: `[]Wave` in (any waves: `Fourier`, `Wavelet`, another `Filter`),
+  `[]Wave` out. Every wave gets a real gain, so the phase is kept and the price restored
   from the waves of a window does not lag (for the waves of `Wavelet` see Filtered price of
   wavelets). `Conf.Pass` is `lowpass` (periods longer than `Period`), `highpass` (shorter),
   `bandpass` (between `Period` and `Upper`) or `bandstop` (the others); `Conf.Order` 0 cuts
@@ -318,8 +322,8 @@ waves fade and which line to add back. `Fourier` tells its trend the same way.
   array changed (`Array.Version()`) or the period did. The output tells the waves before the
   filters (`ArrayInfo.Source`) and the gains of all the filters in a row (`ArrayInfo.Gains`,
   their product, by the index of the wave; rewritten only when a gain changes).
-- `transform.Restore`: `Waves` (`Array[Wave]`) and `In` (`Array[Point]`, the points the waves
-  were computed from) in, `Array[Point]` out. `Conf.Trend` `auto` (the default) takes the line
+- `transform.Restore`: `Waves` (`[]Wave`) and `In` (`[]Point`, the points the waves
+  were computed from) in, `[]Point` out. `Conf.Trend` `auto` (the default) takes the line
   the transform took out from the waves (`ArrayInfo.Trend`, passed on by `Filter` and `Hann`);
   an own value wins. `Conf.Detail` (on) keeps the price faster than the shortest wave when no
   filter cuts it (no filters, or the filters pass the shortest wave more than half): the
@@ -346,18 +350,18 @@ waves fade and which line to add back. `Fourier` tells its trend the same way.
 ## Math blocks
 
 The group Math (`pkg/synapse/blocks/math`, names as in IEC 61131-3 where it has them) works on
-an `Operand`: a number (`Double`) or a series (`Array[Point]`).
+an `Operand`: a number (`Double`) or a series (`[]Point`).
 
 - Two operands: `Add`, `Sub`, `Mul`, `Div`, `Mod` (remainder with the sign of A), `Pow` (A to
   the power of B), `Min`, `Max`. Inputs `A` and `B`, output `Out` of the type of `A`. Three
-  variants each: `[Array[Point], Double]` (the first, shown while the block is open),
-  `[Double, Double]` and `[Array[Point], Array[Point]]`. `B` not linked is `Conf.B` (0 for
+  variants each: `[[]Point, Double]` (the first, shown while the block is open),
+  `[Double, Double]` and `[[]Point, []Point]`. `B` not linked is `Conf.B` (0 for
   Add, Sub, Min, Max; 1 for Mul, Div, Mod; 2 for Pow). Division by zero gives what the floats
   give (infinity, NaN).
 - One operand: `Function`, the formula chosen by `Conf.Function`: `neg`, `abs`, `sign`,
   `sqrt`, `ln`, `log` (decimal), `exp`, `floor`, `ceil`, `round` (half away from zero),
   `trunc`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan` (radians). Input `In`, output `Out`;
-  variants `Array[Point]` and `Double`.
+  variants `[]Point` and `Double`.
 - `Const`: `Conf.Value` as a `Double` output.
 - A series gives a point for every point of `A`, at its time. A second series gives the
   value it had at that time (its last point not later; its first point before it starts);
@@ -378,14 +382,14 @@ The group Chart draws on the chart of the robot; its blocks have no outputs exce
 - `chart.Line`: `Double` in, a line keyed by the id of the block, titled `Conf.Title` (the id
   when empty). Over the prices, or in the linked pane. A point is added when the value
   changes, NaN draws nothing.
-- `chart.Curve`: `Array[Point]` in, a whole line of the moment (`robot.Curve`):
+- `chart.Curve`: `[]Point` in, a whole line of the moment (`robot.Curve`):
   `Conf.Points` values (512) evenly in time over the series, each the price of the last point
   not later. Over the prices at their times, or in the linked pane across its whole width (the
   curves of a pane lie by their times from the earliest start to the latest end). In a pane
   with a spectrum the curves are fitted together to the height of the pane (the legend tells
   the prices), as Minimax draws its window; without one the pane is in prices with the times
   under it. Drawn again when the series changed.
-- `chart.Spectrum`: `Array[Wave]` in (`Fourier`, `Wavelet`, `Filter`, `Hann`), optional `Pane`
+- `chart.Spectrum`: `[]Wave` in (`Fourier`, `Wavelet`, `Filter`, `Hann`), optional `Pane`
   and `Period` (`Double`, seconds: marked with a dashed line, `transform.Dip` gives one). The
   amplitudes `|Value|` go to `robot.Spectrum` from the longest period to the shortest one on a
   log scale; waves on another grid (the harmonics) are drawn through, 8 levels between two
@@ -403,10 +407,10 @@ The group Chart draws on the chart of the robot; its blocks have no outputs exce
 
 ## Blocks of MA Cross
 
-- `series.Bars`: `Point` in, `Array[Point]` out: the close of a bar is pushed when the first
+- `series.Bars`: `Point` in, `[]Point` out: the close of a bar is pushed when the first
   price of the next bar comes, the time of the point is the start of the bar. `Conf.Timeframe`
   is `chart` (the timeframe of the robot) or `m1` ... `d1`.
-- `average.SMA`: `Array[Point]` in, `Double` out, NaN until `Conf.Period` values came. It
+- `average.SMA`: `[]Point` in, `Double` out, NaN until `Conf.Period` values came. It
   finds the new values by `Array.Pushed()` (all pushes since the array was made or reset; a
   block that only needs to know whether an array changed keeps `Array.Version()`, which
   counts every push, drop and reset and is never reset) and
@@ -744,9 +748,10 @@ The editor in the web UI (`pkg/gui/web/synapse.js`, AntV X6 and dagre in `vendor
   letter or an underscore, then letters, digits and underscores, up to 32, and no two blocks
   share one. The links follow the new name. Each of these changes is one step of Undo.
 - A link has the color of the type it carries (the color of its ports) and a link of a
-  series (`Array`) is thicker. The link under the mouse shows its type on a label; the
-  button Types of the toolbar writes the type on the first link of every output. The legend
-  in the lower left corner names the types of the scheme by their colors.
+  series (`[]Point`) is thicker. The link under the mouse shows its type in a pill beside it;
+  the button Types of the toolbar writes the type beside the links of every output. A pill
+  with no room beside its link stands off it with a leader. The legend in the lower left
+  corner names the types of the scheme by their colors.
 - The toolbar of a scheme has its buttons in groups by what they act on: the palette
   (Blocks), the file (Copy to My Schemes, Save, Load), the last change (Undo, Redo, Delete),
   the chosen block (Rename, Configure), the picture (Arrange, Fit, Types on the Links).
@@ -789,9 +794,9 @@ The editor in the web UI (`pkg/gui/web/synapse.js`, AntV X6 and dagre in `vendor
   its ports show the parameters of its type as T, U (`Sub[T, U]`: `A *T`, `B *U`, `Out T`).
   A link takes the variant that fits all the links of the block: the one it has, else the
   first that fits; the linked outputs keep their types. `Sub` linked from a series becomes
-  `Sub[Array, Double]` (the first variant), a second series on `B` makes it
-  `Sub[Array, Array]`. The title names each parameter without its own parameters; the ports
-  tell the whole type by their colors. A block that lost all its links is open again.
+  `Sub[[]Point, Double]` (the first variant), a second series on `B` makes it
+  `Sub[[]Point, []Point]`. The title names each parameter without its own parameters; the
+  ports tell the whole type by their colors. A block that lost all its links is open again.
 - The section Standard of the Schemes view lists the standard schemes: one opens read-only
   (no moves, links, values, names or saves; the configuration is shown), Copy to My Schemes
   writes it as a scheme of the user, which opens to be changed. A new or copied scheme shows up
@@ -875,5 +880,5 @@ read once a second while the view is shown.
   `Restore` cost the cube of the waves once (19 s for 1024 waves). A faster solve would use
   that the waves on a log grid are copies of one another.
 - Saved schemes with `generic.Accum` show a block that is missing: replace it by `History`.
-- No block takes the last point of a series (`Array[Point]` to `Double`): a restored price is
+- No block takes the last point of a series (`[]Point` to `Double`): a restored price is
   only a curve of the moment (`Curve`), not a line over time (`Line`).
