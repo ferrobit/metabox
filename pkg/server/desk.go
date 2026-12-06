@@ -27,6 +27,7 @@ const (
 
 func addDeskRoutes(mux *http.ServeMux, terminals *desk.Manager) {
 	api := &deskHandler{terminals: terminals}
+	terminals.SetOutput(postOutput)
 	mux.HandleFunc("GET /api/desk/kinds", api.listKinds)
 	mux.HandleFunc("GET /api/desk/robots", api.listRobots)
 	mux.HandleFunc("GET /api/desk/terminals", api.listTerminals)
@@ -328,4 +329,8 @@ func (self *deskHandler) stopRobot(writer http.ResponseWriter, request *http.Req
 	snapshot, err := self.terminals.SetRobotActive(request.PathValue("id"),
 		request.PathValue("robot"), false)
 	writeSnapshot(writer, http.StatusOK, snapshot, err)
+}
+
+func postOutput(level, title, text string) {
+	Post(Message{Target: TargetConsole, Level: level, Title: title, Text: text})
 }

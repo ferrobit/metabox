@@ -90,6 +90,7 @@ func (self Installation) Start(options Options) (*os.Process, error) {
 	}
 	command := self.command(context.Background(), "", self.Terminal, arguments...)
 	command.Dir = self.Folder
+	self.report("run", []byte(strings.Join(command.Args, " ")))
 	if err = command.Start(); err != nil {
 		return nil, fmt.Errorf("failed to start '%v': %w", self.Terminal, err)
 	}
@@ -119,11 +120,15 @@ func (self Installation) WriteConfig(options Options) (string, error) {
 }
 
 func (self Installation) Running() bool {
+	return self.runs(self.Terminal)
+}
+
+func (self Installation) runs(program string) bool {
 	entries, err := os.ReadDir(ProcFolder)
-	if err != nil {
+	if err != nil || program == "" {
 		return false
 	}
-	names := []string{pathKey(self.Terminal), strings.ToLower(self.WindowsPath(self.Terminal))}
+	names := []string{pathKey(program), strings.ToLower(self.WindowsPath(program))}
 	for _, entry := range entries {
 		path := filepath.Join(ProcFolder, entry.Name(), "cmdline")
 		if data, err := os.ReadFile(path); err == nil && len(data) != 0 &&

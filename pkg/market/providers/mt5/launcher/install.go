@@ -18,6 +18,13 @@ import (
 const (
 	SourceFolder   = "metabox"
 	CompileTimeout = 5 * time.Minute
+	EditorSettle   = 30 * time.Second
+	SettlePause    = 250 * time.Millisecond
+	ScreenAuto     = "auto"
+	ScreenReal     = "real"
+	ScreenVirtual  = "virtual"
+	MaxOutputLines = 3
+	MaxReportLines = 60
 )
 
 var sourceExtensions = []string{".mq5", ".mqh"}
@@ -93,6 +100,19 @@ func DefaultScreen() string {
 	return Xvfb
 }
 
+// NOTE: ScreenOf gives the screen of MetaEditor for a choice of the settings: `real` is the screen
+// NOTE: of the session, `virtual` is Xvfb, `auto` takes Xvfb only where there is no screen.
+func ScreenOf(choice string) string {
+	switch choice {
+	case ScreenReal:
+		return ""
+	case ScreenVirtual:
+		return Xvfb
+	default:
+		return DefaultScreen()
+	}
+}
+
 func (self Installation) Install(sources string) ([]string, bool, error) {
 	return self.install(os.DirFS(sources), sources)
 }
@@ -142,34 +162,105 @@ func (self Installation) Compiled(programs []string) bool {
 	return true
 }
 
+// NOTE: Compile runs MetaEditor once more when it ends without a log: a MetaEditor that LiveUpdate
+// NOTE: has just replaced may finish its own update on the first start and exit.
 func (self Installation) Compile(program string) ([]string, error) {
 	if self.Editor == "" {
 		return nil, fmt.Errorf("no %v in '%v'", EditorName, self.Folder)
 	}
+	warnings, again, err := self.compile(program)
+	if again {
+		warnings, _, err = self.compile(program)
+	}
+	return warnings, err
+}
+
+func (self Installation) compile(program string) ([]string, bool, error) {
 	name := strings.TrimSuffix(program, filepath.Ext(program))
 	log, binary := name+".log", name+".ex5"
 	for _, path := range []string{log, binary} {
 		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return nil, fmt.Errorf("failed to remove '%v': %w", path, err)
+			return nil, false, fmt.Errorf("failed to remove '%v': %w", path, err)
 		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), CompileTimeout)
 	defer cancel()
 	root := self.WindowsPath(self.MQL5())
-	command := self.command(ctx, self.Screen, self.Editor, "/compile:"+self.WindowsPath(program),
-		"/include:"+root, "/log")
+	arguments := []string{"/compile:" + self.WindowsPath(program), "/include:" + root, "/log"}
+	if self.Portable {
+		arguments = append(arguments, "/portable")
+	}
+	command := self.command(ctx, self.Screen, self.Editor, arguments...)
+	self.report("run", []byte(strings.Join(command.Args, " ")))
 	var exitError *exec.ExitError
 	// NOTE: MetaEditor exits with the number of compiled files; the log tells the result.
-	if output, err := command.CombinedOutput(); ctx.Err() != nil {
-		return nil, fmt.Errorf("MetaEditor did not finish in %v", CompileTimeout)
+	output, err := command.CombinedOutput()
+	self.report(EditorName, output)
+	if ctx.Err() != nil {
+		return nil, false, fmt.Errorf("MetaEditor did not finish in %v", CompileTimeout)
 	} else if err != nil && !errors.As(err, &exitError) {
-		return nil, fmt.Errorf("failed to run MetaEditor '%v': %w", self.Editor, err)
-	} else if data, err := os.ReadFile(log); err != nil {
-		return nil, fmt.Errorf("MetaEditor wrote no log (%v): %w",
-			strings.TrimSpace(string(output)), err)
-	} else {
-		return checkLog(decodeText(data), root+`\`, filepath.Base(program), binary)
+		return nil, false, fmt.Errorf("failed to run MetaEditor '%v': %w", self.Editor, err)
 	}
+	code := command.ProcessState.ExitCode()
+	self.report(EditorName, []byte(fmt.Sprintf("exit code %v", code)))
+	if data, err := self.settle(log); err != nil {
+		return nil, true, fmt.Errorf("MetaEditor wrote no log (exit code %v, %v): %w", code,
+			cleanOutput(output), err)
+	} else {
+		text := decodeText(data)
+		self.report(filepath.Base(log), []byte(text))
+		warnings, err := checkLog(text, root+`\`, filepath.Base(program), binary)
+		return warnings, false, err
+	}
+}
+
+// NOTE: report gives the lines of a text to Output with a name before each, the last
+// NOTE: MaxReportLines of them.
+func (self Installation) report(name string, text []byte) {
+	if self.Output == nil {
+		return
+	}
+	var lines []string
+	for line := range strings.SplitSeq(string(text), "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			lines = append(lines, line)
+		}
+	}
+	if count := len(lines); count > MaxReportLines {
+		self.Output(fmt.Sprintf("%v: %v lines more before these", name, count-MaxReportLines))
+		lines = lines[count-MaxReportLines:]
+	}
+	for _, line := range lines {
+		self.Output(name + ": " + line)
+	}
+}
+
+// NOTE: settle reads the log of MetaEditor, after a MetaEditor of this terminal that still runs
+// NOTE: (one started again by itself) has ended, at most for EditorSettle.
+func (self Installation) settle(log string) ([]byte, error) {
+	for deadline := time.Now().Add(EditorSettle); !isFile(log) && self.runs(self.Editor) &&
+		time.Now().Before(deadline); {
+		time.Sleep(SettlePause)
+	}
+	return os.ReadFile(log)
+}
+
+// NOTE: cleanOutput keeps the last lines MetaEditor printed, without the warnings of Mesa and the
+// NOTE: debug lines of Wine about the video card.
+func cleanOutput(output []byte) string {
+	var lines []string
+	for line := range strings.SplitSeq(string(output), "\n") {
+		if line = strings.TrimSpace(line); line == "" || strings.Contains(line, "MESA") ||
+			strings.Contains(line, ":fixme:") || strings.Contains(line, ":err:") ||
+			strings.Contains(line, ":warn:") {
+			continue
+		}
+		lines = append(lines, line)
+	}
+	if len(lines) == 0 {
+		return "no output"
+	}
+	return "output: " + strings.Join(lines[max(0, len(lines)-MaxOutputLines):], "; ")
 }
 
 func (self Installation) MQL5() string {

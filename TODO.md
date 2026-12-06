@@ -25,6 +25,9 @@ Settings; a separate connector script.
 - [x] Data folder of a terminal: the one with the newest journal (`logs/*.log`). Under Wine the
       terminal in Program Files keeps its data there, AppData has only updates, and LiveUpdate
       starts it again with `/portable`: the connector was compiled into AppData, "not found".
+- [x] MetaEditor: `/portable` for a terminal with its data in its folder, one more run when it
+      wrote no log; the screen of MetaEditor in Settings → MetaTrader (Auto, This screen,
+      Virtual); the details of a start and the journal of the terminal go to Output.
 - [ ] Not checked on a live terminal: the user's MetaTrader 5 in `~/.wine`.
 - [ ] Remark: robots, orders and positions on a MetaTrader terminal are not there yet.
 - [ ] Remark: `CopyRates` is not in the bridge: long candles are made of at most 262144 ticks.

@@ -2052,6 +2052,9 @@ const scenes = [
       page.locator('.settings-status', { hasText: 'Found 2 terminals' }).waitFor()) },
   { group: 'Settings', name: 'settings-metatrader', title: 'Settings: MetaTrader ports, search paths, connector',
     size: TALL, run: steps(settings('metatrader'), (page) => page.locator('.settings-paths').waitFor()) },
+  { group: 'Settings', name: 'settings-metatrader-connector', title: 'Settings: MetaTrader connector and screen',
+    run: steps(settings('metatrader'), (page) => page.locator('.settings-row', { hasText: 'MetaEditor Screen' })
+      .scrollIntoViewIfNeeded()) },
   { group: 'Settings', name: 'settings-database', title: 'Settings: database', run: settings('database') },
   { group: 'Settings', name: 'settings-database-running', title: 'Settings: benchmark is running',
     mock: { 'GET /api/database/benchmark$': mock.benchmarkStatus('running') }, run: async (page) => {

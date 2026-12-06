@@ -32,7 +32,11 @@ type Manager struct {
 	keeping    sync.WaitGroup
 	log        log.Logger
 	notices    []string
+	output     OutputFunc
 }
+
+// NOTE: OutputFunc writes a line to the Output of the window: the level, who says it, the text.
+type OutputFunc func(level, title, text string)
 
 type entry struct {
 	settings Settings
@@ -68,7 +72,7 @@ func NewManager(library Library, directory string) (*Manager, error) {
 		return nil, errors.New("desk.NewManager failed: unexpected <nil> library")
 	}
 	result := &Manager{library: library, magic: FirstMagic, log: log.NilLogger{},
-		directory: directory, metatrader: config.DefaultMetaTrader()}
+		directory: directory, metatrader: config.DefaultMetaTrader(), output: NilOutputFunc}
 	if directory == "" {
 		return result, nil
 	}
@@ -86,6 +90,25 @@ func NewManager(library Library, directory string) (*Manager, error) {
 	result.keeping.Add(1)
 	go result.keep(result.done)
 	return result, nil
+}
+
+func NilOutputFunc(level, title, text string) {
+}
+
+// NOTE: SetOutput sends the journal lines of the MetaTrader terminals and the details of their
+// NOTE: starts to Output.
+func (self *Manager) SetOutput(output OutputFunc) {
+	if output == nil {
+		output = NilOutputFunc
+	}
+	self.mutex.Lock()
+	defer self.mutex.Unlock()
+	self.output = output
+	for _, entry := range self.entries {
+		if entry.live != nil {
+			entry.live.setOutput(output)
+		}
+	}
 }
 
 // NOTE: SetLog also writes what went wrong while the saved terminals were loaded.

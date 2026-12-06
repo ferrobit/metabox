@@ -661,7 +661,7 @@ const MT5_DESCRIPTIONS = { EURUSD: 'Euro vs US Dollar', GBPUSD: 'Great Britain P
 const MT5_HOME = '/home/user/.wine/drive_c/Program Files';
 const METATRADER = { firstPort: 8900, lastPort: 8999, paths: ['$WINEPREFIX', '~/.wine', '~/.wine*', '~/.mt5',
   '~/.local/share/bottles/bottles/*', '~/.PlayOnLinux/wineprefix/*', '~/Games/*'], symbol: 'EURUSD',
-timerMs: 250, wine: 'wine' };
+timerMs: 250, wine: 'wine', screen: 'auto' };
 const SETTINGS_METATRADER = { metatrader: METATRADER, defaults: METATRADER };
 
 function metatraderTerminals() {

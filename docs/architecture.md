@@ -270,12 +270,18 @@ connector expert `metabox\connector`. It has its own UDP port; the server listen
   connector in that terminal with `InpServer` and `InpServerPort`.
 - Settings: `metatrader.toml` in the folder of the settings (`config.MetaTrader`): the range of
   ports (8900-8999 by default, the web server is on 8800), the search paths, the start symbol
-  (EURUSD), the timer of the connector (250 ms) and the Wine program.
+  (EURUSD), the timer of the connector (250 ms), the Wine program and the screen of MetaEditor
+  (`auto`: Xvfb only without a desktop, `real`, `virtual`).
 - Start: a terminal with a path is started like `cmd/mt5run` does: the sources are installed
   into its data folder, MetaEditor compiles the connector when they changed, and
   `terminal64.exe /config:` starts it on the start symbol, M1. The port goes in as an input of the
   `.set` file (`InpServerPort`); the expert sends from any port and the server learns its address
-  from the first event (`remote.Server` with an empty or IP-only `Terminal`).
+  from the first event (`remote.Server` with an empty or IP-only `Terminal`). MetaEditor gets
+  `/portable` when the terminal keeps its data in its own folder; without a log it is run once
+  more (a MetaEditor just replaced by LiveUpdate may only finish its update).
+- Output: the journal lines of the terminal and the details of a start (data folder, command
+  lines, what MetaEditor printed, its exit code and log) go to the Output panel
+  (`Manager.SetOutput`, a server message to the console).
 - Data: on every tick and timer event the connector reads the account and `SymbolInfoTick` of all
   symbols of the market watch (64 a call); every 10 s it reads the list of symbols and their specs
   again. A chart of a symbol of the terminal reads its ticks through `CopyTicks`; candles are made

@@ -53,6 +53,7 @@ type MetaTrader struct {
 	note      uint64
 	ticks     uint64
 	time      int64
+	output    OutputFunc
 }
 
 type liveHandler struct {
@@ -215,7 +216,7 @@ func (self *Manager) addLive(settings Settings) (*entry, error) {
 	if err != nil {
 		return nil, err
 	}
-	live := makeMetaTrader(normalized, self.metatrader)
+	live := makeMetaTrader(normalized, self.metatrader, self.output)
 	if !normalized.Paused {
 		if err = live.Start(true); err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrInvalid, err)
@@ -251,7 +252,7 @@ func (self *Manager) updateLive(item *entry, settings Settings) error {
 // NOTE: loadLive only opens the port of a terminal that was connected: the terminal itself
 // NOTE: starts by a request, not by a start of metabox.
 func (self *Manager) loadLive(settings Settings) *entry {
-	live := makeMetaTrader(settings, self.metatrader)
+	live := makeMetaTrader(settings, self.metatrader, self.output)
 	if !settings.Paused {
 		_ = live.Start(false)
 	}
@@ -303,9 +304,10 @@ func (self *Manager) importName(installation launcher.Installation) string {
 	return result
 }
 
-func makeMetaTrader(settings Settings, options config.MetaTrader) *MetaTrader {
+func makeMetaTrader(settings Settings, options config.MetaTrader, output OutputFunc) *MetaTrader {
 	return &MetaTrader{settings: cloneSettings(settings), options: options,
-		requests: make(chan *historyRequest, HistoryQueue), symbols: []SymbolRecord{}}
+		requests: make(chan *historyRequest, HistoryQueue), symbols: []SymbolRecord{},
+		output: output}
 }
 
 func (self *MetaTrader) Settings() Settings {
@@ -599,7 +601,12 @@ func (self *MetaTrader) internalLaunch() error {
 	} else if installation.Prefix != "" && options.Wine != "" {
 		installation.Wine = options.Wine
 	}
-	if installation.Screen = launcher.DefaultScreen(); installation.Running() {
+	installation.Output = func(text string) {
+		self.say(robots.LevelInfo, text)
+	}
+	self.say(robots.LevelInfo, fmt.Sprintf("terminal %v, data folder %v", installation.Terminal,
+		installation.Data))
+	if installation.Screen = launcher.ScreenOf(options.Screen); installation.Running() {
 		self.record(robots.LevelWarning, fmt.Sprintf("%v already runs: the connector of metabox "+
 			"must be on a chart, expert %v with input InpServerPort=%v", launcher.TerminalName,
 			mql5.Connector, settings.Port))
@@ -667,6 +674,8 @@ func (self *MetaTrader) record(level robots.Level, text string) {
 	self.write(level, text)
 }
 
+// NOTE: write puts a line into the journal of the terminal and into Output; say puts it into
+// NOTE: Output alone (the details of a start: MetaEditor, its log, command lines).
 func (self *MetaTrader) write(level robots.Level, text string) {
 	if len(self.journal) >= 2*LiveJournalLimit {
 		self.journal = self.journal[:copy(self.journal, self.journal[LiveJournalLimit:])]
@@ -674,6 +683,20 @@ func (self *MetaTrader) write(level robots.Level, text string) {
 	self.note++
 	self.journal = append(self.journal, JournalRecord{ID: self.note, Time: time.Now().UnixMilli(),
 		Source: self.settings.Name, Level: string(level), Text: text})
+	self.output(string(level), self.settings.Name, text)
+}
+
+func (self *MetaTrader) say(level robots.Level, text string) {
+	self.mutex.Lock()
+	output, name := self.output, self.settings.Name
+	self.mutex.Unlock()
+	output(string(level), name, text)
+}
+
+func (self *MetaTrader) setOutput(output OutputFunc) {
+	self.mutex.Lock()
+	defer self.mutex.Unlock()
+	self.output = output
 }
 
 func (self *MetaTrader) watch(now time.Time) {

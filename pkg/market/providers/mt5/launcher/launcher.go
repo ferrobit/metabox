@@ -25,6 +25,7 @@ type Installation struct {
 	Data     string
 	Screen   string
 	Portable bool
+	Output   func(text string)
 }
 
 type System struct {

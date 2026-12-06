@@ -14,7 +14,8 @@ import (
 
 // NOTE: MetaTrader holds the settings of the real MetaTrader 5 terminals: the UDP ports metabox
 // NOTE: gives them one by one, the folders where the system import looks for terminal64.exe, the
-// NOTE: symbol the connector expert is started on, its timer and the Wine program.
+// NOTE: symbol the connector expert is started on, its timer, the Wine program and the screen of
+// NOTE: MetaEditor (auto: Xvfb only where there is no screen, real, virtual).
 type MetaTrader struct {
 	FirstPort int      `toml:"first_port" json:"firstPort"`
 	LastPort  int      `toml:"last_port" json:"lastPort"`
@@ -22,6 +23,7 @@ type MetaTrader struct {
 	Symbol    string   `toml:"symbol" json:"symbol"`
 	Timer     int      `toml:"timer_ms" json:"timerMs"`
 	Wine      string   `toml:"wine" json:"wine"`
+	Screen    string   `toml:"screen" json:"screen"`
 }
 
 const (
@@ -42,7 +44,7 @@ const (
 func DefaultMetaTrader() MetaTrader {
 	return MetaTrader{FirstPort: DefaultFirstPort, LastPort: DefaultLastPort,
 		Paths: launcher.DefaultPaths(), Symbol: DefaultSymbol, Timer: DefaultTimer,
-		Wine: launcher.DefaultWine}
+		Wine: launcher.DefaultWine, Screen: launcher.ScreenAuto}
 }
 
 func LoadMetaTrader(directory string) (MetaTrader, error) {
@@ -78,6 +80,9 @@ func SaveMetaTrader(directory string, metatrader MetaTrader) error {
 func (self MetaTrader) Normalize() (MetaTrader, error) {
 	result := self
 	result.Symbol, result.Wine = strings.TrimSpace(self.Symbol), strings.TrimSpace(self.Wine)
+	if result.Screen = strings.TrimSpace(self.Screen); result.Screen == "" {
+		result.Screen = launcher.ScreenAuto
+	}
 	result.Paths = make([]string, 0, len(self.Paths))
 	for _, path := range self.Paths {
 		if path = strings.TrimSpace(path); path != "" && !slices.Contains(result.Paths, path) {
@@ -105,6 +110,9 @@ func (self MetaTrader) Normalize() (MetaTrader, error) {
 		return MetaTrader{}, fmt.Errorf("timer (%v ms) is out of range", result.Timer)
 	case len(result.Wine) > MaxPathLength:
 		return MetaTrader{}, fmt.Errorf("wine program is longer than %v bytes", MaxPathLength)
+	case !slices.Contains([]string{launcher.ScreenAuto, launcher.ScreenReal, launcher.ScreenVirtual},
+		result.Screen):
+		return MetaTrader{}, fmt.Errorf("invalid screen of MetaEditor '%v'", result.Screen)
 	}
 	return result, nil
 }

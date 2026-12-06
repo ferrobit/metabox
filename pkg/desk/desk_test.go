@@ -194,6 +194,18 @@ func requireSameState(t *testing.T, expected, actual Snapshot) {
 	require.Equal(t, expected.Robots, actual.Robots)
 }
 
+func drainLines(lines chan string) []string {
+	var result []string
+	for {
+		select {
+		case line := <-lines:
+			result = append(result, line)
+		default:
+			return result
+		}
+	}
+}
+
 func journalHas(snapshot Snapshot, text string) bool {
 	for _, record := range snapshot.Journal {
 		if strings.Contains(record.Text, text) {
@@ -1936,6 +1948,13 @@ func TestManager_MetaTrader(t *testing.T) {
 	directory := t.TempDir()
 	manager := makeLiveManager(t, directory)
 	require.FileExists(t, filepath.Join(directory, "metatrader.toml"))
+	lines := make(chan string, 256)
+	manager.SetOutput(func(level, title, text string) {
+		select {
+		case lines <- level + " " + title + ": " + text:
+		default:
+		}
+	})
 	snapshot, err := manager.Add(Settings{Kind: KindMetaTrader, Name: "Remote",
 		Address: "::ffff:127.0.0.1"})
 	require.NoError(t, err)
@@ -1960,6 +1979,10 @@ func TestManager_MetaTrader(t *testing.T) {
 	require.Equal(t, "USD", snapshot.Symbols[0].Profit)
 	require.Equal(t, uint64(1), snapshot.Symbols[1].Ticks)
 	require.True(t, journalHas(snapshot, "connector connected from"))
+	require.True(t, slices.ContainsFunc(drainLines(lines), func(line string) bool {
+		return strings.HasPrefix(line, "info Remote: connector connected from")
+	}))
+	manager.SetOutput(nil)
 	require.NoError(t, target.Tick("GBPUSD", &types.MqlTick{Time: 1735725700,
 		TimeMsc: 1735725700000, Bid: 1.2705, Ask: 1.2707}))
 	driver.OnTimer()

@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -62,13 +63,49 @@ func TestCompile_Errors(t *testing.T) {
 	{
 		t.Setenv("LAUNCHER_FAKE", "nolog")
 		_, err := installation.Compile(programs[0])
-		require.ErrorContains(t, err, "wrote no log (no log here)")
+		require.ErrorContains(t, err, "wrote no log (exit code 0, output: no log here)")
 	}
 	{
 		installation.Wine = filepath.Join(t.TempDir(), "wine")
 		_, err := installation.Compile(programs[0])
 		require.ErrorContains(t, err, "failed to run MetaEditor")
 	}
+}
+
+func TestCompile_Again(t *testing.T) {
+	installation, programs := installFake(t)
+	var lines []string
+	installation.Output = func(text string) {
+		lines = append(lines, text)
+	}
+	t.Setenv("LAUNCHER_FAKE", "again")
+	warnings, err := installation.Compile(programs[0])
+	require.NoError(t, err)
+	require.Empty(t, warnings)
+	require.True(t, installation.Compiled(programs[:1]))
+	require.Contains(t, lines, EditorName+": updating")
+	require.Contains(t, lines, EditorName+": exit code 0")
+	require.Contains(t, lines, "remote.log: Result: 0 errors, 0 warnings")
+	require.True(t, slices.ContainsFunc(lines, func(line string) bool {
+		return strings.HasPrefix(line, "run: ") && strings.Contains(line, "/compile:")
+	}))
+	arguments, err := os.ReadFile(strings.TrimSuffix(programs[0], ".mq5") + ".args")
+	require.NoError(t, err)
+	require.NotContains(t, string(arguments), "/portable")
+	installation.Portable = true
+	t.Setenv("LAUNCHER_FAKE", "ok")
+	_, err = installation.Compile(programs[0])
+	require.NoError(t, err)
+	arguments, err = os.ReadFile(strings.TrimSuffix(programs[0], ".mq5") + ".args")
+	require.NoError(t, err)
+	require.Contains(t, string(arguments), "/portable")
+}
+
+func TestCleanOutput_Lines(t *testing.T) {
+	require.Equal(t, "no output", cleanOutput(nil))
+	require.Equal(t, "no output", cleanOutput([]byte("MESA-EGL: warning: pci id\n"+
+		"0024:fixme:ntdll:x\n0024:err:winediag:y\n0024:warn:z\n\n")))
+	require.Equal(t, "output: b; c; d", cleanOutput([]byte("a\nMESA: x\nb\nc\r\nd\n")))
 }
 
 func TestCompile_Native(t *testing.T) {
@@ -385,6 +422,21 @@ func TestRunsTerminal_Forms(t *testing.T) {
 	require.False(t, runsTerminal([]byte("/usr/bin/wine\x00"), names))
 }
 
+func TestReport_Lines(t *testing.T) {
+	var lines []string
+	installation := Installation{}
+	installation.report("none", []byte("a"))
+	installation.Output = func(text string) {
+		lines = append(lines, text)
+	}
+	installation.report("log", []byte("a\r\n\n b \n"))
+	require.Equal(t, []string{"log: a", "log: b"}, lines)
+	lines = nil
+	installation.report("long", []byte(strings.Repeat("x\n", MaxReportLines+5)))
+	require.Len(t, lines, MaxReportLines+1)
+	require.Equal(t, "long: 5 lines more before these", lines[0])
+}
+
 func TestScan_Folders(t *testing.T) {
 	home := t.TempDir()
 	wine := filepath.Join(home, ".wine")
@@ -433,6 +485,14 @@ func TestScan_Folders(t *testing.T) {
 			Terminal: filepath.Join(native, TerminalName),
 			Editor:   filepath.Join(native, EditorName)}}, installations)
 	}
+}
+
+func TestScreenOf_Choices(t *testing.T) {
+	require.Equal(t, "", ScreenOf(ScreenReal))
+	require.Equal(t, Xvfb, ScreenOf(ScreenVirtual))
+	t.Setenv("DISPLAY", ":0")
+	require.Equal(t, "", ScreenOf(ScreenAuto))
+	require.Equal(t, "", ScreenOf(""))
 }
 
 func TestStart_Config(t *testing.T) {
@@ -544,7 +604,12 @@ func fakeProgram(mode string, arguments []string) int {
 	}
 	for _, argument := range arguments {
 		if path, ok := strings.CutPrefix(argument, "/compile:"); ok {
-			return fakeCompile(mode, hostPath(prefix, path), root)
+			path = hostPath(prefix, path)
+			if err := os.WriteFile(strings.TrimSuffix(path, filepath.Ext(path))+".args",
+				[]byte(strings.Join(arguments, "\n")), 0o644); err != nil {
+				return 1
+			}
+			return fakeCompile(mode, path, root)
 		} else if path, ok := strings.CutPrefix(argument, "/config:"); ok {
 			config := hostPath(prefix, path)
 			if err := os.WriteFile(config+".args", []byte(strings.Join(arguments, "\n")),
@@ -562,6 +627,16 @@ func fakeCompile(mode, program, root string) int {
 		"warning": root + `\Experts\metabox\remote.mq5(3,1) : warning 31: unused variable`,
 		"error":   root + `\Experts\metabox\remote.mq5(4,2) : error 149: unexpected token`,
 		"noex5":   "Result: 1 errors, 0 warnings"}
+	if mode == "again" {
+		if !isFile(name + ".again") {
+			os.Stdout.WriteString("MESA-EGL: warning\nupdating\n")
+			if err := os.WriteFile(name+".again", nil, 0o644); err != nil {
+				return 1
+			}
+			return 0
+		}
+		mode = "ok"
+	}
 	if mode == "nolog" {
 		os.Stdout.WriteString("no log here\n")
 		return 0

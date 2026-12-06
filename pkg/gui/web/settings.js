@@ -1872,6 +1872,8 @@ function buildMetaTraderSettings(page) {
   });
 }
 
+const METATRADER_SCREENS = [["auto", "Auto"], ["real", "This screen"], ["virtual", "Virtual (Xvfb)"]];
+
 function metaTraderForm(value, onChange) {
   const first = settingsNumber(value.firstPort, 1024, 65535);
   const last = settingsNumber(value.lastPort, 1024, 65535);
@@ -1891,6 +1893,7 @@ function metaTraderForm(value, onChange) {
   wine.type = "text";
   wine.spellcheck = false;
   wine.placeholder = "wine";
+  const screen = settingsSelect(METATRADER_SCREENS, value.screen || "auto", () => onChange());
   for (const control of [first, last, paths, symbol, timer, wine]) {
     control.addEventListener("change", onChange);
   }
@@ -1902,6 +1905,7 @@ function metaTraderForm(value, onChange) {
     symbol.value = next.symbol;
     timer.value = next.timerMs;
     wine.value = next.wine;
+    screen.value = next.screen || "auto";
   };
   set(value);
   const pathsRow = settingsRow("Search Paths", "Folders where Import from System looks for terminal64.exe, one per " +
@@ -1916,7 +1920,10 @@ function metaTraderForm(value, onChange) {
     connector: [settingsRow("Start Symbol", "The chart the connector expert is started on.", symbol),
       settingsRow("Timer, ms", "How often the connector reads quotes when no tick comes. 0 means on ticks only.",
         timer),
-      settingsRow("Wine Program", "Starts terminals of Wine prefixes on Linux. Not used on Windows.", wine)],
+      settingsRow("Wine Program", "Starts terminals of Wine prefixes on Linux. Not used on Windows.", wine),
+      settingsRow("MetaEditor Screen", "Where MetaEditor compiles the connector. Auto takes a virtual screen " +
+        "(Xvfb) only on a computer without a desktop, such as a server. The terminal always runs on this screen.",
+        screen)],
     read() {
       return {
         firstPort: Math.round(Number(first.value) || 0),
@@ -1925,6 +1932,7 @@ function metaTraderForm(value, onChange) {
         symbol: symbol.value.trim(),
         timerMs: Math.round(Number(timer.value) || 0),
         wine: wine.value.trim(),
+        screen: screen.value,
       };
     },
     set,
