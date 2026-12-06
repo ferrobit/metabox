@@ -823,6 +823,11 @@ dialog.scheme-problems-dialog {
   stroke-width: 1;
 }
 
+.scheme-link-label-tail {
+  fill: none;
+  stroke-width: 1;
+}
+
 .scheme-link-label {
   fill: var(--text);
   font-family: var(--font);

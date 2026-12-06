@@ -985,6 +985,76 @@ const schemeRoutes = (spread) => async (page) => {
     throw new Error(problems.join('; '));
   }
 };
+// NOTE: The type of a link stands beside the link (SchemeView.relabel): its pill lies on no link, on no block with
+// the texts under it and on no other pill, and it touches a link of its own output or has a leader to it.
+const schemeLabels = (count) => async (page) => {
+  const problems = await page.evaluate((count) => {
+    const view = views.get(dock.activePanel.id);
+    const graph = view.graph;
+    const local = (rect) => {
+      const first = graph.clientToLocal(rect.left, rect.top);
+      const second = graph.clientToLocal(rect.right, rect.bottom);
+      return { left: first.x, top: first.y, right: second.x, bottom: second.y };
+    };
+    const name = (edge) => `${edge.getSourceCell().getData().id}.${edge.getSourcePortId().slice(4)}->` +
+      `${edge.getTargetCell().getData().id}.${edge.getTargetPortId().slice(3)}`;
+    const links = graph.getEdges().filter((edge) => edge.getTargetCellId()).map((edge) => {
+      const cell = graph.findViewByCell(edge);
+      return { name: name(edge), net: `${edge.getSourceCellId()}/${edge.getSourcePortId()}`,
+        points: [cell.sourceAnchor, ...cell.routePoints, cell.targetAnchor] };
+    });
+    const blocks = graph.getNodes().map((node) => ({ name: `block ${node.getData().id}`,
+      box: local(graph.findViewByCell(node).container.querySelector('.scheme-block-body').getBoundingClientRect()) }));
+    for (const item of view.surface.querySelectorAll('.x6-node text')) {
+      if (item.textContent && item.getBoundingClientRect().width > 0) {
+        blocks.push({ name: `text ${item.textContent}`, box: local(item.getBoundingClientRect()) });
+      }
+    }
+    const labels = [...view.surface.querySelectorAll('.x6-edge-label')].map((item) => {
+      const edge = graph.findViewByElem(item).cell;
+      const tail = item.querySelector('.scheme-link-label-tail');
+      return { text: item.textContent, link: name(edge), net: `${edge.getSourceCellId()}/${edge.getSourcePortId()}`,
+        box: local(item.querySelector('.scheme-link-label-box').getBoundingClientRect()),
+        tail: !!tail && tail.getBoundingClientRect().width + tail.getBoundingClientRect().height > 2 };
+    });
+    const gap = (box, a, b) => Math.hypot(
+      Math.max(0, box.left - Math.max(a.x, b.x), Math.min(a.x, b.x) - box.right),
+      Math.max(0, box.top - Math.max(a.y, b.y), Math.min(a.y, b.y) - box.bottom));
+    const meet = (one, other) => one.left < other.right && other.left < one.right && one.top < other.bottom &&
+      other.top < one.bottom;
+    const result = [];
+    if (count !== undefined && labels.length !== count) {
+      result.push(`${labels.length} labels, not ${count}`);
+    }
+    labels.forEach((label, index) => {
+      const what = `the label ${label.text} of ${label.link}`;
+      let near = Infinity;
+      for (const link of links) {
+        for (let i = 1; i < link.points.length; i++) {
+          const distance = gap(label.box, link.points[i - 1], link.points[i]);
+          if (distance < 2) {
+            result.push(`${what} lies on the link ${link.name}`);
+          } else if (link.net === label.net) {
+            near = Math.min(near, distance);
+          }
+        }
+      }
+      if (near > 8 && !label.tail) {
+        result.push(`${what} is ${Math.round(near)} px off its link and has no leader`);
+      }
+      for (const block of blocks.filter((item) => meet(label.box, item.box))) {
+        result.push(`${what} lies on the ${block.name}`);
+      }
+      for (const other of labels.slice(index + 1).filter((item) => meet(label.box, item.box))) {
+        result.push(`${what} lies on the label of ${other.link}`);
+      }
+    });
+    return [...new Set(result)];
+  }, count);
+  if (problems.length) {
+    throw new Error(problems.join('; '));
+  }
+};
 const schemeArrange = async (page) => {
   await page.locator('.scheme-view .text-button', { hasText: 'Arrange' }).click();
   await page.waitForTimeout(LAYOUT_PAUSE);
@@ -2699,13 +2769,31 @@ const scenes = [
   { group: 'Scheme', name: 'scheme-hint-standard', title: 'Standard scheme: the hints tell that it is read-only',
     run: steps(maCross, restPart('trade', '.scheme-block-head'), hintShown('trade · Trade · trade.Trade',
       'A standard scheme is read-only')) },
-  { group: 'Scheme', name: 'scheme-link-types', title: 'Settings, Schemes: the type is written on the links',
+  { group: 'Scheme', name: 'scheme-link-types', title: 'Settings, Schemes: the type is written beside the links',
     storage: SCHEME_LABELS, run: steps(minimax, keysExpect(() => [...document.querySelectorAll(
       '.scheme-view .scheme-surface .scheme-link-label')].map((item) => item.textContent).join() ===
       'Point,Point,Array[Point],Array[Wave]' && document.querySelector('.scheme-view .view-toolbar ' +
       'button[aria-pressed]').getAttribute('aria-pressed') === 'true',
-    'one label per output and the button of the toolbar is pressed')) },
-  { group: 'Scheme', name: 'scheme-link-types-button', title: 'The button Types of the toolbar writes the types on the links',
+    'one label per output and the button of the toolbar is pressed'), schemeLabels(4)) },
+  { group: 'Scheme', name: 'scheme-link-types-beside',
+    title: 'Types on the links of the test scheme Wavelet Filter: every type stands beside its link, not on it',
+    storage: SCHEME_LABELS, run: steps(side('schemes'), standard('Wavelet Filter'), schemeLabels(6)) },
+  { group: 'Scheme', name: 'scheme-link-types-crowded',
+    title: 'Types on the links of MA Cross: a type with no room beside its link stands off it with a leader',
+    storage: SCHEME_LABELS, run: steps(maCross, schemeLabels()) },
+  { group: 'Scheme', name: 'scheme-link-types-large',
+    title: 'Types on the links of the test scheme Noise Peaks: one type per output, none on a link or a block',
+    storage: SCHEME_LABELS, run: steps(side('schemes'), standard('Noise Peaks'), schemeLabels()) },
+  { group: 'Scheme', name: 'scheme-link-types-moved',
+    title: 'A block moved next to its neighbour: the types of the links find a new place beside them',
+    storage: SCHEME_LABELS, run: steps(minimax, async (page) => {
+      const from = await schemePart(page, 'fourier1', '.scheme-block-head');
+      await mouseDrag(page, from, { x: from.x + 60, y: from.y + 40 });
+    }, schemeLabels(4)) },
+  { group: 'Scheme', name: 'scheme-link-type-hover',
+    title: 'The type of the link under the mouse stands beside the link, not under the mouse',
+    run: steps(minimax, restLink('ask1', 'history2'), schemeLabels(1)) },
+  { group: 'Scheme', name: 'scheme-link-types-button', title: 'The button Types of the toolbar writes the types beside the links',
     run: steps(minimax, (page) => page.locator('.scheme-view .view-toolbar button[aria-pressed]').click(),
       wait(LAYOUT_PAUSE), keysExpect(() => document.querySelectorAll('.scheme-view .scheme-surface .scheme-link-label').length === 4 &&
         JSON.parse(localStorage.getItem('metabox.scheme.options')).labels === true,
@@ -2895,6 +2983,10 @@ const scenes = [
     mock: SCHEME_ROBOT, run: steps(emulated, maCross, watchValues({ 'bid:Bid': '1.08436',
       'tick:Tick': '1.08436/1.08441', 'bars:Out': '[1024] 1.08429', 'fast:Out': '1.08431', 'slow:Out': '—',
       'cross:Signal': '0', 'trade:Position': 'buy 0.1 @ 1.08342' })) },
+  { group: 'Scheme', name: 'scheme-watch-types',
+    title: 'Watched robot and the types on the links: a type stands off the values of the outputs',
+    mock: SCHEME_ROBOT, storage: SCHEME_LABELS, run: steps(emulated, maCross, watchValues({ 'bid:Bid': '1.08436',
+      'bars:Out': '[1024] 1.08429', 'trade:Position': 'buy 0.1 @ 1.08342' }), wait(LAYOUT_PAUSE), schemeLabels(7)) },
   { group: 'Scheme', name: 'scheme-standard-behind',
     title: 'Standard scheme opened behind the home page fits the window once shown',
     run: steps(side('blocks'), standardBehind('MA Cross')) },

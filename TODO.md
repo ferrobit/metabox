@@ -6,6 +6,23 @@ The running plan of the current work: every request and every remark found
 on the way goes here first. Done items stay until the next commit, then
 move to the sections below.
 
+### Now: types beside the links of a scheme (2026-12-06)
+
+Asked (2026-12-06 22:13 local): with the types shown, a type lies right on the lines of a
+scheme and looks bad: make footnotes or put it beside.
+
+- [x] `SchemeView.relabel`: the type is a pill beside its link, 6 px off the line: next to the
+      output when all types are shown, next to the middle of the link under the mouse.
+- [x] No room beside the link (a narrow gap between blocks): the pill stands off the link, up to
+      90 px, with a thin leader in the color of the link.
+- [x] A pill lies on no link, no block, no other pill, no value of a watched robot; a moved
+      block and a value that changed its length place the pills again.
+- [x] Checked: 6 new scenes (`scheme-link-types-beside`, `-crowded`, `-large`, `-moved`,
+      `scheme-link-type-hover`, `scheme-watch-types`) with the check `schemeLabels`; all 490
+      scenes.
+- [ ] Remark: a pill never moves along a leader sideways: between two blocks closer than the
+      pill is wide the leader may be 50 px long.
+
 ### Now: copy from the Output panel (2026-12-06)
 
 Asked (2026-12-06 21:17 local): copy in the context menu of Output; later copy in every place

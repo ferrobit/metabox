@@ -77,13 +77,18 @@ const SCHEME_CONST = { width: 84, height: 28 };
 const SCHEME_SHADOW = { name: "dropShadow", args: { dx: 0, dy: 2, blur: 5, color: "#000000", opacity: 0.32 } };
 const SCHEME_LINK_WIDTH = { one: 1.6, many: 2.8 };
 const SCHEME_LEGEND = 10;
+// NOTE: The type of a link is a pill beside the link, `gap` from its middle line; where no room is left beside the
+// link it stands off it, one of `reach` away, with a leader. A pill keeps `clear` from links, blocks and other pills.
+const SCHEME_LABEL = { height: 20, inset: 6, pad: 6, gap: 6, clear: 2, step: 12, tries: 30,
+  reach: [18, 30, 42, 54, 66, 78, 90] };
+const SCHEME_LABEL_BLOCK = { card: 6, compact: 12, top: 3 };
 const SCHEME_OPTIONS_KEY = "metabox.scheme.options";
 const SCHEME_OPTION_DEFAULTS = { labels: false, thick: true, legend: true, shapes: true, shadows: true, hints: true };
 // NOTE: The switches of the scheme editor: [option, label, description]. The page Schemes of Settings is built from
 // this list, so a new switch is one line here.
 const SCHEME_SWITCHES = [
-  ["labels", "Types on the Links", "Every output writes the type of its data on its link. Off: the type shows on " +
-    "the link under the mouse only. The color of a link tells its type either way."],
+  ["labels", "Types on the Links", "Every output writes the type of its data beside its link. Off: the type shows " +
+    "beside the link under the mouse only. The color of a link tells its type either way."],
   ["thick", "Thick Links for Series", "A link that carries a series (Array) is drawn thicker than a link of one " +
     "value."],
   ["legend", "Legend of Types", "The colors of the types of the scheme in its lower left corner."],
@@ -1893,6 +1898,8 @@ function registerSchemeShapes() {
       line: { connection: true, strokeWidth: SCHEME_LINK_WIDTH.one, strokeLinejoin: "round", fill: "none",
         pointerEvents: "none", targetMarker: { name: "block", width: 7, height: 6 } },
     },
+    // NOTE: The label of X6 sizes its box by a text named "label"; the pill of a type has its own size.
+    defaultLabel: { attrs: {}, position: { distance: 0 } },
   }, true);
 }
 
@@ -2176,6 +2183,53 @@ function schemeRoute(vertices, args, view) {
   }
   const x = route === undefined ? (source.x + target.x) / 2 : route;
   return [{ x, y: source.y }, { x, y: target.y }];
+}
+
+// NOTE: The places of a pill beside the run of a link, `reach` from its middle line: on both sides of every straight
+// piece, a step apart along it. `at` is the way from the output to the place, `anchor` the point of the link there.
+function schemeLabelSpots(points, width, height, reach) {
+  const spots = [];
+  let passed = 0;
+  for (let index = 1; index < points.length; index++) {
+    const first = points[index - 1];
+    const second = points[index];
+    const flat = Math.abs(second.y - first.y) < 1;
+    const length = Math.hypot(second.x - first.x, second.y - first.y);
+    if (length >= 1 && (flat || Math.abs(second.x - first.x) < 1)) {
+      const along = (flat ? width : height) / 2 + SCHEME_LABEL.pad;
+      const across = (flat ? height : width) / 2 + reach;
+      const count = length > 2 * along ? Math.floor((length - 2 * along) / SCHEME_LABEL.step) + 1 : 1;
+      for (let step = 0; step < count; step++) {
+        const run = count > 1 || length > 2 * along ? along + step * SCHEME_LABEL.step : length / 2;
+        const anchor = { x: first.x + (second.x - first.x) * run / length,
+          y: first.y + (second.y - first.y) * run / length };
+        for (const side of [-1, 1]) {
+          spots.push({ x: anchor.x + (flat ? 0 : side * across), y: anchor.y + (flat ? side * across : 0), anchor,
+            at: passed + run });
+        }
+      }
+    }
+    passed += length;
+  }
+  return spots;
+}
+
+function schemeLabelMeets(box, left, top, right, bottom) {
+  return left < box.right && box.left < right && top < box.bottom && box.top < bottom;
+}
+
+// NOTE: A place is free when the pill lies on no link, no block and no other pill, and its leader crosses no block,
+// no pill and no link of another output. A block is wider for a pill (`core` is the block itself) than for a leader.
+function schemeLabelFree(spot, width, height, net, lines, boxes) {
+  const clear = SCHEME_LABEL.clear;
+  const pill = { left: spot.x - width / 2 - clear, top: spot.y - height / 2 - clear,
+    right: spot.x + width / 2 + clear, bottom: spot.y + height / 2 + clear };
+  const tail = { left: Math.min(spot.x, spot.anchor.x) - 1, top: Math.min(spot.y, spot.anchor.y) - 1,
+    right: Math.max(spot.x, spot.anchor.x) + 1, bottom: Math.max(spot.y, spot.anchor.y) + 1 };
+  return boxes.every((box) => !schemeLabelMeets(box, pill.left, pill.top, pill.right, pill.bottom) &&
+    !schemeLabelMeets(box.core || box, tail.left, tail.top, tail.right, tail.bottom)) &&
+    lines.every((line) => !schemeLabelMeets(line, pill.left, pill.top, pill.right, pill.bottom) &&
+      (line.net === net || !schemeLabelMeets(line, tail.left, tail.top, tail.right, tail.bottom)));
 }
 
 // NOTE: The straight ends of a link are SCHEME_STUB long, or half of a narrower gap: an input just right of
@@ -2657,7 +2711,7 @@ class SchemeView {
       "Rename the Block in Place", "scheme.rename");
     this.configButton = iconButton("settings", "Configure Block…", () => this.configureSelected());
     this.typesButton = iconButton("tag", "Types on the Links", () => setSchemeOption("labels", !schemeOptions.labels));
-    this.typesButton.title = "Write the type of the data on every link (off: on the link under the mouse only)";
+    this.typesButton.title = "Write the type of the data beside every link (off: beside the link under the mouse)";
     this.typesButton.setAttribute("aria-pressed", String(schemeOptions.labels));
     this.status = element("span", "scheme-status");
     this.watch = element("select", "scheme-watch");
@@ -2710,6 +2764,8 @@ class SchemeView {
     this.mapTimer = 0;
     this.fitLater = false;
     this.routes = { version: 0, planned: -1, lanes: new Map(), frame: 0 };
+    this.labelFrame = 0;
+    this.labelTries = 0;
     this.hovered = null;
     this.zoomOut = iconButton("zoom-out", "Zoom Out (Wheel)", () => this.zoomBy(1 / SCHEME_ZOOM.step));
     this.zoomIn = iconButton("zoom-in", "Zoom In (Wheel)", () => this.zoomBy(SCHEME_ZOOM.step));
@@ -2854,6 +2910,7 @@ class SchemeView {
 
   showValues(state, failure) {
     const values = new Map(((state && state.ports) || []).map((item) => [item.port, item.value]));
+    let moved = false;
     this.values = values;
     for (const node of this.graph.getNodes()) {
       const block = node.getData().id;
@@ -2866,9 +2923,14 @@ class SchemeView {
         const title = values.has(key) ? schemeTip(key, values.get(key)) : "";
         const attrs = (port.attrs && port.attrs.value) || {};
         if ((attrs.text || "") !== text || (attrs.title || "") !== title) {
+          moved = moved || (attrs.text || "").length !== text.length;
           node.setPortProp(port.id, "attrs/value", { text, title });
         }
       }
+    }
+    // NOTE: The types of the links stand off the values: a value that got longer or shorter may move them.
+    if (moved && !this.loading) {
+      this.relabel();
     }
     const robot = desk.instance(this.watched);
     if (failure) {
@@ -3287,8 +3349,8 @@ class SchemeView {
   }
 
   // NOTE: A link has the color of the type it carries, the color of its ports; a link of a series (Array) is
-  // thicker than a link of one value. The type itself is written on the link under the mouse, or on the first link
-  // of every output when Settings, Schemes says so (relabel).
+  // thicker than a link of one value. The type itself is written beside the link under the mouse, or beside the
+  // links of every output when Settings, Schemes says so (relabel).
   linkPort(edge) {
     const source = edge.getSourceCell();
     const id = edge.getSourcePortId();
@@ -3307,27 +3369,124 @@ class SchemeView {
         { name: "block", width: 7, height: 6, style: `fill: ${tone}; stroke: ${tone}` } } }, SCHEME_PAINT);
   }
 
-  relabel() {
-    const nets = new Set();
+  // NOTE: What a pill must keep off: the runs of all links, the blocks with the texts under a compact shape, the
+  // values a watched robot writes at its outputs.
+  labelScene() {
+    const links = [];
+    const lines = [];
     for (const edge of this.graph.getEdges()) {
       const port = this.linkPort(edge);
+      const view = this.graph.findViewByCell(edge);
+      if (!port || !edge.getTargetCellId() || !view || !view.sourceAnchor || !view.targetAnchor || !view.path) {
+        continue;
+      }
+      const points = [view.sourceAnchor, ...view.routePoints, view.targetAnchor];
       const net = `${edge.getSourceCellId()}/${edge.getSourcePortId()}`;
-      const linked = !!port && !!edge.getTargetCellId();
-      const wanted = linked && (edge === this.hovered || schemeOptions.labels && !nets.has(net));
-      const text = wanted ? synapseShort(port.data.type) : "";
+      const half = (schemeOptions.thick && synapseArray(port.data.type) ? SCHEME_LINK_WIDTH.many :
+        SCHEME_LINK_WIDTH.one) / 2;
+      links.push({ edge, port, net, points, start: view.sourcePoint,
+        length: points.reduce((sum, point, index) => index === 0 ? 0 : sum +
+          Math.hypot(point.x - points[index - 1].x, point.y - points[index - 1].y), 0) });
+      for (let index = 1; index < points.length; index++) {
+        const first = points[index - 1];
+        const second = points[index];
+        lines.push({ net, left: Math.min(first.x, second.x) - half, top: Math.min(first.y, second.y) - half,
+          right: Math.max(first.x, second.x) + half, bottom: Math.max(first.y, second.y) + half });
+      }
+    }
+    const boxes = [];
+    for (const node of this.graph.getNodes()) {
+      const box = node.getBBox();
+      const side = box.width < SCHEME_WIDTH ? SCHEME_LABEL_BLOCK.compact : SCHEME_LABEL_BLOCK.card;
+      boxes.push({ left: box.x - side, top: box.y - SCHEME_LABEL_BLOCK.top, right: box.x + box.width + side,
+        bottom: box.y + box.height + SCHEME_LABEL_BLOCK.top,
+        core: { left: box.x, top: box.y, right: box.x + box.width, bottom: box.y + box.height } });
+      for (const port of node.getPorts()) {
+        const text = port.group === "out" && port.attrs && port.attrs.value ? port.attrs.value.text || "" : "";
+        if (text) {
+          const point = this.portPoint(node, port.id);
+          boxes.push({ left: point.x + 7, top: point.y - 19, right: point.x + 13 + schemeTextWidth(text, "chip"),
+            bottom: point.y - 3 });
+        }
+      }
+    }
+    return { links, lines, boxes };
+  }
+
+  // NOTE: The nearest free place beside the links of one output: `rank` orders the places, the nearer reach wins.
+  // With no free place at all the pill stands beside the link at the best place, over what is there.
+  labelSpot(hosts, width, scene, rank) {
+    let fallback = null;
+    for (const reach of [SCHEME_LABEL.gap, ...SCHEME_LABEL.reach]) {
+      const spots = hosts.flatMap((host) => schemeLabelSpots(host.points, width, SCHEME_LABEL.height, reach)
+        .map((spot) => Object.assign(spot, { host, tail: reach > SCHEME_LABEL.gap, rank: rank(spot, host) })))
+        .sort((first, second) => first.rank - second.rank);
+      const found = spots.find((spot) => schemeLabelFree(spot, width, SCHEME_LABEL.height, spot.host.net, scene.lines,
+        scene.boxes));
+      if (found) {
+        return found;
+      }
+      fallback = fallback || spots[0] || null;
+    }
+    return fallback;
+  }
+
+  // NOTE: The type stands beside the link, not on it: next to the output when the types of all links are shown,
+  // next to the middle of the link under the mouse. A link not drawn yet is labelled with the next frame.
+  relabel() {
+    const scene = this.labelScene();
+    const wanted = new Map();
+    const place = (hosts, rank) => {
+      const text = synapseShort(hosts[0].port.data.type);
+      const width = Math.ceil(schemeTextWidth(text, "chip")) + 2 * SCHEME_LABEL.inset;
+      const spot = this.labelSpot(hosts, width, scene, rank) || { host: hosts[0], x: hosts[0].start.x,
+        y: hosts[0].start.y, anchor: hosts[0].start, tail: false };
+      scene.boxes.push({ left: spot.x - width / 2, top: spot.y - SCHEME_LABEL.height / 2, right: spot.x + width / 2,
+        bottom: spot.y + SCHEME_LABEL.height / 2 });
+      wanted.set(spot.host.edge.id, { text, width, tone: synapseTone(spot.host.port.data.type),
+        x: Math.round(spot.x - spot.host.start.x), y: Math.round(spot.y - spot.host.start.y),
+        tail: spot.tail ? { x: Math.round(spot.anchor.x - spot.x), y: Math.round(spot.anchor.y - spot.y) } : null });
+    };
+    if (schemeOptions.labels) {
+      const nets = new Map();
+      for (const link of scene.links) {
+        nets.set(link.net, [...(nets.get(link.net) || []), link]);
+      }
+      for (const hosts of nets.values()) {
+        place(hosts, (spot) => spot.at);
+      }
+    }
+    const hovered = this.hovered ? scene.links.find((link) => link.edge === this.hovered) : null;
+    if (hovered && !wanted.has(hovered.edge.id)) {
+      place([hovered], (spot, host) => Math.abs(spot.at - host.length / 2));
+    }
+    let waiting = false;
+    for (const edge of this.graph.getEdges()) {
+      const label = wanted.get(edge.id);
+      const key = label ? JSON.stringify(label) : "";
       const labels = edge.getLabels();
-      const shown = labels.length ? labels[0].attrs.text.text : "";
-      if (linked && schemeOptions.labels) {
-        nets.add(net);
-      }
-      if (text !== shown) {
-        edge.setLabels(text ? [{ position: 0.5,
-          markup: [{ tagName: "rect", selector: "box", className: "scheme-link-label-box" },
+      waiting = waiting || !!this.linkPort(edge) && !!edge.getTargetCellId() &&
+        !scene.links.some((link) => link.edge === edge);
+      if (key !== (labels.length ? labels[0].key : "")) {
+        const height = SCHEME_LABEL.height;
+        edge.setLabels(label ? [{ key, position: { distance: 0, offset: { x: label.x, y: label.y } },
+          markup: [{ tagName: "path", selector: "tail", className: "scheme-link-label-tail" },
+            { tagName: "rect", selector: "box", className: "scheme-link-label-box" },
             { tagName: "text", selector: "text", className: "scheme-link-label" }],
-          attrs: { text: { text, textAnchor: "middle", textVerticalAnchor: "middle" },
-            box: { ref: "text", refWidth: "100%", refHeight: "100%", refX: -6, refY: -3, refWidth2: 12,
-              refHeight2: 6, rx: 9, ry: 9, style: `stroke: ${synapseTone(port.data.type)}` } } }] : [], SCHEME_PAINT);
+          attrs: { text: { text: label.text, textAnchor: "middle", textVerticalAnchor: "middle" },
+            tail: { d: label.tail ? `M0,0 L${label.tail.x},${label.tail.y}` : "M0,0", style: `stroke: ${label.tone}` },
+            box: { x: -label.width / 2, y: -height / 2, width: label.width, height, rx: height / 2, ry: height / 2,
+              style: `stroke: ${label.tone}` } } }] : [], SCHEME_PAINT);
       }
+    }
+    this.labelTries = waiting ? this.labelTries + 1 : 0;
+    if (waiting && this.labelTries < SCHEME_LABEL.tries && !this.labelFrame) {
+      this.labelFrame = requestAnimationFrame(() => {
+        this.labelFrame = 0;
+        if (this.alive) {
+          this.relabel();
+        }
+      });
     }
   }
 
@@ -4207,6 +4366,7 @@ class SchemeView {
     clearTimeout(this.mapTimer);
     cancelAnimationFrame(this.barsFrame);
     cancelAnimationFrame(this.routes.frame);
+    cancelAnimationFrame(this.labelFrame);
     this.graph.dispose();
   }
 }

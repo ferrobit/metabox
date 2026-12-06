@@ -540,3 +540,7 @@ node scripts/stands/uiaudit.js             heights, paddings, radii, font sizes 
   whole `margin`). The text of a full-height item is centered with `align-content: center`, not
   with a `line-height` equal to the height of the bar: the bar has a border, so its content is one
   pixel shorter.
+- A label of an X6 edge left at the middle of its path: the types lay on the lines of a scheme.
+  `SchemeView.relabel` finds a free place beside the link (`schemeLabelSpots`, `schemeLabelFree`)
+  and gives it to X6 as an offset from the start of the path. The link has its own `defaultLabel`:
+  the one of X6 sizes a box by a text named `label`.

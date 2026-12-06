@@ -254,6 +254,9 @@ footer      notes and secondary buttons on the left · Cancel · primary button
   symbols in the strong color, no zebra. Totals live in a footer row under the table.
 - A page (`.page`) is at most 1180 px wide: a header with an icon, title, subtitle and actions;
   a row of tiles with the key numbers; then cards. A card has a title and at most one link.
+- A text never lies on the line it names. The type of a link of a scheme is a pill beside the
+  link; with no room beside it the pill stands off the link with a thin leader in the color of
+  the link. A pill covers no link, no block and no value.
 - Live values flash once when they change (`flash-up`, `flash-down`) and show the direction
   with an arrow. How long the flash stays lit and how long it fades (0 to 1 s each) is set in
   Settings, Charts, "Market Watch". Nothing else animates in a list.
