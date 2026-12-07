@@ -48,7 +48,7 @@ const (
 )
 
 func Options() DatabaseOptions {
-	compressions := []string{series.CompressionNone, series.CompressionS2, series.CompressionZstd}
+	compressions := series.Compressions()
 	levels := make(map[string][]string, len(compressions))
 	for _, compression := range compressions {
 		levels[compression] = append([]string{}, series.Levels(compression)...)
@@ -60,8 +60,8 @@ func Options() DatabaseOptions {
 
 func DefaultDatabase() Database {
 	return Database{PageSize: series.DefaultFileSize, CachePages: series.DefaultCacheFiles,
-		Prefetch: series.PrefetchAuto, Compression: series.CompressionS2,
-		CompressionLevel: series.LevelFastest,
+		Prefetch: series.PrefetchAuto, Compression: series.DefaultCompression(),
+		CompressionLevel: series.DefaultLevel(series.CompressionDefault),
 		CompressionDelay: int(series.DefaultCompressionDelay / time.Millisecond),
 		Journal:          series.JournalNone, JournalSize: series.DefaultJournalSize,
 		Filters: map[string]int{string(quote.DataTicks): series.FilterColumns,

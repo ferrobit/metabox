@@ -209,7 +209,8 @@ func expandCodecs(codecs string) string {
 		return codecs
 	}
 	result := []string{}
-	for _, compression := range []string{series.CompressionS2, series.CompressionZstd} {
+	for _, compression := range []string{series.CompressionS2, series.CompressionZstd,
+		series.CompressionMisa77, series.CompressionMisa77EC} {
 		for _, level := range series.Levels(compression) {
 			result = append(result, compression+":"+level)
 		}

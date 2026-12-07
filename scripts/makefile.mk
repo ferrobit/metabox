@@ -7,8 +7,11 @@ LOCALVERSION := $(shell git describe --dirty 2> /dev/null || echo $(VERSION))
 
 LDFLAGS :=
 
+# NOTE: go-series builds its codec misa77 (C++) through cgo, so Windows builds name a C++ compiler.
 MT5CC := x86_64-w64-mingw32-gcc
+MT5CXX := x86_64-w64-mingw32-g++
 WINCC := x86_64-w64-mingw32-gcc
+WINCXX := x86_64-w64-mingw32-g++
 WINDRES := x86_64-w64-mingw32-windres
 CLANG_FORMAT := clang-format
 GOLANGCI_LINT := golangci-lint
@@ -86,7 +89,7 @@ metabox.exe: prepare mql5 mql5dll samples
 	@$(SAY) run "Compile Windows resources" \
 		$(WINDRES) -I pkg/ports/windows -O coff -o $(WINDOWS_RESOURCES) pkg/ports/windows/metabox.rc
 	@$(SAY) run --file $(METABOX_EXE) "Build metabox.exe for Windows" \
-		env CGO_ENABLED=1 GOOS=windows GOARCH=amd64 CC=$(WINCC) \
+		env CGO_ENABLED=1 GOOS=windows GOARCH=amd64 CC=$(WINCC) CXX=$(WINCXX) \
 		$(GO) build \
 		-ldflags "$(LDFLAGS) -H windowsgui -linkmode external -extldflags $(WINDOWS_RESOURCES)" \
 		-o $(METABOX_EXE) ./cmd/metabox
@@ -209,7 +212,7 @@ codecs: lzbench
 mt5expert: prepare mql5
 	@mkdir -p $(BUILD_DIR)
 	@$(SAY) run --file $(METABOX_DLL) "Build metabox.dll for MetaTrader 5" \
-		env CGO_ENABLED=1 GOOS=windows GOARCH=amd64 CC=$(MT5CC) \
+		env CGO_ENABLED=1 GOOS=windows GOARCH=amd64 CC=$(MT5CC) CXX=$(MT5CXX) \
 		$(GO) build -buildmode=c-shared -ldflags "$(LDFLAGS)" -o $(METABOX_DLL) ./cmd/mt5expert
 
 # NOTE: mt5run finds MetaTrader 5 (Wine prefixes on Linux, Program Files on Windows), installs the

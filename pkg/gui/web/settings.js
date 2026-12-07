@@ -1160,7 +1160,8 @@ const BENCHMARK_DATA_SIZES = [64, 256, 512, 1024, 2048].map((size) => size * MEG
 const BENCHMARK_DATA_DEFAULT = 2048 * MEGABYTE;
 const BENCHMARK_POLL = 300;
 const BENCHMARK_COLORS = ["#c77ce0", "#9b7cf0", "#4e9af1", "#3fb6c8", "#3fb68b", "#f0a33a", "#d0587e"];
-const COMPRESSION_LABELS = { none: "None", s2: "S2 (fast)", zstd: "Zstandard (compact)" };
+const COMPRESSION_LABELS = { none: "None", s2: "S2 (fast)", zstd: "Zstandard (compact)",
+  misa77: "misa77 (fastest reading)", misa77ec: "misa77ec (compact, fast reading)" };
 // NOTE: Levels of every codec from the fastest to the smallest: the label and what the level does.
 const COMPRESSION_LEVELS = {
   s2: {
@@ -1175,8 +1176,21 @@ const COMPRESSION_LEVELS = {
       "smaller."],
     best: ["Best (≈ level 11)", "About Zstandard level 11: the smallest pages, writes about three times slower."],
   },
+  misa77: {
+    fastest: ["Fastest (level 1)", "misa77 level 1: the quickest misa77 writes, the biggest pages."],
+    default: ["Default (level 3)", "misa77 level 3: the usual balance of size and speed."],
+    better: ["Better (level 5)", "misa77 level 5: smaller pages, writes several times slower."],
+    best: ["Best (level 6)", "misa77 level 6: the smallest misa77 pages, read the fastest of all codecs, " +
+      "writes a few MB a second."],
+  },
+  misa77ec: {
+    fastest: ["Fastest (level 11)", "misa77 level 11 with Huffman codes: the quickest misa77ec writes."],
+    better: ["Better (level 12)", "misa77 level 12: smaller pages, writes about five times slower."],
+    best: ["Best (level 13)", "misa77 level 13: the smallest pages of all codecs, read several times faster " +
+      "than Zstandard, writes a few MB a second. The default."],
+  },
 };
-const COMPRESSION_LEVEL_DEFAULTS = { s2: "fastest", zstd: "default" };
+const COMPRESSION_LEVEL_DEFAULTS = { s2: "fastest", zstd: "default", misa77: "best", misa77ec: "best" };
 const FILTER_LABELS = { 0: "None", 1: "Columns of differences", 2: "Time column, rows of differences" };
 const FILTER_ICONS = { 0: "circle-slash", 1: "table", 2: "list-ordered" };
 const FILTER_ABOUT = {
@@ -1335,7 +1349,8 @@ function databaseForm(record, value, onChange) {
     level.value = keys.includes(levels[codec]) ? levels[codec] : fallback;
     levels[codec] = lastLevel = level.value;
     const about = (labels[level.value] || [])[1] || "";
-    levelAbout.textContent = `${about} Reading is about as fast at every level.`.trim();
+    const reading = codec.startsWith("misa77") ? "" : " Reading is about as fast at every level.";
+    levelAbout.textContent = `${about}${reading}`.trim();
   }
   function update() {
     updateLevels();

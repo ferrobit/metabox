@@ -261,7 +261,8 @@ func (self *stand) reportHeader() {
 	fmt.Fprintf(&self.report, "Speeds in MB/s (10^6 bytes) of the original records, one "+
 		"thread; decompress: the codec, read: the codec and the filter; front: no row has a "+
 		"higher ratio and a faster decompression. Filters: none (format 5), f1, f2 (go-series), "+
-		"s1 (f1, zigzag, byte planes), d1 (s1 of decimal prices).\n")
+		"s1 (f1, zigzag, byte planes), d1 (s1 of decimal prices), d2 (decimal prices, zigzag, "+
+		"without byte planes).\n")
 }
 
 func cpuName() string {

@@ -312,11 +312,17 @@ func TestSaveDatabase_Validate(t *testing.T) {
 		require.Error(t, SaveDatabase(filepath.Join(path, "child"), DefaultDatabase()))
 	}
 	{
-		require.Len(t, Options().Compressions, 3)
+		require.Len(t, Options().Compressions, 5)
 		require.Equal(t, map[string][]string{series.CompressionNone: {},
 			series.CompressionS2: {series.LevelFastest, series.LevelBetter, series.LevelBest},
 			series.CompressionZstd: {series.LevelFastest, series.LevelDefault, series.LevelBetter,
-				series.LevelBest}}, Options().Levels)
+				series.LevelBest},
+			series.CompressionMisa77: {series.LevelFastest, series.LevelDefault, series.LevelBetter,
+				series.LevelBest},
+			series.CompressionMisa77EC: {series.LevelFastest, series.LevelBetter, series.LevelBest}},
+			Options().Levels)
+		require.Equal(t, series.CompressionMisa77EC, DefaultDatabase().Compression)
+		require.Equal(t, series.LevelBest, DefaultDatabase().CompressionLevel)
 		require.Len(t, Options().Journals, 2)
 		require.Equal(t, []quote.Data{quote.DataTicks, quote.DataCandles}, Options().Types)
 		require.Equal(t, series.Filters(), Options().Filters)

@@ -2532,6 +2532,13 @@ const scenes = [
       page.locator('.database-form select').nth(2).selectOption('zstd'), checkLevels('zstd', 'better',
       ['Fastest (≈ level 1)', 'Default (≈ level 3)', 'Better (≈ level 7)', 'Best (≈ level 11)']), (page) =>
       page.locator('.compression-level').scrollIntoViewIfNeeded()) },
+  { group: 'Settings', name: 'settings-database-levels-misa77ec', title: 'Settings: misa77ec starts at its best ' +
+    'level, misa77 shows four levels', run: steps(settings('database'), (page) =>
+      page.locator('.database-form select').nth(2).selectOption('misa77'), checkLevels('misa77', 'best',
+      ['Fastest (level 1)', 'Default (level 3)', 'Better (level 5)', 'Best (level 6)']), (page) =>
+      page.locator('.database-form select').nth(2).selectOption('misa77ec'), checkLevels('misa77ec', 'best',
+      ['Fastest (level 11)', 'Better (level 12)', 'Best (level 13)']), (page) =>
+      page.locator('.compression-level').scrollIntoViewIfNeeded()) },
   { group: 'Settings', name: 'settings-database-running', title: 'Settings: benchmark is running',
     mock: { 'GET /api/database/benchmark$': mock.benchmarkStatus('running') }, run: async (page) => {
       await settings('database')(page);

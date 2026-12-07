@@ -15,8 +15,17 @@ compression speed. Run on the computer of the user (the files are big).
 
 - [x] Stand `scripts/stands/codecs`, `make codecs CODECBENCH="<files>"`; `make lzbench` builds
       lzbench (C codecs) into `../metabox-build/lzbench`.
-- [ ] Run on USDJPY ticks and EURUSD candles of `../metabox-build/inspect`, table in the reply.
-- [ ] Choose the codecs for go-series by the table.
+- [x] Run on USDJPY ticks and EURUSD candles of `../metabox-build/inspect`, table in the reply;
+      the report is `lib/go-series/docs/codecs.md`, linked from the README of go-series.
+- [x] Choose the codecs for go-series by the table: misa77ec level 13, then misa77 level 6.
+- [x] misa77 0.9.0 (C++, MIT) through cgo in `lib/go-series/internal/misa77` (sources frozen in
+      `upstream/`); codecs `misa77ec` (levels 11, 12, 13) and `misa77` (1, 3, 5, 6); the default
+      codec is misa77ec at `best`; S2 and zstd stay Go (user 2026-12-07 02:39).
+- [x] Filters f1 and f2 in C through cgo (`latest/filter.c`), Go without cgo.
+- [x] Windows builds name `x86_64-w64-mingw32-g++` (`WINCXX`, `MT5CXX`).
+- [ ] `make dbfilter` with misa77 on the real files; rows of misa77 in the speed table of the
+      README of go-series.
+- [ ] Offer: filter 2 as the default of ticks (misa77ec 11.16x against 10.52x with filter 1).
 
 ### Now: compression levels of S2 and Zstandard (2026-12-07)
 
