@@ -6,6 +6,28 @@ The running plan of the current work: every request and every remark found
 on the way goes here first. Done items stay until the next commit, then
 move to the sections below.
 
+### Now: compression levels of S2 and Zstandard (2026-12-07)
+
+Asked (2026-12-07 01:00 UTC): every level of S2 and Zstandard. The level list under the codec
+shows the levels of that codec (fast, normal, slow, as many as it has), in Settings too.
+
+- [x] `go-series` `Levels(compression)`: S2 `fastest`, `better`, `best` (`Encode`,
+      `EncodeBetter`, `EncodeBest`); Zstandard `fastest`, `default`, `better`, `best` (about
+      zstd levels 1, 3, 7, 11). A level of another codec fails; S2 `default` is `fastest`.
+- [x] metabox: `Options().Levels` per codec, `Validate` checks the level of the codec; S2
+      `default` of an older `database.toml` loads as `fastest`.
+- [x] Settings → Database and the database tab of the import dialog: the level list follows
+      the codec, hidden without compression, every codec keeps its level, a line under the
+      title tells what the level does. Scenes `settings-database-levels-s2`, `-zstd`,
+      `dialog-disk-database-levels`.
+- [x] `make dbfilter DBFILTER="-codecs all <files>"`: every level of every codec.
+- [ ] Remark: Settings → Database puts "Window error: ResizeObserver loop completed with
+      undelivered notifications" into the status bar: the observer of the benchmark chart
+      (`settings.js`, `bench.observer`) resizes the chart inside its own callback. Wrapped in
+      `requestAnimationFrame` the error is gone (checked in uishots, not changed yet).
+- [ ] Remark: on synthetic ticks with filter 1 Zstandard `better` packs worse than `default`
+      (5.93x against 6.26x); check on the real files.
+
 ### Now: delta filters of the database, format 6 (2026-12-07)
 
 Asked (2026-12-07 00:01 local): pack the database better. `series.toml` names the data type
@@ -28,7 +50,8 @@ chosen filter does; a database is created with one type and one filter, both che
       `settings-database-filter-key`, `settings-database-filter-off`.
 - [x] Stand `make dbfilter DBFILTER="<files>"` (`scripts/stands/dbfilter`): ratio, write and
       read speed of format 5 and of every filter, every record read back and compared.
-- [ ] Choose the default filters from `make dbfilter` on the real tick and candle files.
+- [x] Choose the default filters from `make dbfilter` on the real tick and candle files: ticks 1,
+      candles 1 kept (2026-12-07 00:46 UTC).
 - [ ] Remark: databases made before stay in format 5 without a filter, records added to them
       too. Only new databases get a filter; nothing rewrites an old one in place.
 

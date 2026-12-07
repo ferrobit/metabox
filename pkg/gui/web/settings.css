@@ -98,6 +98,10 @@ dialog.settings-dialog {
   background: var(--row-hover);
 }
 
+.settings-row[hidden] {
+  display: none;
+}
+
 .settings-row > button {
   justify-self: end;
 }

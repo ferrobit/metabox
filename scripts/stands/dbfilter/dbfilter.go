@@ -92,7 +92,7 @@ func parseOptions() (options, []string, error) {
 	flag.StringVar(&result.work, "work", filepath.Join(os.TempDir(), "metabox-dbfilter"),
 		"work folder for the databases")
 	flag.StringVar(&codecs, "codecs", "s2:fastest,s2:better,zstd:fastest,zstd:default",
-		"compression:level pairs")
+		"compression:level pairs, or all for every level of every codec")
 	flag.IntVar(&result.ticks, "ticks", 2000000, "synthetic EURUSD ticks when no file is given")
 	flag.IntVar(&result.pageSize, "page", series.DefaultFileSize, "page (file) size in bytes")
 	flag.IntVar(&result.passes, "passes", 3, "read passes, the median is printed")
@@ -106,7 +106,7 @@ func parseOptions() (options, []string, error) {
 		flag.PrintDefaults()
 	}
 	flag.Parse()
-	for _, item := range strings.Split(codecs, ",") {
+	for _, item := range strings.Split(expandCodecs(codecs), ",") {
 		if compression, level, ok := strings.Cut(strings.TrimSpace(item), ":"); !ok {
 			return options{}, nil, fmt.Errorf("invalid codec '%v', expected compression:level", item)
 		} else {
@@ -202,6 +202,19 @@ func recordBytes[T any](records []T) []byte {
 func median(values []float64) float64 {
 	sorted := slices.Sorted(slices.Values(values))
 	return sorted[len(sorted)/2]
+}
+
+func expandCodecs(codecs string) string {
+	if codecs != "all" {
+		return codecs
+	}
+	result := []string{}
+	for _, compression := range []string{series.CompressionS2, series.CompressionZstd} {
+		for _, level := range series.Levels(compression) {
+			result = append(result, compression+":"+level)
+		}
+	}
+	return strings.Join(result, ",")
 }
 
 func (self *stand) run(files []string) error {

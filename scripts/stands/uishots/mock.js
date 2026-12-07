@@ -426,7 +426,8 @@ const DATABASE = { pageSize: 16777216, cachePages: 16, prefetch: -1, compression
   compressionDelayMs: 5000, journal: 'sync', journalSize: 67108864, filters: { ticks: 1, candles: 2 } };
 
 const SETTINGS = { dataPath: '/home/user/.config/metabox/data', cores: 8, database: DATABASE, defaults: DATABASE,
-  options: { compressions: ['none', 's2', 'zstd'], levels: ['fastest', 'default', 'better', 'best'],
+  options: { compressions: ['none', 's2', 'zstd'],
+    levels: { none: [], s2: ['fastest', 'better', 'best'], zstd: ['fastest', 'default', 'better', 'best'] },
     journals: ['none', 'sync'], types: ['ticks', 'candles'], filters: [0, 1, 2] } };
 
 function benchmarkStatus(state) {

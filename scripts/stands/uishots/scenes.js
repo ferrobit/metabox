@@ -55,6 +55,19 @@ const steps = (...list) => async (page) => {
   return result;
 };
 const wait = (time) => (page) => page.waitForTimeout(time);
+// NOTE: The level row of the database form: hidden without compression, else the levels of the codec.
+const checkLevels = (codec, wanted, labels, scope = '') => async (page) => {
+  const found = await page.evaluate((scope) => {
+    const row = document.querySelector(`${scope} .database-form .compression-level`);
+    const select = row.querySelector('select');
+    return { hidden: row.hidden, value: select.value, labels: [...select.options].map((option) => option.text) };
+  }, scope);
+  if (codec === 'none' ? !found.hidden : found.hidden || found.value !== wanted) {
+    throw new Error(`the level of ${codec} must be "${wanted}": ${JSON.stringify(found)}`);
+  } else if (labels && JSON.stringify(labels) !== JSON.stringify(found.labels)) {
+    throw new Error(`the levels of ${codec} must be ${JSON.stringify(labels)}: ${JSON.stringify(found.labels)}`);
+  }
+};
 const tabBox = (page, id, part) => page.evaluate(([id, part]) => {
   const rect = tabs.get(id)[part].getBoundingClientRect();
   return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
@@ -2308,6 +2321,11 @@ const scenes = [
       page.locator('#disk-provider').selectOption('kibot')) },
   { group: 'Dialogs', name: 'dialog-disk-provider-new', title: 'Import test data: the form of a new provider',
     run: steps(disk('Folder', '/home/user/quotes'), (page) => page.locator('#disk-provider-new').click()) },
+  { group: 'Dialogs', name: 'dialog-disk-database-levels', title: 'Import test data: New Database tab, the levels ' +
+    'of S2', run: steps(disk('Folder', '/home/user/quotes'), (page) => page.locator('#disk-dialog .database-tabs ' +
+      'button', { hasText: 'New Database' }).click(), (page) => page.locator('#disk-dialog .database-form select')
+      .nth(2).selectOption('s2'), checkLevels('s2', 'fastest', ['Fastest', 'Better', 'Best'], '#disk-dialog'),
+    (page) => page.locator('#disk-dialog .compression-level').scrollIntoViewIfNeeded()) },
   { group: 'Dialogs', name: 'dialog-disk-plan', title: 'Import test data: preview, providers by file format',
     run: steps(disk('Folder', '/home/user/quotes'), scanDisk) },
   { group: 'Dialogs', name: 'dialog-disk-plan-provider', title: 'Import test data: preview for one provider',
@@ -2502,6 +2520,18 @@ const scenes = [
   { group: 'Settings', name: 'settings-database-filter-off', title: 'Settings: compression off, filters wait',
     size: TALL, run: steps(settings('database'), (page) => page.locator('.database-form select').nth(2)
       .selectOption('none'), (page) => page.locator('.database-filters').scrollIntoViewIfNeeded()) },
+  { group: 'Settings', name: 'settings-database-levels-s2', title: 'Settings: S2 shows its own three levels',
+    run: steps(settings('database'), (page) => page.locator('.database-form select').nth(2).selectOption('s2'),
+      (page) => page.locator('.compression-level select').selectOption('best'), checkLevels('s2', 'best',
+        ['Fastest', 'Better', 'Best']), (page) => page.locator('.compression-level').scrollIntoViewIfNeeded()) },
+  { group: 'Settings', name: 'settings-database-levels-zstd', title: 'Settings: Zstandard shows four levels and ' +
+    'keeps its level while S2 is tried', run: steps(settings('database'), (page) =>
+      page.locator('.compression-level select').selectOption('better'), (page) =>
+      page.locator('.database-form select').nth(2).selectOption('s2'), checkLevels('s2', 'fastest'), (page) =>
+      page.locator('.database-form select').nth(2).selectOption('none'), checkLevels('none', ''), (page) =>
+      page.locator('.database-form select').nth(2).selectOption('zstd'), checkLevels('zstd', 'better',
+      ['Fastest (≈ level 1)', 'Default (≈ level 3)', 'Better (≈ level 7)', 'Best (≈ level 11)']), (page) =>
+      page.locator('.compression-level').scrollIntoViewIfNeeded()) },
   { group: 'Settings', name: 'settings-database-running', title: 'Settings: benchmark is running',
     mock: { 'GET /api/database/benchmark$': mock.benchmarkStatus('running') }, run: async (page) => {
       await settings('database')(page);

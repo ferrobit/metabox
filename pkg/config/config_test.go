@@ -98,6 +98,20 @@ func TestLoadDatabase_Settings(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, map[string]int{"ticks": series.FilterKeyColumn,
 			"candles": series.FilterColumns}, result.Filters)
+		data := []byte("compression = \"s2\"\ncompression_level = \"default\"\n")
+		require.NoError(t, os.WriteFile(path, data, 0o644))
+		result, err = LoadDatabase(directory)
+		require.NoError(t, err)
+		require.Equal(t, series.LevelFastest, result.CompressionLevel)
+		data = []byte("compression = \"zstd\"\ncompression_level = \"default\"\n")
+		require.NoError(t, os.WriteFile(path, data, 0o644))
+		result, err = LoadDatabase(directory)
+		require.NoError(t, err)
+		require.Equal(t, series.LevelDefault, result.CompressionLevel)
+		data = []byte("compression = \"s2\"\ncompression_level = \"max\"\n")
+		require.NoError(t, os.WriteFile(path, data, 0o644))
+		_, err = LoadDatabase(directory)
+		require.ErrorContains(t, err, "unsupported compression level 'max' of 's2'")
 	}
 }
 
@@ -257,6 +271,22 @@ func TestSaveDatabase_Validate(t *testing.T) {
 		database.CompressionLevel = "max"
 		require.Error(t, database.Validate())
 		database = DefaultDatabase()
+		database.CompressionLevel = series.LevelDefault
+		require.ErrorContains(t, database.Validate(), "unsupported compression level 'default'")
+		database.Compression = series.CompressionZstd
+		require.NoError(t, database.Validate())
+		database.Compression, database.CompressionLevel = series.CompressionNone, series.LevelBest
+		require.NoError(t, database.Validate())
+		database.CompressionLevel = "max"
+		require.ErrorContains(t, database.Validate(), "unsupported compression level 'max' of")
+		for _, compression := range Options().Compressions {
+			for _, level := range Options().Levels[compression] {
+				database.Compression, database.CompressionLevel = compression, level
+				require.NoError(t, database.Validate())
+				require.Equal(t, level, database.Create(quote.DataTicks, 24).CompressionLevel)
+			}
+		}
+		database = DefaultDatabase()
 		database.CompressionDelay = -1
 		require.Error(t, database.Validate())
 		database = DefaultDatabase()
@@ -283,7 +313,10 @@ func TestSaveDatabase_Validate(t *testing.T) {
 	}
 	{
 		require.Len(t, Options().Compressions, 3)
-		require.Len(t, Options().Levels, 4)
+		require.Equal(t, map[string][]string{series.CompressionNone: {},
+			series.CompressionS2: {series.LevelFastest, series.LevelBetter, series.LevelBest},
+			series.CompressionZstd: {series.LevelFastest, series.LevelDefault, series.LevelBetter,
+				series.LevelBest}}, Options().Levels)
 		require.Len(t, Options().Journals, 2)
 		require.Equal(t, []quote.Data{quote.DataTicks, quote.DataCandles}, Options().Types)
 		require.Equal(t, series.Filters(), Options().Filters)

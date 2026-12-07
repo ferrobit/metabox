@@ -1161,6 +1161,22 @@ const BENCHMARK_DATA_DEFAULT = 2048 * MEGABYTE;
 const BENCHMARK_POLL = 300;
 const BENCHMARK_COLORS = ["#c77ce0", "#9b7cf0", "#4e9af1", "#3fb6c8", "#3fb68b", "#f0a33a", "#d0587e"];
 const COMPRESSION_LABELS = { none: "None", s2: "S2 (fast)", zstd: "Zstandard (compact)" };
+// NOTE: Levels of every codec from the fastest to the smallest: the label and what the level does.
+const COMPRESSION_LEVELS = {
+  s2: {
+    fastest: ["Fastest", "S2 Encode: the quickest writes. The level S2 uses by default."],
+    better: ["Better", "S2 EncodeBetter: pages a few percent smaller, writes a little slower."],
+    best: ["Best", "S2 EncodeBest: the smallest S2 pages, writes about ten times slower."],
+  },
+  zstd: {
+    fastest: ["Fastest (≈ level 1)", "About Zstandard level 1: the quickest Zstandard writes."],
+    default: ["Default (≈ level 3)", "About Zstandard level 3: the usual balance of size and speed."],
+    better: ["Better (≈ level 7)", "About Zstandard level 7: two or three times the work of Default, " +
+      "not always smaller."],
+    best: ["Best (≈ level 11)", "About Zstandard level 11: the smallest pages, writes about four times slower."],
+  },
+};
+const COMPRESSION_LEVEL_DEFAULTS = { s2: "fastest", zstd: "default" };
 const FILTER_LABELS = { 0: "None", 1: "Columns of differences", 2: "Time column, rows of differences" };
 const FILTER_ICONS = { 0: "circle-slash", 1: "table", 2: "list-ordered" };
 const FILTER_ABOUT = {
@@ -1271,8 +1287,17 @@ function databaseForm(record, value, onChange) {
   const prefetch = settingsSelect(prefetchOptions(record.cores, value.prefetch), String(value.prefetch), changed);
   const compression = settingsSelect(options.compressions.map((key) => [key, COMPRESSION_LABELS[key] || key]),
     value.compression, changed);
-  const level = settingsSelect(options.levels.map((key) => [key, key[0].toUpperCase() + key.slice(1)]),
-    value.compressionLevel, changed);
+  // NOTE: Every codec keeps the level picked for it; no compression keeps the last level.
+  let levels = { [value.compression]: value.compressionLevel };
+  let lastLevel = value.compressionLevel;
+  const level = settingsSelect([], "", (key) => {
+    levels[compression.value] = lastLevel = key;
+    changed();
+  });
+  const levelAbout = element("div", "settings-description");
+  const levelRow = settingsRow("Compression Level", "", level);
+  levelRow.classList.add("compression-level");
+  levelRow.querySelector(".settings-text").append(levelAbout);
   const delay = settingsNumber(value.compressionDelayMs / 1000, 0, 3600, 0.5);
   const journal = settingsSelect(options.journals.map((key) => [key, key === "sync" ? "Sync (safe)" : "None (fast)"]),
     value.journal, changed);
@@ -1290,12 +1315,30 @@ function databaseForm(record, value, onChange) {
     settingsRow("Prefetch", `Pages read ahead in the background. Auto picks it from the CPU (${record.cores} cores).`,
       prefetch),
     settingsRow("Compression", "Pages are compressed after they are filled.", compression),
-    settingsRow("Compression Level", "Higher levels are smaller and slower to write.", level),
+    levelRow,
     settingsRow("Compression Delay, s", "Wait before a full page is compressed.", delay),
     settingsRow("Journal", "Sync journal survives a power loss but writes slower.", journal),
     settingsRow("Journal Size", "Space reserved for the journal.", journalSize));
+  function updateLevels() {
+    const codec = compression.value;
+    const keys = (options.levels || {})[codec] || [];
+    const labels = COMPRESSION_LEVELS[codec] || {};
+    levelRow.hidden = keys.length === 0;
+    if (keys.length === 0) {
+      return;
+    }
+    if (level.dataset.codec !== codec) {
+      level.replaceChildren(...keys.map((key) => new Option((labels[key] || [key])[0], key)));
+      level.dataset.codec = codec;
+    }
+    const fallback = keys.includes(COMPRESSION_LEVEL_DEFAULTS[codec]) ? COMPRESSION_LEVEL_DEFAULTS[codec] : keys[0];
+    level.value = keys.includes(levels[codec]) ? levels[codec] : fallback;
+    levels[codec] = lastLevel = level.value;
+    const about = (labels[level.value] || [])[1] || "";
+    levelAbout.textContent = `${about} Reading is about as fast at every level.`.trim();
+  }
   function update() {
-    level.disabled = compression.value === "none";
+    updateLevels();
     delay.disabled = compression.value === "none";
     journalSize.disabled = journal.value === "none";
     const pages = Math.max(1, Number(cache.value) || 1);
@@ -1312,7 +1355,7 @@ function databaseForm(record, value, onChange) {
         cachePages: Math.min(4096, Math.max(1, Math.round(Number(cache.value) || 1))),
         prefetch: Number(prefetch.value),
         compression: compression.value,
-        compressionLevel: level.value,
+        compressionLevel: lastLevel,
         compressionDelayMs: Math.max(0, Math.round((Number(delay.value) || 0) * 1000)),
         journal: journal.value,
         journalSize: Number(journalSize.value),
@@ -1328,7 +1371,9 @@ function databaseForm(record, value, onChange) {
         new Option(label, key)));
       prefetch.value = String(next.prefetch);
       compression.value = next.compression;
-      level.value = next.compressionLevel;
+      levels = { [next.compression]: next.compressionLevel };
+      lastLevel = next.compressionLevel;
+      level.dataset.codec = "";
       delay.value = next.compressionDelayMs / 1000;
       journal.value = next.journal;
       journalSize.replaceChildren(...sizeOptions(DATABASE_JOURNAL_SIZES, next.journalSize).map(([key, label]) =>

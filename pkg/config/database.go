@@ -29,11 +29,11 @@ type Database struct {
 }
 
 type DatabaseOptions struct {
-	Compressions []string     `json:"compressions"`
-	Levels       []string     `json:"levels"`
-	Journals     []string     `json:"journals"`
-	Types        []quote.Data `json:"types"`
-	Filters      []int        `json:"filters"`
+	Compressions []string            `json:"compressions"`
+	Levels       map[string][]string `json:"levels"`
+	Journals     []string            `json:"journals"`
+	Types        []quote.Data        `json:"types"`
+	Filters      []int               `json:"filters"`
 }
 
 const (
@@ -48,11 +48,12 @@ const (
 )
 
 func Options() DatabaseOptions {
-	return DatabaseOptions{
-		Compressions: []string{series.CompressionNone, series.CompressionS2,
-			series.CompressionZstd},
-		Levels: []string{series.LevelFastest, series.LevelDefault, series.LevelBetter,
-			series.LevelBest},
+	compressions := []string{series.CompressionNone, series.CompressionS2, series.CompressionZstd}
+	levels := make(map[string][]string, len(compressions))
+	for _, compression := range compressions {
+		levels[compression] = append([]string{}, series.Levels(compression)...)
+	}
+	return DatabaseOptions{Compressions: compressions, Levels: levels,
 		Journals: []string{series.JournalNone, series.JournalSync},
 		Types:    []quote.Data{quote.DataTicks, quote.DataCandles}, Filters: series.Filters()}
 }
@@ -90,7 +91,9 @@ func readDatabase(path string) (Database, error) {
 		return DefaultDatabase(), nil
 	} else if err != nil {
 		return Database{}, fmt.Errorf("failed to read database settings '%v': %w", path, err)
-	} else if err = result.Validate(); err != nil {
+	}
+	result.normalize()
+	if err := result.Validate(); err != nil {
 		return Database{}, fmt.Errorf("failed to check database settings '%v': %w", path, err)
 	}
 	return result, nil
@@ -129,8 +132,9 @@ func (self Database) Validate() error {
 		return fmt.Errorf("prefetch (%v) is out of range", self.Prefetch)
 	case !slices.Contains(options.Compressions, self.Compression):
 		return fmt.Errorf("unsupported compression '%v'", self.Compression)
-	case !slices.Contains(options.Levels, self.CompressionLevel):
-		return fmt.Errorf("unsupported compression level '%v'", self.CompressionLevel)
+	case !slices.Contains(options.Levels[self.levelCodec()], self.CompressionLevel):
+		return fmt.Errorf("unsupported compression level '%v' of '%v'", self.CompressionLevel,
+			self.Compression)
 	case self.CompressionDelay < 0 || self.CompressionDelay > MaxDelay:
 		return fmt.Errorf("compression delay (%v) is out of range", self.CompressionDelay)
 	case !slices.Contains(options.Journals, self.Journal):
@@ -170,4 +174,19 @@ func (self Database) Create(data quote.Data, recordSize int) series.Config {
 
 func (self Database) Open() series.Config {
 	return series.Config{CacheFiles: self.CachePages, Prefetch: self.Prefetch}
+}
+
+// NOTE: The level of no compression is kept for the next codec, any known name will do.
+func (self Database) levelCodec() string {
+	if self.Compression == series.CompressionNone {
+		return series.CompressionZstd
+	}
+	return self.Compression
+}
+
+// NOTE: The default level of S2 is its fastest one, older settings name it so.
+func (self *Database) normalize() {
+	if self.Compression == series.CompressionS2 && self.CompressionLevel == series.LevelDefault {
+		self.CompressionLevel = series.LevelFastest
+	}
 }

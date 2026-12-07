@@ -32,10 +32,11 @@ are in `AGENTS.md` ("Stands").
   of `DBFILTER` (ticks or candles of any import format, e.g. MetaTrader 5 `tkc` and `hcc`; no
   file: synthetic EURUSD ticks, `-ticks`) into a database of format 5 and of the current
   format with every filter, for every codec of `-codecs` (`s2:fastest,s2:better,zstd:fastest,
-  zstd:default`). It prints the ratio, the size on disk, the write and the read speed (median of
-  `-passes`, warm page cache) and how much smaller and faster each filter is than format 5;
-  every record is read back and compared (`ok` / `FAIL`). Work folder
-  `/tmp/metabox-dbfilter`, emptied after each run unless `-keep`; `-page` sets the page size.
+  zstd:default`; `all` takes every level of S2 and Zstandard). It prints the ratio, the size on
+  disk, the write and the read speed (median of `-passes`, warm page cache) and how much smaller
+  and faster each filter is than format 5; every record is read back and compared (`ok` /
+  `FAIL`). Work folder `/tmp/metabox-dbfilter`, emptied after each run unless `-keep`; `-page`
+  sets the page size.
 - The Go tests and benchmarks: `make test`, `make stress`, `make profile`.
 - `make textwidth`: no line of a Markdown file is longer than 100 characters.
 

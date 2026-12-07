@@ -470,6 +470,16 @@ is packed, so that the codec finds more repeats.
   before it is obsolete (`series.OldestVersion`, `obsolete.go`).
 - `make dbfilter` (`docs/stands.md`) measures every filter on real files.
 
+### Compression levels
+
+Each codec has its own levels, from the fastest to the smallest (`series.Levels`): S2
+`fastest`, `better`, `best` (`Encode`, `EncodeBetter`, `EncodeBest`); Zstandard `fastest`,
+`default`, `better`, `best` (about zstd levels 1, 3, 7 and 11). `config.Options().Levels` gives
+them per codec, `Database.Validate` refuses a level of another codec; S2 `default` of an older
+`database.toml` loads as `fastest`. Settings → Database rebuilds the level list when the codec
+changes, hides it without compression and keeps the level picked for each codec. Pages do not
+name the level: a new level applies to the pages packed from then on.
+
 ## Import of MetaBox databases
 
 The dialog `Import Test Data` reads databases of the program itself: the data folder of another
