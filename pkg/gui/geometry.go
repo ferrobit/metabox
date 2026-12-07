@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 
 	"github.com/BurntSushi/toml"
+	"orion.io/tools/metabox/pkg/defaults"
 )
 
 type Geometry struct {
@@ -18,14 +19,19 @@ type Geometry struct {
 }
 
 const (
-	DefaultWidth  = 1280
-	DefaultHeight = 800
-	GeometryName  = "window.toml"
-	MinimumSize   = 320
+	GeometryName = "window.toml"
+	MinimumSize  = 320
 )
 
 func DefaultGeometry() Geometry {
-	return Geometry{X: -1, Y: -1, Width: DefaultWidth, Height: DefaultHeight}
+	size := struct {
+		Width  int `json:"width"`
+		Height int `json:"height"`
+	}{Width: MinimumSize, Height: MinimumSize}
+	if err := defaults.Decode(&size, "window"); err != nil {
+		size.Width, size.Height = MinimumSize, MinimumSize
+	}
+	return Geometry{X: -1, Y: -1, Width: size.Width, Height: size.Height}
 }
 
 func LoadGeometry(path string) (Geometry, error) {
@@ -36,7 +42,8 @@ func LoadGeometry(path string) (Geometry, error) {
 		return DefaultGeometry(), fmt.Errorf("gui.LoadGeometry failed to read '%v': %w", path, err)
 	}
 	if result.Width < MinimumSize || result.Height < MinimumSize {
-		result.Width, result.Height = DefaultWidth, DefaultHeight
+		fallback := DefaultGeometry()
+		result.Width, result.Height = fallback.Width, fallback.Height
 	}
 	return result, nil
 }

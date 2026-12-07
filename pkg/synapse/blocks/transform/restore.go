@@ -34,12 +34,12 @@ import (
 // again when the gains change: 5 ms for 162 waves.
 type Restore struct {
 	Conf struct {
-		Points synapse.AutoCount  `default:"auto" min:"2" max:"4096"`
-		Trend  Trend              `default:"auto"`
-		Line   bool               `default:"true"`
-		Detail bool               `default:"true"`
-		Delay  bool               `default:"false"`
-		Lag    synapse.AutoPeriod `default:"auto"`
+		Points synapse.AutoCount `min:"2" max:"4096"`
+		Trend  Trend
+		Line   bool
+		Detail bool
+		Delay  bool
+		Lag    synapse.AutoPeriod
 	}
 	In struct {
 		Waves *synapse.Array[synapse.Wave]

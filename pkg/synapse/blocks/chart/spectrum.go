@@ -18,7 +18,7 @@ import (
 type Spectrum struct {
 	Conf struct {
 		Title string
-		Shown bool `default:"true"`
+		Shown bool
 	}
 	In struct {
 		In     *synapse.Array[synapse.Wave]

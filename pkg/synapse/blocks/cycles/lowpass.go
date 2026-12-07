@@ -18,9 +18,9 @@ import (
 // shows the line.
 type Lowpass struct {
 	Conf struct {
-		Family Family         `default:"bessel"`
-		Order  int            `default:"2" min:"1" max:"8"`
-		Glide  synapse.Double `default:"2" min:"0" max:"100"`
+		Family Family
+		Order  int            `min:"1" max:"8"`
+		Glide  synapse.Double `min:"0" max:"100"`
 	}
 	In struct {
 		Window *Window

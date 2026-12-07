@@ -9,7 +9,7 @@ dockview.themeModernLight = { name: "modernLight", className: "dockview-theme-mb
   ...MODERN_THEME };
 
 const INTERFACE_OPTIONS_KEY = "metabox.interface.options";
-const INTERFACE_OPTION_DEFAULTS = { waveActivation: true, waveNavigation: true, waveStill: true };
+const INTERFACE_OPTION_DEFAULTS = DEFAULTS.interface;
 // NOTE: The switches of the page Interface of Settings: [option, label, description, the part of the small
 // window of that page its wave runs over, the side it starts at]. A switch without a part plays nothing: it
 // only tells when a wave runs. A new switch is one line here.

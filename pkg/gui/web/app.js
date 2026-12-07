@@ -5,7 +5,7 @@ const CHART_PAGE_SIZE = 10000;
 const MAX_RECORDS = 200000;
 const LIVE_REDRAW = 500;
 const INITIAL_CANDLES = 200;
-const DEFAULT_TIMEFRAME = "m1";
+const DEFAULT_TIMEFRAME = DEFAULTS.charts.timeframe;
 const TICK_FIELDS = ["time", "bid", "ask"];
 const CSV_DELIMITERS = [[",", "comma separated"], [";", "semicolon separated"], ["\t", "tab separated"]];
 const CSV_COLORS = 6;
@@ -14,7 +14,7 @@ const TICK_STRIDE = TICK_FIELDS.length;
 const CANDLE_STRIDE = CANDLE_FIELDS.length;
 const EMPTY_SERIES = new Float64Array(0);
 const CANDLE_STYLE_KEY = "metabox.candles.style";
-const DEFAULT_CANDLE_STYLE = "gradient";
+const DEFAULT_CANDLE_STYLE = DEFAULTS.charts.candleStyle;
 const CANDLE_STYLES = [
   ["gradient", "Gradient"],
   ["classic", "Classic"],
@@ -33,8 +33,9 @@ const LAYOUT_KEY = "metabox.layout.v2";
 const THEME_KEY = "metabox.theme.choice";
 const OLD_THEME_KEY = "metabox.theme";
 const SYSTEM_THEME = "system";
-const DEFAULT_THEME = "themeModernDark";
-const DEFAULT_LIGHT_THEME = "themeModernLight";
+const DEFAULT_THEME_CHOICE = DEFAULTS.appearance.theme;
+const DEFAULT_THEME = DEFAULTS.appearance.dark;
+const DEFAULT_LIGHT_THEME = DEFAULTS.appearance.light;
 const SIDEBAR_WIDTH = 304;
 const PANEL_HEIGHT = 232;
 const LOG_LIMIT = 500;
@@ -84,7 +85,7 @@ const state = {
   collapsed: new Set(),
   selected: null,
   theme: DEFAULT_THEME,
-  themeChoice: SYSTEM_THEME,
+  themeChoice: DEFAULT_THEME_CHOICE,
   candleStyle: DEFAULT_CANDLE_STYLE,
   logs: [],
 };
@@ -2591,7 +2592,7 @@ function storedTheme() {
     storageSet(THEME_KEY, old);
     return old;
   }
-  return SYSTEM_THEME;
+  return DEFAULT_THEME_CHOICE;
 }
 
 function onTheme(listener) {
@@ -2792,7 +2793,7 @@ function themeCommands() {
 
 // NOTE: Runs when the list of themes changes: a shipped theme file is read, a theme is added or removed.
 function syncThemes() {
-  const wanted = storageGet(THEME_KEY) || SYSTEM_THEME;
+  const wanted = storageGet(THEME_KEY) || DEFAULT_THEME_CHOICE;
   for (let index = commands.length - 1; index >= 0; index--) {
     if (commands[index].category === "Theme") {
       commands.splice(index, 1);
@@ -2800,7 +2801,7 @@ function syncThemes() {
   }
   commands.push(...themeCommands());
   applyTheme(wanted === SYSTEM_THEME || themes.find(wanted) ? wanted :
-    themes.find(state.themeChoice) ? state.themeChoice : SYSTEM_THEME);
+    themes.find(state.themeChoice) ? state.themeChoice : DEFAULT_THEME_CHOICE);
 }
 
 function fillImportProviders(select, wanted) {
@@ -3609,7 +3610,8 @@ async function loadWebSources() {
       web.sources = record.sources;
       web.folder = record.folder;
       byId("web-source").replaceChildren(...web.sources.map((item) => new Option(item.title, item.id)));
-      byId("web-keep").checked = storageGet(WEB_KEEP_KEY) === "true";
+      const keep = storageGet(WEB_KEEP_KEY);
+      byId("web-keep").checked = keep === "true" || keep === "false" ? keep === "true" : DEFAULTS.import.keep;
       byId("web-from").value = storageGet(WEB_FROM_KEY) || "";
     }
     renderWebSource();
@@ -3622,7 +3624,7 @@ async function loadWebSources() {
 function renderWebSource() {
   const source = webSource();
   const data = byId("web-data");
-  const wanted = data.value || storageGet(WEB_DATA_KEY) || "ticks";
+  const wanted = data.value || storageGet(WEB_DATA_KEY) || DEFAULTS.import.data;
   const kinds = source ? source.data : [];
   data.replaceChildren(...kinds.map((name) => new Option(name === "candles" ?
     `${source.timeframe.toUpperCase()} candles` : "Ticks", name)));
@@ -3769,7 +3771,7 @@ function openDiskDialog(provider, source) {
   }
   byId("disk-path").value = storageGet(DISK_PATH_KEY) || "";
   showDiskStep("browse");
-  setDiskSource((typeof source === "string" && source) || storageGet(DISK_SOURCE_KEY) || "folder");
+  setDiskSource((typeof source === "string" && source) || storageGet(DISK_SOURCE_KEY) || DEFAULTS.import.source);
 }
 
 async function browseDiskPath() {
@@ -4187,13 +4189,13 @@ function confirmCloseAll() {
 }
 
 const commands = [
-  { id: "trade.newOrder", category: "Trade", label: "New Order…", shortcut: "F9", run: () => openOrderDialog() },
+  { id: "trade.newOrder", category: "Trade", label: "New Order…", run: () => openOrderDialog() },
   { id: "trade.closeAll", category: "Trade", label: "Close All Positions…", run: confirmCloseAll },
-  { id: "robots.attach", category: "Robots", label: "Attach Robot…", shortcut: "Ctrl+Alt+A",
+  { id: "robots.attach", category: "Robots", label: "Attach Robot…",
     run: () => openAttachDialog() },
   { id: "robots.startAll", category: "Robots", label: "Start All Robots", run: () => desk.setAllRobots("running") },
   { id: "robots.stopAll", category: "Robots", label: "Stop All Robots", run: () => desk.setAllRobots("stopped") },
-  { id: "tester.newRun", category: "Tester", label: "New Test Run…", shortcut: "Ctrl+Alt+T", demo: true,
+  { id: "tester.newRun", category: "Tester", label: "New Test Run…", demo: true,
     run: () => openRunDialog() },
   { id: "terminals.add", category: "Terminals", label: "Add Terminal…", run: () => openTerminalDialog() },
   { id: "terminals.import", category: "Terminals", label: "Import Terminals from System",
@@ -4204,33 +4206,33 @@ const commands = [
     run: () => setAllTerminals("disconnected") },
   { id: "terminals.providers", category: "Terminals", label: "Provider Catalog…",
     run: () => openSettings("providers") },
-  { id: "file.importDisk", category: "Data", label: "Import Test Data…", shortcut: "Ctrl+Alt+F",
+  { id: "file.importDisk", category: "Data", label: "Import Test Data…",
     run: openDiskDialog },
-  { id: "file.importWeb", category: "Data", label: "Import from Web…", shortcut: "Ctrl+Alt+E",
+  { id: "file.importWeb", category: "Data", label: "Import from Web…",
     run: () => openDiskDialog("", "download") },
-  { id: "file.importSymbol", category: "Data", label: "Upload Quotes File…", shortcut: "Ctrl+Alt+I",
+  { id: "file.importSymbol", category: "Data", label: "Upload Quotes File…",
     run: openImportDialog },
-  { id: "file.newProvider", category: "Data", label: "New Data Provider…", shortcut: "Ctrl+Alt+N",
+  { id: "file.newProvider", category: "Data", label: "New Data Provider…",
     run: () => openProviderEditor("", { data: true }) },
-  { id: "file.refresh", category: "Data", label: "Refresh Test Data", shortcut: "Ctrl+Alt+R",
+  { id: "file.refresh", category: "Data", label: "Refresh Test Data",
     run: loadProviders },
-  { id: "file.settings", category: "File", label: "Settings…", shortcut: "Ctrl+,", run: () => openSettings() },
+  { id: "file.settings", category: "File", label: "Settings…", run: () => openSettings() },
   { id: "file.demo", category: "File", label: "Toggle Demo Mode", run: () => desk.setDemo(!desk.demo) },
-  { id: "view.palette", category: "View", label: "Command Palette…", shortcut: ["F1", "Ctrl+Shift+P"],
+  { id: "view.palette", category: "View", label: "Command Palette…",
     run: openPalette },
-  { id: "view.sidebar", category: "View", label: "Toggle Side Bar", shortcut: "Ctrl+B", run: () => toggleSide() },
-  { id: "view.panel", category: "View", label: "Toggle Panel", shortcut: "Ctrl+J", run: toggleBottom },
-  { id: "view.market", category: "View", label: "Show Market Watch", shortcut: "Ctrl+Alt+1",
+  { id: "view.sidebar", category: "View", label: "Toggle Side Bar", run: () => toggleSide() },
+  { id: "view.panel", category: "View", label: "Toggle Panel", run: toggleBottom },
+  { id: "view.market", category: "View", label: "Show Market Watch",
     run: () => showSide("market") },
-  { id: "view.robots", category: "View", label: "Show Robots", shortcut: "Ctrl+Alt+2", run: () => showSide("robots") },
-  { id: "view.tester", category: "View", label: "Show Tester", shortcut: "Ctrl+Alt+3", run: () => showSide("tester") },
-  { id: "view.data", category: "View", label: "Show Test Data", shortcut: "Ctrl+Alt+4", run: () => showSide("data") },
-  { id: "view.terminals", category: "View", label: "Show Terminals", shortcut: "Ctrl+Alt+5",
+  { id: "view.robots", category: "View", label: "Show Robots", run: () => showSide("robots") },
+  { id: "view.tester", category: "View", label: "Show Tester", run: () => showSide("tester") },
+  { id: "view.data", category: "View", label: "Show Test Data", run: () => showSide("data") },
+  { id: "view.terminals", category: "View", label: "Show Terminals",
     run: () => showSide("terminals") },
-  { id: "view.blocks", category: "View", label: "Show Blocks", shortcut: "Ctrl+Alt+6", run: () => showSide("blocks") },
-  { id: "view.schemes", category: "View", label: "Show Schemes", shortcut: "Ctrl+Alt+7",
+  { id: "view.blocks", category: "View", label: "Show Blocks", run: () => showSide("blocks") },
+  { id: "view.schemes", category: "View", label: "Show Schemes",
     run: () => showSide("schemes") },
-  { id: "view.inspector", category: "View", label: "Show Inspector", shortcut: "Ctrl+Alt+8",
+  { id: "view.inspector", category: "View", label: "Show Inspector",
     run: () => showSide(INSPECTOR_VIEW) },
   { id: "robots.newScheme", category: "Scheme", label: "New Scheme…", run: () => openNewSchemeDialog() },
   { id: "robots.openScheme", category: "Scheme", label: "Open Scheme File…", run: () => openSchemeFile() },
@@ -4241,14 +4243,14 @@ const commands = [
   { id: "robots.arrangeScheme", category: "Scheme", label: "Arrange Scheme",
     run: () => activeScheme() && activeScheme().arrange() },
   ...BOTTOM_PANELS.map(([id, title]) => ({ id: `view.${id}`, category: "View", label: `Show ${title}`,
-    shortcut: id === "output" ? "Ctrl+Alt+O" : "", run: () => showBottom(id) })),
-  { id: "view.home", category: "View", label: "Home", shortcut: "Ctrl+Alt+H", run: () => showUnique("home") },
+    run: () => showBottom(id) })),
+  { id: "view.home", category: "View", label: "Home", run: () => showUnique("home") },
   { id: "view.resetLayout", category: "View", label: "Reset Layout", run: resetLayout },
-  { id: "view.nextTheme", category: "View", label: "Next Theme", shortcut: "Ctrl+Alt+K", run: () => {
+  { id: "view.nextTheme", category: "View", label: "Next Theme", run: () => {
     const list = themes.list();
     applyTheme(list[(list.findIndex((entry) => entry.key === state.theme) + 1) % list.length].key);
   } },
-  { id: "chart.addIndicator", category: "Chart", label: "Add Indicator…", shortcut: "Ctrl+Alt+G", run: () => {
+  { id: "chart.addIndicator", category: "Chart", label: "Add Indicator…", run: () => {
     const view = activeChart();
     if (view) {
       openIndicatorPicker(view.study, view.indicatorButton);
@@ -4264,36 +4266,36 @@ const commands = [
       setChartOption(name, !shown);
     }
   } },
-  { id: "window.splitRight", category: "Window", label: "Split Right", shortcut: "Ctrl+\\",
+  { id: "window.splitRight", category: "Window", label: "Split Right",
     run: () => splitPanel(dock.activePanel, "right") },
-  { id: "window.splitDown", category: "Window", label: "Split Down", shortcut: "Ctrl+Alt+\\",
+  { id: "window.splitDown", category: "Window", label: "Split Down",
     run: () => splitPanel(dock.activePanel, "down") },
   { id: "window.splitLeft", category: "Window", label: "Split Left", run: () => splitPanel(dock.activePanel, "left") },
   { id: "window.splitUp", category: "Window", label: "Split Up", run: () => splitPanel(dock.activePanel, "up") },
-  { id: "window.maximize", category: "Window", label: "Maximize / Restore Group", shortcut: "Ctrl+Alt+M",
+  { id: "window.maximize", category: "Window", label: "Maximize / Restore Group",
     run: () => toggleMaximize(dock.activePanel) },
   { id: "window.float", category: "Window", label: "Move to Floating Window", run: () => floatPanel(dock.activePanel) },
-  { id: "window.close", category: "Window", label: "Close Panel", shortcut: "Ctrl+Alt+W",
+  { id: "window.close", category: "Window", label: "Close Panel",
     run: () => dock.activePanel && dock.activePanel.api.close() },
   { id: "window.closeOthers", category: "Window", label: "Close Other Panels in Group",
     run: () => dock.activePanel && closeOthers(dock.activePanel) },
   { id: "window.closeAll", category: "Window", label: "Close All Editors", run: closeEditors },
   { id: "window.browser", category: "Window", label: "Open in Browser", run: openInBrowser },
-  { id: "tools.dictionary", category: "Tools", label: "Symbol Dictionary…", shortcut: "Ctrl+Alt+D",
+  { id: "tools.dictionary", category: "Tools", label: "Symbol Dictionary…",
     run: openDictionaryDialog },
   { id: "tools.database", category: "Tools", label: "Database Settings…", run: () => openSettings("database") },
   { id: "view.themes", category: "View", label: "Color Themes…", run: () => openSettings("appearance") },
   { id: "help.formats", category: "Help", label: "Supported Import Formats…", run: openFormatsDialog },
-  { id: "help.keyboard", category: "Help", label: "Keyboard Shortcuts…", shortcut: "Ctrl+K Ctrl+S",
+  { id: "help.keyboard", category: "Help", label: "Keyboard Shortcuts…",
     run: () => openSettings("keyboard") },
   { id: "help.about", category: "Help", label: `About ${APP_NAME}`, run: openAboutDialog },
-  { id: "debug.startPause", category: "Debug", label: "Start or Pause Replay", shortcut: "F5", when: "replayChart",
+  { id: "debug.startPause", category: "Debug", label: "Start or Pause Replay", when: "replayChart",
     run: () => withReplay((strip) => strip.togglePlay()) },
-  { id: "debug.step", category: "Debug", label: "Step One Tick", shortcut: "F10", when: "replayChart",
+  { id: "debug.step", category: "Debug", label: "Step One Tick", when: "replayChart",
     run: () => withReplay((strip) => strip.step(1)) },
-  { id: "debug.stepMany", category: "Debug", label: `Step ${STEP_MANY} Ticks`, shortcut: "F11", when: "replayChart",
+  { id: "debug.stepMany", category: "Debug", label: `Step ${STEP_MANY} Ticks`, when: "replayChart",
     run: () => withReplay((strip) => strip.step(STEP_MANY)) },
-  { id: "debug.restart", category: "Debug", label: "Restart Replay", shortcut: "F2", when: "replayChart",
+  { id: "debug.restart", category: "Debug", label: "Restart Replay", when: "replayChart",
     run: () => withReplay((strip, item) => desk.restartTerminal(item.id)) },
   { id: "debug.startFromHere", category: "Debug", label: "Start From Here", when: "replayChart",
     run: () => withReplay((strip) => strip.setPicking(strip.picking === "start" ? "" : "start")) },
@@ -4315,15 +4317,15 @@ const commands = [
     run: () => withReplay((strip, item) => openTerminalDialog(item.id)) },
   { id: "debug.removeTerminal", category: "Debug", label: "Remove Replay Terminal…", when: "replayChart",
     run: () => withReplay((strip, item) => confirmRemoveTerminal(item.id)) },
-  { id: "scheme.undo", category: "Scheme", label: "Undo", shortcut: "Ctrl+Z", when: "schemeFocus && !inputFocus",
+  { id: "scheme.undo", category: "Scheme", label: "Undo", when: "schemeFocus && !inputFocus",
     run: () => withScheme((view) => view.history.undo()) },
-  { id: "scheme.redo", category: "Scheme", label: "Redo", shortcut: ["Ctrl+Shift+Z", "Ctrl+Y"],
+  { id: "scheme.redo", category: "Scheme", label: "Redo",
     when: "schemeFocus && !inputFocus", run: () => withScheme((view) => view.history.redo()) },
-  { id: "scheme.delete", category: "Scheme", label: "Delete Selected", shortcut: ["Delete", "Backspace"],
+  { id: "scheme.delete", category: "Scheme", label: "Delete Selected",
     when: "schemeFocus && !inputFocus", run: () => withScheme((view) => view.removeSelected()) },
-  { id: "scheme.rename", category: "Scheme", label: "Rename Block", shortcut: "F2",
+  { id: "scheme.rename", category: "Scheme", label: "Rename Block",
     when: "schemeFocus && !inputFocus", run: () => withScheme((view) => view.renameSelected()) },
-  { id: "scheme.selectAll", category: "Scheme", label: "Select All", shortcut: "Ctrl+A",
+  { id: "scheme.selectAll", category: "Scheme", label: "Select All",
     when: "schemeFocus && !inputFocus", run: () => withScheme((view) => view.selectAll()) },
 ];
 

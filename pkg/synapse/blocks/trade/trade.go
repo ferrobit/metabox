@@ -13,9 +13,9 @@ import (
 // are in points from the price the position closes at (0: none).
 type Trade struct {
 	Conf struct {
-		Lots synapse.Double `default:"0.1" min:"0.01"`
-		Stop synapse.Double `default:"350" min:"0"`
-		Take synapse.Double `default:"700" min:"0"`
+		Lots synapse.Double `min:"0.01"`
+		Stop synapse.Double `min:"0"`
+		Take synapse.Double `min:"0"`
 	}
 	In struct {
 		Signal *synapse.Int

@@ -24,6 +24,7 @@ type stream struct {
 	timeframe string
 	period    int64
 	point     float64
+	spread    float64
 	ticks     []quote.Tick
 	rates     []quote.MqlRate
 	count     int
@@ -55,7 +56,6 @@ const (
 	TickChunk          = 4096
 	RateChunk          = 1024
 	CandlePhases       = 4
-	DefaultSpread      = 10
 	MicrosecondsInUnit = 1000
 	MillisecondsInUnit = 1000
 )
@@ -63,7 +63,7 @@ const (
 func makeStream(library Library, provider, source string, info catalog.SymbolInfo,
 	from int64) (stream, error) {
 	result := stream{library: library, provider: provider, source: source, data: info.Data,
-		timeframe: info.Timeframe, period: 60}
+		timeframe: info.Timeframe, period: 60, spread: DefaultEmulator().Spread}
 	if info.Data == quote.DataCandles {
 		if seconds, err := bars.Parse(info.Timeframe); err == nil {
 			result.period = seconds
@@ -197,7 +197,7 @@ func (self *stream) loadRate() {
 	}
 	spread := float64(rate.Spread)
 	if spread <= 0 {
-		spread = DefaultSpread
+		spread = self.spread
 	}
 	shift := self.period * MillisecondsInUnit * int64(phase) / CandlePhases
 	if phase == CandlePhases-1 {

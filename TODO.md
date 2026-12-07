@@ -62,6 +62,12 @@ compression speed. Run on the computer of the user (the files are big).
 - [x] Built-in settings in one file, `pkg/config/defaults.json` (user 04:04): `config` embeds
       and checks it, the web gets the defaults through the settings API; no copy of a default
       left in `config`, `catalog`, `settings.js` or the tests.
+- [x] All defaults in one file, `pkg/defaults/defaults.json` (user 04:49, 04:54): Settings
+      (theme, interface, charts, schemes, demo), keys of commands, window size, emulator,
+      dialogs (test run, order, import), robot inputs, block configurations. Go reads it
+      through `pkg/defaults`, the web through the generated `defaults.js` (`make defaults`).
+- [ ] Left in the code (offer): server address, options of the synthetic generator, specs of
+      virtual symbols, proxy and remote configs, flags of `mt5run`.
 - [ ] Measure an import of real ticks with parallel packing.
 - [ ] Offer: tag go-series v0.6.1 (new codecs, format 6 unchanged).
 

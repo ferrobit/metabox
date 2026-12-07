@@ -22,15 +22,15 @@ import (
 // again when the price has come back inside the band, only on the other side, or at once.
 type Swing struct {
 	Conf struct {
-		Entry Entry          `default:"breakout"`
-		Lots  synapse.Double `default:"1" min:"0.01"`
-		Stops Exit           `default:"trailing"`
-		Guard synapse.Double `default:"0.5" min:"0" max:"100"`
-		Stop  synapse.Double `default:"300" min:"0"`
-		Takes Exit           `default:"trailing"`
-		Take  synapse.Double `default:"2" min:"0" max:"100"`
-		Back  synapse.Double `default:"0.25" min:"0" max:"100"`
-		Again Again          `default:"inside"`
+		Entry Entry
+		Lots  synapse.Double `min:"0.01"`
+		Stops Exit
+		Guard synapse.Double `min:"0" max:"100"`
+		Stop  synapse.Double `min:"0"`
+		Takes Exit
+		Take  synapse.Double `min:"0" max:"100"`
+		Back  synapse.Double `min:"0" max:"100"`
+		Again Again
 	}
 	In struct {
 		Tick *synapse.Tick

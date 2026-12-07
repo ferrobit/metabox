@@ -12,7 +12,7 @@ import (
 // input was reset.
 type SMA struct {
 	Conf struct {
-		Period int `default:"12" min:"1" max:"65536"`
+		Period int `min:"1" max:"65536"`
 	}
 	In struct {
 		In *synapse.Array[synapse.Point]

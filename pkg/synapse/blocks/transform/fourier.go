@@ -19,11 +19,11 @@ import (
 // again from all the points.
 type Fourier struct {
 	Conf struct {
-		Waves     int                `default:"64" min:"1" max:"1024"`
-		Grid      Grid               `default:"window"`
-		PeriodMin synapse.AutoPeriod `default:"auto"`
-		PeriodMax synapse.AutoPeriod `default:"auto"`
-		Trend     Trend              `default:"ends" choices:"mean,ends,fit"`
+		Waves     int `min:"1" max:"1024"`
+		Grid      Grid
+		PeriodMin synapse.AutoPeriod
+		PeriodMax synapse.AutoPeriod
+		Trend     Trend `choices:"mean,ends,fit"`
 	}
 	In struct {
 		In *synapse.Array[synapse.Point]

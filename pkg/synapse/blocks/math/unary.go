@@ -11,7 +11,7 @@ import (
 // radians. Const gives its Value.
 type Function[T Operand] struct {
 	Conf struct {
-		Function Formula `default:"abs"`
+		Function Formula
 	}
 	In struct {
 		In *T

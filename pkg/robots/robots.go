@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"orion.io/tools/metabox/pkg/defaults"
 	"orion.io/tools/metabox/pkg/market/providers/mt5"
 	"orion.io/tools/metabox/pkg/robots/minimax"
 	"orion.io/tools/metabox/pkg/robots/scheme"
@@ -21,11 +22,10 @@ type entry struct {
 }
 
 const (
-	DefaultTimeframe = 60
-	SchemePrefix     = "scheme:"
-	StandardPrefix   = "standard:"
-	SchemeStyle      = "Scheme"
-	SchemeVersion    = "1.0.0"
+	SchemePrefix   = "scheme:"
+	StandardPrefix = "standard:"
+	SchemeStyle    = "Scheme"
+	SchemeVersion  = "1.0.0"
 )
 
 var registry = []entry{{program: maCrossProgram, factory: makeMaCross},
@@ -63,6 +63,16 @@ func Catalog() []Program {
 		}
 	}
 	return result
+}
+
+// NOTE: DefaultTimeframe is the bar of a robot in seconds when its settings give none
+// NOTE: (robots.timeframe of defaults.json); 0 when the file lacks it.
+func DefaultTimeframe() int64 {
+	var result int64
+	if err := defaults.Decode(&result, "robots", "timeframe"); err == nil {
+		return result
+	}
+	return 0
 }
 
 func Find(id string) (Program, bool) {
@@ -103,7 +113,7 @@ func internalNew(id string, settings Settings) (mt5.Handler, error) {
 		return nil, fmt.Errorf("invalid timeframe (%v)", settings.Timeframe)
 	}
 	if settings.Timeframe == 0 {
-		settings.Timeframe = DefaultTimeframe
+		settings.Timeframe = DefaultTimeframe()
 	}
 	if settings.Journal == nil {
 		settings.Journal = NilJournal{}

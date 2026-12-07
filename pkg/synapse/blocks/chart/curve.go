@@ -14,8 +14,8 @@ import (
 type Curve struct {
 	Conf struct {
 		Title  string
-		Points synapse.AutoCount `default:"auto" min:"2" max:"4096"`
-		Shown  bool              `default:"true"`
+		Points synapse.AutoCount `min:"2" max:"4096"`
+		Shown  bool
 	}
 	In struct {
 		In   *synapse.Array[synapse.Point]

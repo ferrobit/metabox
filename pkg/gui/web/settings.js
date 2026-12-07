@@ -1379,7 +1379,7 @@ function databaseForm(record, value, onChange) {
       level.replaceChildren(...keys.map((key) => new Option((labels[key] || [key])[0], key)));
       level.dataset.codec = codec;
     }
-    // NOTE: The default level of every codec comes from the server (pkg/config/defaults.json).
+    // NOTE: The default level of every codec comes from the server (pkg/defaults/defaults.json).
     const defaults = record.defaultLevels || {};
     level.value = keys.includes(levels[codec]) ? levels[codec] : keys.includes(defaults[codec]) ? defaults[codec] : keys[0];
     levels[codec] = lastLevel = level.value;

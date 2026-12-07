@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"orion.io/tools/metabox/pkg/catalog"
+	"orion.io/tools/metabox/pkg/defaults"
 	"orion.io/tools/metabox/pkg/market/quote"
 	"orion.io/tools/metabox/pkg/robots"
 )
@@ -74,6 +75,17 @@ type Settings struct {
 	Address  string   `json:"address" toml:"address,omitempty"`
 	Port     int      `json:"port" toml:"port,omitempty"`
 	Symbol   string   `json:"symbol" toml:"symbol,omitempty"`
+}
+
+// NOTE: EmulatorDefaults are the values of a new terminal emulator (emulator of defaults.json):
+// NOTE: Speed -1 is as fast as possible, Spread is the spread in points of a bar without one.
+type EmulatorDefaults struct {
+	Balance  float64 `json:"balance"`
+	Currency string  `json:"currency"`
+	Leverage int64   `json:"leverage"`
+	Hedging  bool    `json:"hedging"`
+	Speed    float64 `json:"speed"`
+	Spread   float64 `json:"spread"`
 }
 
 type Account struct {
@@ -279,23 +291,19 @@ const (
 )
 
 const (
-	KindEmulator    = "emulator"
-	KindDemo        = "demo"
-	KindMetaTrader  = "mt5"
-	DefaultBalance  = 10000
-	DefaultCurrency = "USD"
-	DefaultLeverage = 100
-	DefaultSpeed    = SpeedMax
-	SpeedMax        = -1
-	MaxSpeed        = 1e9
-	MaxLeverage     = 10000
-	MaxSymbols      = 256
-	MaxRobots       = 64
-	MaxBreaks       = 256
-	MaxStep         = 100000
-	MaxNameLength   = 64
-	MaxPort         = 65535
-	DateLayout      = "2006-01-02"
+	KindEmulator   = "emulator"
+	KindDemo       = "demo"
+	KindMetaTrader = "mt5"
+	SpeedMax       = -1
+	MaxSpeed       = 1e9
+	MaxLeverage    = 10000
+	MaxSymbols     = 256
+	MaxRobots      = 64
+	MaxBreaks      = 256
+	MaxStep        = 100000
+	MaxNameLength  = 64
+	MaxPort        = 65535
+	DateLayout     = "2006-01-02"
 )
 
 const (
@@ -328,6 +336,14 @@ var kinds = []Kind{{ID: KindEmulator, Name: "Terminal emulator",
 			"chart. The expert talks to metabox over UDP: the symbols of the Market Watch, their " +
 			"ticks and the history of ticks for the charts."}}
 
+func DefaultEmulator() EmulatorDefaults {
+	var result EmulatorDefaults
+	if err := defaults.Decode(&result, "emulator"); err == nil {
+		return result
+	}
+	return EmulatorDefaults{}
+}
+
 func Kinds() []Kind {
 	return slices.Clone(kinds)
 }
@@ -345,17 +361,18 @@ func normalizeSettings(settings Settings) (Settings, error) {
 	} else if result.Kind == KindMetaTrader {
 		return normalizeMetaTrader(result)
 	}
+	fallback := DefaultEmulator()
 	if result.Balance == 0 {
-		result.Balance = DefaultBalance
+		result.Balance = fallback.Balance
 	}
 	if result.Currency = strings.ToUpper(strings.TrimSpace(result.Currency)); result.Currency == "" {
-		result.Currency = DefaultCurrency
+		result.Currency = fallback.Currency
 	}
 	if result.Leverage == 0 {
-		result.Leverage = DefaultLeverage
+		result.Leverage = fallback.Leverage
 	}
 	if result.Speed == 0 {
-		result.Speed = DefaultSpeed
+		result.Speed = fallback.Speed
 	}
 	if result.Kind == KindDemo {
 		if result.Speed = 1; result.Start == 0 {

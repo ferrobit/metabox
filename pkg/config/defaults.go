@@ -1,9 +1,6 @@
 package config
 
 import (
-	"bytes"
-	_ "embed"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -12,12 +9,13 @@ import (
 	"sync"
 
 	"github.com/ferrobit/go-series"
+	"orion.io/tools/metabox/pkg/defaults"
 	"orion.io/tools/metabox/pkg/market/providers/mt5/launcher"
 )
 
-// NOTE: Defaults are the built-in settings of metabox. They live only in defaults.json next to
-// NOTE: this file: a default is changed there, never in the code. The web page gets them through
-// NOTE: the settings API. Levels holds the default level of every codec; the database takes the
+// NOTE: Defaults are the built-in settings of the server, read from pkg/defaults/defaults.json: a
+// NOTE: default is changed there, never in the code. The web page gets them through the settings
+// NOTE: API. Levels holds the default level of every codec; the database takes the
 // NOTE: one of its codec unless it names its own. Empty paths of MetaTrader are the search paths
 // NOTE: of the system.
 type Defaults struct {
@@ -29,13 +27,8 @@ type Defaults struct {
 	MetaTrader    MetaTrader        `json:"metatrader"`
 }
 
-const DefaultsName = "defaults.json"
-
-//go:embed defaults.json
-var defaultsData []byte
-
 var loadDefaults = sync.OnceValues(func() (Defaults, error) {
-	return parseDefaults(defaultsData)
+	return parseDefaults(defaults.Data())
 })
 
 func LoadDefaults() (Defaults, error) {
@@ -64,12 +57,20 @@ func getDefaults() Defaults {
 
 func parseDefaults(data []byte) (Defaults, error) {
 	var result Defaults
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&result); err != nil {
-		return Defaults{}, fmt.Errorf("failed to parse '%v': %w", DefaultsName, err)
+	if err := defaults.DecodeFrom(data, &result.DataPath, "dataPath"); err != nil {
+		return Defaults{}, err
+	} else if err = defaults.DecodeFrom(data, &result.Database, "database"); err != nil {
+		return Defaults{}, err
+	} else if err = defaults.DecodeFrom(data, &result.Levels, "compressionLevels"); err != nil {
+		return Defaults{}, err
+	} else if err = defaults.DecodeFrom(data, &result.BenchmarkSize, "benchmarkSize"); err != nil {
+		return Defaults{}, err
+	} else if err = defaults.DecodeFrom(data, &result.LogFile, "logFile"); err != nil {
+		return Defaults{}, err
+	} else if err = defaults.DecodeFrom(data, &result.MetaTrader, "metatrader"); err != nil {
+		return Defaults{}, err
 	} else if err = result.check(); err != nil {
-		return Defaults{}, fmt.Errorf("failed to check '%v': %w", DefaultsName, err)
+		return Defaults{}, fmt.Errorf("failed to check '%v': %w", defaults.FileName, err)
 	}
 	return result, nil
 }

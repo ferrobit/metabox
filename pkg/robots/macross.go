@@ -7,6 +7,7 @@ import (
 	"orion.io/tools/metabox/pkg/expert"
 	"orion.io/tools/metabox/pkg/market/providers/mt5"
 	"orion.io/tools/metabox/pkg/market/providers/mt5/types"
+	"orion.io/tools/metabox/pkg/robots/robot"
 )
 
 type average struct {
@@ -66,12 +67,12 @@ const (
 var maCrossProgram = Program{ID: MaCrossID, Name: "MA Cross", Version: "1.5.0", Style: "Trend",
 	Description: "Follows the trend: enters when the fast moving average crosses the slow one, " +
 		"protects the position with a stop loss, a take profit and a trailing stop.",
-	Inputs: []Input{{Key: "fast", Title: "Fast period", Value: 12},
-		{Key: "slow", Title: "Slow period", Value: 48},
-		{Key: "lots", Title: "Volume, lots", Value: 0.1},
-		{Key: "stop", Title: "Stop loss, points", Value: 350},
-		{Key: "take", Title: "Take profit, points", Value: 700},
-		{Key: "trail", Title: "Trailing stop, points", Value: 200}}}
+	Inputs: robot.DefaultInputs(MaCrossID, []Input{{Key: "fast", Title: "Fast period"},
+		{Key: "slow", Title: "Slow period"},
+		{Key: "lots", Title: "Volume, lots"},
+		{Key: "stop", Title: "Stop loss, points"},
+		{Key: "take", Title: "Take profit, points"},
+		{Key: "trail", Title: "Trailing stop, points"}})}
 
 var (
 	_ mt5.Handler   = &maCross{}

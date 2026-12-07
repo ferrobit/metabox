@@ -67,7 +67,7 @@ SAY := MAKE_VERBOSE=$(V) MAKE_COLOR=$(COLOR) MAKE_LIVE=$(LIVE) MAKE_BUILD_NAME=$
 	MAKE_REPO_LIST=$(REPO_LIST) && source scripts/makefile.sh &&
 
 # NOTE: `prune` runs from the recipe, so it is the last step even with `make -j`.
-all: prepare mql5 mql5dll samples metabox metabox.exe mt5expert mt5run ex5 textwidth commit
+all: prepare defaults mql5 mql5dll samples metabox metabox.exe mt5expert mt5run ex5 textwidth commit
 	@$(MAKE) --no-print-directory prune
 	@$(SAY) ok "Everything is built in $(BUILD_NAME)"
 
@@ -77,14 +77,14 @@ prepare:
 	fi
 
 # NOTE: Linux metabox runs the Electron installed in the system; Windows metabox uses WebView2.
-metabox: prepare mql5 mql5dll samples
+metabox: prepare defaults mql5 mql5dll samples
 	@mkdir -p $(BUILD_DIR)
 	@$(SAY) run --file $(METABOX) "Build metabox for Linux" \
 		$(GO) build -ldflags "$(LDFLAGS)" -o $(METABOX) ./cmd/metabox
 
 # NOTE: Go takes a .syso file only from the package folder, so the external linker adds the
 # resources instead.
-metabox.exe: prepare mql5 mql5dll samples
+metabox.exe: prepare defaults mql5 mql5dll samples
 	@mkdir -p $(dir $(WINDOWS_RESOURCES))
 	@$(SAY) run "Compile Windows resources" \
 		$(WINDRES) -I pkg/ports/windows -O coff -o $(WINDOWS_RESOURCES) pkg/ports/windows/metabox.rc
@@ -254,14 +254,14 @@ dist: metabox metabox.exe mt5expert ex5
 		info "No EX5 files in $(BUILD_NAME)/mql5, the MQL5 programs are not in the dist"; \
 	fi
 
-test: prepare
+test: prepare defaults
 	@$(SAY) stream "Test the Go packages" $(GO) test -cover ./...
 	@$(MAKE) --no-print-directory -C $(SERIES_DIR) test
 
 NODE := node
 SHOTS :=
 
-shots:
+shots: defaults
 	@$(SAY) stream "Take the UI screenshots" $(NODE) scripts/stands/uishots.js $(SHOTS)
 
 DESKCHECK :=
@@ -273,6 +273,10 @@ deskcheck: metabox
 
 samples: prepare
 	@$(SAY) run "Generate the format samples" $(NODE) scripts/websamples.js
+
+# NOTE: The web reads the built-in values from defaults.js, written from pkg/defaults/defaults.json.
+defaults: prepare
+	@$(SAY) run "Generate pkg/gui/web/defaults.js" $(GO) run ./cmd/defaultsgen
 
 SERIES_DIR := lib/go-series
 STRESS_DURATION := 24h
@@ -334,5 +338,5 @@ vendor:
 
 .PHONY: all prepare metabox metabox.exe commit push run serve mql5 format ex5 mt5expert mt5run mt5 \
 	mql5dll prune dist lint \
-	test shots deskcheck udpcheck dbfilter lzbench codecs samples textwidth \
+	test shots deskcheck udpcheck dbfilter lzbench codecs samples defaults textwidth \
 	stress profile clean prerequisites sysconfig tidy vendor

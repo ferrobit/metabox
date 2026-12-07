@@ -1,6 +1,7 @@
 package synapse
 
 import (
+	"bytes"
 	"cmp"
 	"encoding"
 	"encoding/json"
@@ -13,6 +14,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+
+	"orion.io/tools/metabox/pkg/defaults"
 )
 
 type timeSpan interface {
@@ -22,6 +26,17 @@ type timeSpan interface {
 type autoValue interface {
 	Auto() bool
 }
+
+// NOTE: The built-in configurations of the blocks (blocks of defaults.json) by the base name of a
+// NOTE: block ("average.SMA"); they come after the default tags, which only blocks outside
+// NOTE: metabox use.
+var builtinConfs = sync.OnceValues(func() (map[string]json.RawMessage, error) {
+	result := map[string]json.RawMessage{}
+	if err := defaults.Decode(&result, "blocks"); err != nil {
+		return nil, err
+	}
+	return result, nil
+})
 
 func ResetConf(block Block) error {
 	if err := resetConf(reflect.ValueOf(block)); err != nil {
@@ -96,6 +111,18 @@ func resetConf(block reflect.Value) error {
 			if err := parseText(conf.Field(index), text); err != nil {
 				return fmt.Errorf("failed to parse default of '%v': %w", field.Name, err)
 			}
+		}
+	}
+	name := blockBase(block.Type().Elem())
+	if confs, err := builtinConfs(); err != nil {
+		return fmt.Errorf("failed to read built-in configurations: %w", err)
+	} else if data, ok := confs[name]; !ok {
+		return nil
+	} else {
+		decoder := json.NewDecoder(bytes.NewReader(data))
+		decoder.DisallowUnknownFields()
+		if err = decoder.Decode(conf.Addr().Interface()); err != nil {
+			return fmt.Errorf("failed to decode built-in configuration of '%v': %w", name, err)
 		}
 	}
 	return nil

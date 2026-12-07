@@ -97,6 +97,12 @@ func TestParseEngine_Names(t *testing.T) {
 	require.ErrorContains(t, err, "unknown engine 'chrome'")
 }
 
+func TestDefaultGeometry_Size(t *testing.T) {
+	geometry := DefaultGeometry()
+	require.Equal(t, Geometry{X: -1, Y: -1, Width: 1280, Height: 800}, geometry)
+	require.GreaterOrEqual(t, geometry.Width, MinimumSize)
+}
+
 func TestParseGeometry_Lines(t *testing.T) {
 	geometry := DefaultGeometry()
 	{

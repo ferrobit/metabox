@@ -14,8 +14,8 @@ import (
 // line that is the price itself). The chart shows the restored price (Restore) and the band.
 type Noise struct {
 	Conf struct {
-		Band    synapse.Double `default:"1.2" min:"0" max:"100"`
-		Restore bool           `default:"true"`
+		Band    synapse.Double `min:"0" max:"100"`
+		Restore bool
 	}
 	In struct {
 		Window   *Window

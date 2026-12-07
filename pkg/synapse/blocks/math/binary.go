@@ -12,7 +12,7 @@ import (
 // the configuration.
 type Add[T, U Operand] struct {
 	Conf struct {
-		B synapse.Double `default:"0"`
+		B synapse.Double
 	}
 	In struct {
 		A *T
@@ -25,7 +25,7 @@ type Add[T, U Operand] struct {
 }
 type Sub[T, U Operand] struct {
 	Conf struct {
-		B synapse.Double `default:"0"`
+		B synapse.Double
 	}
 	In struct {
 		A *T
@@ -38,7 +38,7 @@ type Sub[T, U Operand] struct {
 }
 type Mul[T, U Operand] struct {
 	Conf struct {
-		B synapse.Double `default:"1"`
+		B synapse.Double
 	}
 	In struct {
 		A *T
@@ -51,7 +51,7 @@ type Mul[T, U Operand] struct {
 }
 type Div[T, U Operand] struct {
 	Conf struct {
-		B synapse.Double `default:"1"`
+		B synapse.Double
 	}
 	In struct {
 		A *T
@@ -64,7 +64,7 @@ type Div[T, U Operand] struct {
 }
 type Mod[T, U Operand] struct {
 	Conf struct {
-		B synapse.Double `default:"1"`
+		B synapse.Double
 	}
 	In struct {
 		A *T
@@ -77,7 +77,7 @@ type Mod[T, U Operand] struct {
 }
 type Pow[T, U Operand] struct {
 	Conf struct {
-		B synapse.Double `default:"2"`
+		B synapse.Double
 	}
 	In struct {
 		A *T
@@ -90,7 +90,7 @@ type Pow[T, U Operand] struct {
 }
 type Min[T, U Operand] struct {
 	Conf struct {
-		B synapse.Double `default:"0"`
+		B synapse.Double
 	}
 	In struct {
 		A *T
@@ -103,7 +103,7 @@ type Min[T, U Operand] struct {
 }
 type Max[T, U Operand] struct {
 	Conf struct {
-		B synapse.Double `default:"0"`
+		B synapse.Double
 	}
 	In struct {
 		A *T

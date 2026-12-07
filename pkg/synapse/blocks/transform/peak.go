@@ -15,7 +15,7 @@ import (
 // are NaN while In has no points.
 type Peak struct {
 	Conf struct {
-		Span synapse.AutoPeriod `default:"auto"`
+		Span synapse.AutoPeriod
 	}
 	In struct {
 		In *synapse.Array[synapse.Point]

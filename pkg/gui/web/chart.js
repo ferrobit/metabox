@@ -7,13 +7,7 @@
 const CHART_OPTIONS_KEY = "metabox.chart.options";
 const CHART_STUDY_KEY = "metabox.chart.study";
 const CHART_ROBOT_KEY = "metabox.chart.robots";
-const CHART_OPTION_DEFAULTS = { smoothing: 0, animation: true, follow: true, tooltip: true, ask: true, area: true,
-  gradient: true, spread: true, bands: true, zones: true, grid: true, crosshair: true, slider: true,
-  trades: true, signals: true, notes: true, lines: true, last: true, flashHold: 0.1, flashFade: 0.25, muted: [],
-  pauses: true, pauseMarks: true, calm: true, robotLines: true, stretches: true, prices: "quotes", shape: "steps",
-  bidColor: "", askColor: "", midColor: "", upColor: "", downColor: "", animationSpeed: "normal",
-  animationAppear: 225, animationMove: 60, animationScale: 80, animationEasing: "cubicOut", flashSpeed: "normal",
-  dragMultiplier: 3 };
+const CHART_OPTION_DEFAULTS = DEFAULTS.charts.options;
 // NOTE: Everything a chart draws beyond the price itself has its own switch: [option, label, description].
 // Settings and the chart menu are built from this list, so a new decoration is one line here.
 const CHART_DECORATIONS = [
@@ -79,7 +73,7 @@ const CHART_OPTION_LABELS = [["trades", "Trades"], ["signals", "Signals"], ["not
   ["stretches", "Stretches of Robot Panes"]];
 const SMOOTHING_LABELS = ["No smoothing", "Light smoothing", "Strong smoothing"];
 const SMOOTHING_TICKS = [0, 6, 24];
-const DEFAULT_STUDY = [{ key: "sma", inputs: { period: 20 } }, { key: "rsi", inputs: { period: 14 } }];
+const DEFAULT_STUDY = DEFAULTS.charts.study;
 const NUMBER_DIGITS = 8;
 const STUDY_COLORS = ["#e2b93d", "#b388ff", "#4fc1ff", "#ff8a65", "#4dd0b1", "#f06292"];
 const SCALE_PAD = 0.06;

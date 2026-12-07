@@ -13,7 +13,7 @@ import (
 // seconds, NaN while there is none: the waves shorter than it are the noise to a filter.
 type Dip struct {
 	Conf struct {
-		Depth synapse.Double `default:"0" min:"0" max:"60"`
+		Depth synapse.Double `min:"0" max:"60"`
 	}
 	In struct {
 		In *synapse.Array[synapse.Wave]

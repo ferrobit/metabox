@@ -739,7 +739,7 @@ func TestEmulator_Pacing(t *testing.T) {
 		require.Equal(t, snapshot.Ticks, emulator.Snapshot().Ticks)
 		require.ErrorIs(t, emulator.SetSpeed(-3), ErrInvalid)
 		require.NoError(t, emulator.SetSpeed(0))
-		require.Equal(t, float64(DefaultSpeed), emulator.Settings().Speed)
+		require.Equal(t, DefaultEmulator().Speed, emulator.Settings().Speed)
 		require.NoError(t, emulator.SetSpeed(SpeedMax))
 		require.ErrorIs(t, emulator.Rename(" "), ErrInvalid)
 		require.NoError(t, emulator.Rename(" Second "))
@@ -927,7 +927,7 @@ func TestEmulator_Replay(t *testing.T) {
 		snapshot := emulator.Snapshot()
 		require.Equal(t, "emulator", snapshot.Kind)
 		require.Equal(t, Account{Balance: 5000, Equity: 5000, Free: 5000, Currency: "CHF",
-			Leverage: DefaultLeverage, Hedging: true}, snapshot.Account)
+			Leverage: DefaultEmulator().Leverage, Hedging: true}, snapshot.Account)
 		names := make([]string, 0, len(snapshot.Symbols))
 		for _, symbol := range snapshot.Symbols {
 			names = append(names, symbol.Name)
@@ -1212,7 +1212,7 @@ func TestEmulator_Robot(t *testing.T) {
 		require.Equal(t, instance.Trades, entries["out"])
 		require.GreaterOrEqual(t, entries["in"], entries["out"])
 		require.InDelta(t, instance.Profit, profit, 1e-6)
-		require.InDelta(t, DefaultBalance+profit, snapshot.Account.Balance, 1e-6)
+		require.InDelta(t, DefaultEmulator().Balance+profit, snapshot.Account.Balance, 1e-6)
 		for _, position := range snapshot.Positions {
 			require.Equal(t, "bot-1", position.Robot)
 			require.NotZero(t, position.Stop)
@@ -1233,7 +1233,7 @@ func TestEmulator_Robot(t *testing.T) {
 		require.Zero(t, snapshot.Instances[0].Trades)
 		require.Zero(t, snapshot.Instances[0].First)
 		require.Empty(t, snapshot.Deals)
-		require.Equal(t, float64(DefaultBalance), snapshot.Account.Balance)
+		require.Equal(t, DefaultEmulator().Balance, snapshot.Account.Balance)
 		require.NoError(t, emulator.RemoveRobot("bot-1"))
 		require.Empty(t, emulator.Snapshot().Instances)
 		require.Empty(t, emulator.Settings().Robots)
@@ -1541,7 +1541,7 @@ func TestEmulator_Trade(t *testing.T) {
 		require.Equal(t, "out", snapshot.Deals[1].Entry)
 		require.Equal(t, SideBuy, snapshot.Deals[1].Side)
 		require.Equal(t, result.Price, snapshot.Deals[1].Price)
-		require.InDelta(t, DefaultBalance+snapshot.Deals[1].Profit, snapshot.Account.Balance,
+		require.InDelta(t, DefaultEmulator().Balance+snapshot.Deals[1].Profit, snapshot.Account.Balance,
 			1e-9)
 		require.True(t, journalHas(snapshot, fmt.Sprintf("0.20 of position #%v closed at %.5f",
 			ticket, result.Price)))

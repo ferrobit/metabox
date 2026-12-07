@@ -19,11 +19,11 @@ import (
 // (ArrayInfo).
 type Wavelet struct {
 	Conf struct {
-		Waves     synapse.AutoCount  `default:"auto" min:"1" max:"1024"`
-		PeriodMin synapse.AutoPeriod `default:"auto"`
-		PeriodMax synapse.AutoPeriod `default:"auto"`
-		Cycles    synapse.Double     `default:"4" min:"0.5" max:"64"`
-		Trend     Trend              `default:"fit" choices:"mean,fit"`
+		Waves     synapse.AutoCount `min:"1" max:"1024"`
+		PeriodMin synapse.AutoPeriod
+		PeriodMax synapse.AutoPeriod
+		Cycles    synapse.Double `min:"0.5" max:"64"`
+		Trend     Trend          `choices:"mean,fit"`
 	}
 	In struct {
 		In *synapse.Array[synapse.Point]

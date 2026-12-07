@@ -83,7 +83,7 @@ const SCHEME_LABEL = { height: 20, inset: 6, pad: 6, gap: 6, clear: 2, step: 12,
   reach: [18, 30, 42, 54, 66, 78, 90] };
 const SCHEME_LABEL_BLOCK = { card: 6, compact: 12, top: 3 };
 const SCHEME_OPTIONS_KEY = "metabox.scheme.options";
-const SCHEME_OPTION_DEFAULTS = { labels: false, thick: true, legend: true, shapes: true, shadows: true, hints: true };
+const SCHEME_OPTION_DEFAULTS = DEFAULTS.schemes;
 // NOTE: The switches of the scheme editor: [option, label, description]. The page Schemes of Settings is built from
 // this list, so a new switch is one line here.
 const SCHEME_SWITCHES = [

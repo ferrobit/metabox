@@ -1,6 +1,7 @@
 package robot
 
 import (
+	"orion.io/tools/metabox/pkg/defaults"
 	"orion.io/tools/metabox/pkg/market/providers/mt5/types"
 )
 
@@ -173,4 +174,16 @@ func (self NilArea) Set(time int64, start int64) {
 }
 
 func (self NilStatus) Wait(text string) {
+}
+
+// NOTE: DefaultInputs gives the inputs the values of the robot in defaults.json
+// NOTE: (robots.inputs.<id>); an input the file does not name keeps 0, the catalog test finds it.
+func DefaultInputs(id string, inputs []Input) []Input {
+	var values map[string]float64
+	if err := defaults.Decode(&values, "robots", "inputs", id); err == nil {
+		for index := range inputs {
+			inputs[index].Value = values[inputs[index].Key]
+		}
+	}
+	return inputs
 }

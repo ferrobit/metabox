@@ -13,7 +13,7 @@ import (
 // level of the symbol is not used.
 type Trail struct {
 	Conf struct {
-		Trail synapse.Double `default:"200" min:"0"`
+		Trail synapse.Double `min:"0"`
 	}
 	In struct {
 		Position *Position

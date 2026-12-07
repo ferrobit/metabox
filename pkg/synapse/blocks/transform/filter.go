@@ -17,10 +17,10 @@ import (
 // waves of wavelets from them.
 type Filter struct {
 	Conf struct {
-		Pass   Pass           `default:"lowpass"`
-		Period synapse.Period `default:"1m"`
-		Upper  synapse.Period `default:"5m"`
-		Order  int            `default:"2" min:"0" max:"16"`
+		Pass   Pass
+		Period synapse.Period
+		Upper  synapse.Period
+		Order  int `min:"0" max:"16"`
 	}
 	In struct {
 		In     *synapse.Array[synapse.Wave]

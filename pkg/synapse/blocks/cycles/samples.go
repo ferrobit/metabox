@@ -20,12 +20,12 @@ import (
 // the trading. The chart shades the window.
 type Samples struct {
 	Conf struct {
-		Ticks   int            `default:"1" min:"0" max:"1048576"`
-		Clock   Clock          `default:"clock"`
-		Length  synapse.Period `default:"10m"`
-		Samples int            `default:"4096" min:"32" max:"65536"`
-		Least   synapse.Double `default:"100" min:"1" max:"100"`
-		History int            `default:"100000" min:"0" max:"1048576"`
+		Ticks   int `min:"0" max:"1048576"`
+		Clock   Clock
+		Length  synapse.Period
+		Samples int            `min:"32" max:"65536"`
+		Least   synapse.Double `min:"1" max:"100"`
+		History int            `min:"0" max:"1048576"`
 	}
 	In struct {
 		Tick *synapse.Tick

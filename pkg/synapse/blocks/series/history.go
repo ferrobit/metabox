@@ -17,9 +17,9 @@ import (
 // (ArrayInfo).
 type History[T Stamped] struct {
 	Conf struct {
-		Span     synapse.Period    `default:"10m"`
-		Capacity synapse.AutoCount `default:"auto" min:"2" max:"1048576"`
-		Limit    synapse.AutoCount `default:"auto" min:"2" max:"16777216"`
+		Span     synapse.Period
+		Capacity synapse.AutoCount `min:"2" max:"1048576"`
+		Limit    synapse.AutoCount `min:"2" max:"16777216"`
 	}
 	In struct {
 		In *T

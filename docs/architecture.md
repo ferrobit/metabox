@@ -451,16 +451,38 @@ A new site is one more type that implements `download.Source`, added to the list
 
 ## Defaults
 
-`pkg/config/defaults.json` is the only place of the built-in settings: the data folder, the
-settings of a new database (`database`), the default level of every codec (`compressionLevels`;
-a database takes the one of its codec unless it names its own), the size of the benchmark data,
-the log file and MetaTrader. `config` embeds the file (`go:embed`) and checks it once: unknown
-keys, ranges, a level for every codec; `config.Load` fails on a broken file. `DefaultDatabase`,
-`DefaultLevels`, `DefaultBenchmarkSize`, `DefaultLogFile` and `DefaultMetaTrader` read it. Empty
-MetaTrader paths are the search paths of the system; without cgo a misa77 codec gives way to the
-default codec of go-series. The web gets the defaults through the settings API (`defaults`,
-`defaultLevels`, `benchmarkSize` of `GET /api/settings/database`; `defaults` of the log file and
-MetaTrader records); the mock of the UI stand reads the same file. A new default needs a build.
+`pkg/defaults/defaults.json` is the only place of the built-in values of metabox. A new default
+or a changed one is an edit of this file and a build, never of the code.
+
+| Section | What | Read by |
+| --- | --- | --- |
+| `dataPath`, `database`, `compressionLevels` | data folder, new database, codec levels | `config` |
+| `benchmarkSize`, `logFile`, `metatrader` | benchmark data, log file, MetaTrader | `config` |
+| `appearance`, `interface`, `charts`, `schemes`, `demo` | Settings of the window | web |
+| `keys` | default keys of commands, by command id | `keybindings.js` |
+| `window` | size of a new desktop window | `gui.DefaultGeometry` |
+| `emulator` | a new terminal emulator, spread of a bar without one | `desk.DefaultEmulator`, web |
+| `testRun`, `order`, `import` | fields of the dialogs | web |
+| `robots` | timeframe and inputs of the built-in robots, by robot id | `robot.DefaultInputs` |
+| `blocks` | configuration of every synapse block, by block type | `synapse` |
+
+- `pkg/defaults` embeds the file (`go:embed`) and parses it once; `defaults.Decode(&value,
+  "section", ...)` decodes a part strictly: an unknown key is an error. It imports nothing of
+  metabox, so every package may use it.
+- `config` checks its part once: ranges, a level for every codec; `config.Load` fails on a
+  broken file. Empty MetaTrader paths are the search paths of the system; without cgo a misa77
+  codec gives way to the default codec of go-series. The server still sends `defaults`,
+  `defaultLevels` and `benchmarkSize` with the settings records.
+- The web reads `DEFAULTS` of `pkg/gui/web/defaults.js`, loaded before every other script.
+  `make defaults` (`cmd/defaultsgen`) writes it from the JSON; `make`, `make test` and the
+  binaries run it first, and a Go test fails while the two differ.
+- Blocks: the `default:` tags are gone from `pkg/synapse/blocks` (they stay only for blocks of
+  tests). A new block gets its entry in `blocks`; a test checks that every field of every
+  configuration has a value there. A user default ("take as default") is a layer over it in
+  `<data>/synapse/defaults.json`.
+- Robots: `robot.DefaultInputs(id, inputs)` fills the values of the inputs from
+  `robots.inputs.<id>`; a test checks that every input has one.
+- The mock of the UI stand reads the same JSON.
 
 ## Database filters
 
@@ -494,7 +516,7 @@ changes, hides it without compression and keeps the level picked for each codec.
 name the level: a new level applies to the pages packed from then on. Ratio, packing and
 unpacking speed of every level on real ticks and candles: `lib/go-series/README.md`, "Speeds".
 Unpacking hardly depends on the level, packing does. The default codec and the default level of
-every codec: `pkg/config/defaults.json` (see "Defaults").
+every codec: `pkg/defaults/defaults.json` (see "Defaults").
 
 ## Import of MetaBox databases
 

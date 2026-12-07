@@ -11,6 +11,7 @@ import (
 	"github.com/ferrobit/go-series"
 	"github.com/stretchr/testify/require"
 
+	"orion.io/tools/metabox/pkg/defaults"
 	"orion.io/tools/metabox/pkg/market/quote"
 )
 
@@ -162,7 +163,9 @@ func TestLoadDefaults_File(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, series.LevelBest, result.Database.CompressionLevel)
 	}
-	requireDefaultsError(t, "unknown field", func(value map[string]any) { value["unknown"] = 1 })
+	requireDefaultsError(t, "unknown field", func(value map[string]any) {
+		value["database"].(map[string]any)["unknown"] = 1
+	})
 	requireDefaultsError(t, "no default level of 'zstd'", func(value map[string]any) {
 		delete(value["compressionLevels"].(map[string]any), series.CompressionZstd)
 	})
@@ -442,7 +445,7 @@ func TestSaveMetaTrader_Normalize(t *testing.T) {
 
 func editDefaults(t *testing.T, change func(map[string]any)) []byte {
 	var value map[string]any
-	require.NoError(t, json.Unmarshal(defaultsData, &value))
+	require.NoError(t, json.Unmarshal(defaults.Data(), &value))
 	change(value)
 	result, err := json.Marshal(value)
 	require.NoError(t, err)

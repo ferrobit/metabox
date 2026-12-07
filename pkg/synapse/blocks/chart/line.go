@@ -14,7 +14,7 @@ import (
 type Line struct {
 	Conf struct {
 		Title string
-		Shown bool `default:"true"`
+		Shown bool
 	}
 	In struct {
 		In   *synapse.Double

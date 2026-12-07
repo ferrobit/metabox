@@ -298,7 +298,7 @@ func (self *Emulator) Restart() error {
 
 func (self *Emulator) SetSpeed(speed float64) error {
 	if speed == 0 {
-		speed = DefaultSpeed
+		speed = DefaultEmulator().Speed
 	}
 	if speed != SpeedMax && (speed < 0 || speed > MaxSpeed || speed != speed) {
 		return fmt.Errorf("desk.SetSpeed failed: %w: invalid speed (%v)", ErrInvalid, speed)
@@ -1486,7 +1486,7 @@ func (self *worker) cut() {
 
 func (self *worker) handler() (mt5.Handler, error) {
 	self.wait = ""
-	seconds := int64(robots.DefaultTimeframe)
+	seconds := robots.DefaultTimeframe()
 	if self.config.Timeframe != "" {
 		seconds, _ = bars.Parse(strings.ToLower(self.config.Timeframe))
 	}

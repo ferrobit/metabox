@@ -19,14 +19,14 @@ import (
 // computed from in a pane.
 type Dip struct {
 	Conf struct {
-		Method Method         `default:"fourier"`
-		Waves  int            `default:"64" min:"2"`
-		Cycles synapse.Double `default:"4" min:"0.5" max:"64"`
-		Memory synapse.Double `default:"2" min:"0" max:"1000"`
-		Refit  int            `default:"16" min:"1"`
-		Depth  synapse.Double `default:"0" min:"0" max:"60"`
-		Change synapse.Double `default:"20" min:"0" max:"100"`
-		Period synapse.Double `default:"0" min:"0"`
+		Method Method
+		Waves  int            `min:"2"`
+		Cycles synapse.Double `min:"0.5" max:"64"`
+		Memory synapse.Double `min:"0" max:"1000"`
+		Refit  int            `min:"1"`
+		Depth  synapse.Double `min:"0" max:"60"`
+		Change synapse.Double `min:"0" max:"100"`
+		Period synapse.Double `min:"0"`
 	}
 	In struct {
 		Window *Window

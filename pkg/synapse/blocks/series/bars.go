@@ -12,8 +12,8 @@ import (
 // tells the blocks after it the span of Capacity bars (ArrayInfo).
 type Bars struct {
 	Conf struct {
-		Timeframe Timeframe `default:"chart"`
-		Capacity  int       `default:"1024" min:"1"`
+		Timeframe Timeframe
+		Capacity  int `min:"1"`
 	}
 	In struct {
 		In *synapse.Point

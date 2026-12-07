@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"orion.io/tools/metabox/pkg/defaults"
 	"orion.io/tools/metabox/pkg/expert"
 	"orion.io/tools/metabox/pkg/market/providers/mt5"
 	"orion.io/tools/metabox/pkg/market/providers/mt5/types"
@@ -229,6 +230,22 @@ func play(t *testing.T, server *virtual.Virtual, robot mt5.Handler, count int) {
 	}
 }
 
+func TestCatalog_Defaults(t *testing.T) {
+	var inputs map[string]map[string]float64
+	require.NoError(t, defaults.Decode(&inputs, "robots", "inputs"))
+	require.Len(t, inputs, len(registry))
+	for _, item := range registry {
+		values, ok := inputs[item.program.ID]
+		require.True(t, ok, item.program.ID)
+		require.Len(t, item.program.Inputs, len(values), item.program.ID)
+		for _, input := range item.program.Inputs {
+			require.Contains(t, values, input.Key, item.program.ID)
+			require.Equal(t, values[input.Key], input.Value)
+		}
+	}
+	require.Positive(t, DefaultTimeframe())
+}
+
 func TestCatalog_Programs(t *testing.T) {
 	list, err := standard.List()
 	require.NoError(t, err)
@@ -244,9 +261,10 @@ func TestCatalog_Programs(t *testing.T) {
 	programs[0].Inputs[0].Value = 99
 	program, ok := Find(MaCrossID)
 	require.True(t, ok)
-	require.Equal(t, Input{Key: "fast", Title: "Fast period", Value: 12}, program.Inputs[0])
+	fast := Catalog()[0].Inputs[0].Value
+	require.Equal(t, Input{Key: "fast", Title: "Fast period", Value: fast}, program.Inputs[0])
 	program.Inputs[0].Value = 99
-	require.Equal(t, 12.0, Catalog()[0].Inputs[0].Value)
+	require.Equal(t, fast, Catalog()[0].Inputs[0].Value)
 	_, ok = Find("missing")
 	require.False(t, ok)
 	NilJournal{}.Record(LevelInfo, "ignored")
@@ -480,7 +498,7 @@ func TestNew_Errors(t *testing.T) {
 	}
 	robot, err := New(MaCrossID, Settings{Symbol: TestSymbol})
 	require.NoError(t, err)
-	require.Equal(t, int64(DefaultTimeframe), robot.(*maCross).timeframe)
+	require.Equal(t, DefaultTimeframe(), robot.(*maCross).timeframe)
 	require.Equal(t, NilJournal{}, robot.(*maCross).journal)
 }
 

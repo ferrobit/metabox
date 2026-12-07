@@ -425,9 +425,9 @@ function webStatus(state, stage) {
 const DATABASE = { pageSize: 16777216, cachePages: 16, prefetch: -1, compression: 'zstd', compressionLevel: 'default',
   compressionDelayMs: 5000, journal: 'sync', journalSize: 67108864, filters: { ticks: 1, candles: 2 } };
 
-// NOTE: The built-in defaults of metabox: the same file the server embeds (pkg/config/defaults.json).
+// NOTE: The built-in defaults of metabox: the same file the server embeds (pkg/defaults/defaults.json).
 const DEFAULTS = JSON.parse(require('fs').readFileSync(require('path').join(__dirname, '..', '..', '..', 'pkg',
-  'config', 'defaults.json'), 'utf8'));
+  'defaults', 'defaults.json'), 'utf8'));
 
 const SETTINGS = { dataPath: '/home/user/.config/metabox/data', cores: 8, database: DATABASE, defaults: DATABASE,
   defaultLevels: DEFAULTS.compressionLevels, benchmarkSize: DEFAULTS.benchmarkSize,

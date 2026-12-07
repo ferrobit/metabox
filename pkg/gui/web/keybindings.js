@@ -1,10 +1,11 @@
 "use strict";
 
-// NOTE: The one place where keys meet commands, as the keybindings of VS Code. A default comes from
-// `shortcut` (one key or a list) and `when` of a command in `commands` (pkg/gui/web/app.js). The rules
-// of the user are kept in the storage of the browser in the form of keybindings.json: a list of
-// { key, command, when }, where the command "-<id>" takes a key away from that command. The rules are
-// read from the first to the last and the last one that fits the key and the context wins.
+// NOTE: The one place where keys meet commands, as the keybindings of VS Code. A default key (one
+// key or a list) comes from `keys` of pkg/defaults/defaults.json (DEFAULTS.keys by the id of the
+// command), its `when` from the command in `commands` (pkg/gui/web/app.js). The rules of the user
+// are kept in the storage of the browser in the form of keybindings.json: a list of
+// { key, command, when }, where the command "-<id>" takes a key away from that command. The rules
+// are read from the first to the last and the last one that fits the key and the context wins.
 const keybindings = (() => {
   const STORAGE_KEY = "metabox.keybindings";
   const MODIFIERS = ["Ctrl", "Shift", "Alt", "Meta"];
@@ -211,7 +212,7 @@ const keybindings = (() => {
   function defaults() {
     const result = [];
     for (const item of commands) {
-      for (const text of [].concat(item.shortcut || [])) {
+      for (const text of [].concat(DEFAULTS.keys[item.id] || [])) {
         const key = normalize(text);
         if (key) {
           result.push({ key, command: item.id, when: item.when || "", source: "default" });

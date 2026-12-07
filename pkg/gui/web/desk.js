@@ -236,6 +236,11 @@ const desk = (() => {
     }
   }
 
+  function switched(key, fallback) {
+    const value = stored(key);
+    return value === "on" || value === "off" ? value === "on" : fallback;
+  }
+
   function store(key, value) {
     try {
       localStorage.setItem(key, value);
@@ -2374,8 +2379,8 @@ const desk = (() => {
   }
 
   function start() {
-    demo = stored(DEMO_KEY) !== "off";
-    ticking = stored(TICKING_KEY) !== "off";
+    demo = switched(DEMO_KEY, DEFAULTS.demo.shown);
+    ticking = switched(TICKING_KEY, DEFAULTS.demo.ticking);
     started = Date.now();
     base = ticking ? started : DEMO_NOW;
     loadCatalog();

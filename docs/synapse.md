@@ -158,11 +158,13 @@ no variant left means the link is refused (there is no such instantiation in the
 
 A value of a `Conf` field comes from three layers:
 
-1. Factory: struct tags of the field, `` Waves int `default:"64" min:"1" max:"1024"` ``. The
-   text of a tag is parsed like a value from the UI: `encoding.TextUnmarshaler` when the type has
-   it (`Period` "10m", `Trend` "ends"), else by the kind (`int`, `uint`, `float`, `bool`,
-   `string`). `Registry.Register` parses every tag, so a typo fails the registry test.
-   `Registry.Create` and `synapse.ResetConf(block)` fill `Conf` from these tags.
+1. Factory: the entry of the block in `blocks` of `pkg/defaults/defaults.json`,
+   `"transform.Fourier": {"Waves": 64}`, keyed by the name without `[...]`. A value is written
+   like in JSON of a scheme: `Period` "10m", `Trend` "ends". The struct tags of a field keep only
+   the limits, `` Waves int `min:"1" max:"1024"` ``; a `default:"64"` tag still works (blocks of
+   tests use it) and the JSON entry is laid over it. `Registry.Create` and
+   `synapse.ResetConf(block)` fill `Conf` from these values; a test fails when a field of a
+   block has no value in the file or the file names a block or field that is gone.
 2. User: `~/.config/metabox/synapse/defaults.json`, `{"transform.Fourier": {"Waves": 128}}`,
    keyed by the name without `[...]` and decoded over the factory values (missing fields
    stay factory). `PUT /api/synapse/blocks/{name}/defaults` sets them,

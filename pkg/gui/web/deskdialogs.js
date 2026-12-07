@@ -28,8 +28,9 @@ const TERMINAL_LINKS = [
     text: "REST and WebSocket with an API key." },
 ];
 const EMULATOR_LINK = "emulator";
-const EMULATOR_DEFAULTS = { sources: [], balance: 10000, currency: "USD", leverage: 100, hedging: false,
-  speed: desk.SPEED_MAX, from: "" };
+const EMULATOR_DEFAULTS = { sources: [], balance: DEFAULTS.emulator.balance,
+  currency: DEFAULTS.emulator.currency, leverage: DEFAULTS.emulator.leverage, hedging: DEFAULTS.emulator.hedging,
+  speed: DEFAULTS.emulator.speed, from: "" };
 const MARGIN_MODES = [["netting", "Netting: one position per symbol"],
   ["hedging", "Hedging: several positions per symbol"]];
 const ACCOUNT_MODES = [
@@ -98,7 +99,7 @@ function openOrderDialog(preset) {
     lead: { icon: "arrow-swap", aside: spread }, build: (context) => {
       const owner = selectOf(terminalOptions(terminals), start.terminal);
       const symbol = selectOf([]);
-      const volume = inputOf("text", "0.10", { inputMode: "decimal" });
+      const volume = inputOf("text", DEFAULTS.order.volume.toFixed(2), { inputMode: "decimal" });
       const price = inputOf("text", "", { inputMode: "decimal" });
       const stop = inputOf("text", "", { inputMode: "decimal", placeholder: "none" });
       const take = inputOf("text", "", { inputMode: "decimal", placeholder: "none" });
@@ -381,7 +382,7 @@ function openAttachDialog(preset) {
       const owner = selectOf(terminalOptions(terminals), start.terminal);
       const symbol = selectOf([]);
       const timeframe = selectOf(TIMEFRAME_LABELS, TIMEFRAME_LABELS.includes(start.timeframe) ? start.timeframe :
-        "M15");
+        DEFAULTS.testRun.timeframe);
       const run = element("input");
       run.type = "checkbox";
       run.checked = true;
@@ -446,10 +447,10 @@ function openRunDialog(preset) {
       const provider = selectOf(providers.map((item) => [item.name, desk.providerName(item.name)]),
         start.provider);
       const symbol = selectOf([]);
-      const timeframe = selectOf(TIMEFRAME_LABELS, start.timeframe || "M15");
-      const from = inputOf("text", day(start.from || Date.UTC(2025, 0, 1)), { placeholder: "YYYY-MM-DD" });
-      const to = inputOf("text", day(start.to || Date.UTC(2026, 0, 1)), { placeholder: "YYYY-MM-DD" });
-      const deposit = inputOf("text", String(start.deposit || 10000), { inputMode: "decimal" });
+      const timeframe = selectOf(TIMEFRAME_LABELS, start.timeframe || DEFAULTS.testRun.timeframe);
+      const from = inputOf("text", day(start.from || Date.parse(DEFAULTS.testRun.from)), { placeholder: "YYYY-MM-DD" });
+      const to = inputOf("text", day(start.to || Date.parse(DEFAULTS.testRun.to)), { placeholder: "YYYY-MM-DD" });
+      const deposit = inputOf("text", String(start.deposit || DEFAULTS.testRun.deposit), { inputMode: "decimal" });
       const model = optionCards(RUN_MODELS, RUN_MODELS.some((item) => item.key === start.model) ? start.model :
         RUN_MODELS[0].key);
       model.classList.add("two");

@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"orion.io/tools/metabox/pkg/defaults"
 	"orion.io/tools/metabox/pkg/market/providers/mt5/types"
 	"orion.io/tools/metabox/pkg/market/providers/mt5/virtual"
 	"orion.io/tools/metabox/pkg/market/quote"
@@ -1087,6 +1088,33 @@ func TestNewRegistry_Blocks(t *testing.T) {
 		require.NoError(t, single(registry))
 		require.ErrorContains(t, single(registry), "block 'series.Bars' is already registered")
 	}
+}
+
+func TestNewRegistry_Defaults(t *testing.T) {
+	registry, err := NewRegistry()
+	require.NoError(t, err)
+	var confs map[string]map[string]json.RawMessage
+	require.NoError(t, defaults.Decode(&confs, "blocks"))
+	names := map[string]bool{}
+	for _, class := range registry.Classes() {
+		conf, ok := class.FieldByName("Conf")
+		if !ok || conf.Type.NumField() == 0 {
+			continue
+		}
+		name, _, _ := strings.Cut(synapse.BlockName(class), "[")
+		names[name] = true
+		values, ok := confs[name]
+		require.True(t, ok, name)
+		require.Len(t, values, conf.Type.NumField(), name)
+		block, err := registry.Create(synapse.BlockName(class))
+		require.NoError(t, err)
+		data, err := json.Marshal(reflect.ValueOf(block).Elem().FieldByName("Conf").Interface())
+		require.NoError(t, err)
+		expected, err := json.Marshal(values)
+		require.NoError(t, err)
+		require.JSONEq(t, string(expected), string(data), name)
+	}
+	require.Len(t, confs, len(names))
 }
 
 func TestNoise_Init(t *testing.T) {
