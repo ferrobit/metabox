@@ -17,9 +17,14 @@ same for other switches to a panel; two switches in Settings, section Interface.
       Ctrl+B, Ctrl+J, a page opened anew, a panel in the group of the press.
 - [x] Settings, Interface: "Animate on Panel Activation" (menu, key, activity bar),
       "Animate on Navigation to a Panel" (link in a panel, status bar), a preview with buttons.
-- [x] Scenes `main-wave-*` (10) and `settings-interface*` (3); the stand holds the wave with
+- [x] Scenes `main-wave-*` (11) and `settings-interface*` (3); the stand holds the wave with
       `playbackRate` 0 and sets its time later (Chromium does not draw a time set at the start).
 - [x] Rules: `docs/ui-guidelines.md` (sections 1 and Motion), `docs/ui-development.md`, AGENTS.md.
+- [x] Asked (2026-12-07 03:55 and 03:57 UTC): a third switch, on by default: animate only when
+      nothing switched ("a wave on every click is unpleasant"). Built as "Animate Only When
+      Nothing Switches" (`waveStill`): a wave only over a panel that was in front already
+      (`panelWave.front()` before the call, `panelWave.play(panel, before)`); a panel that comes
+      to the front gets none. Scene `main-wave-switched`.
 - [ ] Not checked: the WebKitGTK window, a window of a dock group (`panelWave.watch`), the real
       program on the computer of the user.
 - [ ] Remark: scenes `keys-debug` ("F5, F10, F11 and F2 must drive the replay") and

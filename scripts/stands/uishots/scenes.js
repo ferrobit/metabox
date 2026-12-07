@@ -1585,13 +1585,13 @@ const scenes = [
     'Positions, the wave runs up from the status bar',
   run: steps(waveHold, click('#status-account'), waveOver('positions', 'bottom')) },
   { group: 'Workbench', name: 'main-wave-activity', title: 'Wave over a panel: a button of the activity bar shows ' +
-    'Robots, the wave runs from the bar',
-  run: steps(waveHold, click('.activity-button[data-view="robots"]'), waveOver('side:robots', 'left')) },
+    'Robots, the wave runs from the bar (Animate Only When Nothing Switches is off)',
+  storage: { 'metabox.interface.options': '{"waveStill":false}' }, run: steps(waveHold, click('.activity-button[data-view="robots"]'), waveOver('side:robots', 'left')) },
   { group: 'Workbench', name: 'main-wave-menu', title: 'Wave over a panel: View, Terminals; the wave runs down from ' +
-    'the menu bar', run: steps(waveHold, menu('View'), click('.menu-item', 'Terminals'),
+    'the menu bar', run: steps(raise('terminals'), waveHold, menu('View'), click('.menu-item', 'Terminals'),
     waveOver('side:terminals', 'top')) },
-  { group: 'Workbench', name: 'main-wave-key', title: 'Wave over a panel: Ctrl+Alt+5 shows Terminals, the wave of a ' +
-    'key starts at the left', run: steps(waveHold, press('Control+Alt+5'), waveOver('side:terminals', 'left')) },
+  { group: 'Workbench', name: 'main-wave-key', title: 'Wave over a panel: Ctrl+Alt+5 calls Terminals that are in ' +
+    'front, the wave of a key starts at the left', run: steps(raise('terminals'), waveHold, press('Control+Alt+5'), waveOver('side:terminals', 'left')) },
   { group: 'Workbench', name: 'main-wave-page', title: 'Wave over a panel: a row of Market Watch leads to its chart ' +
     'that is open already', run: steps(chart(LIVE), waveNone('a chart opened anew'), waveHold,
     click('.quote-row', 'EURUSD'), waveOver('chart:live/mt5-main/EURUSD', 'left')) },
@@ -1606,14 +1606,21 @@ const scenes = [
   { group: 'Workbench', name: 'main-wave-off', title: 'Animate on Navigation switched off: Manage shows Terminals ' +
     'without a wave, a key still gives one; Animate on Activation switched off: the key gives none',
   storage: { 'metabox.interface.options': '{"waveNavigation":false}' },
-  run: steps(waveHold, click('.link-button', 'Manage'), waveNone('navigation is off'),
+  run: steps(raise('terminals'), waveHold, click('.link-button', 'Manage'), waveNone('navigation is off'),
     keysExpect(() => sideShown('terminals'), 'Manage must show Terminals'),
-    press('Control+Alt+1'), waveOver('side:market', 'left'), waveClear,
+    press('Control+Alt+5'), waveOver('side:terminals', 'left'), waveClear,
     call('setInterfaceOption', 'waveActivation', false), press('Control+Alt+5'), waveNone('activation is off'),
     keysExpect(() => sideShown('terminals'), 'the key must show Terminals')) },
+  { group: 'Workbench', name: 'main-wave-switched', title: 'Animate Only When Nothing Switches: Terminals that come ' +
+    'to the front get no wave, called again they get one; switched off, a view that comes to the front gets one',
+  run: steps(waveHold, press('Control+Alt+5'), waveNone('a view that comes to the front'),
+    keysExpect(() => sideShown('terminals'), 'the key must show Terminals'),
+    press('Control+Alt+5'), waveOver('side:terminals', 'left'), waveClear,
+    click('.link-button', 'Manage'), waveOver('side:terminals', 'right'), waveClear,
+    call('setInterfaceOption', 'waveStill', false), press('Control+Alt+1'), waveOver('side:market', 'left')) },
   { group: 'Workbench', name: 'main-wave-still', title: 'Wave over a panel with reduced motion: only the frame, ' +
     'no crest', run: steps((page) => page.emulateMedia({ reducedMotion: 'reduce' }), waveHold,
-    click('.link-button', 'Show all'), waveOver('side:robots', 'right', 1),
+    raise('robots'), click('.link-button', 'Show all'), waveOver('side:robots', 'right', 1),
     keysExpect(() => getComputedStyle(document.querySelector('.panel-wave'), '::before').display === 'none',
       'reduced motion must hide the crest'), (page) => page.emulateMedia({ reducedMotion: 'no-preference' })) },
   { group: 'Workbench', name: 'main-error', title: 'Server error while opening a symbol',
@@ -2564,11 +2571,11 @@ const scenes = [
       await page.locator('.theme-card', { hasText: 'Night Owl' }).hover();
       await page.locator('.theme-card', { hasText: 'Night Owl' }).locator('.icon-button').click();
     }) },
-  { group: 'Settings', name: 'settings-interface', title: 'Settings: interface, the two switches of the wave are on',
+  { group: 'Settings', name: 'settings-interface', title: 'Settings: interface, the three switches of the wave are on',
     run: steps(settings('interface'), keysExpect(() => [...document.querySelectorAll(
       'dialog.settings-dialog[open] button.switch[data-option]')].map((control) =>
       `${control.dataset.option} ${control.getAttribute('aria-checked')}`).join() ===
-      'waveActivation true,waveNavigation true', 'two switches, both on')) },
+      'waveActivation true,waveNavigation true,waveStill true', 'three switches, all on')) },
   { group: 'Settings', name: 'settings-interface-play', title: 'Settings: interface, the button of a row plays its ' +
     'wave in the small window', run: steps(settings('interface'), waveHold,
     click('.settings-row:has([data-option="waveNavigation"]) .icon-button'),
@@ -2577,7 +2584,8 @@ const scenes = [
     'off shows nothing, on again plays its wave, light theme', theme: 'themeModernLight',
   run: steps(settings('interface'), waveHold, click('[data-option="waveActivation"]'), waveNone('a switch off'),
     keysExpect(() => localStorage.getItem('metabox.interface.options') ===
-      '{"waveActivation":false,"waveNavigation":true}' && !interfaceOptions.waveActivation, 'the switch must be stored'),
+      '{"waveActivation":false,"waveNavigation":true,"waveStill":true}' && !interfaceOptions.waveActivation,
+    'the switch must be stored'),
     click('[data-option="waveActivation"]'), waveOver('theme-window-panel', 'top'),
     keysExpect(() => interfaceOptions.waveActivation, 'the switch must be on again')) },
   { group: 'Settings', name: 'settings-charts', title: 'Settings: charts', run: settings('charts') },

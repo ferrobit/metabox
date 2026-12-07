@@ -410,14 +410,14 @@ function buildInterfaceSettings(page) {
   const row = ([name, label, about, part, from]) => {
     const control = settingsSwitch(interfaceOptions[name], (value) => {
       setInterfaceOption(name, value);
-      if (value) {
+      if (value && part) {
         play(part, from);
       }
     });
     control.dataset.option = name;
     control.setAttribute("aria-label", label);
     const box = element("div", "settings-inline settings-inline-end");
-    box.append(iconButton("play", "Show in the Preview", () => play(part, from)), control);
+    box.append(...(part ? [iconButton("play", "Show in the Preview", () => play(part, from))] : []), control);
     return settingsRow(label, about, box);
   };
   page.append(element("p", "settings-description", "The wave shows where to look when a command or a link brings " +

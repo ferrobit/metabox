@@ -2207,8 +2207,9 @@ function openSymbol(name, params, options) {
   if (!settings.fresh) {
     for (const panel of dock.panels) {
       if (panelName(panel) === name && sameSymbol(panelParams(panel), params)) {
+        const before = panelWave.front();
         panel.api.setActive();
-        return panelWave.play(panel);
+        return panelWave.play(panel, before);
       }
     }
   }
@@ -2228,8 +2229,9 @@ function openSymbol(name, params, options) {
 function openPage(id, component, title, params) {
   const existing = dock.getPanel(id);
   if (existing) {
+    const before = panelWave.front();
     existing.api.setActive();
-    return panelWave.play(existing);
+    return panelWave.play(existing, before);
   }
   return dock.addPanel({ id, component, tabComponent: "tab", title, params: params || {},
     position: editorPosition() });
@@ -2264,9 +2266,10 @@ function addSidePanel(view, position) {
 }
 
 // NOTE: A command or a link shows a view with showSide: the wave runs over it (panelWave), also when it was in
-// front already. raiseSide only puts the view in its place.
+// front already; with the option waveStill only then. raiseSide only puts the view in its place.
 function showSide(name) {
-  return panelWave.play(raiseSide(name));
+  const before = panelWave.front();
+  return panelWave.play(raiseSide(name), before);
 }
 
 function raiseSide(name) {
@@ -2366,7 +2369,8 @@ function addBottomPanel(id, position) {
 }
 
 function showBottom(id) {
-  return panelWave.play(raiseBottom(id));
+  const before = panelWave.front();
+  return panelWave.play(raiseBottom(id), before);
 }
 
 function raiseBottom(id) {

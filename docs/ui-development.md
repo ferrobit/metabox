@@ -219,9 +219,11 @@ Rules of the code:
 - **Bottom tab**: a mode of `TradeView`; add its id to `BOTTOM_IDS`.
 - **A panel is brought up with its function**, never with `panel.api.setActive()`:
   `showSide(view)`, `showBottom(id)`, `openPage(...)`, `openSymbol(...)`, `showInspector(robot)`.
-  They run the wave (`panelWave.play(panel)` in `pkg/gui/web/workbench.js`) that tells where the
-  panel is; a link that only calls `setActive` leaves the user guessing when the panel was in
-  front already. Nothing is passed: the last press (a click, a context menu, a key) tells whether
+  They run the wave (`panelWave.play(panel, before)` in `pkg/gui/web/workbench.js`) that tells
+  where the panel is; a link that only calls `setActive` leaves the user guessing when the panel
+  was in front already. `before` is `panelWave.front()` taken before the panel is raised: with
+  the option `waveStill` only a panel that was in front then gets a wave. Nothing else is passed:
+  the last press (a click, a context menu, a key) tells whether
   it was a link or a command and at which side the wave starts. `raiseSide` and `raiseBottom` put
   a panel in its place without a wave (Ctrl+B, Ctrl+J). A new window of the program is given to
   `panelWave.watch(window)` once, next to `menus.watch`.
@@ -399,7 +401,8 @@ A page of Settings is `{ id, label, icon, build }` in `SETTINGS_SECTIONS` of
 - The switches of the page Interface are `INTERFACE_SWITCHES` of `pkg/gui/web/workbench.js`: the
   option (`interfaceOptions`, changed with `setInterfaceOption`, kept in
   `metabox.interface.options`), the label, the description and how the small window of the page
-  plays it (`panelWave.run(element, side)`). A new switch is a line there.
+  plays it (`panelWave.run(element, side)`). A switch without a part of that window has no play
+  button (`waveStill`: it only tells when a wave runs). A new switch is a line there.
 - A subscription or a timer of a page goes into `settings.watch`, so that it stops when the page
   or the dialog is left.
 

@@ -47,11 +47,12 @@ status bar    terminals · robots · equity · last message · demo mark · them
   accent color from the side that faces what was pressed, and a frame that fades (`panelWave` in
   `pkg/gui/web/workbench.js`). A panel that was in front already would show no change at all
   without it. No wave: a page that is opened anew (it shows itself), a panel in the group of the
-  press (the eye is there), a click on a tab, Ctrl+B and Ctrl+J. Settings → Interface has two
-  switches, both on: Animate on Panel Activation (a command: a menu, a key, the activity bar) and
-  Animate on Navigation to a Panel (a link: a page, the status bar, a popover of a chart). With
-  reduced motion only the frame shows. The wave runs once after an action of the user and never
-  by itself.
+  press (the eye is there), a click on a tab, Ctrl+B and Ctrl+J. Settings → Interface has three
+  switches, all on: Animate on Panel Activation (a command: a menu, a key, the activity bar),
+  Animate on Navigation to a Panel (a link: a page, the status bar, a popover of a chart) and
+  Animate Only When Nothing Switches (a wave only over a panel that was in front already; one
+  that comes to the front shows itself and gets none). With reduced motion only the
+  frame shows. The wave runs once after an action of the user and never by itself.
 - The status bar is the summary of the desk. The first item has the accent background and tells
   how many terminals are connected. An error replaces the message with a red item.
 - Every action has one command (`commands` in `pkg/gui/web/app.js`). Menus, the palette, shortcuts

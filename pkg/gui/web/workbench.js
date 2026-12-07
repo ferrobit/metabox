@@ -9,9 +9,10 @@ dockview.themeModernLight = { name: "modernLight", className: "dockview-theme-mb
   ...MODERN_THEME };
 
 const INTERFACE_OPTIONS_KEY = "metabox.interface.options";
-const INTERFACE_OPTION_DEFAULTS = { waveActivation: true, waveNavigation: true };
+const INTERFACE_OPTION_DEFAULTS = { waveActivation: true, waveNavigation: true, waveStill: true };
 // NOTE: The switches of the page Interface of Settings: [option, label, description, the part of the small
-// window of that page its wave runs over, the side it starts at]. A new switch is one line here.
+// window of that page its wave runs over, the side it starts at]. A switch without a part plays nothing: it
+// only tells when a wave runs. A new switch is one line here.
 const INTERFACE_SWITCHES = [
   ["waveActivation", "Animate on Panel Activation", "A wave runs over a panel that a command brings to the front: " +
     "an item of a menu, a key, a button of the activity bar. Also when the panel is in front already.",
@@ -19,6 +20,8 @@ const INTERFACE_SWITCHES = [
   ["waveNavigation", "Animate on Navigation to a Panel", "A wave runs over the panel a link leads to: Manage and " +
     "Show all on Home, an item of the status bar, a button of a mark on a chart. It starts at the side of the link.",
   ".theme-window-side", "right"],
+  ["waveStill", "Animate Only When Nothing Switches", "A wave runs only over a panel that was in front already: " +
+    "nothing else tells where it is. A panel that comes to the front shows itself and gets none."],
 ];
 
 const interfaceOptions = (() => {
@@ -45,8 +48,9 @@ function setInterfaceOption(name, value) {
 // everything else is a command (activation). Enter and Space press what has the focus, any other key is a key
 // of a command. A click in a menu or in a popover leaves the press with what opened it. A panel in the group of
 // the press gets no wave: the eye is there already. The wave starts at the side of the panel that faces the
-// press, at the left one after a key. The layer lies over the group of the panel and is removed when it has run
-// (workbench.css).
+// press, at the left one after a key. With the option waveStill only a panel that was in front already gets a
+// wave, one that comes to the front shows itself: `before` is front() taken before the call. The layer lies over the group of
+// the panel and is removed when it has run (workbench.css).
 const panelWave = (() => {
   const LIMIT = 3000;
   const FRAME = "panel-wave-frame";
@@ -101,11 +105,16 @@ const panelWave = (() => {
     return layer;
   }
 
+  function front() {
+    return dock.groups.filter((group) => group.api.isVisible).map((group) => group.activePanel);
+  }
+
   // NOTE: The wave is drawn with the next frame: the dock has put the panel in its place by then.
-  function play(panel) {
+  function play(panel, before) {
     const press = origin;
     const view = panel ? panel.group.element.ownerDocument.defaultView : null;
-    if (!view || !interfaceOptions[press && (press.group || press.bar) ? "waveNavigation" : "waveActivation"]) {
+    if (!view || !interfaceOptions[press && (press.group || press.bar) ? "waveNavigation" : "waveActivation"] ||
+      (interfaceOptions.waveStill && before && !before.includes(panel))) {
       return panel;
     }
     view.requestAnimationFrame(() => {
@@ -119,7 +128,7 @@ const panelWave = (() => {
   }
 
   watch(window);
-  return { play, run, watch };
+  return { front, play, run, watch };
 })();
 
 const workbench = (() => {
