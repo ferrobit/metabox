@@ -478,7 +478,9 @@ Each codec has its own levels, from the fastest to the smallest (`series.Levels`
 them per codec, `Database.Validate` refuses a level of another codec; S2 `default` of an older
 `database.toml` loads as `fastest`. Settings → Database rebuilds the level list when the codec
 changes, hides it without compression and keeps the level picked for each codec. Pages do not
-name the level: a new level applies to the pages packed from then on.
+name the level: a new level applies to the pages packed from then on. Ratio, packing and
+unpacking speed of every level on real ticks and candles: `lib/go-series/README.md`, "Speeds".
+Unpacking hardly depends on the level, packing does; the default stays S2 `fastest`.
 
 ## Import of MetaBox databases
 
