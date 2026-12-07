@@ -43,9 +43,18 @@ compression speed. Run on the computer of the user (the files are big).
       codec is misa77ec at `best`; S2 and zstd stay Go (user 2026-12-07 02:39).
 - [x] Filters f1 and f2 in C through cgo (`latest/filter.c`), Go without cgo.
 - [x] Windows builds name `x86_64-w64-mingw32-g++` (`WINCXX`, `MT5CXX`).
-- [ ] `make dbfilter` with misa77 on the real files; rows of misa77 in the speed table of the
-      README of go-series.
-- [ ] Offer: filter 2 as the default of ticks (misa77ec 11.16x against 10.52x with filter 1).
+- [x] `make dbfilter` with misa77 on EURUSD 202610.tkc and 2025.hcc (6 min 33 s): misa77ec
+      `best` ticks f2 11.92x, read 3.7 GB/s, write 3 MB/s; rows of misa77 in the speed table of
+      the README of go-series. The stand skips format 5 for codecs it does not know.
+- [x] Filter 2 is the default of ticks (misa77ec `best` 11.92x against 11.12x with f1), user
+      2026-12-07 03:40; candles keep filter 1.
+- [x] go-series packs full files in parallel (user 03:40): a full file at the end is packed in
+      its own goroutine while the next fills, up to `CacheFiles` at once (not more than cores);
+      writes into it, eviction, `Sync` and `Free` wait. Cloud, 4 cores, 100 MB of ticks:
+      misa77ec `best` 2.0 -> 8.1 MB/s, `fastest` 60 -> 206 MB/s. About 90 MB of memory for
+      each file packed at once with misa77ec `best`.
+- [ ] Measure an import of real ticks with parallel packing.
+- [ ] Offer: tag go-series v0.6.1 (new codecs, format 6 unchanged).
 
 ### Now: compression levels of S2 and Zstandard (2026-12-07)
 

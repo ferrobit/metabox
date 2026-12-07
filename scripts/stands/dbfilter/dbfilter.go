@@ -100,9 +100,9 @@ func parseOptions() (options, []string, error) {
 	flag.Usage = func() {
 		fmt.Fprintf(flag.CommandLine.Output(), "usage: dbfilter [options] [file...]\n"+
 			"Writes every file (ticks or candles of any import format, e.g. MetaTrader 5 tkc or hcc)\n"+
-			"into databases of format %v (the old one, no filter) and %v with every filter, then\n"+
-			"reads them back and prints ratio, write and read speed and the check.\n", FormatOld,
-			FormatLatest)
+			"into databases of format %v (the old one, no filter, only its codecs) and %v with every\n"+
+			"filter, then reads them back and prints ratio, write and read speed and the check.\n",
+			FormatOld, FormatLatest)
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -255,10 +255,15 @@ func (self *stand) measure(index int, item sample) error {
 	fmt.Printf("%-14v %-8v %7v %9v %11v %10v  %v\n", "codec", "format", "ratio", "disk MB",
 		"write MB/s", "read MB/s", "check")
 	for _, codec := range self.options.codecs {
-		runs := []run{{codec: codec, format: FormatOld}}
+		runs := []run{}
+		if slices.Contains([]string{v5.CompressionNone, v5.CompressionS2, v5.CompressionZstd},
+			codec.compression) {
+			runs = append(runs, run{codec: codec, format: FormatOld})
+		}
 		for _, filter := range series.Filters() {
 			runs = append(runs, run{codec: codec, filter: filter, format: FormatLatest})
 		}
+		var old run
 		for runIndex := range runs {
 			current := &runs[runIndex]
 			path := filepath.Join(self.options.work, fmt.Sprintf("%v-%v-%v-v%v-f%v", index,
@@ -269,7 +274,10 @@ func (self *stand) measure(index int, item sample) error {
 			if current.failed != "" {
 				self.failures++
 			}
-			self.print(current, runs[0])
+			self.print(current, old)
+			if current.format == FormatOld {
+				old = *current
+			}
 			if !self.options.keep {
 				if err := os.RemoveAll(path); err != nil {
 					return fmt.Errorf("failed to remove '%v': %w", path, err)

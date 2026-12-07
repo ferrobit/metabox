@@ -64,7 +64,7 @@ func DefaultDatabase() Database {
 		CompressionLevel: series.DefaultLevel(series.CompressionDefault),
 		CompressionDelay: int(series.DefaultCompressionDelay / time.Millisecond),
 		Journal:          series.JournalNone, JournalSize: series.DefaultJournalSize,
-		Filters: map[string]int{string(quote.DataTicks): series.FilterColumns,
+		Filters: map[string]int{string(quote.DataTicks): series.FilterKeyColumn,
 			string(quote.DataCandles): series.FilterColumns}}
 }
 

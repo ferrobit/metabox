@@ -53,6 +53,7 @@ func TestLoadDatabase_Settings(t *testing.T) {
 		database := DefaultDatabase()
 		database.PageSize, database.CachePages, database.Prefetch = 8<<20, 12, 6
 		database.Compression, database.Journal = "zstd", "sync"
+		database.Filters[string(quote.DataTicks)] = series.FilterColumns
 		database.Filters[string(quote.DataCandles)] = series.FilterKeyColumn
 		require.NoError(t, SaveDatabase(directory, database))
 		result, err := LoadDatabase(directory)
@@ -93,10 +94,10 @@ func TestLoadDatabase_Settings(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, 4<<20, result.PageSize)
 		require.Equal(t, DefaultDatabase().Filters, result.Filters)
-		require.NoError(t, os.WriteFile(path, []byte("[filters]\nticks = 2\n"), 0o644))
+		require.NoError(t, os.WriteFile(path, []byte("[filters]\nticks = 1\n"), 0o644))
 		result, err = LoadDatabase(directory)
 		require.NoError(t, err)
-		require.Equal(t, map[string]int{"ticks": series.FilterKeyColumn,
+		require.Equal(t, map[string]int{"ticks": series.FilterColumns,
 			"candles": series.FilterColumns}, result.Filters)
 		data := []byte("compression = \"s2\"\ncompression_level = \"default\"\n")
 		require.NoError(t, os.WriteFile(path, data, 0o644))
