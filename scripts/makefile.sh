@@ -632,6 +632,25 @@ mql5compile() {
 # <folder> (tracked or new, not ignored). Prints `<file>:<line>: <length> characters` for every
 # line longer than <limit> characters and fails then; prints the number of files otherwise.
 # NOTE: The locale C.UTF-8 makes grep and ${#text} count characters, not bytes; a CR is not counted.
+# NOTE: Fetches lzbench at a commit into a folder of the build and builds it there; a binary of
+# that commit is kept. The make flags of metabox must not reach the make of lzbench.
+buildlzbench() {
+	local folder=$1 commit=$2
+	shift 2
+	if [ -x "$folder/lzbench" ] &&
+		[ "$(git -C "$folder" rev-parse HEAD 2> /dev/null)" = "$commit" ]; then
+		echo "lzbench $commit is built"
+		return 0
+	fi
+	mkdir -p "$folder"
+	if [ ! -d "$folder/.git" ]; then
+		git -C "$folder" init -q
+		git -C "$folder" remote add origin https://github.com/inikep/lzbench.git
+	fi
+	git -C "$folder" fetch -q --depth 1 origin "$commit"
+	git -C "$folder" checkout -q --force FETCH_HEAD
+	env -u MAKEFLAGS -u MAKELEVEL -u MFLAGS make -C "$folder" -j"$(nproc)" "$@"
+}
 textwidth() {
 	local limit=$1 folder file path number text files=0 found=0
 	local -x LC_ALL=C.UTF-8

@@ -15,6 +15,9 @@ GOLANGCI_LINT := golangci-lint
 UPX := upx
 UPX_FLAGS := --best --lzma
 UPX_JOBS := $(shell nproc 2> /dev/null || echo 1)
+LZBENCH_COMMIT := 3806320b47a491b144547a07ce968c1ebd7b0aed
+LZBENCH_FLAGS := BUILD_ONLY="LZ4 LIZARD ZSTD UCL LIBDEFLATE BROTLI GOBRRR XZ LZMA FASTLZMA2 LZHAM \
+	KANZI LZAV ZXC MISA77 LZFSE SNAPPY OPENZL BZIP3 PPMD"
 WINE := wine
 METAEDITOR := $(HOME)/.wine/drive_c/Program Files/MetaTrader 5/MetaEditor64.exe
 XVFB := auto
@@ -30,6 +33,8 @@ MT5RUN := $(BUILD_DIR)/mt5run
 MT5RUN_EXE := $(BUILD_DIR)/mt5run.exe
 MT5RUN_FLAGS :=
 DIST_DIR := $(BUILD_DIR)/dist
+LZBENCH_DIR := $(BUILD_DIR)/lzbench
+LZBENCH := $(LZBENCH_DIR)/lzbench
 PUSH_PENDING := $(BUILD_DIR)/push.pending
 MQL5_DIR := pkg/ports/mql5
 MQL5_BUILD := $(BUILD_DIR)/mql5
@@ -188,6 +193,19 @@ udpcheck: mql5dll
 dbfilter:
 	@$(SAY) stream "Measure the database filters" $(GO) run ./scripts/stands/dbfilter $(DBFILTER)
 
+# NOTE: lzbench (github.com/inikep/lzbench) measures the C codecs for scripts/stands/codecs: its
+# sources of LZBENCH_COMMIT are fetched into ../metabox-build/lzbench and built there once.
+lzbench:
+	@$(SAY) run --file $(LZBENCH) "Build lzbench" \
+		buildlzbench $(LZBENCH_DIR) $(LZBENCH_COMMIT) $(LZBENCH_FLAGS)
+
+# NOTE: Ratio, compression and decompression speed of the Go codecs and of the C codecs of
+# lzbench on database pages with every filter, sorted by decompression speed
+# (scripts/stands/codecs): synthetic ticks, or the files in CODECBENCH.
+codecs: lzbench
+	@$(SAY) stream "Measure the codecs" \
+		$(GO) run ./scripts/stands/codecs -lzbench $(LZBENCH) $(CODECBENCH)
+
 mt5expert: prepare mql5
 	@mkdir -p $(BUILD_DIR)
 	@$(SAY) run --file $(METABOX_DLL) "Build metabox.dll for MetaTrader 5" \
@@ -313,5 +331,5 @@ vendor:
 
 .PHONY: all prepare metabox metabox.exe commit push run serve mql5 format ex5 mt5expert mt5run mt5 \
 	mql5dll prune dist lint \
-	test shots deskcheck udpcheck dbfilter samples textwidth \
+	test shots deskcheck udpcheck dbfilter lzbench codecs samples textwidth \
 	stress profile clean prerequisites sysconfig tidy vendor

@@ -4,20 +4,20 @@ go 1.27.4
 
 require (
 	github.com/BurntSushi/toml v1.4.0
+	github.com/andybalholm/brotli v1.2.2
 	github.com/bodgit/sevenzip v1.6.5
 	github.com/ferrobit/go-series v0.1.0
 	github.com/ferrobit/go-setjmp v0.2.0
 	github.com/klauspost/compress v1.19.0
+	github.com/pierrec/lz4/v4 v4.1.34
 	github.com/stretchr/testify v1.12.1
 	github.com/ulikunitz/xz v0.5.15
 )
 
 require (
-	github.com/andybalholm/brotli v1.2.2 // indirect
 	github.com/bodgit/plumbing v1.3.0 // indirect
 	github.com/bodgit/windows v1.0.1 // indirect
 	github.com/hashicorp/golang-lru/v2 v2.0.7 // indirect
-	github.com/pierrec/lz4/v4 v4.1.34 // indirect
 	github.com/spf13/afero v1.15.0 // indirect
 	github.com/stangelandcl/ppmd v0.1.1 // indirect
 	go.yaml.in/yaml/v3 v3.0.5 // indirect

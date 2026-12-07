@@ -6,6 +6,18 @@ The running plan of the current work: every request and every remark found
 on the way goes here first. Done items stay until the next commit, then
 move to the sections below.
 
+### Now: codecs that unpack fastest (2026-12-07)
+
+Asked (2026-12-07 01:36 UTC): study codecs for the pages of the database (UCL of UPX, the LZ77
+family and others): better ratio with fast decompression; compression time does not matter.
+Pages with filters and without, one table sorted by decompression speed, with ratio and
+compression speed. Run on the computer of the user (the files are big).
+
+- [x] Stand `scripts/stands/codecs`, `make codecs CODECBENCH="<files>"`; `make lzbench` builds
+      lzbench (C codecs) into `../metabox-build/lzbench`.
+- [ ] Run on USDJPY ticks and EURUSD candles of `../metabox-build/inspect`, table in the reply.
+- [ ] Choose the codecs for go-series by the table.
+
 ### Now: compression levels of S2 and Zstandard (2026-12-07)
 
 Asked (2026-12-07 01:00 UTC): every level of S2 and Zstandard. The level list under the codec

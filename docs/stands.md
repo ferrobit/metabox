@@ -37,6 +37,18 @@ are in `AGENTS.md` ("Stands").
   and faster each filter is than format 5; every record is read back and compared (`ok` /
   `FAIL`). Work folder `/tmp/metabox-dbfilter`, emptied after each run unless `-keep`; `-page`
   sets the page size.
+- `scripts/stands/codecs`: codecs for the pages of the database, `make codecs`. It cuts every
+  file of `CODECBENCH` (ticks or candles of any import format; no file: synthetic ticks) into
+  pages of the database (`-page`), takes `-limit` MB of them spread over the file, applies every
+  filter of `-filters` (`none`, `f1`, `f2` of go-series; hypotheses: `s1` is `f1` with zigzag
+  deltas in byte planes, `d1` is `s1` over prices as whole numbers of their decimal step, `d2` is
+  `d1` without byte planes) and packs every page with the Go codecs of `-go` (S2 and Zstandard of
+  klauspost; `zstd-c19`, `zstd-c22`: frames of the `zstd` program read in Go; LZ4, Brotli,
+  Deflate, LZMA) and with the C codecs of lzbench (`-c`: UCL NRV2B/2D/2E, LZ4HC, Lizard, zstd up
+  to 22, xz, OpenZL and others; `make lzbench` builds it into `../metabox-build/lzbench`). One
+  table per file, sorted by decompression speed: ratio, compression and decompression speed, read
+  speed with the filter, `*` on the front (no row packs smaller and unpacks faster). Every page
+  is unpacked and compared (`ok` / `FAIL`). Report: `/tmp/metabox-codecs/report.md`.
 - The Go tests and benchmarks: `make test`, `make stress`, `make profile`.
 - `make textwidth`: no line of a Markdown file is longer than 100 characters.
 
