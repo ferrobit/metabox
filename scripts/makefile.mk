@@ -183,6 +183,11 @@ udpcheck: mql5dll
 	@$(SAY) stream "Check metabox_udp.dll under Wine" \
 		$(GO) run ./scripts/stands/udpcheck -cc $(MT5CC) -wine $(WINE)
 
+# NOTE: Ratio, write and read speed of the database filters (scripts/stands/dbfilter): synthetic
+# ticks, or the files in DBFILTER (any import format, e.g. MetaTrader 5 tkc and hcc files).
+dbfilter:
+	@$(SAY) stream "Measure the database filters" $(GO) run ./scripts/stands/dbfilter $(DBFILTER)
+
 mt5expert: prepare mql5
 	@mkdir -p $(BUILD_DIR)
 	@$(SAY) run --file $(METABOX_DLL) "Build metabox.dll for MetaTrader 5" \
@@ -308,5 +313,5 @@ vendor:
 
 .PHONY: all prepare metabox metabox.exe commit push run serve mql5 format ex5 mt5expert mt5run mt5 \
 	mql5dll prune dist lint \
-	test shots deskcheck udpcheck samples textwidth \
+	test shots deskcheck udpcheck dbfilter samples textwidth \
 	stress profile clean prerequisites sysconfig tidy vendor

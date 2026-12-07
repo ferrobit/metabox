@@ -7,7 +7,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ferrobit/go-series"
 	"github.com/stretchr/testify/require"
+
+	"orion.io/tools/metabox/pkg/market/quote"
 )
 
 func TestDownloads_UserCacheDir(t *testing.T) {
@@ -41,12 +44,16 @@ func TestLoadDatabase_Settings(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, DefaultDatabase(), result)
 		require.NoError(t, DefaultDatabase().Validate())
+		clone := result.Clone()
+		clone.Filters[string(quote.DataTicks)] = -1
+		require.Equal(t, DefaultDatabase(), result)
 	}
 	{
 		directory := t.TempDir()
 		database := DefaultDatabase()
 		database.PageSize, database.CachePages, database.Prefetch = 8<<20, 12, 6
 		database.Compression, database.Journal = "zstd", "sync"
+		database.Filters[string(quote.DataCandles)] = series.FilterKeyColumn
 		require.NoError(t, SaveDatabase(directory, database))
 		result, err := LoadDatabase(directory)
 		require.NoError(t, err)
@@ -55,9 +62,12 @@ func TestLoadDatabase_Settings(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, database, config.Database)
 		require.Equal(t, directory, config.Directory)
-		create := database.Create(24)
+		create := database.Create(quote.DataTicks, 24)
 		require.Equal(t, 8<<20, create.FileSize)
 		require.Equal(t, 24, create.RecordSize)
+		require.Equal(t, "ticks", create.Type)
+		require.Equal(t, series.FilterColumns, create.Filter)
+		require.Equal(t, series.FilterKeyColumn, database.Create(quote.DataCandles, 64).Filter)
 		require.Equal(t, "zstd", create.Compression)
 		require.Equal(t, 12, create.CacheFiles)
 		require.Equal(t, 6, create.Prefetch)
@@ -78,6 +88,16 @@ func TestLoadDatabase_Settings(t *testing.T) {
 		require.NoError(t, os.WriteFile(path, []byte("page_size = 1\n"), 0o644))
 		_, err = LoadDatabase(directory)
 		require.Error(t, err)
+		require.NoError(t, os.WriteFile(path, []byte("page_size = 4194304\n"), 0o644))
+		result, err := LoadDatabase(directory)
+		require.NoError(t, err)
+		require.Equal(t, 4<<20, result.PageSize)
+		require.Equal(t, DefaultDatabase().Filters, result.Filters)
+		require.NoError(t, os.WriteFile(path, []byte("[filters]\nticks = 2\n"), 0o644))
+		result, err = LoadDatabase(directory)
+		require.NoError(t, err)
+		require.Equal(t, map[string]int{"ticks": series.FilterKeyColumn,
+			"candles": series.FilterColumns}, result.Filters)
 	}
 }
 
@@ -245,6 +265,15 @@ func TestSaveDatabase_Validate(t *testing.T) {
 		database = DefaultDatabase()
 		database.JournalSize = 1
 		require.Error(t, database.Validate())
+		database = DefaultDatabase()
+		database.Filters["ticks"] = 9
+		require.ErrorContains(t, database.Validate(), "unsupported filter (9) of 'ticks'")
+		database = DefaultDatabase()
+		database.Filters["bars"] = series.FilterNone
+		require.ErrorContains(t, database.Validate(), "unknown data type 'bars'")
+		database = DefaultDatabase()
+		delete(database.Filters, "candles")
+		require.ErrorContains(t, database.Validate(), "no filter for 'candles'")
 	}
 	{
 		path := filepath.Join(t.TempDir(), "file")
@@ -256,6 +285,8 @@ func TestSaveDatabase_Validate(t *testing.T) {
 		require.Len(t, Options().Compressions, 3)
 		require.Len(t, Options().Levels, 4)
 		require.Len(t, Options().Journals, 2)
+		require.Equal(t, []quote.Data{quote.DataTicks, quote.DataCandles}, Options().Types)
+		require.Equal(t, series.Filters(), Options().Filters)
 	}
 }
 

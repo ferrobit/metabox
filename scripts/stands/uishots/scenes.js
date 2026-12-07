@@ -2492,6 +2492,16 @@ const scenes = [
     run: steps(settings('metatrader'), (page) => page.locator('.settings-row', { hasText: 'MetaEditor Screen' })
       .scrollIntoViewIfNeeded()) },
   { group: 'Settings', name: 'settings-database', title: 'Settings: database', run: settings('database') },
+  { group: 'Settings', name: 'settings-database-filters', title: 'Settings: database filters, a card for each type',
+    size: TALL, run: steps(settings('database'), (page) => page.locator('.database-filters').scrollIntoViewIfNeeded()) },
+  { group: 'Settings', name: 'settings-database-filter-key', title: 'Settings: ticks with filter 2, candles without one',
+    size: TALL, run: steps(settings('database'), (page) => page.locator('.database-filters .settings-row',
+      { hasText: 'Ticks' }).locator('select').selectOption('2'), (page) => page.locator('.database-filters .settings-row',
+      { hasText: 'Candles' }).locator('select').selectOption('0'),
+    (page) => page.locator('.database-filters').scrollIntoViewIfNeeded()) },
+  { group: 'Settings', name: 'settings-database-filter-off', title: 'Settings: compression off, filters wait',
+    size: TALL, run: steps(settings('database'), (page) => page.locator('.database-form select').nth(2)
+      .selectOption('none'), (page) => page.locator('.database-filters').scrollIntoViewIfNeeded()) },
   { group: 'Settings', name: 'settings-database-running', title: 'Settings: benchmark is running',
     mock: { 'GET /api/database/benchmark$': mock.benchmarkStatus('running') }, run: async (page) => {
       await settings('database')(page);

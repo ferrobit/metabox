@@ -55,6 +55,8 @@ type DatabaseInfo struct {
 	Path             string    `json:"path"`
 	UUID             string    `json:"uuid"`
 	Version          int       `json:"version"`
+	Type             string    `json:"type"`
+	Filter           int       `json:"filter"`
 	Compression      string    `json:"compression"`
 	CompressionLevel string    `json:"compressionLevel"`
 	RecordSize       int       `json:"recordSize"`
@@ -167,8 +169,9 @@ func splitSymbol(name string) (string, string, string) {
 
 func makeDatabaseInfo(config series.Config, status series.Status) DatabaseInfo {
 	return DatabaseInfo{Path: status.Path, UUID: config.UUID, Version: config.Version,
-		Compression: config.Compression, CompressionLevel: config.CompressionLevel,
-		RecordSize: config.RecordSize, Files: status.Files, Packed: status.Packed,
+		Type: config.Type, Filter: config.Filter, Compression: config.Compression,
+		CompressionLevel: config.CompressionLevel, RecordSize: config.RecordSize,
+		Files: status.Files, Packed: status.Packed,
 		Records: status.Records, DataSize: status.DataSize, FileSize: status.FileSize,
 		DiskSize: status.DiskSize, Modified: status.Modified}
 }
@@ -288,7 +291,7 @@ func (self *Catalog) symbolNames(path string) ([]string, error) {
 func (self *Catalog) Database() config.Database {
 	self.mutex.Lock()
 	defer self.mutex.Unlock()
-	return self.settings
+	return self.settings.Clone()
 }
 
 func (self *Catalog) SetDatabase(directory string, database config.Database) error {
@@ -297,7 +300,7 @@ func (self *Catalog) SetDatabase(directory string, database config.Database) err
 	}
 	self.mutex.Lock()
 	defer self.mutex.Unlock()
-	self.directory, self.settings = directory, database
+	self.directory, self.settings = directory, database.Clone()
 	return nil
 }
 
@@ -319,7 +322,7 @@ func (self *Catalog) SaveDatabase(database config.Database) error {
 			return fmt.Errorf("catalog.SaveDatabase failed: %w", err)
 		}
 	}
-	self.settings = database
+	self.settings = database.Clone()
 	return nil
 }
 
@@ -430,6 +433,9 @@ func (self *Catalog) open(kind, provider, symbol string) (series.Database, error
 	if err != nil {
 		freeFunc()
 		return nil, fmt.Errorf("failed to open symbol '%v': %w", path, err)
+	} else if _, err = configData(database.Config()); err != nil {
+		freeFunc()
+		return nil, fmt.Errorf("failed to check symbol '%v': %w", path, err)
 	}
 	self.databases[path] = openDatabase{database: database, freeFunc: freeFunc}
 	return database, nil

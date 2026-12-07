@@ -48,6 +48,7 @@ Rules for agents. How things work: `docs/`.
   callers import only `series`.
 - Change only `series/latest`. Freeze only when the user says: copy to `series/v<N>`, add
   `case N` to `series.New`, raise `CurrentVersion`. Frozen: bug fixes only.
+- After changing packing or filters: `make dbfilter DBFILTER="<tick and candle files>"`.
 
 ## Robots
 

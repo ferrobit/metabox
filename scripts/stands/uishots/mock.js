@@ -148,8 +148,8 @@ function databaseInfo(provider, symbol, count, recordSize) {
   const diskSize = Math.round(dataSize / 2.84);
   const files = Math.max(1, Math.ceil(dataSize / (2 << 20)));
   return { path: `/home/user/.config/metabox/data/test/${provider}/${symbol.toLowerCase()}`,
-    uuid: '0190a1b2-c3d4-4e5f-8a6b-7c8d9e0f1a2b', version: 5, compression: 's2', compressionLevel: 'fastest',
-    recordSize, files, packed: files, records: count, dataSize, fileSize: diskSize, diskSize,
+    uuid: '0190a1b2-c3d4-4e5f-8a6b-7c8d9e0f1a2b', version: 6, type: recordSize === 24 ? 'ticks' : 'candles',
+    filter: 1, compression: 's2', compressionLevel: 'fastest', recordSize, files, packed: files, records: count, dataSize, fileSize: diskSize, diskSize,
     modified: '2026-11-27T09:41:00Z' };
 }
 
@@ -334,7 +334,7 @@ const DATABASE_PLAN = { root: '/media/backup/metabox/data', provider: '', files:
       1023456789),
     databaseGroup('dukascopy', 'XAUUSD', 'metal', 'ticks', '', 'test/dukascopy/xauusd', 1823456789),
   ],
-  skipped: [{ path: 'test/histdata/gbpusd', size: 123456789, reason: 'format 4, MetaBox reads format 5' },
+  skipped: [{ path: 'test/histdata/gbpusd', size: 123456789, reason: 'format 4, MetaBox reads formats 5 to 6' },
     { path: 'test/usdjpy', size: 23456789, reason: 'provider of the database is not known' }] };
 
 function databaseJob() {
@@ -346,7 +346,7 @@ function databaseJob() {
       failed: 0, records: 0 },
     entries: [entry('histdata', 'EURUSD', 'ticks', 130123456), entry('histdata', 'EURUSD.m1', 'candles', 2345678),
       entry('histdata', 'EURUSD@20261127', 'ticks', 42345678), entry('dukascopy', 'XAUUSD', 'ticks', 81876544)],
-    errors: [], replaced: [], ignored: ['test/histdata/gbpusd: format 4, MetaBox reads format 5',
+    errors: [], replaced: [], ignored: ['test/histdata/gbpusd: format 4, MetaBox reads formats 5 to 6',
       'test/usdjpy: provider of the database is not known'], error: '' };
 }
 
@@ -423,11 +423,11 @@ function webStatus(state, stage) {
 }
 
 const DATABASE = { pageSize: 16777216, cachePages: 16, prefetch: -1, compression: 'zstd', compressionLevel: 'default',
-  compressionDelayMs: 5000, journal: 'sync', journalSize: 67108864 };
+  compressionDelayMs: 5000, journal: 'sync', journalSize: 67108864, filters: { ticks: 1, candles: 2 } };
 
 const SETTINGS = { dataPath: '/home/user/.config/metabox/data', cores: 8, database: DATABASE, defaults: DATABASE,
   options: { compressions: ['none', 's2', 'zstd'], levels: ['fastest', 'default', 'better', 'best'],
-    journals: ['none', 'sync'] } };
+    journals: ['none', 'sync'], types: ['ticks', 'candles'], filters: [0, 1, 2] } };
 
 function benchmarkStatus(state) {
   const megabyte = 1 << 20;

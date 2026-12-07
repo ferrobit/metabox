@@ -89,6 +89,19 @@ func folderSize(path string) int64 {
 	return result
 }
 
+// NOTE: A database of format 5 names no data type; its record size tells it.
+func configData(config series.Config) (quote.Data, error) {
+	if data, ok := recordData(config.RecordSize); !ok {
+		return "", fmt.Errorf("records of %v bytes are neither ticks nor candles",
+			config.RecordSize)
+	} else if config.Type != "" && config.Type != string(data) {
+		return "", fmt.Errorf("data type '%v' does not fit records of %v bytes", config.Type,
+			config.RecordSize)
+	} else {
+		return data, nil
+	}
+}
+
 func recordData(recordSize int) (quote.Data, bool) {
 	switch recordSize {
 	case TickSize:
@@ -183,12 +196,12 @@ func describeSource(base, path, own string) sourceDatabase {
 	} else if _, err := toml.DecodeFile(filepath.Join(path, series.ConfigName),
 		&config); err != nil {
 		result.reason = fmt.Sprintf("failed to read %v: %v", series.ConfigName, err)
-	} else if result.version = config.Version; config.Version != series.CurrentVersion {
-		result.reason = fmt.Sprintf("format %v, %v reads format %v", config.Version, app.Name,
-			series.CurrentVersion)
-	} else if data, ok := recordData(config.RecordSize); !ok {
-		result.reason = fmt.Sprintf("records of %v bytes are neither ticks nor candles",
-			config.RecordSize)
+	} else if result.version = config.Version; config.Version < series.OldestVersion ||
+		config.Version > series.CurrentVersion {
+		result.reason = fmt.Sprintf("format %v, %v reads formats %v to %v", config.Version,
+			app.Name, series.OldestVersion, series.CurrentVersion)
+	} else if data, err := configData(config); err != nil {
+		result.reason = err.Error()
 	} else if symbol, timeframe, err := sourceSymbol(config, path, data); err != nil {
 		result.reason = err.Error()
 	} else {

@@ -20,6 +20,7 @@ import (
 	"unicode/utf16"
 
 	"github.com/ferrobit/go-series"
+	"github.com/ferrobit/go-series/v5"
 	"github.com/stretchr/testify/require"
 	"orion.io/tools/metabox/pkg/config"
 	"orion.io/tools/metabox/pkg/log"
@@ -486,7 +487,7 @@ func ageDatabase(t *testing.T, path string) {
 	current := fmt.Sprintf("version = %v", series.CurrentVersion)
 	require.Contains(t, string(data), current)
 	data = []byte(strings.Replace(string(data), current,
-		fmt.Sprintf("version = %v", series.CurrentVersion-1), 1))
+		fmt.Sprintf("version = %v", series.OldestVersion-1), 1))
 	require.NoError(t, os.WriteFile(name, data, 0o644))
 }
 
@@ -1172,6 +1173,9 @@ func TestSaveRoot_Switch(t *testing.T) {
 		settings, err := config.LoadFrom(directory)
 		require.NoError(t, err)
 		require.Equal(t, database, settings.Database)
+		database.Filters[string(quote.DataTicks)] = series.FilterNone
+		catalog.Database().Filters[string(quote.DataCandles)] = series.FilterNone
+		require.Equal(t, config.DefaultDatabase().Filters, catalog.Database().Filters)
 	}
 }
 
@@ -1308,7 +1312,8 @@ func TestScan_Databases(t *testing.T) {
 		require.Equal(t, quote.Version(fmt.Sprintf("v%v", series.CurrentVersion)),
 			plan.Groups[0].Version)
 		require.Equal(t, map[string]string{"test/mt5/gbpusd": fmt.Sprintf("format %v, MetaBox "+
-			"reads format %v", series.CurrentVersion-1, series.CurrentVersion),
+			"reads formats %v to %v", series.OldestVersion-1, series.OldestVersion,
+			series.CurrentVersion),
 			"test/odd/usdchf": "records of 12 bytes are neither ticks nor candles",
 			"test/usdjpy":     "provider of the database is not known"}, skipped(plan))
 	}
@@ -1949,7 +1954,8 @@ func TestStartImport_Databases(t *testing.T) {
 			require.Equal(t, int64(8), status.Ticks)
 			require.Equal(t, int64(3), status.Candles)
 			require.Equal(t, []string{fmt.Sprintf("test/mt5/gbpusd: format %v, MetaBox reads "+
-				"format %v", series.CurrentVersion-1, series.CurrentVersion),
+				"formats %v to %v", series.OldestVersion-1, series.OldestVersion,
+				series.CurrentVersion),
 				"test/odd/usdchf: records of 12 bytes are neither ticks nor candles",
 				"test/usdjpy: provider of the database is not known"}, status.Ignored)
 			require.Equal(t, JobEntry{Provider: "mt5", Symbol: "EURUSD.m5", Format: DatabaseFormat,
@@ -2219,7 +2225,8 @@ func TestStartImport_Obsolete(t *testing.T) {
 		catalog.Free()
 		_, err := catalog.SymbolInfo(KindTest, "metatrader5", "EURUSD")
 		require.ErrorIs(t, err, ErrObsolete)
-		require.ErrorContains(t, err, "database has an old format (4)")
+		require.ErrorContains(t, err, fmt.Sprintf("database has an old format (%v)",
+			series.OldestVersion-1))
 		_, err = catalog.ReadQuotes(KindTest, "metatrader5", "EURUSD", 0, make([]quote.Tick, 4))
 		require.ErrorIs(t, err, ErrObsolete)
 		providers, err := catalog.Providers(KindTest)
@@ -2234,7 +2241,7 @@ func TestStartImport_Obsolete(t *testing.T) {
 		require.Zero(t, status.Failed)
 		require.Equal(t, []string{"EURUSD of metatrader5: old database moved to " + moved},
 			status.Replaced)
-		require.Equal(t, series.CurrentVersion-1, formatVersion(moved))
+		require.Equal(t, series.OldestVersion-1, formatVersion(moved))
 		require.Equal(t, series.CurrentVersion, formatVersion(path))
 		info, err := catalog.SymbolInfo(KindTest, "metatrader5", "EURUSD")
 		require.NoError(t, err)
@@ -2245,7 +2252,7 @@ func TestStartImport_Obsolete(t *testing.T) {
 		_, _, err := catalog.ImportSymbol(KindTest, "metatrader5", "EURUSD", "ticks.csv",
 			metaTrader5(t), strings.NewReader(ticks))
 		require.NoError(t, err)
-		require.Equal(t, series.CurrentVersion-1, formatVersion(moved+"-2"))
+		require.Equal(t, series.OldestVersion-1, formatVersion(moved+"-2"))
 		info, err := catalog.SymbolInfo(KindTest, "metatrader5", "EURUSD")
 		require.NoError(t, err)
 		require.Equal(t, int64(4), info.Count)
@@ -2280,6 +2287,8 @@ func TestSymbolInfo_Database(t *testing.T) {
 		require.Equal(t, path, database.Path)
 		require.Len(t, database.UUID, series.UUIDLength)
 		require.Equal(t, series.CurrentVersion, database.Version)
+		require.Equal(t, string(quote.DataTicks), database.Type)
+		require.Equal(t, config.DefaultDatabase().Filters[string(quote.DataTicks)], database.Filter)
 		require.Equal(t, series.CompressionS2, database.Compression)
 		require.Equal(t, series.LevelFastest, database.CompressionLevel)
 		require.Equal(t, TickSize, database.RecordSize)
@@ -2302,6 +2311,36 @@ func TestSymbolInfo_Database(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(root, KindTest, "mt5", "gbpusd"), nil, 0o644))
 		_, err = catalog.SymbolFolder(KindTest, "mt5", "gbpusd")
 		require.ErrorIs(t, err, ErrInvalidName)
+	}
+	{
+		ticks := []quote.Tick{{Time: quote.NewTime(1e6, 0), Price: quote.Price{Ask: 1.2,
+			Bid: 1.1}}, {Time: quote.NewTime(2e6, 0), Price: quote.Price{Ask: 1.3, Bid: 1.2}}}
+		database, freeFunc, err := v5.New(filepath.Join(root, KindTest, "mt5", "usdjpy"),
+			series.ModeReadWrite|series.ModeCreate, series.Config{RecordSize: TickSize})
+		defer freeFunc()
+		require.NoError(t, err)
+		require.NoError(t, database.Write(series.MakeSlice(ticks)))
+		freeFunc()
+		info, err := catalog.SymbolInfo(KindTest, "mt5", "USDJPY")
+		require.NoError(t, err)
+		require.Equal(t, int64(2), info.Count)
+		require.Equal(t, series.OldestVersion, info.Database.Version)
+		require.Empty(t, info.Database.Type)
+		result := make([]quote.Tick, 3)
+		count, err := catalog.ReadQuotes(KindTest, "mt5", "USDJPY", 0, result)
+		require.NoError(t, err)
+		require.Equal(t, ticks, result[:count])
+	}
+	{
+		catalog.Free()
+		name := filepath.Join(path, series.ConfigName)
+		data, err := os.ReadFile(name)
+		require.NoError(t, err)
+		require.Contains(t, string(data), `type = "ticks"`)
+		require.NoError(t, os.WriteFile(name, []byte(strings.Replace(string(data),
+			`type = "ticks"`, `type = "candles"`, 1)), 0o644))
+		_, err = catalog.SymbolInfo(KindTest, "mt5", "EURUSD")
+		require.ErrorContains(t, err, "does not fit records")
 	}
 	{
 		catalog.Free()

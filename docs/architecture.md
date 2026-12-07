@@ -449,6 +449,27 @@ Rules of an update:
 A new site is one more type that implements `download.Source`, added to the list in
 `server.NewHandler`.
 
+## Database filters
+
+`go-series` (format 6, `lib/go-series/README.md`, "Filters") can lay out a page just before it
+is packed, so that the codec finds more repeats.
+
+- `series.toml` names the data type (`type = "ticks"`, `"candles"`) and the filter
+  (`filter = 1`); the header of every packed page repeats both (56 bytes: magic, count, UUID,
+  filter, type). Raw pages, not packed yet, keep the records as they are and say filter 0.
+- `0` none; `1` columns of differences: all times, then every other field in the order of the
+  structure; `2` a column of time differences, then the fields record by record, each as its
+  difference from the same field of the record before. Fields are 8-byte words, floats are
+  subtracted as integers (wrap-around), so reading restores every bit.
+- Settings → Database → Filters (`database.toml`, table `[filters]`, `config.Database.Filters`)
+  holds the filter of each data type. `Database.Create(data, recordSize)` gives a new database
+  one type and its filter; the database keeps them for good. The Info of a symbol shows both.
+- On open go-series refuses a filter it does not know and a page of another type; the catalog
+  (`configData`) checks that the type fits the record size.
+- Format 5 (no type, no filter) is read and written through the frozen `series/v5`; a format
+  before it is obsolete (`series.OldestVersion`, `obsolete.go`).
+- `make dbfilter` (`docs/stands.md`) measures every filter on real files.
+
 ## Import of MetaBox databases
 
 The dialog `Import Test Data` reads databases of the program itself: the data folder of another
@@ -473,8 +494,9 @@ Rules:
 - A symbol that exists gets the records added; records are keyed by time, so a second import
   doubles nothing. `Do not merge symbols` makes a database with the import date.
 - The kind is the one of the dialog: a `realtime` database of another computer becomes test data.
-- Skipped with a reason: a database of this data folder, an older format (`version` other than
-  the current one), records that are neither ticks nor candles, no provider. A database without
-  records fails.
+- Skipped with a reason: a database of this data folder, a format that is not read (`version`
+  before `series.OldestVersion` or after the current one), records that are neither ticks nor
+  candles, a data type that does not fit the records, no provider. A database without records
+  fails.
 - Not read: databases inside archives. Opening read-only still writes `series.lock`, so a
   database on a read-only disk cannot be imported.

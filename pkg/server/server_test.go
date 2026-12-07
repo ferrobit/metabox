@@ -328,6 +328,7 @@ func TestNewHandler_Database(t *testing.T) {
 	{
 		database := config.DefaultDatabase()
 		database.PageSize, database.Prefetch = 8<<20, 4
+		database.Filters[string(quote.DataTicks)] = series.FilterKeyColumn
 		target := t.TempDir()
 		data, err := json.Marshal(databaseUpdate{DataPath: target, Database: database})
 		require.NoError(t, err)
@@ -342,6 +343,13 @@ func TestNewHandler_Database(t *testing.T) {
 		require.Equal(t, http.StatusBadRequest, status)
 		status, _ = doRequest(t, "PUT", api, `{"dataPath":"`+target+`","database":{}}`)
 		require.Equal(t, http.StatusBadRequest, status)
+		bad := database.Clone()
+		bad.Filters[string(quote.DataCandles)] = 9
+		data, err = json.Marshal(databaseUpdate{DataPath: target, Database: bad})
+		require.NoError(t, err)
+		status, body = doRequest(t, "PUT", api, string(data))
+		require.Equal(t, http.StatusBadRequest, status)
+		require.Contains(t, body, "unsupported filter (9)")
 		data, err = json.Marshal(databaseUpdate{DataPath: "relative", Database: database})
 		require.NoError(t, err)
 		status, _ = doRequest(t, "PUT", api, string(data))

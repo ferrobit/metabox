@@ -12,6 +12,7 @@ import (
 
 	"github.com/ferrobit/go-series"
 	"orion.io/tools/metabox/pkg/config"
+	"orion.io/tools/metabox/pkg/market/quote"
 	"orion.io/tools/metabox/pkg/market/synthetic"
 )
 
@@ -100,7 +101,7 @@ func (self *Catalog) internalStartBenchmark(request BenchmarkRequest) (Benchmark
 	self.benchmark = job
 	// NOTE: Extra above MaxPrefetch turns off the early stop, so every page size is measured
 	// with every prefetch from 0 to the number of cores.
-	options := series.BenchmarkOptions{Config: request.Database.Create(TickSize),
+	options := series.BenchmarkOptions{Config: request.Database.Create(quote.DataTicks, TickSize),
 		DataSize: request.DataSize, FileSizes: job.status.PageSizes, MaxPrefetch: maxPrefetch,
 		Extra: float64(maxPrefetch + 1), Generate: generator.Fill}
 	self.running.Add(1)

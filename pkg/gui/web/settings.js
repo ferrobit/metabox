@@ -1161,6 +1161,25 @@ const BENCHMARK_DATA_DEFAULT = 2048 * MEGABYTE;
 const BENCHMARK_POLL = 300;
 const BENCHMARK_COLORS = ["#c77ce0", "#9b7cf0", "#4e9af1", "#3fb6c8", "#3fb68b", "#f0a33a", "#d0587e"];
 const COMPRESSION_LABELS = { none: "None", s2: "S2 (fast)", zstd: "Zstandard (compact)" };
+const FILTER_LABELS = { 0: "None", 1: "Columns of differences", 2: "Time column, rows of differences" };
+const FILTER_ICONS = { 0: "circle-slash", 1: "table", 2: "list-ordered" };
+const FILTER_ABOUT = {
+  0: "Records go to the compressor as they are, one after another.",
+  1: "Every field becomes a column: first all times, then every other field in the order of the record. Each " +
+    "value is replaced by its difference from the value before it in the column. Neighbouring prices differ by " +
+    "a few points, so the columns are full of small repeating numbers, and these pack well.",
+  2: "Times become a column of differences first. Then the other fields follow record by record, in the order of " +
+    "the record, each as its difference from the same field of the record before. The fields of one record stay " +
+    "side by side.",
+};
+// NOTE: Fields of a record in the order of its structure: the letter of a cell, its name and the color token.
+const FILTER_FIELDS = {
+  ticks: { title: "Ticks", noun: "tick", records: 4, fields: [["T", "time", "--csv-0"], ["A", "ask", "--ask"],
+    ["B", "bid", "--bid"]] },
+  candles: { title: "Candles", noun: "candle", records: 3, fields: [["T", "time", "--csv-0"], ["O", "open", "--csv-1"],
+    ["H", "high", "--csv-2"], ["L", "low", "--csv-3"], ["C", "close", "--csv-4"], ["K", "tick volume", "--csv-5"],
+    ["S", "spread", "--muted"], ["V", "volume", "--link"]] },
+};
 
 const databaseSettings = { record: null, benchmark: null, opened: 0 };
 
@@ -1260,6 +1279,7 @@ function databaseForm(record, value, onChange) {
   const journalSize = settingsSelect(sizeOptions(DATABASE_JOURNAL_SIZES, value.journalSize), String(value.journalSize),
     changed);
   const memory = element("div", "settings-description");
+  const filters = databaseFilters(options, value.filters, changed);
   cache.addEventListener("input", update);
   cache.addEventListener("change", changed);
   delay.addEventListener("change", changed);
@@ -1280,10 +1300,12 @@ function databaseForm(record, value, onChange) {
     journalSize.disabled = journal.value === "none";
     const pages = Math.max(1, Number(cache.value) || 1);
     memory.textContent = `Cache needs up to ${formatBytes(pages * Number(pageSize.value))} of memory per open symbol.`;
+    filters.update(compression.value);
   }
   update();
   return {
     element: root,
+    filters: filters.element,
     read() {
       return {
         pageSize: Number(pageSize.value),
@@ -1294,6 +1316,7 @@ function databaseForm(record, value, onChange) {
         compressionDelayMs: Math.max(0, Math.round((Number(delay.value) || 0) * 1000)),
         journal: journal.value,
         journalSize: Number(journalSize.value),
+        filters: filters.read(),
       };
     },
     set(next) {
@@ -1311,9 +1334,114 @@ function databaseForm(record, value, onChange) {
       journalSize.replaceChildren(...sizeOptions(DATABASE_JOURNAL_SIZES, next.journalSize).map(([key, label]) =>
         new Option(label, key)));
       journalSize.value = String(next.journalSize);
+      filters.set(next.filters);
       update();
     },
   };
+}
+
+function filterLabel(filter) {
+  return FILTER_LABELS[filter] || `Filter ${filter}`;
+}
+
+// NOTE: A list of filters for every data type and a card under it that draws a page before and after the filter.
+function databaseFilters(options, value, onChange) {
+  const root = element("div", "database-filters");
+  let compression = "";
+  const entries = (options.types || []).map((type) => {
+    const shape = FILTER_FIELDS[type] || { title: type[0].toUpperCase() + type.slice(1), noun: type, records: 4,
+      fields: [["K", "key", "--csv-0"], ["F", "field", "--csv-1"]] };
+    const card = element("div", "filter-card");
+    const render = () => card.replaceChildren(...filterCard(shape, Number(select.value), compression));
+    const select = settingsSelect((options.filters || []).map((filter) => [String(filter), filterLabel(filter)]),
+      String((value || {})[type] || 0), () => {
+        render();
+        onChange();
+      });
+    root.append(settingsRow(shape.title, `The filter of new ${shape.noun} databases.`, select), card);
+    return { type, select, render };
+  });
+  return {
+    element: root,
+    read() {
+      return Object.fromEntries(entries.map((entry) => [entry.type, Number(entry.select.value)]));
+    },
+    set(next) {
+      for (const entry of entries) {
+        entry.select.value = String((next || {})[entry.type] || 0);
+      }
+    },
+    update(next) {
+      compression = next;
+      for (const entry of entries) {
+        entry.select.disabled = compression === "none";
+        entry.render();
+      }
+    },
+  };
+}
+
+function filterCard(shape, filter, compression) {
+  const packed = compression !== "none";
+  const head = element("div", "filter-card-head");
+  head.append(icon(FILTER_ICONS[filter] || "filter"), element("span", "filter-card-title", filterLabel(filter)),
+    element("span", "pill", `Filter ${filter}`));
+  const records = Array.from({ length: shape.records }, (_, index) => index);
+  const fields = shape.fields.map((_, index) => index);
+  const step = element("div", "filter-step");
+  step.append(icon("arrow-down"), element("span", "", !packed ? "compression is off: pages are stored as they are" :
+    filter === 0 ? "straight to the compressor" : "the filter, then the compressor"));
+  const lanes = element("div", "filter-lanes");
+  lanes.append(...filterLane(shape, "Page", filterGroups(0, fields, records)), step,
+    ...filterLane(shape, packed ? `Into ${(COMPRESSION_LABELS[compression] || compression).replace(/ \(.*\)$/, "")}` :
+      "Stored", filterGroups(packed ? filter : 0, fields, records)));
+  const legend = element("div", "filter-legend");
+  for (const [name, title, color] of shape.fields) {
+    legend.append(filterLegend(name, title, color));
+  }
+  const result = [head, element("p", "settings-description", FILTER_ABOUT[filter] ||
+    "A filter this version does not describe."), lanes, legend];
+  if (packed && filter !== 0) {
+    legend.append(filterLegend("Δ", "difference from the value before", "--muted"));
+    result.push(element("p", "settings-description", "Nothing is lost: reading adds the differences back and " +
+      "restores every value exactly. Floating point values are subtracted as whole 64-bit numbers."));
+  }
+  return result;
+}
+
+function filterGroups(filter, fields, records) {
+  if (filter === 1) {
+    return fields.map((field) => records.map((record) => [field, record > 0]));
+  } else if (filter === 2) {
+    return [records.map((record) => [0, record > 0]), ...records.map((record) => fields.slice(1).map((field) =>
+      [field, record > 0]))];
+  }
+  return records.map((record) => fields.map((field) => [field, false]));
+}
+
+function filterLane(shape, label, groups) {
+  const cells = element("div", "filter-cells");
+  for (const group of groups) {
+    const box = element("span", "filter-group");
+    for (const [field, delta] of group) {
+      const [name, , color] = shape.fields[field];
+      box.append(filterCell(delta ? `Δ${name}` : name, color, delta));
+    }
+    cells.append(box);
+  }
+  return [element("span", "filter-lane-label", label), cells];
+}
+
+function filterCell(text, color, delta) {
+  const cell = element("span", `filter-cell${delta ? " delta" : ""}`, text);
+  cell.style.setProperty("--field-color", `var(${color})`);
+  return cell;
+}
+
+function filterLegend(name, title, color) {
+  const item = element("span", "filter-legend-item");
+  item.append(filterCell(name, color, false), element("span", "", title));
+  return item;
 }
 
 function buildDatabaseSettings(page) {
@@ -1382,8 +1510,9 @@ function renderDatabaseSettings(body, record) {
     form.set(databaseSettings.record.defaults);
     save();
   });
-  const resetRow = settingsRow("Restore Defaults", "Puts page size, cache, prefetch, compression and journal for " +
-    "new databases back to the built-in values. The database folder and existing databases stay as they are.", reset);
+  const resetRow = settingsRow("Restore Defaults", "Puts page size, cache, prefetch, compression, journal and " +
+    "filters for new databases back to the built-in values. The database folder and existing databases stay as " +
+    "they are.", reset);
   const folderSection = element("section", "settings-section");
   folderSection.append(settingsCaption("folder", "Storage"), folderRow);
   const databaseSection = element("section", "settings-section");
@@ -1391,7 +1520,12 @@ function renderDatabaseSettings(body, record) {
     element("p", "settings-description", "Every new database takes these settings. The import dialog can change them " +
       "for one import. Existing databases keep the page size they were created with."),
     form.element, resetRow, status);
-  body.replaceChildren(folderSection, databaseSection, buildBenchmarkPanel(record, form, save));
+  const filterSection = element("section", "settings-section");
+  filterSection.append(settingsCaption("filter", "Filters"), element("p", "settings-description", "A filter lays " +
+    "out a page just before it is compressed, so that the compressor finds more repeats. New databases of every " +
+    "data type take the filter chosen here. A database keeps the filter it was created with: it is written in its " +
+    "series.toml and in the header of every packed page."), form.filters);
+  body.replaceChildren(folderSection, databaseSection, filterSection, buildBenchmarkPanel(record, form, save));
 }
 
 function buildBenchmarkPanel(record, form, save) {
@@ -1413,7 +1547,8 @@ function buildBenchmarkPanel(record, form, save) {
   const description = element("p", "settings-description", "Writes realistic synthetic EURUSD ticks (the same ones every run) into the database folder with " +
     "pages of 128 KB, 256 KB, 512 KB, 1, 2, 4 and 8 MB, then reads every page size back with prefetch from 0 to " +
     `the number of CPU cores (${record.cores}). The best page size ` +
-    "and prefetch win, the cache becomes twice the prefetch. Compression settings above are used.");
+    "and prefetch win, the cache becomes twice the prefetch. Compression settings and the filter of ticks above are " +
+    "used.");
   const progress = element("progress", "benchmark-progress");
   progress.max = 1;
   progress.value = 0;
@@ -1665,7 +1800,7 @@ async function resetImportDatabase(dialogId) {
     reset.addEventListener("click", () => entry.form.set(record.database));
     entry.pane.replaceChildren(element("p", "settings-description", "These settings apply only to databases this " +
       "import creates. Existing databases keep their own. Saved defaults are in Settings → Database."),
-    entry.form.element, reset);
+    entry.form.element, entry.form.filters, reset);
   } catch (error) {
     entry.pane.replaceChildren(alertBox("error", error.message));
   }

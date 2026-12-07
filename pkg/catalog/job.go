@@ -247,7 +247,9 @@ func (self *Catalog) openWriter(kind, provider, symbol, instrument string, recor
 	self.mutex.Unlock()
 	mode, settings := series.ModeReadWrite, database.Open()
 	if _, err = os.Stat(path); errors.Is(err, os.ErrNotExist) {
-		mode, settings = mode|series.ModeCreate|series.ModeExclusive, database.Create(recordSize)
+		data, _ := recordData(recordSize)
+		mode, settings = mode|series.ModeCreate|series.ModeExclusive, database.Create(data,
+			recordSize)
 		if err = os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			return nil, series.NilFreeFunc, fmt.Errorf("failed to create provider of '%v': %w",
 				path, err)
@@ -256,6 +258,8 @@ func (self *Catalog) openWriter(kind, provider, symbol, instrument string, recor
 	result, freeFunc, err := openSeries(path, mode, self.describe(settings, provider, instrument))
 	if err != nil {
 		return nil, freeFunc, fmt.Errorf("failed to open symbol '%v': %w", path, err)
+	} else if _, err = configData(result.Config()); err != nil {
+		return nil, freeFunc, fmt.Errorf("failed to check symbol '%v': %w", path, err)
 	}
 	return result, freeFunc, nil
 }

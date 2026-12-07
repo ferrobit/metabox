@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -10,6 +11,8 @@ import (
 
 	"github.com/BurntSushi/toml"
 	"github.com/ferrobit/go-series"
+
+	"orion.io/tools/metabox/pkg/market/quote"
 )
 
 type Database struct {
@@ -21,12 +24,16 @@ type Database struct {
 	CompressionDelay int    `toml:"compression_delay_ms" json:"compressionDelayMs"`
 	Journal          string `toml:"journal" json:"journal"`
 	JournalSize      int    `toml:"journal_size" json:"journalSize"`
+	// NOTE: The filter of every data type; a new database takes the one of its type.
+	Filters map[string]int `toml:"filters" json:"filters"`
 }
 
 type DatabaseOptions struct {
-	Compressions []string `json:"compressions"`
-	Levels       []string `json:"levels"`
-	Journals     []string `json:"journals"`
+	Compressions []string     `json:"compressions"`
+	Levels       []string     `json:"levels"`
+	Journals     []string     `json:"journals"`
+	Types        []quote.Data `json:"types"`
+	Filters      []int        `json:"filters"`
 }
 
 const (
@@ -46,7 +53,8 @@ func Options() DatabaseOptions {
 			series.CompressionZstd},
 		Levels: []string{series.LevelFastest, series.LevelDefault, series.LevelBetter,
 			series.LevelBest},
-		Journals: []string{series.JournalNone, series.JournalSync}}
+		Journals: []string{series.JournalNone, series.JournalSync},
+		Types:    []quote.Data{quote.DataTicks, quote.DataCandles}, Filters: series.Filters()}
 }
 
 func DefaultDatabase() Database {
@@ -54,7 +62,9 @@ func DefaultDatabase() Database {
 		Prefetch: series.PrefetchAuto, Compression: series.CompressionS2,
 		CompressionLevel: series.LevelFastest,
 		CompressionDelay: int(series.DefaultCompressionDelay / time.Millisecond),
-		Journal:          series.JournalNone, JournalSize: series.DefaultJournalSize}
+		Journal:          series.JournalNone, JournalSize: series.DefaultJournalSize,
+		Filters: map[string]int{string(quote.DataTicks): series.FilterColumns,
+			string(quote.DataCandles): series.FilterColumns}}
 }
 
 func LoadDatabase(directory string) (Database, error) {
@@ -128,12 +138,31 @@ func (self Database) Validate() error {
 	case self.JournalSize < MinJournalSize || self.JournalSize > MaxJournalSize:
 		return fmt.Errorf("journal size (%v) is out of range", self.JournalSize)
 	}
+	for data, filter := range self.Filters {
+		if !slices.Contains(options.Types, quote.Data(data)) {
+			return fmt.Errorf("unknown data type '%v' of filters", data)
+		} else if !slices.Contains(options.Filters, filter) {
+			return fmt.Errorf("unsupported filter (%v) of '%v'", filter, data)
+		}
+	}
+	for _, data := range options.Types {
+		if _, ok := self.Filters[string(data)]; !ok {
+			return fmt.Errorf("no filter for '%v'", data)
+		}
+	}
 	return nil
 }
 
-func (self Database) Create(recordSize int) series.Config {
-	return series.Config{FileSize: self.PageSize, RecordSize: recordSize,
-		Compression: self.Compression, CompressionLevel: self.CompressionLevel,
+// NOTE: Filters is a map: a copy of the settings must not share it.
+func (self Database) Clone() Database {
+	self.Filters = maps.Clone(self.Filters)
+	return self
+}
+
+func (self Database) Create(data quote.Data, recordSize int) series.Config {
+	return series.Config{FileSize: self.PageSize, RecordSize: recordSize, Type: string(data),
+		Filter: self.Filters[string(data)], Compression: self.Compression,
+		CompressionLevel: self.CompressionLevel,
 		CompressionDelay: time.Duration(self.CompressionDelay) * time.Millisecond,
 		CacheFiles:       self.CachePages, Journal: self.Journal, JournalSize: self.JournalSize,
 		Prefetch: self.Prefetch}

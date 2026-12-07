@@ -14,8 +14,8 @@ type seriesHeader struct {
 	Version int `toml:"version"`
 }
 
-// NOTE: A database written by an older metabox cannot be opened. An import moves it to the
-// removed folder and writes a new one; reading reports this error.
+// NOTE: A database of a format older than series.OldestVersion cannot be opened. An import moves
+// it to the removed folder and writes a new one; reading reports this error.
 var ErrObsolete = errors.New("database has an old format")
 
 func formatVersion(path string) int {
@@ -28,7 +28,7 @@ func formatVersion(path string) int {
 
 func obsolete(path string) (int, bool) {
 	version := formatVersion(path)
-	return version, version > 0 && version < series.CurrentVersion
+	return version, version > 0 && version < series.OldestVersion
 }
 
 // NOTE: The result is the new path of the old database and empty when nothing was moved.
@@ -48,7 +48,7 @@ func (self *Catalog) retire(kind, provider, symbol string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("failed to move old database '%v': %w", name, err)
 	}
-	self.log.Warn("database '%v' has an old format (%v), expected (%v): moved to '%v'", path,
-		version, series.CurrentVersion, result)
+	self.log.Warn("database '%v' has an old format (%v), the oldest one read is (%v): moved to "+
+		"'%v'", path, version, series.OldestVersion, result)
 	return result, nil
 }

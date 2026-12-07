@@ -472,6 +472,7 @@ function databaseFacts(params, database) {
   folder.append(icon("folder-opened"), element("span", "", shortPath(database.path)));
   folder.addEventListener("click", () => openSymbolFolder(params));
   const compressing = database.compression !== "none";
+  const filter = Number(database.filter) || 0;
   const codec = compressing ? `${String(database.compression).toUpperCase()} · ${database.compressionLevel}` :
     "none";
   const mixed = files !== 0 && packed !== (compressing ? files : 0);
@@ -481,6 +482,8 @@ function databaseFacts(params, database) {
     ...fact("Folder", `Open the folder ${database.path}`, folder),
     ...fact("Compression", "New and changed files are stored with this codec; a file keeps its codec until it is " +
       "written again.", codec + (mixed ? ` · ${packed} of ${files} files packed` : "")),
+    ...fact("Filter", "Lays out a page before it is compressed. The database keeps the filter it was created " +
+      "with (Settings → Database → Filters).", `${filterLabel(filter)} · ${filter}`),
     ...fact("Ratio", `${data.toLocaleString("en-US")} bytes of records take ${stored.toLocaleString("en-US")} ` +
       "bytes on disk.", ratio === 0 ? DASH : `×${ratio.toFixed(2)}${saved}`),
     ...fact("Size", `On disk. ${(Number(database.fileSize) || 0).toLocaleString("en-US")} bytes by file size: ` +
@@ -490,7 +493,8 @@ function databaseFacts(params, database) {
     ...fact("Changed", "The latest change of a data file, in the time of this computer.",
       formatMoment(database.modified)),
     ...fact("Format", `Database ${database.uuid}`,
-      `version ${database.version} · ${database.recordSize} bytes per record`),
+      `version ${database.version}${database.type ? ` · ${database.type}` : ""} · ${database.recordSize} bytes ` +
+      "per record"),
   ];
 }
 

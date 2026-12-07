@@ -6,6 +6,32 @@ The running plan of the current work: every request and every remark found
 on the way goes here first. Done items stay until the next commit, then
 move to the sections below.
 
+### Now: delta filters of the database, format 6 (2026-12-07)
+
+Asked (2026-12-07 00:01 local): pack the database better. `series.toml` names the data type
+and a filter, the header of every packed page tells both; filter 1 = columns of differences
+(all times, then all asks, then all bids). 00:01: the old format stays readable. 00:05: filter
+2 = a column of time differences, then ask, bid, ask, bid… as differences. 00:07: Settings →
+Database: a list of filters for every data type we write. 00:08: a card that shows what the
+chosen filter does; a database is created with one type and one filter, both checked on open.
+
+- [x] `go-series` format 6: `type` and `filter` in `series.toml`, a 56-byte page header (magic,
+      count, UUID, filter, type), filters 1 and 2 on 8-byte fields; floats are subtracted as
+      integers, nothing is lost. Raw pages keep the records as they are.
+- [x] Format 5 frozen in `series/v5`, read and written as before; formats before 5 obsolete.
+- [x] metabox: `[filters]` of `database.toml` (ticks 1, candles 1), `Database.Create(data,
+      recordSize)`, the type checked against the record size on open, filter and type in the
+      Info of a symbol (`Filter`, `Format`).
+- [x] Settings → Database → Filters: a list for ticks and candles and a card under each: the
+      page before and after the filter, the codec of the page, a legend. The same lists in the
+      database tab of the import dialog. Scenes `settings-database-filters`,
+      `settings-database-filter-key`, `settings-database-filter-off`.
+- [x] Stand `make dbfilter DBFILTER="<files>"` (`scripts/stands/dbfilter`): ratio, write and
+      read speed of format 5 and of every filter, every record read back and compared.
+- [ ] Choose the default filters from `make dbfilter` on the real tick and candle files.
+- [ ] Remark: databases made before stay in format 5 without a filter, records added to them
+      too. Only new databases get a filter; nothing rewrites an old one in place.
+
 ### Now: charts follow the connection of their terminal (2026-12-07)
 
 Asked (2026-12-07 00:16 local): after a restart of the program a chart of a MetaTrader 5
