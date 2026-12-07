@@ -425,7 +425,12 @@ function webStatus(state, stage) {
 const DATABASE = { pageSize: 16777216, cachePages: 16, prefetch: -1, compression: 'zstd', compressionLevel: 'default',
   compressionDelayMs: 5000, journal: 'sync', journalSize: 67108864, filters: { ticks: 1, candles: 2 } };
 
+// NOTE: The built-in defaults of metabox: the same file the server embeds (pkg/config/defaults.json).
+const DEFAULTS = JSON.parse(require('fs').readFileSync(require('path').join(__dirname, '..', '..', '..', 'pkg',
+  'config', 'defaults.json'), 'utf8'));
+
 const SETTINGS = { dataPath: '/home/user/.config/metabox/data', cores: 8, database: DATABASE, defaults: DATABASE,
+  defaultLevels: DEFAULTS.compressionLevels, benchmarkSize: DEFAULTS.benchmarkSize,
   options: { compressions: ['none', 's2', 'zstd', 'misa77', 'misa77ec'],
     levels: { none: [], s2: ['fastest', 'better', 'best'], zstd: ['fastest', 'default', 'better', 'best'],
       misa77: ['fastest', 'default', 'better', 'best'], misa77ec: ['fastest', 'better', 'best'] },
@@ -2522,4 +2527,4 @@ function respond(method, url, overrides, delivered, body) {
 
 module.exports = { respond, DATABASE_PLAN, databaseJob, SYNAPSE_MA_CROSS, SYNAPSE_STANDARD_MINIMAX, UNKNOWN_STATUS, benchmarkStatus, jobStatus, webStatus, emulator, demoTerminals, metatraderTerminals, metatraderMonitor, metatraderLink, bench, broke, stopped, pair, waiting, schemePanes, plots, SYNAPSE_WAVES_PANE, SYNAPSE_FOURIER_FILTER, spectra, planFor,
   schemeRobot, schemeState, stateOf, parseScheme,
-  MESSAGES, PROVIDERS, PLAN, SETTINGS };
+  MESSAGES, PROVIDERS, PLAN, SETTINGS, DEFAULTS };

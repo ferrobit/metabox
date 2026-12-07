@@ -449,6 +449,19 @@ Rules of an update:
 A new site is one more type that implements `download.Source`, added to the list in
 `server.NewHandler`.
 
+## Defaults
+
+`pkg/config/defaults.json` is the only place of the built-in settings: the data folder, the
+settings of a new database (`database`), the default level of every codec (`compressionLevels`;
+a database takes the one of its codec unless it names its own), the size of the benchmark data,
+the log file and MetaTrader. `config` embeds the file (`go:embed`) and checks it once: unknown
+keys, ranges, a level for every codec; `config.Load` fails on a broken file. `DefaultDatabase`,
+`DefaultLevels`, `DefaultBenchmarkSize`, `DefaultLogFile` and `DefaultMetaTrader` read it. Empty
+MetaTrader paths are the search paths of the system; without cgo a misa77 codec gives way to the
+default codec of go-series. The web gets the defaults through the settings API (`defaults`,
+`defaultLevels`, `benchmarkSize` of `GET /api/settings/database`; `defaults` of the log file and
+MetaTrader records); the mock of the UI stand reads the same file. A new default needs a build.
+
 ## Database filters
 
 `go-series` (format 6, `lib/go-series/README.md`, "Filters") can lay out a page just before it
@@ -480,7 +493,8 @@ them per codec, `Database.Validate` refuses a level of another codec; S2 `defaul
 changes, hides it without compression and keeps the level picked for each codec. Pages do not
 name the level: a new level applies to the pages packed from then on. Ratio, packing and
 unpacking speed of every level on real ticks and candles: `lib/go-series/README.md`, "Speeds".
-Unpacking hardly depends on the level, packing does; the default stays S2 `fastest`.
+Unpacking hardly depends on the level, packing does. The default codec and the default level of
+every codec: `pkg/config/defaults.json` (see "Defaults").
 
 ## Import of MetaBox databases
 

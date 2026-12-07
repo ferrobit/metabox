@@ -48,11 +48,13 @@ type dictionaryRecord struct {
 }
 
 type databaseRecord struct {
-	DataPath string                 `json:"dataPath"`
-	Database config.Database        `json:"database"`
-	Defaults config.Database        `json:"defaults"`
-	Options  config.DatabaseOptions `json:"options"`
-	Cores    int                    `json:"cores"`
+	DataPath  string                 `json:"dataPath"`
+	Database  config.Database        `json:"database"`
+	Defaults  config.Database        `json:"defaults"`
+	Levels    map[string]string      `json:"defaultLevels"`
+	Benchmark int64                  `json:"benchmarkSize"`
+	Options   config.DatabaseOptions `json:"options"`
+	Cores     int                    `json:"cores"`
 }
 
 type databaseUpdate struct {
@@ -297,7 +299,8 @@ func (self *apiHandler) cancelJob(writer http.ResponseWriter, request *http.Requ
 
 func (self *apiHandler) databaseRecord() databaseRecord {
 	return databaseRecord{DataPath: self.catalog.Root(), Database: self.catalog.Database(),
-		Defaults: config.DefaultDatabase(), Options: config.Options(), Cores: runtime.NumCPU()}
+		Defaults: config.DefaultDatabase(), Levels: config.DefaultLevels(),
+		Benchmark: config.DefaultBenchmarkSize(), Options: config.Options(), Cores: runtime.NumCPU()}
 }
 
 func (self *apiHandler) readDatabase(writer http.ResponseWriter, request *http.Request) {

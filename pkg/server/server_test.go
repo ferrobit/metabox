@@ -322,6 +322,8 @@ func TestNewHandler_Database(t *testing.T) {
 		require.Equal(t, root, record.DataPath)
 		require.Equal(t, config.DefaultDatabase(), record.Database)
 		require.Equal(t, config.DefaultDatabase(), record.Defaults)
+		require.Equal(t, config.DefaultLevels(), record.Levels)
+		require.Equal(t, config.DefaultBenchmarkSize(), record.Benchmark)
 		require.Equal(t, config.Options(), record.Options)
 		require.Positive(t, record.Cores)
 	}

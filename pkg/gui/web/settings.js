@@ -1008,7 +1008,7 @@ function buildMiscSettings(page) {
   files.append(element("p", "settings-description", "Loading…"));
   Promise.all([api("GET", "/api/settings/log"), api("GET", "/api/settings/metatrader")]).then(([record, wine]) => {
     if (files.isConnected) {
-      renderLogSettings(files, record, wine.metatrader);
+      renderLogSettings(files, record, wine.metatrader, wine.defaults);
     }
   }).catch((error) => {
     files.replaceChildren(alertBox("error", error.message));
@@ -1022,7 +1022,7 @@ function buildMiscSettings(page) {
   settings.watch.push(desk.on("demo", paint));
 }
 
-function renderLogSettings(body, record, wine) {
+function renderLogSettings(body, record, wine, wineDefaults) {
   let saved = record;
   let queue = Promise.resolve();
   const state = pill("");
@@ -1076,14 +1076,20 @@ function renderLogSettings(body, record, wine) {
   const caption = settingsCaption("output", "Log File");
   caption.children[1].after(state);
   body.replaceChildren(caption, settingsRow("Write Log File", `${APP_NAME} writes the lines of Output, the ` +
-    "messages of the server and the details of the starts of the terminals to a file. On by default.", enabled),
+    `messages of the server and the details of the starts of the terminals to a file. ${byDefault(record.defaults.enabled)}`,
+    enabled),
   settingsRow("Log File", "Where the log goes: by default metabox.log next to the program. A file over 16 MB " +
     "becomes metabox.log.old at the next start.", file), status,
   settingsCaption("debug", "Wine"),
   settingsRow("Wine Debug Mode", "Runs MetaEditor and the MetaTrader 5 terminals with the debug output of Wine " +
     "(WINEDEBUG=+process,+loaddll,warn+all): the programs started, the libraries loaded, warnings and errors go " +
-    "to Output and the log file. Makes them slower and the log long. Off by default.", debug), wineStatus);
+    `to Output and the log file. Makes them slower and the log long. ${byDefault(wineDefaults.wineDebug)}`, debug),
+  wineStatus);
   paint();
+}
+
+function byDefault(value) {
+  return value ? "On by default." : "Off by default.";
 }
 
 function previewCandles(seed) {
@@ -1187,7 +1193,6 @@ const DATABASE_PAGE_SIZES = [128 << 10, 256 << 10, 512 << 10, MEGABYTE, 2 * MEGA
   32 * MEGABYTE, 64 * MEGABYTE];
 const DATABASE_JOURNAL_SIZES = [16, 32, 64, 128, 256, 512, 1024].map((size) => size * MEGABYTE);
 const BENCHMARK_DATA_SIZES = [64, 256, 512, 1024, 2048].map((size) => size * MEGABYTE);
-const BENCHMARK_DATA_DEFAULT = 2048 * MEGABYTE;
 const BENCHMARK_POLL = 300;
 const BENCHMARK_COLORS = ["#c77ce0", "#9b7cf0", "#4e9af1", "#3fb6c8", "#3fb68b", "#f0a33a", "#d0587e"];
 const COMPRESSION_LABELS = { none: "None", s2: "S2 (fast)", zstd: "Zstandard (compact)",
@@ -1195,7 +1200,7 @@ const COMPRESSION_LABELS = { none: "None", s2: "S2 (fast)", zstd: "Zstandard (co
 // NOTE: Levels of every codec from the fastest to the smallest: the label and what the level does.
 const COMPRESSION_LEVELS = {
   s2: {
-    fastest: ["Fastest", "S2 Encode: the quickest writes. The level S2 uses by default."],
+    fastest: ["Fastest", "S2 Encode: the quickest writes."],
     better: ["Better", "S2 EncodeBetter: pages a few percent smaller, writes a little slower."],
     best: ["Best", "S2 EncodeBest: the smallest S2 pages, writes 12 to 18 times slower."],
   },
@@ -1217,10 +1222,9 @@ const COMPRESSION_LEVELS = {
     fastest: ["Fastest (level 11)", "misa77 level 11 with Huffman codes: the quickest misa77ec writes."],
     better: ["Better (level 12)", "misa77 level 12: smaller pages, writes about five times slower."],
     best: ["Best (level 13)", "misa77 level 13: the smallest pages of all codecs, read several times faster " +
-      "than Zstandard, writes a few MB a second. The default."],
+      "than Zstandard, writes a few MB a second."],
   },
 };
-const COMPRESSION_LEVEL_DEFAULTS = { s2: "fastest", zstd: "default", misa77: "best", misa77ec: "best" };
 const FILTER_LABELS = { 0: "None", 1: "Columns of differences", 2: "Time column, rows of differences" };
 const FILTER_ICONS = { 0: "circle-slash", 1: "table", 2: "list-ordered" };
 const FILTER_ABOUT = {
@@ -1375,12 +1379,14 @@ function databaseForm(record, value, onChange) {
       level.replaceChildren(...keys.map((key) => new Option((labels[key] || [key])[0], key)));
       level.dataset.codec = codec;
     }
-    const fallback = keys.includes(COMPRESSION_LEVEL_DEFAULTS[codec]) ? COMPRESSION_LEVEL_DEFAULTS[codec] : keys[0];
-    level.value = keys.includes(levels[codec]) ? levels[codec] : fallback;
+    // NOTE: The default level of every codec comes from the server (pkg/config/defaults.json).
+    const defaults = record.defaultLevels || {};
+    level.value = keys.includes(levels[codec]) ? levels[codec] : keys.includes(defaults[codec]) ? defaults[codec] : keys[0];
     levels[codec] = lastLevel = level.value;
     const about = (labels[level.value] || [])[1] || "";
+    const mark = level.value === defaults[codec] ? " The default." : "";
     const reading = codec.startsWith("misa77") ? "" : " Reading is about as fast at every level.";
-    levelAbout.textContent = `${about}${reading}`.trim();
+    levelAbout.textContent = `${about}${mark}${reading}`.trim();
   }
   function update() {
     updateLevels();
@@ -1621,8 +1627,9 @@ function renderDatabaseSettings(body, record) {
 function buildBenchmarkPanel(record, form, save) {
   const panel = element("section", "settings-section benchmark-panel");
   const stored = storageGet(BENCHMARK_SIZE_KEY);
-  const size = settingsSelect(BENCHMARK_DATA_SIZES.map((value) => [String(value), `${formatMegabytes(value)} test data`]),
-    BENCHMARK_DATA_SIZES.includes(Number(stored)) ? stored : String(BENCHMARK_DATA_DEFAULT),
+  const sizes = [...new Set([...BENCHMARK_DATA_SIZES, record.benchmarkSize])].filter(Boolean).sort((a, b) => a - b);
+  const size = settingsSelect(sizes.map((value) => [String(value), `${formatMegabytes(value)} test data`]),
+    sizes.includes(Number(stored)) ? stored : String(record.benchmarkSize || sizes[sizes.length - 1]),
     (value) => storageSet(BENCHMARK_SIZE_KEY, value));
   const run = element("button", "settings-button", "Run Benchmark");
   run.type = "button";

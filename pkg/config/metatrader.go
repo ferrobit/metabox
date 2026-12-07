@@ -29,24 +29,18 @@ type MetaTrader struct {
 }
 
 const (
-	MetaTraderName   = "metatrader.toml"
-	DefaultFirstPort = 8900
-	DefaultLastPort  = 8999
-	DefaultSymbol    = "EURUSD"
-	DefaultTimer     = 250
-	MinPort          = 1024
-	MaxPort          = 65535
-	MinTimer         = 10
-	MaxTimer         = 60000
-	MaxPaths         = 64
-	MaxPathLength    = 1024
-	MaxSymbolLength  = 64
+	MetaTraderName  = "metatrader.toml"
+	MinPort         = 1024
+	MaxPort         = 65535
+	MinTimer        = 10
+	MaxTimer        = 60000
+	MaxPaths        = 64
+	MaxPathLength   = 1024
+	MaxSymbolLength = 64
 )
 
 func DefaultMetaTrader() MetaTrader {
-	return MetaTrader{FirstPort: DefaultFirstPort, LastPort: DefaultLastPort,
-		Paths: launcher.DefaultPaths(), Symbol: DefaultSymbol, Timer: DefaultTimer,
-		Wine: launcher.DefaultWine, Screen: launcher.ScreenAuto}
+	return getDefaults().metaTrader()
 }
 
 func LoadMetaTrader(directory string) (MetaTrader, error) {

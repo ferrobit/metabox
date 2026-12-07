@@ -14,6 +14,8 @@ Rules for agents. How things work: `docs/`.
   open. Allocate only in rare operations (open, create, rotation), with a comment. Check:
   `go build -gcflags=-m`, `testing.AllocsPerRun` = 0.
 - Receiver: `self`.
+- Defaults of settings live only in `pkg/config/defaults.json`: Go reads it through
+  `config.Default*`, the web through the settings API; tests compare with `config.Default*`.
 - An interface implementer gets `var _ I = &T{}` before the first function of its file (generic:
   one per type argument).
 - `pkg/market/providers/mt5`: only `API`, `Handler` and stubs; generated types: `mt5/types`.

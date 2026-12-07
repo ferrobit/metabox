@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -32,7 +33,7 @@ func TestLoad_UserConfigDir(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", home)
 	result, err := Load()
 	require.NoError(t, err)
-	require.Equal(t, filepath.Join(home, DirectoryName, DataName), result.DataPath)
+	require.Equal(t, filepath.Join(home, DirectoryName, getDefaults().DataPath), result.DataPath)
 	require.FileExists(t, filepath.Join(home, DirectoryName, ConfigName))
 	require.DirExists(t, result.DataPath)
 }
@@ -72,7 +73,8 @@ func TestLoadDatabase_Settings(t *testing.T) {
 		require.Equal(t, "zstd", create.Compression)
 		require.Equal(t, 12, create.CacheFiles)
 		require.Equal(t, 6, create.Prefetch)
-		require.Equal(t, 5*time.Second, create.CompressionDelay)
+		require.Equal(t, time.Duration(DefaultDatabase().CompressionDelay)*time.Millisecond,
+			create.CompressionDelay)
 		open := database.Open()
 		require.Equal(t, 12, open.CacheFiles)
 		require.Equal(t, 6, open.Prefetch)
@@ -98,7 +100,7 @@ func TestLoadDatabase_Settings(t *testing.T) {
 		result, err = LoadDatabase(directory)
 		require.NoError(t, err)
 		require.Equal(t, map[string]int{"ticks": series.FilterColumns,
-			"candles": series.FilterColumns}, result.Filters)
+			"candles": DefaultDatabase().Filters["candles"]}, result.Filters)
 		data := []byte("compression = \"s2\"\ncompression_level = \"default\"\n")
 		require.NoError(t, os.WriteFile(path, data, 0o644))
 		result, err = LoadDatabase(directory)
@@ -114,6 +116,76 @@ func TestLoadDatabase_Settings(t *testing.T) {
 		_, err = LoadDatabase(directory)
 		require.ErrorContains(t, err, "unsupported compression level 'max' of 's2'")
 	}
+}
+
+func TestLoadDefaults_File(t *testing.T) {
+	{
+		result, err := LoadDefaults()
+		require.NoError(t, err)
+		require.Equal(t, DefaultDatabase(), result.Database)
+		require.Equal(t, DefaultLevels(), result.Levels)
+		require.Equal(t, DefaultBenchmarkSize(), result.BenchmarkSize)
+		require.Equal(t, DefaultLogFile(), result.LogFile)
+		require.Equal(t, getDefaults().DataPath, result.DataPath)
+		require.NoError(t, result.Database.Validate())
+		require.Equal(t, result.Levels[result.Database.Compression], result.Database.CompressionLevel)
+		require.NotEmpty(t, DefaultMetaTrader().Paths)
+		result.Database.Filters[string(quote.DataTicks)] = -1
+		result.Levels[series.CompressionS2] = "max"
+		require.Equal(t, getDefaults().Database, DefaultDatabase())
+		require.Equal(t, getDefaults().Levels, DefaultLevels())
+	}
+	{
+		result, err := parseDefaults(editDefaults(t, func(value map[string]any) {
+			value["database"].(map[string]any)["compression"] = series.CompressionMisa77
+			value["metatrader"].(map[string]any)["paths"] = []string{" /opt/mt5 ", "/opt/mt5"}
+		}))
+		require.NoError(t, err)
+		compression := series.CompressionMisa77
+		if series.DefaultCompression() != series.CompressionMisa77EC {
+			compression = series.DefaultCompression()
+		}
+		require.Equal(t, compression, result.Database.Compression)
+		require.Equal(t, result.Levels[compression], result.Database.CompressionLevel)
+		require.Equal(t, []string{"/opt/mt5"}, result.metaTrader().Paths)
+	}
+	{
+		result, err := parseDefaults(editDefaults(t, func(value map[string]any) {
+			value["database"].(map[string]any)["compression"] = series.CompressionNone
+		}))
+		require.NoError(t, err)
+		require.Equal(t, result.Levels[series.CompressionZstd], result.Database.CompressionLevel)
+		result, err = parseDefaults(editDefaults(t, func(value map[string]any) {
+			value["database"].(map[string]any)["compression"] = series.CompressionZstd
+			value["database"].(map[string]any)["compressionLevel"] = series.LevelBest
+		}))
+		require.NoError(t, err)
+		require.Equal(t, series.LevelBest, result.Database.CompressionLevel)
+	}
+	requireDefaultsError(t, "unknown field", func(value map[string]any) { value["unknown"] = 1 })
+	requireDefaultsError(t, "no default level of 'zstd'", func(value map[string]any) {
+		delete(value["compressionLevels"].(map[string]any), series.CompressionZstd)
+	})
+	requireDefaultsError(t, "unsupported default level 'default' of 's2'",
+		func(value map[string]any) {
+			value["compressionLevels"].(map[string]any)[series.CompressionS2] = series.LevelDefault
+		})
+	requireDefaultsError(t, "default level of unknown codec 'lz4'", func(value map[string]any) {
+		value["compressionLevels"].(map[string]any)["lz4"] = series.LevelBest
+	})
+	requireDefaultsError(t, "empty data path", func(value map[string]any) { value["dataPath"] = "" })
+	requireDefaultsError(t, "failed to check database", func(value map[string]any) {
+		value["database"].(map[string]any)["pageSize"] = 1
+	})
+	requireDefaultsError(t, "benchmark size (0) is out of range", func(value map[string]any) {
+		value["benchmarkSize"] = 0
+	})
+	requireDefaultsError(t, "failed to check log file", func(value map[string]any) {
+		value["logFile"].(map[string]any)["path"] = "log"
+	})
+	requireDefaultsError(t, "failed to check MetaTrader", func(value map[string]any) {
+		value["metatrader"].(map[string]any)["firstPort"] = 80
+	})
 }
 
 func TestLoadLogFile_Settings(t *testing.T) {
@@ -171,7 +243,7 @@ func TestLoadMetaTrader_Settings(t *testing.T) {
 		result, err := LoadMetaTrader(directory)
 		require.NoError(t, err)
 		require.Equal(t, DefaultMetaTrader(), result)
-		require.Equal(t, DefaultFirstPort, result.FirstPort)
+		require.NotZero(t, result.FirstPort)
 		require.NotEmpty(t, result.Paths)
 	}
 	{
@@ -186,7 +258,8 @@ func TestLoadMetaTrader_Settings(t *testing.T) {
 		result, err := LoadMetaTrader(directory)
 		require.NoError(t, err)
 		require.Equal(t, MetaTrader{FirstPort: 9100, LastPort: 9109, Paths: []string{"/opt/mt5"},
-			Symbol: "GBPUSD", Timer: DefaultTimer, Wine: "wine", Screen: "auto"}, result)
+			Symbol: "GBPUSD", Timer: DefaultMetaTrader().Timer, Wine: "wine",
+			Screen: DefaultMetaTrader().Screen}, result)
 		require.NoError(t, os.WriteFile(path, []byte("first_port = 80\n"), 0o644))
 		_, err = LoadMetaTrader(directory)
 		require.ErrorContains(t, err, "first port (80) is out of range")
@@ -272,7 +345,8 @@ func TestSaveDatabase_Validate(t *testing.T) {
 		database.CompressionLevel = "max"
 		require.Error(t, database.Validate())
 		database = DefaultDatabase()
-		database.CompressionLevel = series.LevelDefault
+		database.Compression, database.CompressionLevel = series.CompressionMisa77EC,
+			series.LevelDefault
 		require.ErrorContains(t, database.Validate(), "unsupported compression level 'default'")
 		database.Compression = series.CompressionZstd
 		require.NoError(t, database.Validate())
@@ -322,8 +396,8 @@ func TestSaveDatabase_Validate(t *testing.T) {
 				series.LevelBest},
 			series.CompressionMisa77EC: {series.LevelFastest, series.LevelBetter, series.LevelBest}},
 			Options().Levels)
-		require.Equal(t, series.CompressionMisa77EC, DefaultDatabase().Compression)
-		require.Equal(t, series.LevelBest, DefaultDatabase().CompressionLevel)
+		require.Equal(t, DefaultLevels()[DefaultDatabase().Compression],
+			DefaultDatabase().CompressionLevel)
 		require.Len(t, Options().Journals, 2)
 		require.Equal(t, []quote.Data{quote.DataTicks, quote.DataCandles}, Options().Types)
 		require.Equal(t, series.Filters(), Options().Filters)
@@ -364,4 +438,18 @@ func TestSaveMetaTrader_Normalize(t *testing.T) {
 		value.Timer = 0
 		require.NoError(t, SaveMetaTrader(directory, value))
 	}
+}
+
+func editDefaults(t *testing.T, change func(map[string]any)) []byte {
+	var value map[string]any
+	require.NoError(t, json.Unmarshal(defaultsData, &value))
+	change(value)
+	result, err := json.Marshal(value)
+	require.NoError(t, err)
+	return result
+}
+
+func requireDefaultsError(t *testing.T, text string, change func(map[string]any)) {
+	_, err := parseDefaults(editDefaults(t, change))
+	require.ErrorContains(t, err, text)
 }

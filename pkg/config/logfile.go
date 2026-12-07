@@ -24,7 +24,7 @@ const (
 )
 
 func DefaultLogFile() LogFile {
-	return LogFile{Enabled: true}
+	return getDefaults().LogFile
 }
 
 // NOTE: DefaultLogPath is metabox.log next to the program, in the cache of the user when the

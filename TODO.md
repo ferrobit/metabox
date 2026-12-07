@@ -58,6 +58,10 @@ compression speed. Run on the computer of the user (the files are big).
       writes into it, eviction, `Sync` and `Free` wait. Cloud, 4 cores, 100 MB of ticks:
       misa77ec `best` 2.0 -> 8.1 MB/s, `fastest` 60 -> 206 MB/s. About 90 MB of memory for
       each file packed at once with misa77ec `best`.
+- [x] misa77ec `fastest` is the default level of misa77ec (user 2026-12-07 04:03).
+- [x] Built-in settings in one file, `pkg/config/defaults.json` (user 04:04): `config` embeds
+      and checks it, the web gets the defaults through the settings API; no copy of a default
+      left in `config`, `catalog`, `settings.js` or the tests.
 - [ ] Measure an import of real ticks with parallel packing.
 - [ ] Offer: tag go-series v0.6.1 (new codecs, format 6 unchanged).
 

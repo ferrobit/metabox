@@ -17,7 +17,6 @@ type Config struct {
 
 const (
 	ConfigName    = "config.toml"
-	DataName      = "data"
 	DirectoryName = "metabox"
 	DownloadsName = "downloads"
 )
@@ -56,7 +55,7 @@ func SaveDataPath(directory, dataPath string) error {
 	if !filepath.IsAbs(dataPath) {
 		return fmt.Errorf("config.SaveDataPath failed: path '%v' is not absolute", dataPath)
 	}
-	result := Config{DataPath: DataName}
+	result := Config{DataPath: getDefaults().DataPath}
 	path := filepath.Join(directory, ConfigName)
 	if _, err := toml.DecodeFile(path, &result); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("config.SaveDataPath failed to read config '%v': %w", path, err)
@@ -69,9 +68,13 @@ func SaveDataPath(directory, dataPath string) error {
 }
 
 func internalLoad(directory string) (Config, error) {
-	result := Config{DataPath: DataName}
+	defaults, err := LoadDefaults()
+	if err != nil {
+		return Config{}, fmt.Errorf("failed to load defaults: %w", err)
+	}
+	result := Config{DataPath: defaults.DataPath}
 	path := filepath.Join(directory, ConfigName)
-	if _, err := toml.DecodeFile(path, &result); errors.Is(err, os.ErrNotExist) {
+	if _, err = toml.DecodeFile(path, &result); errors.Is(err, os.ErrNotExist) {
 		if err = writeConfig(directory, path, result); err != nil {
 			return Config{}, fmt.Errorf("failed to create config '%v': %w", path, err)
 		}
@@ -81,7 +84,7 @@ func internalLoad(directory string) (Config, error) {
 	if !filepath.IsAbs(result.DataPath) {
 		result.DataPath = filepath.Join(directory, result.DataPath)
 	}
-	if err := os.MkdirAll(result.DataPath, 0o755); err != nil {
+	if err = os.MkdirAll(result.DataPath, 0o755); err != nil {
 		return Config{}, fmt.Errorf("failed to create data directory '%v': %w", result.DataPath,
 			err)
 	}

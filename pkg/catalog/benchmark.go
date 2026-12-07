@@ -42,9 +42,8 @@ type benchmarkJob struct {
 }
 
 const (
-	DefaultBenchmarkData = 2 << 30
-	MinBenchmarkData     = 1 << 20
-	MaxBenchmarkData     = 4 << 30
+	MinBenchmarkData = 1 << 20
+	MaxBenchmarkData = 4 << 30
 )
 
 var ErrBenchmarkBusy = errors.New("benchmark is already running")
@@ -64,7 +63,7 @@ func (self *Catalog) StartBenchmark(request BenchmarkRequest) (BenchmarkStatus, 
 
 func (self *Catalog) internalStartBenchmark(request BenchmarkRequest) (BenchmarkStatus, error) {
 	if request.DataSize == 0 {
-		request.DataSize = DefaultBenchmarkData
+		request.DataSize = config.DefaultBenchmarkSize()
 	}
 	if err := request.Database.Validate(); err != nil {
 		return BenchmarkStatus{}, fmt.Errorf("%w: %w", ErrInvalidName, err)

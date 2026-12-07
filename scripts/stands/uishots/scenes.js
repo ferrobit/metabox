@@ -7,6 +7,7 @@
 
 const fs = require('fs');
 const mock = require('./mock');
+const LEVELS = mock.DEFAULTS.compressionLevels;
 
 const EURUSD = { kind: 'test', provider: 'dukascopy', symbol: 'EURUSD' };
 const GBPUSD = { kind: 'test', provider: 'dukascopy', symbol: 'GBPUSD' };
@@ -2425,7 +2426,7 @@ const scenes = [
   { group: 'Dialogs', name: 'dialog-disk-database-levels', title: 'Import test data: New Database tab, the levels ' +
     'of S2', run: steps(disk('Folder', '/home/user/quotes'), (page) => page.locator('#disk-dialog .database-tabs ' +
       'button', { hasText: 'New Database' }).click(), (page) => page.locator('#disk-dialog .database-form select')
-      .nth(2).selectOption('s2'), checkLevels('s2', 'fastest', ['Fastest', 'Better', 'Best'], '#disk-dialog'),
+      .nth(2).selectOption('s2'), checkLevels('s2', LEVELS.s2, ['Fastest', 'Better', 'Best'], '#disk-dialog'),
     (page) => page.locator('#disk-dialog .compression-level').scrollIntoViewIfNeeded()) },
   { group: 'Dialogs', name: 'dialog-disk-plan', title: 'Import test data: preview, providers by file format',
     run: steps(disk('Folder', '/home/user/quotes'), scanDisk) },
@@ -2645,16 +2646,16 @@ const scenes = [
   { group: 'Settings', name: 'settings-database-levels-zstd', title: 'Settings: Zstandard shows four levels and ' +
     'keeps its level while S2 is tried', run: steps(settings('database'), (page) =>
       page.locator('.compression-level select').selectOption('better'), (page) =>
-      page.locator('.database-form select').nth(2).selectOption('s2'), checkLevels('s2', 'fastest'), (page) =>
+      page.locator('.database-form select').nth(2).selectOption('s2'), checkLevels('s2', LEVELS.s2), (page) =>
       page.locator('.database-form select').nth(2).selectOption('none'), checkLevels('none', ''), (page) =>
       page.locator('.database-form select').nth(2).selectOption('zstd'), checkLevels('zstd', 'better',
       ['Fastest (≈ level 1)', 'Default (≈ level 3)', 'Better (≈ level 7)', 'Best (≈ level 11)']), (page) =>
       page.locator('.compression-level').scrollIntoViewIfNeeded()) },
-  { group: 'Settings', name: 'settings-database-levels-misa77ec', title: 'Settings: misa77ec starts at its best ' +
+  { group: 'Settings', name: 'settings-database-levels-misa77ec', title: 'Settings: misa77ec starts at its default ' +
     'level, misa77 shows four levels', run: steps(settings('database'), (page) =>
-      page.locator('.database-form select').nth(2).selectOption('misa77'), checkLevels('misa77', 'best',
+      page.locator('.database-form select').nth(2).selectOption('misa77'), checkLevels('misa77', LEVELS.misa77,
       ['Fastest (level 1)', 'Default (level 3)', 'Better (level 5)', 'Best (level 6)']), (page) =>
-      page.locator('.database-form select').nth(2).selectOption('misa77ec'), checkLevels('misa77ec', 'best',
+      page.locator('.database-form select').nth(2).selectOption('misa77ec'), checkLevels('misa77ec', LEVELS.misa77ec,
       ['Fastest (level 11)', 'Better (level 12)', 'Best (level 13)']), (page) =>
       page.locator('.compression-level').scrollIntoViewIfNeeded()) },
   { group: 'Settings', name: 'settings-database-running', title: 'Settings: benchmark is running',

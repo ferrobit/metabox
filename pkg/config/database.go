@@ -59,13 +59,7 @@ func Options() DatabaseOptions {
 }
 
 func DefaultDatabase() Database {
-	return Database{PageSize: series.DefaultFileSize, CachePages: series.DefaultCacheFiles,
-		Prefetch: series.PrefetchAuto, Compression: series.DefaultCompression(),
-		CompressionLevel: series.DefaultLevel(series.CompressionDefault),
-		CompressionDelay: int(series.DefaultCompressionDelay / time.Millisecond),
-		Journal:          series.JournalNone, JournalSize: series.DefaultJournalSize,
-		Filters: map[string]int{string(quote.DataTicks): series.FilterKeyColumn,
-			string(quote.DataCandles): series.FilterColumns}}
+	return getDefaults().Database.Clone()
 }
 
 func LoadDatabase(directory string) (Database, error) {
