@@ -2208,7 +2208,7 @@ function openSymbol(name, params, options) {
     for (const panel of dock.panels) {
       if (panelName(panel) === name && sameSymbol(panelParams(panel), params)) {
         panel.api.setActive();
-        return panel;
+        return panelWave.play(panel);
       }
     }
   }
@@ -2223,11 +2223,13 @@ function openSymbol(name, params, options) {
   return addSymbolPanel(name, params, editorPosition());
 }
 
+// NOTE: A page that is open already gets the wave (panelWave): nothing else may tell where it is. A page that is
+// opened anew shows itself.
 function openPage(id, component, title, params) {
   const existing = dock.getPanel(id);
   if (existing) {
     existing.api.setActive();
-    return existing;
+    return panelWave.play(existing);
   }
   return dock.addPanel({ id, component, tabComponent: "tab", title, params: params || {},
     position: editorPosition() });
@@ -2261,7 +2263,13 @@ function addSidePanel(view, position) {
     params: { view }, position });
 }
 
+// NOTE: A command or a link shows a view with showSide: the wave runs over it (panelWave), also when it was in
+// front already. raiseSide only puts the view in its place.
 function showSide(name) {
+  return panelWave.play(raiseSide(name));
+}
+
+function raiseSide(name) {
   const view = SIDE_VIEWS[name] ? name : SIDE_VIEWS[storageGet(SIDE_VIEW_KEY)] ? storageGet(SIDE_VIEW_KEY) :
     "market";
   const existing = dock.getPanel(sideId(view));
@@ -2343,7 +2351,7 @@ function toggleSide(name) {
   }
   const groups = sideGroups();
   if (groups.length === 0) {
-    showSide("");
+    raiseSide("");
     return;
   }
   const visible = sideOpen();
@@ -2358,6 +2366,10 @@ function addBottomPanel(id, position) {
 }
 
 function showBottom(id) {
+  return panelWave.play(raiseBottom(id));
+}
+
+function raiseBottom(id) {
   const existing = dock.getPanel(id);
   if (existing) {
     existing.api.setActive();
@@ -2409,7 +2421,7 @@ function toggleBottom() {
     return;
   }
   for (const [id] of BOTTOM_PANELS) {
-    showBottom(id);
+    raiseBottom(id);
   }
   dock.getPanel("positions").api.setActive();
 }

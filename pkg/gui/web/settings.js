@@ -2,6 +2,7 @@
 
 const SETTINGS_SECTIONS = [
   { id: "appearance", label: "Appearance", icon: "paintcan", build: buildAppearanceSettings },
+  { id: "interface", label: "Interface", icon: "layout", build: buildInterfaceSettings },
   { id: "charts", label: "Charts", icon: "graph-line", build: buildChartSettings },
   { id: "schemes", label: "Schemes", icon: "type-hierarchy-sub", build: buildSchemeSettings },
   { id: "providers", label: "Providers", icon: "organization", build: buildProviderSettings },
@@ -396,6 +397,35 @@ function buildAppearanceSettings(page) {
   page.append(zone);
   settings.watch.push(themes.on(render), onTheme(render));
   render();
+}
+
+// NOTE: The switches of the wave over a panel (INTERFACE_SWITCHES of workbench.js) are kept in this browser like
+// the options of the charts. The small window shows the wave of a row: with the button of the row and when its
+// switch goes on.
+function buildInterfaceSettings(page) {
+  const stage = themeWindow();
+  stage.classList.add("wave-stage");
+  const name = () => stage.setName((themes.find(state.theme) || themes.list()[0]).label);
+  const play = (part, from) => panelWave.run(stage.querySelector(part), from);
+  const row = ([name, label, about, part, from]) => {
+    const control = settingsSwitch(interfaceOptions[name], (value) => {
+      setInterfaceOption(name, value);
+      if (value) {
+        play(part, from);
+      }
+    });
+    control.dataset.option = name;
+    control.setAttribute("aria-label", label);
+    const box = element("div", "settings-inline settings-inline-end");
+    box.append(iconButton("play", "Show in the Preview", () => play(part, from)), control);
+    return settingsRow(label, about, box);
+  };
+  page.append(element("p", "settings-description", "The wave shows where to look when a command or a link brings " +
+    "a panel up. A page that is opened anew and a panel under the pointer get none. A change applies at once."),
+  settingsCaption("layout-sidebar-left", "Panels"), ...INTERFACE_SWITCHES.map(row),
+  settingsCaption("eye", "Preview"), stage);
+  settings.watch.push(onTheme(name));
+  name();
 }
 
 function buildChartSettings(page) {

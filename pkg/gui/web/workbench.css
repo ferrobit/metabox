@@ -104,6 +104,11 @@
   --dialog-width-huge: 960px;
   --watermark-size: 128px;
   --watermark-opacity: 0.16;
+  --wave-time: 0.7s;
+  --wave-stay: 1.2s;
+  --wave-length: 55%;
+  --wave-tint: 20%;
+  --wave-crest: 70%;
   --warning-color: #cca700;
   --success-color: #3fb950;
   --danger-color: #e81123;
@@ -599,6 +604,106 @@ button {
 
 .dock-drop[hidden] {
   display: none;
+}
+
+/* NOTE: The wave over a panel that a command or a link has brought up (panelWave in workbench.js): a layer
+   over the group of the panel, removed when it has run. The crest runs across once (--wave-time) from the
+   side that faces what was pressed, a frame in the accent color stays a little longer (--wave-stay). Both
+   change only their transform or their opacity: the video card moves them and the panel under them is not
+   painted again. With reduced motion only the frame shows. */
+
+.panel-wave {
+  --wave-toward: to right;
+  --wave-place: right center;
+  --wave-size: var(--wave-length) 100%;
+  position: absolute;
+  z-index: 20;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.panel-wave::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(var(--wave-toward), transparent,
+    color-mix(in srgb, var(--mb-accent) var(--wave-tint), transparent) calc(100% - var(--space-2)),
+    color-mix(in srgb, var(--mb-accent) var(--wave-crest), transparent) calc(100% - var(--space-2)))
+    var(--wave-place) / var(--wave-size) no-repeat;
+  animation: panel-wave-right var(--wave-time) cubic-bezier(0.3, 0, 0.4, 1) both;
+}
+
+.panel-wave::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  border: 1px solid var(--mb-accent);
+  box-shadow: inset 0 0 var(--space-24) color-mix(in srgb, var(--mb-accent) var(--wave-tint), transparent);
+  animation: panel-wave-frame var(--wave-stay) ease-out both;
+}
+
+.panel-wave.from-right {
+  --wave-toward: to left;
+  --wave-place: left center;
+}
+
+.panel-wave.from-top {
+  --wave-toward: to bottom;
+  --wave-place: center bottom;
+  --wave-size: 100% var(--wave-length);
+}
+
+.panel-wave.from-bottom {
+  --wave-toward: to top;
+  --wave-place: center top;
+  --wave-size: 100% var(--wave-length);
+}
+
+.panel-wave.from-right::before {
+  animation-name: panel-wave-left;
+}
+
+.panel-wave.from-top::before {
+  animation-name: panel-wave-down;
+}
+
+.panel-wave.from-bottom::before {
+  animation-name: panel-wave-up;
+}
+
+@keyframes panel-wave-right {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(var(--wave-length)); }
+}
+
+@keyframes panel-wave-left {
+  from { transform: translateX(100%); }
+  to { transform: translateX(calc(-1 * var(--wave-length))); }
+}
+
+@keyframes panel-wave-down {
+  from { transform: translateY(-100%); }
+  to { transform: translateY(var(--wave-length)); }
+}
+
+@keyframes panel-wave-up {
+  from { transform: translateY(100%); }
+  to { transform: translateY(calc(-1 * var(--wave-length))); }
+}
+
+@keyframes panel-wave-frame {
+  0% { opacity: 0; }
+  12% { opacity: 1; }
+  55% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .panel-wave::before {
+    display: none;
+  }
 }
 
 .dock {

@@ -36,6 +36,8 @@ Rules for agents. How things work: `docs/`.
 - Every action is a command (`commands` of `app.js`); menus, palette, keys and buttons only run
   commands. Key names come from `keybindings`, never typed.
 - Desk model only through `desk.*` and its events; charts through `ChartStudy`.
+- Panel to the front: `showSide`, `showBottom`, `openPage`, `openSymbol` (they run the wave),
+  never `setActive`.
 - Files and folders: system dialog only (`metaboxGui.chooseFile`, `chooseFolder`).
 - Panel DOM: `element.ownerDocument`, not `document`.
 - Before reporting: `make shots`. New screen, dialog or state: a scene in

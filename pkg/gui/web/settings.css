@@ -132,6 +132,10 @@ dialog.settings-dialog {
   min-width: 0;
 }
 
+.settings-inline-end {
+  justify-content: flex-end;
+}
+
 .settings-preview {
   flex: 1;
   min-height: 300px;
@@ -824,6 +828,12 @@ dialog.settings-dialog {
 .theme-window-status > .name {
   margin-left: auto;
   color: var(--status-muted);
+}
+
+/* Interface: the wave over a panel runs over a part of the same small window (panelWave). */
+
+.wave-stage :is(.theme-window-side, .theme-window-panel) {
+  position: relative;
 }
 
 .theme-about {

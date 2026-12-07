@@ -114,6 +114,59 @@ const checkCenter = (empty, list) => async (page) => {
 const keepsCenter = (...list) => checkCenter(true, list);
 const fillsCenter = (...list) => checkCenter(false, list);
 const watermarkRow = (label) => (page) => page.locator('.watermark-row', { hasText: label }).first();
+// NOTE: The wave over a panel (panelWave) runs for a second: a screenshot would catch it anywhere or not at all.
+// `waveHold` stops every wave as it starts (the screenshot leaves an animation that stands alone), so a wave
+// that was drawn stays. `waveOver` fails unless one wave lies over the group of that panel (its id or the start
+// of it) and starts at that side, then puts the wave at WAVE_TIME of its run: Chromium draws a time that is set
+// in the frame of the start only after the next change. `parts` is 1 with reduced motion: the frame without the
+// crest. `waveNone` fails when a wave was drawn. `raise` and `front` put a panel in front as the dock does,
+// without a wave.
+const WAVE_TIME = 260;
+const waveHold = (page) => page.evaluate(() => {
+  const hold = () => {
+    for (const animation of document.getAnimations()) {
+      if (String(animation.animationName).startsWith('panel-wave')) {
+        animation.playbackRate = 0;
+      }
+    }
+  };
+  document.addEventListener('animationstart', hold, true);
+  hold();
+});
+const waveList = (page) => page.evaluate(() => [...document.querySelectorAll('.panel-wave')].map((layer) => {
+  const group = dock.groups.find((item) => item.element === layer.parentElement);
+  return `${group && group.activePanel ? group.activePanel.id : layer.parentElement.className} ` +
+    `${layer.className.replace('panel-wave ', '')}`;
+}));
+const waveOver = (id, from, parts = 2) => async (page) => {
+  await page.waitForFunction((parts) => document.querySelector('.panel-wave') &&
+    document.querySelector('.panel-wave').getAnimations({ subtree: true }).length === parts &&
+    document.querySelector('.panel-wave').getAnimations({ subtree: true }).every((animation) =>
+      animation.playbackRate === 0), parts);
+  const found = await waveList(page);
+  if (found.length !== 1 || !found[0].startsWith(id) || !found[0].endsWith(` from-${from}`)) {
+    throw new Error(`one wave must run over ${id} from the ${from}: ${JSON.stringify(found)}`);
+  }
+  await page.evaluate((time) => new Promise((resolve) => {
+    for (const animation of document.querySelector('.panel-wave').getAnimations({ subtree: true })) {
+      animation.currentTime = time;
+    }
+    requestAnimationFrame(() => requestAnimationFrame(resolve));
+  }), WAVE_TIME);
+};
+const waveNone = (text) => async (page) => {
+  await page.waitForTimeout(LAYOUT_PAUSE);
+  const found = await waveList(page);
+  if (found.length !== 0) {
+    throw new Error(`${text}: no wave must run, found ${JSON.stringify(found)}`);
+  }
+};
+const waveClear = (page) => page.evaluate(() => document.querySelectorAll('.panel-wave').forEach((layer) =>
+  layer.remove()));
+const raise = (view) => call('raiseSide', view);
+const front = (id) => (page) => page.evaluate((id) => dock.getPanel(id).api.setActive(), id);
+const click = (selector, text) => (page) => (text ? page.locator(selector, { hasText: text }) :
+  page.locator(selector)).first().click();
 
 // NOTE: A scene with a terminal emulator answers GET /api/desk/terminals with one emulator and
 // waits until the desk has mirrored it into its model.
@@ -1522,6 +1575,47 @@ const scenes = [
   { group: 'Workbench', name: 'main-activity-order', title: 'Activity bar: the buttons in the order they were dragged to',
     storage: { 'metabox.activity.order': JSON.stringify(['data', 'market', 'tester', 'terminals', 'settings', 'spacer',
       'theme', 'robots']) }, run: side('data') },
+  { group: 'Workbench', name: 'main-wave-link', title: 'Wave over a panel: Manage on Home leads to Terminals that ' +
+    'are in front already, the wave runs from the side of the link',
+  run: steps(raise('terminals'), waveHold, click('.link-button', 'Manage'), waveOver('side:terminals', 'right')) },
+  { group: 'Workbench', name: 'main-wave-link-light', title: 'Wave over a panel: the same link, light theme',
+    theme: 'themeModernLight', run: steps(raise('terminals'), waveHold, click('.link-button', 'Manage'),
+      waveOver('side:terminals', 'right')) },
+  { group: 'Workbench', name: 'main-wave-status', title: 'Wave over a panel: the equity of the status bar leads to ' +
+    'Positions, the wave runs up from the status bar',
+  run: steps(waveHold, click('#status-account'), waveOver('positions', 'bottom')) },
+  { group: 'Workbench', name: 'main-wave-activity', title: 'Wave over a panel: a button of the activity bar shows ' +
+    'Robots, the wave runs from the bar',
+  run: steps(waveHold, click('.activity-button[data-view="robots"]'), waveOver('side:robots', 'left')) },
+  { group: 'Workbench', name: 'main-wave-menu', title: 'Wave over a panel: View, Terminals; the wave runs down from ' +
+    'the menu bar', run: steps(waveHold, menu('View'), click('.menu-item', 'Terminals'),
+    waveOver('side:terminals', 'top')) },
+  { group: 'Workbench', name: 'main-wave-key', title: 'Wave over a panel: Ctrl+Alt+5 shows Terminals, the wave of a ' +
+    'key starts at the left', run: steps(waveHold, press('Control+Alt+5'), waveOver('side:terminals', 'left')) },
+  { group: 'Workbench', name: 'main-wave-page', title: 'Wave over a panel: a row of Market Watch leads to its chart ' +
+    'that is open already', run: steps(chart(LIVE), waveNone('a chart opened anew'), waveHold,
+    click('.quote-row', 'EURUSD'), waveOver('chart:live/mt5-main/EURUSD', 'left')) },
+  { group: 'Workbench', name: 'main-wave-none', title: 'No wave: a page opened anew, a view in the group of the ' +
+    'link, the side bar and the panel hidden and shown with their keys',
+  run: steps(waveHold, click('.cell-link', 'MA Cross'), waveNone('a page opened anew'),
+    press('Control+b', 'Control+b'), waveNone('the side bar shown again'),
+    press('Control+j', 'Control+j'), waveNone('the panel shown again'),
+    place('terminals', { referencePanel: 'home' }), front('home'), click('.link-button', 'Manage'),
+    waveNone('a view in the group of the link'),
+    keysExpect(() => dock.activePanel.id === 'side:terminals', 'Manage must put Terminals in front')) },
+  { group: 'Workbench', name: 'main-wave-off', title: 'Animate on Navigation switched off: Manage shows Terminals ' +
+    'without a wave, a key still gives one; Animate on Activation switched off: the key gives none',
+  storage: { 'metabox.interface.options': '{"waveNavigation":false}' },
+  run: steps(waveHold, click('.link-button', 'Manage'), waveNone('navigation is off'),
+    keysExpect(() => sideShown('terminals'), 'Manage must show Terminals'),
+    press('Control+Alt+1'), waveOver('side:market', 'left'), waveClear,
+    call('setInterfaceOption', 'waveActivation', false), press('Control+Alt+5'), waveNone('activation is off'),
+    keysExpect(() => sideShown('terminals'), 'the key must show Terminals')) },
+  { group: 'Workbench', name: 'main-wave-still', title: 'Wave over a panel with reduced motion: only the frame, ' +
+    'no crest', run: steps((page) => page.emulateMedia({ reducedMotion: 'reduce' }), waveHold,
+    click('.link-button', 'Show all'), waveOver('side:robots', 'right', 1),
+    keysExpect(() => getComputedStyle(document.querySelector('.panel-wave'), '::before').display === 'none',
+      'reduced motion must hide the crest'), (page) => page.emulateMedia({ reducedMotion: 'no-preference' })) },
   { group: 'Workbench', name: 'main-error', title: 'Server error while opening a symbol',
     mock: { 'GET /api/test/providers/dukascopy/symbols/EURUSD$':
       { status: 500, json: { error: 'failed to open database: lock is held by another process' } } },
@@ -2470,6 +2564,22 @@ const scenes = [
       await page.locator('.theme-card', { hasText: 'Night Owl' }).hover();
       await page.locator('.theme-card', { hasText: 'Night Owl' }).locator('.icon-button').click();
     }) },
+  { group: 'Settings', name: 'settings-interface', title: 'Settings: interface, the two switches of the wave are on',
+    run: steps(settings('interface'), keysExpect(() => [...document.querySelectorAll(
+      'dialog.settings-dialog[open] button.switch[data-option]')].map((control) =>
+      `${control.dataset.option} ${control.getAttribute('aria-checked')}`).join() ===
+      'waveActivation true,waveNavigation true', 'two switches, both on')) },
+  { group: 'Settings', name: 'settings-interface-play', title: 'Settings: interface, the button of a row plays its ' +
+    'wave in the small window', run: steps(settings('interface'), waveHold,
+    click('.settings-row:has([data-option="waveNavigation"]) .icon-button'),
+    waveOver('theme-window-side', 'right')) },
+  { group: 'Settings', name: 'settings-interface-switch', title: 'Settings: interface, a switch is stored at once: ' +
+    'off shows nothing, on again plays its wave, light theme', theme: 'themeModernLight',
+  run: steps(settings('interface'), waveHold, click('[data-option="waveActivation"]'), waveNone('a switch off'),
+    keysExpect(() => localStorage.getItem('metabox.interface.options') ===
+      '{"waveActivation":false,"waveNavigation":true}' && !interfaceOptions.waveActivation, 'the switch must be stored'),
+    click('[data-option="waveActivation"]'), waveOver('theme-window-panel', 'top'),
+    keysExpect(() => interfaceOptions.waveActivation, 'the switch must be on again')) },
   { group: 'Settings', name: 'settings-charts', title: 'Settings: charts', run: settings('charts') },
   { group: 'Settings', name: 'settings-charts-drag', title: 'Settings: Drag Multiplier 3x, the preview is dragged ' +
     'three times farther than the mouse', storage: { 'metabox.chart.options': '{"dragMultiplier":3}' },

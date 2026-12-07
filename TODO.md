@@ -6,6 +6,26 @@ The running plan of the current work: every request and every remark found
 on the way goes here first. Done items stay until the next commit, then
 move to the sections below.
 
+### Now: a wave over the panel a link leads to (2026-12-07)
+
+Asked (2026-12-07 03:24 UTC): a link that brings a panel up (Home, card Terminals, Manage) shows
+nothing when the panel is open already; run a wave over the panel so that the eye finds it; the
+same for other switches to a panel; two switches in Settings, section Interface.
+
+- [x] `panelWave` (workbench.js): a crest from the side of the press and a frame that fades;
+      `showSide`, `showBottom`, `openPage`, `openSymbol` run it. No wave: a click on a tab,
+      Ctrl+B, Ctrl+J, a page opened anew, a panel in the group of the press.
+- [x] Settings, Interface: "Animate on Panel Activation" (menu, key, activity bar),
+      "Animate on Navigation to a Panel" (link in a panel, status bar), a preview with buttons.
+- [x] Scenes `main-wave-*` (10) and `settings-interface*` (3); the stand holds the wave with
+      `playbackRate` 0 and sets its time later (Chromium does not draw a time set at the start).
+- [x] Rules: `docs/ui-guidelines.md` (sections 1 and Motion), `docs/ui-development.md`, AGENTS.md.
+- [ ] Not checked: the WebKitGTK window, a window of a dock group (`panelWave.watch`), the real
+      program on the computer of the user.
+- [ ] Remark: scenes `keys-debug` ("F5, F10, F11 and F2 must drive the replay") and
+      `dialog-about-slim` ("Element is not attached to the DOM") fail now and then, also without
+      this change (3 of 6 runs of `keys-debug` on the tree before it).
+
 ### Now: codecs that unpack fastest (2026-12-07)
 
 Asked (2026-12-07 01:36 UTC): study codecs for the pages of the database (UCL of UPX, the LZ77

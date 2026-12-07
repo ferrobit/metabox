@@ -42,6 +42,16 @@ status bar    terminals · robots · equity · last message · demo mark · them
   its shortcut. A small area drops the sign first, then the commands. The next page opens there.
   Other groups that lose their last tab close as before.
 - The panel shows what changes all the time: trades and logs.
+- A panel that is brought up shows where it is. When a command or a link puts a side view, a tab
+  of the panel or a page that is open already in front, a wave runs over it once: a crest in the
+  accent color from the side that faces what was pressed, and a frame that fades (`panelWave` in
+  `pkg/gui/web/workbench.js`). A panel that was in front already would show no change at all
+  without it. No wave: a page that is opened anew (it shows itself), a panel in the group of the
+  press (the eye is there), a click on a tab, Ctrl+B and Ctrl+J. Settings → Interface has two
+  switches, both on: Animate on Panel Activation (a command: a menu, a key, the activity bar) and
+  Animate on Navigation to a Panel (a link: a page, the status bar, a popover of a chart). With
+  reduced motion only the frame shows. The wave runs once after an action of the user and never
+  by itself.
 - The status bar is the summary of the desk. The first item has the accent background and tells
   how many terminals are connected. An error replaces the message with a red item.
 - Every action has one command (`commands` in `pkg/gui/web/app.js`). Menus, the palette, shortcuts
@@ -98,6 +108,18 @@ Only these steps: `2, 4, 6, 8, 12, 16, 20, 24, 32, 40` (`--space-N`).
 
 `--radius-control` 4 for controls and rows, `--radius-inner` 6 for cards, menus and popovers,
 `--radius-outer` 8 for dialogs, `--radius-pill` for pills. Panels of the dock have no radius.
+
+### Motion
+
+The wave over a panel that is brought up (section 1). It changes only `transform` and `opacity`
+of a layer of its own.
+
+| Token | Value | Use |
+| --- | --- | --- |
+| `--wave-time` | 0.7 s | the crest crosses the panel and leaves it |
+| `--wave-stay` | 1.2 s | the frame comes, stays and fades |
+| `--wave-length` | 55% | the tail behind the crest, a share of the panel |
+| `--wave-tint` / `--wave-crest` | 20% / 70% | the accent color in the tail and in the crest |
 
 ### Type
 

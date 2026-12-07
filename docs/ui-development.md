@@ -40,7 +40,8 @@ Scripts, in this order:
   that is only read) for every window given to `menus.watch`
 - `keybindings.js`: `keybindings`: the keys of the commands, the rules of the user, the contexts of
   `when`, the dispatcher of key presses
-- `workbench.js`: own dockview themes, activity bar, window buttons of the desktop window
+- `workbench.js`: own dockview themes, activity bar, window buttons of the desktop window,
+  `interfaceOptions` and `panelWave`: the wave over a panel that is brought up
 - `themes.js`: `themes`: the list of color themes, the loader of VS Code theme files
 - `desk.js`: `desk`: the model of the trading desk (a demo plus the terminal emulators of the
   server) and its events
@@ -216,6 +217,14 @@ Rules of the code:
   in `createComponent` of `pkg/gui/web/app.js`, opened with `openPage(id, component, title,
   params)`. The page id is `<kind>:<id>`, so that the same thing is never opened twice.
 - **Bottom tab**: a mode of `TradeView`; add its id to `BOTTOM_IDS`.
+- **A panel is brought up with its function**, never with `panel.api.setActive()`:
+  `showSide(view)`, `showBottom(id)`, `openPage(...)`, `openSymbol(...)`, `showInspector(robot)`.
+  They run the wave (`panelWave.play(panel)` in `pkg/gui/web/workbench.js`) that tells where the
+  panel is; a link that only calls `setActive` leaves the user guessing when the panel was in
+  front already. Nothing is passed: the last press (a click, a context menu, a key) tells whether
+  it was a link or a command and at which side the wave starts. `raiseSide` and `raiseBottom` put
+  a panel in its place without a wave (Ctrl+B, Ctrl+J). A new window of the program is given to
+  `panelWave.watch(window)` once, next to `menus.watch`.
 - **Groups of the dock.** Dockview keeps every group that lost its last tab (`closeEmptyGroups:
   false` in `createDock`); `sweepGroups` (`pkg/gui/web/app.js`) removes the empty ones after each
   change of the layout (`onDidMutateLayout`, before the next frame), except the last group of
@@ -387,6 +396,10 @@ A page of Settings is `{ id, label, icon, build }` in `SETTINGS_SECTIONS` of
 - A caption of a section is `settingsCaption(icon, title)`.
 - A setting applies at once and is stored at once. There is no Save button and no "saved" text;
   only an error is shown.
+- The switches of the page Interface are `INTERFACE_SWITCHES` of `pkg/gui/web/workbench.js`: the
+  option (`interfaceOptions`, changed with `setInterfaceOption`, kept in
+  `metabox.interface.options`), the label, the description and how the small window of the page
+  plays it (`panelWave.run(element, side)`). A new switch is a line there.
 - A subscription or a timer of a page goes into `settings.watch`, so that it stops when the page
   or the dialog is left.
 
@@ -472,7 +485,10 @@ node scripts/stands/uiaudit.js             heights, paddings, radii, font sizes 
   Helpers there: `command(id)`, `settings(section)`, `steps(...)`, `drag(selector, x, y)`,
   `chart(...)`, `clickMark(type, level)`, `closeTab(id)` and `dragTab(id, x, y)` (with the mouse),
   `keepsCenter(...)` and `fillsCenter(...)` (the scene fails when the editor area moves or changes
-  its size). A scene may set `theme`, `size`, `storage`, `mock`.
+  its size), `waveHold`, `waveOver(panel, side)` and `waveNone(text)` (the wave over a panel:
+  stopped as it starts, so that the screenshot shows it; the scene fails when it runs over
+  another panel, from another side or where none must run). A scene may set `theme`, `size`,
+  `storage`, `mock`.
 - The run must end with `0 with problems`: a problem is an error in the console, a failed
   request, a scene that threw, a box that scrolls by a few pixels only (`overflow: ...` in the
   report: the content is 1 to 6 px larger than its scroll container, so scroll bars are shown

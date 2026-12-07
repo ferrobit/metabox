@@ -8,6 +8,120 @@ dockview.themeModernDark = { name: "modernDark", className: "dockview-theme-mb-d
 dockview.themeModernLight = { name: "modernLight", className: "dockview-theme-mb-light", colorScheme: "light",
   ...MODERN_THEME };
 
+const INTERFACE_OPTIONS_KEY = "metabox.interface.options";
+const INTERFACE_OPTION_DEFAULTS = { waveActivation: true, waveNavigation: true };
+// NOTE: The switches of the page Interface of Settings: [option, label, description, the part of the small
+// window of that page its wave runs over, the side it starts at]. A new switch is one line here.
+const INTERFACE_SWITCHES = [
+  ["waveActivation", "Animate on Panel Activation", "A wave runs over a panel that a command brings to the front: " +
+    "an item of a menu, a key, a button of the activity bar. Also when the panel is in front already.",
+  ".theme-window-panel", "top"],
+  ["waveNavigation", "Animate on Navigation to a Panel", "A wave runs over the panel a link leads to: Manage and " +
+    "Show all on Home, an item of the status bar, a button of a mark on a chart. It starts at the side of the link.",
+  ".theme-window-side", "right"],
+];
+
+const interfaceOptions = (() => {
+  const values = { ...INTERFACE_OPTION_DEFAULTS };
+  try {
+    const stored = JSON.parse(localStorage.getItem(INTERFACE_OPTIONS_KEY) || "{}");
+    for (const name of Object.keys(values)) {
+      values[name] = typeof stored[name] === "boolean" ? stored[name] : values[name];
+    }
+  } catch (error) {
+    console.warn("metabox: interface options ignored", error);
+  }
+  return values;
+})();
+
+function setInterfaceOption(name, value) {
+  interfaceOptions[name] = value;
+  storageSet(INTERFACE_OPTIONS_KEY, JSON.stringify(interfaceOptions));
+}
+
+// NOTE: A wave runs once over a panel that a command or a link has brought up, so that the eye finds it: a panel
+// that was in front already shows no other change. The last press tells which of the two it was. A press inside
+// a group of the dock or in the status bar is a link (navigation); the title bar, the activity bar, a key and
+// everything else is a command (activation). Enter and Space press what has the focus, any other key is a key
+// of a command. A click in a menu or in a popover leaves the press with what opened it. A panel in the group of
+// the press gets no wave: the eye is there already. The wave starts at the side of the panel that faces the
+// press, at the left one after a key. The layer lies over the group of the panel and is removed when it has run
+// (workbench.css).
+const panelWave = (() => {
+  const LIMIT = 3000;
+  const FRAME = "panel-wave-frame";
+  const PRESS_KEYS = ["Enter", " "];
+  let origin = null;
+
+  function note(event) {
+    const node = event.target;
+    if ((event.type === "keydown" && !PRESS_KEYS.includes(event.key)) || !node || !node.closest) {
+      origin = null;
+      return;
+    }
+    if (node.closest(".menu, .popover")) {
+      return;
+    }
+    const rect = node.getBoundingClientRect();
+    const pointed = event.clientX > 0 || event.clientY > 0;
+    origin = { view: node.ownerDocument.defaultView, bar: !!node.closest(".statusbar"),
+      x: pointed ? event.clientX : rect.left + rect.width / 2, y: pointed ? event.clientY : rect.top + rect.height / 2,
+      group: typeof dock !== "undefined" && dock && dock.groups.find((item) => item.element.contains(node)) || null };
+  }
+
+  function watch(view) {
+    for (const type of ["click", "contextmenu", "keydown"]) {
+      view.document.addEventListener(type, note, true);
+    }
+  }
+
+  function face(rect, point) {
+    const across = point.x < rect.left ? point.x - rect.left : point.x > rect.right ? point.x - rect.right : 0;
+    const along = point.y < rect.top ? point.y - rect.top : point.y > rect.bottom ? point.y - rect.bottom : 0;
+    if (across === 0 && along === 0) {
+      return "left";
+    }
+    return Math.abs(across) >= Math.abs(along) ? across < 0 ? "left" : "right" : along < 0 ? "top" : "bottom";
+  }
+
+  function run(host, from) {
+    for (const old of host.querySelectorAll(":scope > .panel-wave")) {
+      old.remove();
+    }
+    const layer = host.ownerDocument.createElement("div");
+    layer.className = `panel-wave from-${from}`;
+    layer.setAttribute("aria-hidden", "true");
+    layer.addEventListener("animationend", (event) => {
+      if (event.animationName === FRAME) {
+        layer.remove();
+      }
+    });
+    host.append(layer);
+    setTimeout(() => layer.remove(), LIMIT);
+    return layer;
+  }
+
+  // NOTE: The wave is drawn with the next frame: the dock has put the panel in its place by then.
+  function play(panel) {
+    const press = origin;
+    const view = panel ? panel.group.element.ownerDocument.defaultView : null;
+    if (!view || !interfaceOptions[press && (press.group || press.bar) ? "waveNavigation" : "waveActivation"]) {
+      return panel;
+    }
+    view.requestAnimationFrame(() => {
+      const shown = dock.getPanel(panel.id);
+      const group = shown ? shown.group : null;
+      if (group && group.api.isVisible && !(press && press.group === group)) {
+        run(group.element, press && press.view === view ? face(group.element.getBoundingClientRect(), press) : "left");
+      }
+    });
+    return panel;
+  }
+
+  watch(window);
+  return { play, run, watch };
+})();
+
 const workbench = (() => {
   const items = [
     { id: "market", icon: "graph-line", title: "Market Watch (Ctrl+Alt+1)", side: "market" },
