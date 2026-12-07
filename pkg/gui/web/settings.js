@@ -1166,14 +1166,14 @@ const COMPRESSION_LEVELS = {
   s2: {
     fastest: ["Fastest", "S2 Encode: the quickest writes. The level S2 uses by default."],
     better: ["Better", "S2 EncodeBetter: pages a few percent smaller, writes a little slower."],
-    best: ["Best", "S2 EncodeBest: the smallest S2 pages, writes about ten times slower."],
+    best: ["Best", "S2 EncodeBest: the smallest S2 pages, writes 12 to 18 times slower."],
   },
   zstd: {
     fastest: ["Fastest (≈ level 1)", "About Zstandard level 1: the quickest Zstandard writes."],
     default: ["Default (≈ level 3)", "About Zstandard level 3: the usual balance of size and speed."],
-    better: ["Better (≈ level 7)", "About Zstandard level 7: two or three times the work of Default, " +
-      "not always smaller."],
-    best: ["Best (≈ level 11)", "About Zstandard level 11: the smallest pages, writes about four times slower."],
+    better: ["Better (≈ level 7)", "About Zstandard level 7: a little slower than Default and not always " +
+      "smaller."],
+    best: ["Best (≈ level 11)", "About Zstandard level 11: the smallest pages, writes about three times slower."],
   },
 };
 const COMPRESSION_LEVEL_DEFAULTS = { s2: "fastest", zstd: "default" };

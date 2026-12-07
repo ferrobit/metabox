@@ -25,8 +25,11 @@ shows the levels of that codec (fast, normal, slow, as many as it has), in Setti
       undelivered notifications" into the status bar: the observer of the benchmark chart
       (`settings.js`, `bench.observer`) resizes the chart inside its own callback. Wrapped in
       `requestAnimationFrame` the error is gone (checked in uishots, not changed yet).
-- [ ] Remark: on synthetic ticks with filter 1 Zstandard `better` packs worse than `default`
-      (5.93x against 6.26x); check on the real files.
+- [x] Remark: with filter 1 Zstandard `better` packs ticks worse than `default` (real USDJPY
+      6.73x against 7.26x, synthetic 5.93x against 6.26x), candles a little better (8.41x
+      against 8.22x). The hint says "not always smaller"; `default` stays the default.
+- [x] `make dbfilter -codecs all` on USDJPY 202609/202610.tkc and EURUSD 2025.hcc: `best`
+      writes 12-18 times slower in S2 and about 3 times in Zstandard; the hints tell it.
 
 ### Now: delta filters of the database, format 6 (2026-12-07)
 
