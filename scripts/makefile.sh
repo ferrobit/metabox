@@ -185,14 +185,16 @@ stop() {
 }
 
 # push <folder>: pushes the current branch of the git repository in <folder> to origin first,
-# then to every other remote, to each push URL that `repolisted` allows. A remote whose branch
-# already has the HEAD is skipped; when all are, one line says `✔ Push <branch> · nothing new`.
+# then to every other remote, to each push URL that `repomarker` does not disable; a failed push
+# to an optional URL is only a warning. A remote whose branch already has the HEAD is skipped;
+# when all are, one line says `✔ Push <branch> · nothing new`.
 # Git does not ask for a password on the first try; when it needs one and make runs on a terminal,
 # `signin` sets up libsecret and the push is tried again with prompts.
 # NOTE: The branch of a remote is the one git keeps locally (refs/remotes), so the check needs no
 # network; a push by the remote name moves it, a push to a single URL does not.
 push() {
 	local folder=$1 branch remote remotes failed=0 name="" urls url targets target fresh=0 sent=0
+	local marker markers optional index
 	if [ "$folder" != . ]; then
 		name="$folder "
 	fi
@@ -203,10 +205,18 @@ push() {
 	remotes=$(git -C "$folder" remote)
 	for remote in $(grep -x origin <<< "$remotes"; grep -vx origin <<< "$remotes"); do
 		mapfile -t urls < <(git -C "$folder" remote get-url --push --all "$remote")
-		targets=()
+		targets=() markers=() optional=optional
 		for url in "${urls[@]}"; do
-			if repolisted "$url"; then
+			if ! marker=$(repomarker "$url"); then
+				failed=1
+			elif [ "$marker" = disabled ]; then
+				skip "Push $name$branch to $url" "disabled"
+			else
 				targets+=("$url")
+				markers+=("$marker")
+				if [ "$marker" != optional ]; then
+					optional=""
+				fi
 			fi
 		done
 		if [ "${#targets[@]}" = 0 ]; then
@@ -217,13 +227,14 @@ push() {
 		elif [ "${#targets[@]}" = "${#urls[@]}" ]; then
 			sent=1
 			target=$(printf '%s, ' "${urls[@]}")
-			pushto "$folder" "Push $name$branch to ${target%, }" "$branch" "$remote" "${urls[0]}" ||
-				failed=1
+			pushto "$folder" "Push $name$branch to ${target%, }" "$branch" "$remote" "${urls[0]}" \
+				"$optional" || failed=1
 		else
 			sent=1
-			for target in "${targets[@]}"; do
-				pushto "$folder" "Push $name$branch to $target" "$branch" "$target" "$target" ||
-					failed=1
+			for index in "${!targets[@]}"; do
+				target=${targets[index]}
+				pushto "$folder" "Push $name$branch to $target" "$branch" "$target" "$target" \
+					"${markers[index]}" || failed=1
 			done
 		fi
 	done
@@ -233,50 +244,83 @@ push() {
 	return $failed
 }
 
-# repolisted <url>: tells whether to push to <url> by the list MAKE_REPO_LIST, one URL a line. A URL
-# that is not there yet is added and pushed; `#<url>` is not pushed.
-repolisted() {
-	local url=$1 list=${MAKE_REPO_LIST:-scripts/repo.list} line
+# repomarker <url>: prints the marker of <url> in the list MAKE_REPO_LIST, `<url> [<marker>]` a
+# line: nothing, optional or disabled (`#<url>` too). A URL that is not there yet is added, and the
+# list is sorted; an unknown marker fails.
+repomarker() {
+	local url=$1 list=${MAKE_REPO_LIST:-scripts/repo.list} line entry word rest
 	if [ -f "$list" ]; then
 		while IFS= read -r line || [ -n "$line" ]; do
-			line=${line%"${line##*[![:space:]]}"}
-			if [ "$line" = "$url" ]; then
+			read -r entry word rest <<< "${line#\#}"
+			if [ "$entry" != "$url" ]; then
+				continue
+			elif [ "${line:0:1}" = "#" ]; then
+				echo disabled
 				return 0
-			elif [ "${line:0:1}" = "#" ] && [ "$(sed 's/^#[[:space:]]*//' <<< "$line")" = "$url" ]; then
-				info "Skip $url, it is commented out in $(basename "$list")"
-				return 1
 			fi
+			case $word:$rest in
+			: | optional: | disabled:)
+				echo "$word"
+				return 0
+				;;
+			*)
+				fail "Unknown marker '$word${rest:+ $rest}' of $url in $(basename "$list")"
+				return 1
+				;;
+			esac
 		done < "$list"
 	fi
 	echo "$url" >> "$list"
-	info "Add $url to $(basename "$list")"
-	return 0
+	reposort "$list"
+	info "Add $url to $(basename "$list")" >&2
 }
 
-# pushto <folder> <label> <branch> <target> <url>: pushes <branch> to <target>, a remote or <url>.
+# reposort <list>: sorts the lines of <list> that start with a URL (a word with `:` or `/`, after
+# `#` too) by the URL; the other lines, the comments on top, stay above them in their order.
+reposort() {
+	local list=$1 sorted program
+	program='{ key = $0; sub(/^#[[:space:]]*/, "", key); entry = key ~ /^[^[:space:]]*[:\/]/ }'
+	sorted=$(mktemp)
+	{
+		awk "$program"' !entry' "$list"
+		awk "$program"' entry { print key "\t" $0 }' "$list" | LC_ALL=C sort | cut -f 2-
+	} > "$sorted"
+	cat "$sorted" > "$list"
+	rm -f "$sorted"
+}
+
+# pushto <folder> <label> <branch> <target> <url> [optional]: pushes <branch> to <target>, a
+# remote or <url>; an optional push that fails is only a warning.
 pushto() {
-	local folder=$1 label=$2 branch=$3 target=$4 url=$5 log user status=0
+	local folder=$1 label=$2 branch=$3 target=$4 url=$5 optional=${6:-} log user status=0
 	log=$(mktemp)
 	user=$(githubuser "$url")
-	if run "$label" pushonce "$folder" "$target" "$branch" "$log"; then
+	if run "$label" pushonce "$folder" "$target" "$branch" "$log" "$optional"; then
 		status=0
 	elif grep -q 'terminal prompts disabled' "$log" && [ -t 0 ] && signin "$url" &&
 		stream "$label after the sign-in" env GIT_TERMINAL_PROMPT=1 \
 			git -C "$folder" ${user:+-c credential.username=$user} push -q "$target" "$branch"; then
 		status=0
-	else
+	elif [ -z "$optional" ]; then
 		status=1
 	fi
 	rm -f "$log"
 	return $status
 }
 
-# pushonce <folder> <target> <branch> <log>: one push without prompts; its errors also go to <log>.
+# pushonce <folder> <target> <branch> <log> [optional]: one push without prompts; its errors also
+# go to <log>. A failed optional push says so and succeeds, unless git asks for a password on a
+# terminal: then `pushto` signs in.
 pushonce() {
 	local status
 	env GIT_TERMINAL_PROMPT=0 git -C "$1" push -q "$2" "$3" 2> "$4"
 	status=$?
 	cat "$4" >&2
+	if [ "$status" != 0 ] && [ -n "${5:-}" ] &&
+		! { [ -t 0 ] && grep -q 'terminal prompts disabled' "$4"; }; then
+		echo "not pushed, optional"
+		return 0
+	fi
 	return $status
 }
 

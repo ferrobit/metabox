@@ -113,7 +113,7 @@ commit: metabox metabox.exe mt5expert mt5run ex5 textwidth
 		run "Commit: $$(head -n 1 $(COMMIT_FILE))" bash -c "git add -A && \
 			git commit -q -F $(COMMIT_FILE)" && rm -f $(COMMIT_FILE) && touch $(PUSH_PENDING); \
 	else \
-		skip Commit "nothing to commit" $$SECONDS; \
+		skip "Commit $(COMMIT_FILE)" "nothing to commit" $$SECONDS; \
 	fi
 	@if [ -f $(PUSH_PENDING) ]; then \
 		$(MAKE) --no-print-directory push && rm -f $(PUSH_PENDING); \

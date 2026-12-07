@@ -109,7 +109,7 @@ How `make` builds, checks, commits and pushes the project. The rules for agents 
 - The phony target `commit`, the step of `all` before `prune`, runs after `metabox`, `metabox.exe`,
   `mt5expert` and `textwidth`. If `scripts/commit.txt` exists, it runs `git add -A`,
   `git commit -F scripts/commit.txt` and deletes the file; otherwise it prints
-  `✔ Commit · <N>s · nothing to commit`.
+  `✔ Commit scripts/commit.txt · <N>s · nothing to commit`.
 - A change inside a library of `lib/` (`lib/go-series`, `lib/go-setjmp`, each its own git
   repository) has its message in `scripts/commit.<library>.txt`. `commit` commits each library in
   its own repository first (`git -C lib/<library>`), then metabox with `scripts/commit.txt`, which
@@ -128,12 +128,17 @@ How `make` builds, checks, commits and pushes the project. The rules for agents 
 ## Pushes
 
 - After a new commit `commit` runs `make push`; a failed push stays pending in
-  `../metabox-build/push.pending` for the next `make commit`.
+  `../metabox-build/push.pending` for the next `make commit`. A failed optional push is not
+  pending: the next commit pushes there again.
 - `make push` goes through every library of `lib/`, then the project. It pushes the current branch
   to `origin`, then to every other remote of `git remote`, with `GIT_TERMINAL_PROMPT=0`, to each
-  push URL of a remote (`git remote get-url --push --all`) that `scripts/repo.list` allows: one URL
-  a line, a new URL is added and pushed, `#<url>` is not pushed (`push` in `scripts/makefile.sh`; a
-  detached HEAD is not pushed).
+  push URL of a remote (`git remote get-url --push --all`) that `scripts/repo.list` allows (`push`
+  in `scripts/makefile.sh`; a detached HEAD is not pushed).
+- `scripts/repo.list` has one URL a line, with a marker after it when needed; the comments on top
+  describe the markers. A URL alone is pushed, and a failed push fails make. `optional`: a failed
+  push is only a yellow `⚠ … · not pushed, optional` (a server that may be off). `disabled` and
+  `#<url>`: never pushed. An unknown marker fails make. A new URL is added and pushed, and the
+  list is sorted by the URL.
 - A remote whose branch, as git keeps it locally in `refs/remotes`, already has the HEAD is not
   pushed (`✔ … · nothing new`).
 - When git needs a password and make runs on a terminal, `signin` installs git-credential-libsecret

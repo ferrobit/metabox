@@ -1,6 +1,13 @@
-http://synology.local:8418/codespace/go-series.git
+# Push targets of `make push` (push in scripts/makefile.sh): one URL a line, a marker after it.
+# A URL that is not here yet is added and pushed; make keeps the list sorted by the URL.
+#   <url>            push; a failed push fails make
+#   <url> optional   push; a failed push is only a warning (a server that may be off)
+#   <url> disabled   never push
+#   #<url>           the same as disabled
+
+http://synology.local:8418/codespace/go-series.git optional
+http://synology.local:8418/codespace/go-setjmp.git optional
+http://synology.local:8418/codespace/metabox.git optional
 https://github.com/ferrobit/go-series.git
 https://github.com/ferrobit/go-setjmp.git
-http://synology.local:8418/codespace/metabox.git
 https://github.com/ferrobit/metabox.git
-http://synology.local:8418/codespace/go-setjmp.git
