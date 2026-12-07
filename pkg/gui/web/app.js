@@ -209,6 +209,20 @@ function formatSeconds(seconds, timeframe) {
   return timeframe && timeframe.startsWith("s") ? text.slice(0, 19) : text.slice(0, 16);
 }
 
+// NOTE: A record of a series of candles or of ticks, as the stride of its mode lays it out.
+function seriesRecord(data, candles, index) {
+  const offset = index * (candles ? CANDLE_STRIDE : TICK_STRIDE);
+  if (candles) {
+    return { time: data[offset], open: data[offset + 2], close: data[offset + 3], low: data[offset + 4],
+      high: data[offset + 5] };
+  }
+  return { time: data[offset], bid: data[offset + 1], ask: data[offset + 2] };
+}
+
+function seriesKey(time, candles, timeframe) {
+  return candles ? formatSeconds(time / 1000, timeframe) : formatTime(Math.round(time * 1000));
+}
+
 function priceDigits(data, stride, first) {
   let result = 2;
   const count = Math.min(data.length / stride, 200);
@@ -1561,17 +1575,11 @@ class SymbolView {
   }
 
   formatKey(time) {
-    return this.candles ? formatSeconds(time / 1000, this.timeframe) : formatTime(Math.round(time * 1000));
+    return seriesKey(time, this.candles, this.timeframe);
   }
 
   record(index) {
-    const offset = index * this.stride;
-    const data = this.data;
-    if (this.candles) {
-      return { time: data[offset], open: data[offset + 2], close: data[offset + 3], low: data[offset + 4],
-        high: data[offset + 5] };
-    }
-    return { time: data[offset], bid: data[offset + 1], ask: data[offset + 2] };
+    return seriesRecord(this.data, this.candles, index);
   }
 
   render(reset) {
@@ -1628,15 +1636,6 @@ class SymbolView {
       success: value("--success-color", "#2ea043"),
       font: value("--font", "system-ui, sans-serif"), mono: value("--mono", "monospace"),
     };
-  }
-
-  candleLabel(value) {
-    const first = this.count === 0 ? 0 : this.data[1];
-    const index = Math.round(value) - first;
-    if (index < 0 || index >= this.count || Math.abs(value - Math.round(value)) > 1e-6) {
-      return "";
-    }
-    return formatSeconds(this.timeAt(index) / 1000, this.timeframe);
   }
 
   draw(reset = true) {

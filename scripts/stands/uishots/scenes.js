@@ -803,6 +803,36 @@ const hover = (x, y) => async (page, id) => {
   return id;
 };
 
+// NOTE: A view reads the records of another timeframe while its chart still shows the old ones: the
+// pointer moves over the chart while the request of the new records is held, then after they came.
+const hoverWhileLoading = (timeframe) => async (page, id) => {
+  let release = null;
+  const held = new Promise((resolve) => {
+    release = resolve;
+  });
+  const match = (url) => url.pathname.endsWith('/candles') && url.searchParams.get('timeframe') === timeframe;
+  const handler = async (route) => {
+    await held;
+    await route.continue();
+  };
+  await page.route(match, handler);
+  await page.evaluate(([id, timeframe]) => views.get(id).setTimeframe(timeframe), [id, timeframe]);
+  await page.waitForFunction((id) => views.get(id).loading && views.get(id).count === 0, id);
+  const box = await page.locator('.chart-canvas').first().boundingBox();
+  for (const share of [0.3, 0.5, 0.7]) {
+    await page.mouse.move(box.x + box.width * share, box.y + box.height * 0.4, { steps: 4 });
+  }
+  const shown = await page.locator('.chart-ohlc').first().textContent();
+  if (!/^O \d/.test(shown) || /NaN|undefined/.test(shown)) {
+    throw new Error(`the values under the pointer must be those of the drawn candles: "${shown}"`);
+  }
+  release();
+  await page.waitForFunction((id) => views.get(id).count > 0 && !views.get(id).loading, id);
+  await page.unroute(match, handler);
+  await page.mouse.move(box.x + box.width * 0.55, box.y + box.height * 0.4, { steps: 4 });
+  return id;
+};
+
 const chooseFile = (name) => async (page) => {
   await command('file.importSymbol')(page);
   await page.setInputFiles('#import-file', { name, mimeType: 'text/csv',
@@ -1993,6 +2023,8 @@ const scenes = [
     run: steps(chart(LIVE, 'm5'), indicators('rsi@main', 'sma@pane', 'momentum@main'), command('view.panel')) },
   { group: 'Chart', name: 'chart-hover', title: 'Crosshair across all panes with the tooltip',
     run: steps(chart(LIVE, 'm5'), indicators('sma', 'bands', 'macd'), command('view.panel'), hover(0.55, 0.4)) },
+  { group: 'Chart', name: 'chart-hover-reload', title: 'The pointer over the chart while another timeframe loads',
+    run: steps(chart(EURUSD, 'm15'), indicators('sma', 'macd'), command('view.panel'), hoverWhileLoading('h1')) },
   { group: 'Chart', name: 'chart-heikin', title: 'Strong smoothing: Heikin-Ashi candles',
     storage: { 'metabox.chart.options': '{"smoothing":2}' }, run: steps(chart(LIVE, 'm5'), command('view.panel')) },
   { group: 'Chart', name: 'chart-smooth-ticks', title: 'Light smoothing of ticks',

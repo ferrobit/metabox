@@ -563,3 +563,10 @@ node scripts/stands/uiaudit.js             heights, paddings, radii, font sizes 
   `SchemeView.relabel` finds a free place beside the link (`schemeLabelSpots`, `schemeLabelFree`)
   and gives it to X6 as an offset from the start of the path. The link has its own `defaultLabel`:
   the one of X6 sizes a box by a text named `label`.
+- The pointer over a chart read the records of the view (`view.record`, `view.candles`) and took
+  its place from the records the chart was drawn of. A view empties its records when it reads
+  them again (another timeframe or mode, Reload, pauses switched), and the chart is drawn again
+  only after the answer of the server: the pointer over the old chart threw `Cannot read
+  properties of undefined (reading 'toFixed')`. Whatever the pointer, the tooltip or a label of
+  the time axis reads comes from `study.source` (`study.record`, `study.formatKey`,
+  `study.timeLabel`). Scene `chart-hover-reload`.

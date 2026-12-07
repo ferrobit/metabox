@@ -6,6 +6,25 @@ The running plan of the current work: every request and every remark found
 on the way goes here first. Done items stay until the next commit, then
 move to the sections below.
 
+### Now: an error under the pointer of a chart (2026-12-07)
+
+Asked (2026-12-07 08:40 UTC): "Window error: TypeError: Cannot read properties of undefined
+(reading 'toFixed') at ChartStudy.updateValues ... at ChartStudy.setHover" comes now and then
+when the pointer moves over a chart.
+
+- [x] Cause: a view empties its records when it reads them again (another timeframe or mode,
+      Reload, pauses switched) and fills them after the answer of the server. The chart still
+      shows the old records; the pointer took its place from them but read the values from the
+      empty records of the view (`view.record`, `view.candles`).
+- [x] `ChartStudy` keeps the records it was drawn of (`source.data`, `digits`, `timeframe`);
+      the values of the legend, the tooltip, the labels of the time axis and the handles read
+      only them (`record`, `formatKey`, `timeLabel`). `seriesRecord`, `seriesKey` (app.js) are
+      shared with `SymbolView`; `SymbolView.candleLabel` is gone.
+- [x] Scene `chart-hover-reload`: holds the request of the H1 candles, moves the pointer over the
+      M15 chart, then over the H1 chart; 10 page errors before the fix, none after. Rule:
+      `docs/ui-development.md`, section 11.
+- [ ] Not checked: the real program on the computer of the user.
+
 ### Now: a wave over the panel a link leads to (2026-12-07)
 
 Asked (2026-12-07 03:24 UTC): a link that brings a panel up (Home, card Terminals, Manage) shows

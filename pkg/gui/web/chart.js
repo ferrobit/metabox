@@ -1987,10 +1987,10 @@ class ChartStudy {
     const count = view.count;
     const data = view.data;
     const level = chartOptions.smoothing;
-    const source = { count, candles: view.candles, point: 10 ** -view.digits,
-      interval: view.candles ? parseDuration(view.timeframe) : 0, time: new Float64Array(count),
-      x: new Float64Array(count), open: new Float64Array(count), high: new Float64Array(count),
-      low: new Float64Array(count), close: new Float64Array(count) };
+    const source = { count, candles: view.candles, data, digits: view.digits, timeframe: view.timeframe,
+      point: 10 ** -view.digits, interval: view.candles ? parseDuration(view.timeframe) : 0,
+      time: new Float64Array(count), x: new Float64Array(count), open: new Float64Array(count),
+      high: new Float64Array(count), low: new Float64Array(count), close: new Float64Array(count) };
     this.display = data;
     this.band = null;
     this.middle = null;
@@ -2161,7 +2161,7 @@ class ChartStudy {
       entry.node.hidden = !(pixel >= CHART_LEFT - 1 && pixel <= width + 1);
       entry.node.style.left = `${pixel}px`;
       entry.node.style.top = `${grid.top + grid.height - CURSOR_LABEL * (row + 1) + CURSOR_LABEL / 2}px`;
-      entry.time.textContent = this.view.formatKey(cursor.time).slice(0, HANDLE_STAMP);
+      entry.time.textContent = this.formatKey(cursor.time).slice(0, HANDLE_STAMP);
     }
   }
 
@@ -2191,7 +2191,7 @@ class ChartStudy {
       const time = this.timeUnder(pixel);
       entry.node.classList.add("dragging");
       entry.node.style.left = `${pixel}px`;
-      entry.time.textContent = Number.isFinite(time) ? this.view.formatKey(time).slice(0, HANDLE_STAMP) : "no data here";
+      entry.time.textContent = Number.isFinite(time) ? this.formatKey(time).slice(0, HANDLE_STAMP) : "no data here";
       Object.assign(this.guide.style, { left: `${pixel}px`, top: `${grid.top}px`, height: `${grid.height}px` });
       this.guide.hidden = false;
     };
@@ -2393,6 +2393,26 @@ class ChartStudy {
     }
     const low = Math.min(TimeGaps.below(source.x, value), source.count - 1);
     return low > 0 && value - source.x[low - 1] < source.x[low] - value ? low - 1 : low;
+  }
+
+  // NOTE: Whatever the pointer reads (values, times, labels) comes from the records the chart was drawn of. A view
+  // empties its records when it reads them again (another mode or timeframe, Reload, pauses switched) and fills
+  // them some time later: the chart and the pointer over it show the old records until the new ones are drawn.
+  record(index) {
+    return seriesRecord(this.source.data, this.source.candles, index);
+  }
+
+  formatKey(time) {
+    return seriesKey(time, this.source.candles, this.source.timeframe);
+  }
+
+  // NOTE: The label of a place on the time axis: a candle chart labels only the places of its candles.
+  timeLabel(value) {
+    if (!this.source.candles) {
+      return this.formatKey(this.timeAt(value));
+    }
+    const index = this.indexAt(value);
+    return index < 0 || Math.abs(value - Math.round(value)) > 1e-6 ? "" : this.formatKey(this.source.time[index]);
   }
 
   // NOTE: The time of a place on the axis of a tick chart.
@@ -2986,7 +3006,7 @@ class ChartStudy {
       axisLine, axisTick: { show: index === last, customValues: ticks ? ticks.values : undefined },
       axisLabel: { show: index === last, color: colors.text, hideOverlap: true, alignMinLabel: "left",
         alignMaxLabel: "right", customValues: ticks ? ticks.values : undefined,
-        formatter: candles ? (value) => view.candleLabel(value) : (value) => this.ticks.labels.get(value) || "" },
+        formatter: candles ? (value) => this.timeLabel(value) : (value) => this.ticks.labels.get(value) || "" },
       splitLine: { show: !candles && chartOptions.grid, lineStyle: { color: colors.grid } },
       axisPointer: { label: { show: index === last } },
     }));
@@ -3122,7 +3142,7 @@ class ChartStudy {
             fontFamily: colors.mono, fontSize: 11,
             formatter: (params) => {
               if (params.axisDimension === "x") {
-                return candles ? view.candleLabel(params.value) : view.formatKey(this.timeAt(params.value));
+                return this.timeLabel(params.value);
               }
               const item = this.formats[params.axisIndex];
               return item ? this.formatValue(item, Number(params.value)) : Number(params.value).toFixed(digits);
@@ -3469,11 +3489,11 @@ class ChartStudy {
     if (index < 0) {
       return "";
     }
-    const view = this.view;
-    const record = view.record(index);
-    const digits = view.digits;
-    const rows = [`<b>${view.formatKey(record.time)}</b>`];
-    if (view.candles) {
+    const source = this.source;
+    const record = this.record(index);
+    const digits = source.digits;
+    const rows = [`<b>${this.formatKey(record.time)}</b>`];
+    if (source.candles) {
       const change = record.close - record.open;
       rows.push(`Open ${record.open.toFixed(digits)}`, `High ${record.high.toFixed(digits)}`,
         `Low ${record.low.toFixed(digits)}`, `Close ${record.close.toFixed(digits)}`,
@@ -3663,7 +3683,6 @@ class ChartStudy {
   }
 
   updateValues() {
-    const view = this.view;
     const source = this.source;
     const colors = this.colors;
     if (!source || !colors || !this.ohlc) {
@@ -3674,9 +3693,9 @@ class ChartStudy {
       this.ohlc.textContent = "";
       return;
     }
-    const record = view.record(index);
-    const digits = view.digits;
-    if (view.candles) {
+    const record = this.record(index);
+    const digits = source.digits;
+    if (source.candles) {
       const change = (record.close - record.open) / record.open * 100;
       this.ohlc.textContent = `O ${record.open.toFixed(digits)}  H ${record.high.toFixed(digits)}  ` +
         `L ${record.low.toFixed(digits)}  C ${record.close.toFixed(digits)}  ` +
