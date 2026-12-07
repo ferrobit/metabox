@@ -108,7 +108,8 @@ How `make` builds, checks, commits and pushes the project. The rules for agents 
 
 - The phony target `commit`, the step of `all` before `prune`, runs after `metabox`, `metabox.exe`,
   `mt5expert` and `textwidth`. If `scripts/commit.txt` exists, it runs `git add -A`,
-  `git commit -F scripts/commit.txt` and deletes the file.
+  `git commit -F scripts/commit.txt` and deletes the file; otherwise it prints
+  `✔ Commit · <N>s · nothing to commit`.
 - A change inside a library of `lib/` (`lib/go-series`, `lib/go-setjmp`, each its own git
   repository) has its message in `scripts/commit.<library>.txt`. `commit` commits each library in
   its own repository first (`git -C lib/<library>`), then metabox with `scripts/commit.txt`, which

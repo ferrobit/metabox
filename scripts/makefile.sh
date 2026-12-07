@@ -53,9 +53,10 @@ ok() {
 	printf '%s✔ %s%s\n' "$color_ok" "$*" "$color_off"
 }
 
-# skip <label> <result>: a step that has nothing to do, `✔ <label> · <result>`.
+# skip <label> <result> [<seconds>]: a step that has nothing to do, `✔ <label> · <result>`, or
+# `✔ <label> · <seconds>s · <result>` with the time.
 skip() {
-	finish "$color_ok" ✔ "$1" "" "$2"
+	finish "$color_ok" ✔ "$1" "${3:-}" "$2"
 }
 
 info() {
