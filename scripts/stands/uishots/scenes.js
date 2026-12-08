@@ -215,6 +215,10 @@ const WAVE_PANES = ['RSI 14', 'Minimax · Fourier spectrum', 'waves-pane · Wave
 // own times, the mark of its History where the window begins and both spectra in its pane Spectrum.
 const OVERLAY = Object.assign({}, PAIR, { 'GET /api/desk/terminals$': [mock.schemePanes('fourier-filter')],
   'GET /api/desk/terminals/[^/]+/plots$': (query) => mock.plots(query, ['ma-cross', 'fourier-filter']) });
+// NOTE: The robot of the sample wavelet-filter: its restored price over the prices covers the 10 min of its pane
+// Waves, though its History keeps 1 min.
+const WAVELET = Object.assign({}, PAIR, { 'GET /api/desk/terminals$': [mock.schemePanes('wavelet-filter')],
+  'GET /api/desk/terminals/[^/]+/plots$': (query) => mock.plots(query, ['ma-cross', 'wavelet-filter']) });
 const WIDE_TALL = [1720, 1000];
 // NOTE: The tooltip near the cursor is off: a scene with the pointer on the chart shows what is under it.
 const QUIET = { 'metabox.chart.options': JSON.stringify({ tooltip: false }) };
@@ -575,6 +579,33 @@ const markDrawn = (program, title, curve) => async (page) => {
   if (!found.mark || !found.box || !found.box.every(Number.isFinite) || found.box[0] < 0 ||
     found.box[0] + found.box[2] > found.width || !found.curve) {
     throw new Error(`the lane ${title} and the curve ${curve} of ${program} must be drawn: ${JSON.stringify(found)}`);
+  }
+};
+// NOTE: The curve of this title over the prices must lie over the stretch of the lane of this title (from its start
+// to its end within a pixel) and be drawn in the look of a restored price (RESTORED_STYLE of chart.js).
+const curveOverLane = (curve, lane) => async (page) => {
+  await page.waitForTimeout(LAYOUT_PAUSE);
+  const found = await page.evaluate(([curve, lane]) => {
+    const study = [...views.values()].find((view) => view.study && view.study.items).study;
+    const row = study.stretches.find((entry) => entry.title === lane);
+    const series = study.chart.getOption().series.find((entry) => entry.id && entry.id.endsWith(`/${curve}`));
+    const pixel = (time) => study.chart.convertToPixel({ xAxisIndex: 0 }, study.placeOf(time));
+    const drawn = [];
+    for (let index = 0; series && index + 1 < series.data.length; index += 2) {
+      if (Number.isFinite(series.data[index + 1])) {
+        drawn.push(series.data[index]);
+      }
+    }
+    return { row: !!row, series: !!series, style: series && series.lineStyle, wanted: RESTORED_STYLE,
+      ends: row ? row.stretch.map(pixel) : [], drawn: drawn.length > 0 ? [drawn[0], drawn[drawn.length - 1]]
+        .map((place) => study.chart.convertToPixel({ xAxisIndex: 0 }, place)) : [] };
+  }, [curve, lane]);
+  const near = (left, right) => Math.abs(left - right) <= 1.5;
+  if (!found.row || !found.series || found.drawn.length !== 2 || !near(found.drawn[0], found.ends[0]) ||
+    !near(found.drawn[1], found.ends[1]) || !Object.entries(found.wanted).every(([key, value]) =>
+      JSON.stringify(found.style[key]) === JSON.stringify(value))) {
+    throw new Error(`the curve ${curve} must lie over the lane ${lane} in the look of a restored price: ` +
+      JSON.stringify(found));
   }
 };
 // NOTE: The stretches of the chart must be these, from the lowest lane up: [title, pane] (pane: true for a row of
@@ -1792,6 +1823,20 @@ const scenes = [
     mock: OVERLAY, size: TALL, run: steps(emulated, chart(EURUSD), robotLines(3),
       chipButton(/^\s*fourier-filter\s*$/, 'Elements of the lines…'),
       switchesAre({ 'Filtered price': true, 'history · 10m': true }, 'kept')) },
+  { group: 'Chart', name: 'chart-test-wavelet-overlay',
+    title: 'Test data: the price restored from the filtered wavelet waves lies over the prices along the whole ' +
+      'lane of its pane Waves (10 min), not only over the 1 min of its History; a wide pale stroke under a ' +
+      'solid line tells it from the price',
+    mock: WAVELET, size: TALL, run: steps(emulated, chart(EURUSD), replayed(16, 4), robotLines(3),
+      stretchesAre([['Waves · 10 min', true], ['history · 1m', false]]), curveOverLane('Filtered price',
+        'Waves · 10 min')) },
+  { group: 'Chart', name: 'chart-test-wavelet-overlay-light', title: 'Test data: the price restored from the ' +
+    'wavelet waves over the prices, light theme', theme: 'themeModernLight', mock: WAVELET, size: TALL,
+  run: steps(emulated, chart(EURUSD), replayed(16, 4), robotLines(3), curveOverLane('Filtered price',
+    'Waves · 10 min')) },
+  { group: 'Chart', name: 'chart-test-wavelet-overlay-linked', title: 'Test data: the pointer on the lane of the ' +
+    'pane Waves frames the 10 min the restored price lies over', mock: WAVELET, size: TALL, storage: QUIET,
+  run: steps(emulated, chart(EURUSD), replayed(16, 4), robotLines(3), restStretch('Waves · 10 min', true)) },
   { group: 'Chart', name: 'chart-stretch-lanes',
     title: 'Stretches: the History of a scheme and its pane Spectrum are lanes at the foot of the prices, each as ' +
       'long as the prices it is made from; the pane has the stripe of its lane along its top',

@@ -871,7 +871,8 @@ function waiting(wait) {
 }
 
 // NOTE: The same bench with a robot of a scheme next to Minimax: spectra-apart draws in three panes of its own
-// (see schemeSpectra), waves-pane in one (see wavesSpectra), fourier-filter over the prices (see overlaySpectra).
+// (see schemeSpectra), waves-pane in one (see wavesSpectra), fourier-filter and wavelet-filter over the prices (see
+// overlaySpectra, waveletSpectra).
 function schemePanes(name) {
   const base = pair();
   const program = name || 'spectra-apart';
@@ -911,11 +912,23 @@ function overlaySpectra() {
     Object.assign(filtered, { pane: 'Spectrum' }), Object.assign(curveAt(DESK_TIME), { title: 'Filtered price' })];
 }
 
+// NOTE: What the scheme of docs/scheme_samples/wavelet-filter.msh draws: its two spectra in its pane Waves, the
+// longest wave 10 min, and the filtered price over the prices. Restore keeps a point of every spectrum for the
+// stretch of the longest wave, so the curve is the trail of what it gave tick by tick (see trailAt) over the same
+// 10 min as the lane of the pane, though its History keeps 1 min.
+function waveletSpectra() {
+  const [spectrum, filtered] = schemeSpectra();
+  const span = 600000;
+  const reach = (entry, title) => Object.assign(entry, { title, pane: 'Waves', span, window: span / 1000 });
+  return [reach(spectrum, 'Wavelet spectrum'), reach(filtered, 'Filtered spectrum'),
+    Object.assign(trailAt(DESK_TIME, span), { title: 'Filtered price' })];
+}
+
 // NOTE: The mark of the History of fourier-filter: an area of the kind mark that ends at each tick, its length in
-// seconds the stretch of the restored curve.
-function overlayMark(after) {
+// seconds the stretch of the restored curve (or `seconds`, with the title of its own).
+function overlayMark(after, title, seconds) {
   const ticks = ticksOf('EURUSD');
-  const length = round(curveAt(DESK_TIME).span / 1000, 3);
+  const length = seconds || round(curveAt(DESK_TIME).span / 1000, 3);
   const time = [];
   const value = [];
   for (let index = 0; index < TICK_COUNT && ticks[index * 3] <= DESK_TIME; index++) {
@@ -924,7 +937,7 @@ function overlayMark(after) {
       value.push(length);
     }
   }
-  return { key: 'history', title: 'history · 10m', pane: '', format: '', kind: 'mark', time, value };
+  return { key: 'history', title: title || 'history · 10m', pane: '', format: '', kind: 'mark', time, value };
 }
 
 // NOTE: The Fourier spectrum Minimax had at a moment, with the period it picked at the first dip: the
@@ -984,6 +997,40 @@ function curveAt(moment) {
   return { key: 'restored', title: 'Restored price', pane: '', format: 'price', kind: 'curve', unit: '', time,
     top: 0, window: 0, picked: 0, span: Math.floor(time - start), base: values[0],
     levels: values.map((value) => round(value - values[0], 7)) };
+}
+
+// NOTE: The trail of a filtered price that a robot gave tick by tick over the `span` milliseconds before a moment:
+// a low pass of about a minute that sees only the past (two stages of 15 s, started a span earlier), so it lags the
+// price a little, as the price restored from wavelets does. It is held between the ticks, 240 points evenly in time.
+function trailAt(moment, span) {
+  const ticks = ticksOf('EURUSD');
+  let last = 0;
+  while (last + 1 < TICK_COUNT && ticks[(last + 1) * 3] <= moment) {
+    last++;
+  }
+  const time = Math.floor(ticks[last * 3]);
+  const start = time - span;
+  let index = 0;
+  while (index < last && ticks[(index + 1) * 3] <= start - span) {
+    index++;
+  }
+  let first = ticks[index * 3 + 1];
+  let second = first;
+  let previous = ticks[index * 3];
+  const values = [];
+  for (let point = 0; point < 240; point++) {
+    const wanted = start + span * point / 239;
+    while (index <= last && ticks[index * 3] <= wanted) {
+      const share = 1 - Math.exp(-(ticks[index * 3] - previous) / 15000);
+      first += (ticks[index * 3 + 1] - first) * share;
+      second += (first - second) * share;
+      previous = ticks[index * 3];
+      index++;
+    }
+    values.push(second);
+  }
+  return { key: 'restored', title: 'Restored price', pane: '', format: 'price', kind: 'curve', unit: '', time,
+    top: 0, window: 0, picked: 0, span, base: values[0], levels: values.map((value) => round(value - values[0], 7)) };
 }
 
 // NOTE: The window Minimax had at a moment: the prices of its last 512 ticks its spectrum was computed
@@ -1175,7 +1222,9 @@ function plots(query, programs) {
   'waves-pane': { robot: 'bot-5007', program: 'scheme:waves-pane', name: 'waves-pane', symbol: 'EURUSD',
     plots: [], spectra: wavesSpectra() },
   'fourier-filter': { robot: 'bot-5007', program: 'scheme:fourier-filter', name: 'fourier-filter', symbol: 'EURUSD',
-    plots: [overlayMark(after)], spectra: overlaySpectra() } };
+    plots: [overlayMark(after)], spectra: overlaySpectra() },
+  'wavelet-filter': { robot: 'bot-5007', program: 'scheme:wavelet-filter', name: 'wavelet-filter', symbol: 'EURUSD',
+    plots: [overlayMark(after, 'history · 1m', 60)], spectra: waveletSpectra() } };
   return { epoch: PLOT_EPOCH, time: DESK_TIME, robots: (programs || ['ma-cross']).map((name) => all[name]) };
 }
 
@@ -2347,9 +2396,11 @@ const SYNAPSE_STANDARD_MINIMAX = {
   ],
 };
 
-// NOTE: The scheme of the sample file, as the server reads it.
+// NOTE: The schemes of the sample files, as the server reads them.
 const SYNAPSE_FOURIER_FILTER = JSON.parse(require('fs').readFileSync(require('path').join(__dirname, '..', '..', '..',
   'docs', 'scheme_samples', 'fourier-filter.msh'), 'utf8'));
+const SYNAPSE_WAVELET_FILTER = JSON.parse(require('fs').readFileSync(require('path').join(__dirname, '..', '..', '..',
+  'docs', 'scheme_samples', 'wavelet-filter.msh'), 'utf8'));
 
 // NOTE: The test schemes are the files of docs/scheme_samples: pkg/synapse/standard names each after its file
 // ("fourier-filter.msh" is "Fourier Filter") and tells it by its blocks and its file.
@@ -2399,7 +2450,8 @@ const ROUTES = [
   ['GET', /^\/api\/synapse\/schemes$/, () => SYNAPSE_SCHEMES],
   ['GET', /^\/api\/synapse\/schemes\/([^/]+)$/, (match) =>
     ({ Minimax: SYNAPSE_MINIMAX, 'Waves lab': SYNAPSE_WAVES,
-      'waves-pane': SYNAPSE_WAVES_PANE, 'fourier-filter': SYNAPSE_FOURIER_FILTER })[decodeURIComponent(match[1])] ||
+      'waves-pane': SYNAPSE_WAVES_PANE, 'fourier-filter': SYNAPSE_FOURIER_FILTER,
+      'wavelet-filter': SYNAPSE_WAVELET_FILTER })[decodeURIComponent(match[1])] ||
     { blocks: [], links: [] }],
   ['PUT', /^\/api\/synapse\/schemes\/[^/]+$/, () => ({ blocks: [], links: [] })],
   ['DELETE', /^\/api\/synapse\/schemes\/[^/]+$/, () => ({})],
@@ -2525,6 +2577,6 @@ function respond(method, url, overrides, delivered, body) {
   return { status: UNKNOWN_STATUS, json: { error: `no mock for ${key}` } };
 }
 
-module.exports = { respond, DATABASE_PLAN, databaseJob, SYNAPSE_MA_CROSS, SYNAPSE_STANDARD_MINIMAX, UNKNOWN_STATUS, benchmarkStatus, jobStatus, webStatus, emulator, demoTerminals, metatraderTerminals, metatraderMonitor, metatraderLink, bench, broke, stopped, pair, waiting, schemePanes, plots, SYNAPSE_WAVES_PANE, SYNAPSE_FOURIER_FILTER, spectra, planFor,
+module.exports = { respond, DATABASE_PLAN, databaseJob, SYNAPSE_MA_CROSS, SYNAPSE_STANDARD_MINIMAX, UNKNOWN_STATUS, benchmarkStatus, jobStatus, webStatus, emulator, demoTerminals, metatraderTerminals, metatraderMonitor, metatraderLink, bench, broke, stopped, pair, waiting, schemePanes, plots, SYNAPSE_WAVES_PANE, SYNAPSE_FOURIER_FILTER, SYNAPSE_WAVELET_FILTER, spectra, planFor,
   schemeRobot, schemeState, stateOf, parseScheme,
   MESSAGES, PROVIDERS, PLAN, SETTINGS, DEFAULTS };

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/ferrobit/go-series"
+	"orion.io/tools/metabox/pkg/app"
 	"orion.io/tools/metabox/pkg/config"
 	imports "orion.io/tools/metabox/pkg/market/import"
 	"orion.io/tools/metabox/pkg/market/import/symbols"
@@ -420,6 +421,7 @@ func (self *Job) fail(name string, err error) {
 }
 
 func (self *Job) end(err error) {
+	app.ReleaseMemory()
 	self.mutex.Lock()
 	defer self.mutex.Unlock()
 	self.status.Current, self.status.Finished = "", time.Now().UTC()

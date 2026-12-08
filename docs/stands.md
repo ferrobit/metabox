@@ -37,6 +37,14 @@ are in `AGENTS.md` ("Stands").
   and faster each filter is than format 5; every record is read back and compared (`ok` /
   `FAIL`). Work folder `/tmp/metabox-dbfilter`, emptied after each run unless `-keep`; `-page`
   sets the page size.
+- `scripts/stands/importmem`: the memory of an import, `make importmem`. It writes `-files`
+  synthetic HistData tick files (`-ticks` each), imports them `-rounds` times into a catalog with
+  the default database settings (`-compression`, `-level` change the codec), then `-readers`
+  goroutines read the whole database `-reads` times, as open charts do. It prints the memory of
+  the process at every step (peak, end, after `-idle`, after a garbage collection, after Go and
+  malloc give memory back, after the databases are closed): threads, RSS, anonymous and file
+  pages, what Go holds and uses, what malloc holds and uses. Set `GOMAXPROCS` to the cores of the
+  computer to check (`IMPORTMEM="..."` passes options). Work folder `/tmp/metabox-importmem`.
 - `scripts/stands/codecs`: codecs for the pages of the database, `make codecs`. It cuts every
   file of `CODECBENCH` (ticks or candles of any import format; no file: synthetic ticks) into
   pages of the database (`-page`), takes `-limit` MB of them spread over the file, applies every

@@ -55,6 +55,7 @@ Rules for agents. How things work: `docs/`.
 - Change only `series/latest`. Freeze only when the user says: copy to `series/v<N>`, add
   `case N` to `series.New`, raise `CurrentVersion`. Frozen: bug fixes only.
 - After changing packing or filters: `make dbfilter DBFILTER="<tick and candle files>"`.
+- After changing the C codecs, the import or the memory settings: `make importmem`.
 - `lib/go-series/internal/misa77/upstream` is misa77 0.9.0 as released: never edit or update it
   (its format changes between versions); build changes go into the files around it.
 - `lib/go-series` is published (pkg.go.dev): every package and every exported name gets a doc

@@ -518,6 +518,22 @@ unpacking speed of every level on real ticks and candles: `lib/go-series/README.
 Unpacking hardly depends on the level, packing does. The default codec and the default level of
 every codec: `pkg/defaults/defaults.json` (see "Defaults").
 
+### Memory of the C codecs
+
+misa77 (C++, cgo) takes its working memory from malloc on every call: a few MB to unpack a page,
+tens of MB to pack one. It frees all of it, but glibc gives every thread its own arena (up to 8
+per core) and, after the first big free, raises its trim threshold to 64 MiB, the size of an
+arena heap: each arena then keeps up to 64 MiB for good. With 20 cores that was about 10 GiB of
+anonymous memory (`RssAnon`) after the charts had read their databases.
+
+- `pkg/app/malloc_linux.go` sets malloc before the program starts (a C constructor): at most 4
+  arenas, a fixed mmap threshold of 32 MiB and a trim threshold of 16 MiB. The buffer of an
+  unpacking stays in its arena and is used again; a bigger free goes back to the system.
+- `app.ReleaseMemory` (Go `FreeOSMemory` and `malloc_trim`) runs when an import, a download or a
+  benchmark ends: the pages packed at once leave free chunks between used ones.
+- Windows has no glibc: only the Go part of `ReleaseMemory` runs there.
+- `make importmem` (`docs/stands.md`) prints the memory of an import and of parallel reads.
+
 ## Import of MetaBox databases
 
 The dialog `Import Test Data` reads databases of the program itself: the data folder of another

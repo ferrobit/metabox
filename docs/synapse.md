@@ -341,8 +341,11 @@ waves fade and which line to add back. `Fourier` tells its trend the same way.
     the rotation of a wave goes by one product a step.
   - The waves of `Wavelet` (`Cycles` above 0, also through a `Filter`): a fading wave knows the
     price at the last point only, so every new spectrum gives one point at the time of the
-    last point of `In`; the points older than the first one of `In` leave, the room grows
-    with `In`. The value is a fading line of the trend plus the waves weighed by weights
+    last point of `In`; the points stay for the stretch of the waves (the longest period, or
+    the span of `In` when it is longer), so the curve covers the same window as the lane of
+    the spectrum on the chart (`wavelet-filter.msh`: 10 min, though its History keeps 1 min).
+    The room grows with `In` and doubles when the stretch holds more points (at most 2^20).
+    The value is a fading line of the trend plus the waves weighed by weights
     solved once for the periods, see Restored curve. The trend tells how the wavelet took
     its trend out (`mean`, else a line). With `Detail` and no filter the point is the price
     itself. Filtered waves give the filtered price at the last point; with `Conf.Delay` on,
@@ -387,7 +390,9 @@ The group Chart draws on the chart of the robot; its blocks have no outputs exce
 - `chart.Curve`: `[]Point` in, a whole line of the moment (`robot.Curve`):
   `Conf.Points` values (512) evenly in time over the series, each the price of the last point
   not later. Over the prices at their times, or in the linked pane across its whole width (the
-  curves of a pane lie by their times from the earliest start to the latest end). In a pane
+  curves of a pane lie by their times from the earliest start to the latest end). Over the
+  prices a curve is a restored price: a solid line over the price with a wide pale stroke under
+  it, in a color of the palette that is not near the colors of the price. In a pane
   with a spectrum the curves are fitted together to the height of the pane (the legend tells
   the prices), as Minimax draws its window; without one the pane is in prices with the times
   under it. Drawn again when the series changed.

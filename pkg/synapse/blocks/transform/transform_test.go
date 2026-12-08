@@ -1036,6 +1036,31 @@ func TestRestore_Run(t *testing.T) {
 	}
 }
 
+func TestRestore_Stretch(t *testing.T) {
+	point := synapse.Point{}
+	history := makeHistory(t, &point, 60000000)
+	wavelet := makeWavelet(t, &history.Out.Out, 0, 1000000, 600000000, 8, TrendFit)
+	restore := makeRestore(t, &wavelet.Out.Out, &history.Out.Out, TrendAuto, true)
+	restore.Conf.Delay = false
+	capacity := restore.Out.Out.Capacity()
+	for index := range uint64(2880) {
+		point = makePoint(index*250000, sine(index*250000))
+		require.NoError(t, history.Run())
+		require.NoError(t, wavelet.Run())
+		require.NoError(t, restore.Run())
+	}
+	output, now := &restore.Out.Out, history.Out.Out.Last().Time.Microsecond()
+	require.Equal(t, uint64(600000000), restore.reach)
+	require.Equal(t, now, output.Last().Time.Microsecond())
+	require.Equal(t, now-restore.reach, output.Get(0).Time.Microsecond())
+	require.Equal(t, 2401, output.Length())
+	require.Equal(t, 4096, output.Capacity())
+	require.Less(t, capacity, output.Capacity())
+	require.Less(t, history.Out.Out.Length(), 300)
+	restore.Free()
+	require.Zero(t, restore.reach)
+}
+
 func TestTrend_MarshalText(t *testing.T) {
 	{
 		data, err := json.Marshal(struct{ Trend Trend }{TrendFit})

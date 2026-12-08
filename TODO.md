@@ -6,6 +6,50 @@ The running plan of the current work: every request and every remark found
 on the way goes here first. Done items stay until the next commit, then
 move to the sections below.
 
+### Now: the price restored from wavelets over the window of the wavelet (2026-12-08)
+
+Asked (2026-12-08 06:05 UTC): the restored price of the scheme wavelet, filter, inverse
+transform must lie on the main chart over the window the wavelet is shown for (the lane of its
+pane), and stand out: thicker, dashed or dotted, whatever reads best.
+
+- [x] Cause: `Restore` of wavelet waves kept its points only for the span of `In`: in
+      `wavelet-filter.msh` the History keeps 1 min, the lane of the pane Waves is 10 min (the
+      longest wave), so the curve was a short piece at the right edge. And the curve over the
+      prices was a thin dashed line under the price, in the color of the ask (#ff8a65 against
+      #f48771): it was not seen at all.
+- [x] `Restore.follow` keeps the points for the longest wave too (`reach`), the room doubles
+      while its oldest point is needed (at most 2^20). Tests `TestRestore_Stretch` and the
+      sample check in `TestParseScheme_Samples` (curve and spectrum both 600 000 ms; 60 000
+      before the change).
+- [x] Look: 5 variants shot (thin dashed, thick, dashed, dotted, line with a pale stroke under
+      it); built the last one: solid 2 px over the price, stroke 9 px under it. The color moves
+      on from the colors of the bid, the ask and the middle (`elementColor`). Rule in
+      `docs/ui-guidelines.md`.
+- [x] Stand: mock robot `wavelet-filter`, scenes `chart-test-wavelet-overlay` (`-light`,
+      `-linked`), check `curveOverLane` (the curve lies over the lane of the pane within a pixel,
+      in the look of a restored price). Full stand: 518 scenes, `keys-debug` failed once (known,
+      passes alone).
+- [ ] Not checked: the real program with live ticks on the computer of the user; a scheme of the
+      user saved before 2026-12-03 still draws its restored price in the pane (the old sample
+      linked the Curve to the Pane).
+
+### Now: memory that the program does not give back (2026-12-08)
+
+Asked (2026-12-08 05:52 UTC): after an import of several files MetaBox holds 18.5 GB and keeps
+it; 10 GB right after the start with many databases, 98 MB without them; it can kill the system.
+
+- [x] Cause: `RssAnon` 10.3 GB, `RssFile` 22 MB (not the mapped files). misa77 takes its working
+      memory from malloc on every call and frees it; glibc keeps up to 64 MiB in each of up to
+      8 arenas per core (160 with 20 cores) once its trim threshold has grown to 64 MiB.
+- [x] `pkg/app/malloc_linux.go`: 4 arenas, mmap threshold 32 MiB, trim threshold 16 MiB, set by a
+      C constructor; `app.ReleaseMemory` when an import, a download or a benchmark ends.
+- [x] Stand `scripts/stands/importmem`, `make importmem`: 2 imports of 6 million ticks and 100
+      readers, 20 threads: 504 MB anonymous after the imports before, 16 MB after; 433 MB after
+      the databases are closed before, 17 MB after; reading speed the same.
+- [ ] The catalog keeps every database opened for reading until the program ends, about 60 MB
+      of pages of Go each after a full read: close the idle ones (needs a count of readers).
+- [ ] Not checked: the real program on the computer of the user.
+
 ### Now: an error under the pointer of a chart (2026-12-07)
 
 Asked (2026-12-07 08:40 UTC): "Window error: TypeError: Cannot read properties of undefined

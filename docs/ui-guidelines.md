@@ -379,6 +379,13 @@ One chart is one price plot with linked panes below it. The code is `ChartStudy`
   height under a spectrum, in prices with the times at the bottom without one). An element that is
   off keeps its color, the series of a part is named by the part (`<id>/<index>/<name>`), so a part
   that takes another's place does not keep its area.
+- **A restored price over the prices** (a curve of a robot without a pane, `robotLines`) must not
+  be taken for the price: a solid line of 2 px over the price (`RESTORED_STYLE`, z 5) on a pale
+  stroke of 9 px under it (`RESTORED_HALO`), no other line has that look. Its color is the color
+  of its element moved on while it is within 30 degrees of hue of the bid, the ask or the middle
+  (`elementColor`, `colorsNear`): the bid and the ask are colors of the palette too. The swatch of
+  the element takes the same color. Dashed and dotted lines broke up over a dense price (shots of
+  2026-12-08).
 - **Stretches.** A pane of a robot that is a still picture is made from a stretch of the prices,
   and a History of a scheme keeps one: the chart shows which (`Study.stretchRows`, the series
   `stretches`). Each is a lane at the foot of the prices, above the rows of the cursors: a stripe

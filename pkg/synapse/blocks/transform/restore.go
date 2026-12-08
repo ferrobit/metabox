@@ -13,8 +13,8 @@ import (
 	"orion.io/tools/metabox/pkg/synapse"
 )
 
-// NOTE: Restore draws the price back from its waves. The waves of a window (Fourier, the Cycles
-// of ArrayInfo 0) give the price of that window: Points values (auto: as many as In is expected to
+// NOTE: Restore draws the price back from its waves. The waves of a window (Fourier, the Cycles of
+// ArrayInfo 0) give the price of that window: Points values (auto: as many as In is expected to
 // hold, at most 4096) evenly in time from the first point of In to the last one, the waves plus the
 // line of the trend of the points (Trend: auto takes the one the transform removed, as its waves
 // tell; none without Line). A wave stands for the stretch of frequencies about it, so the waves of
@@ -23,15 +23,17 @@ import (
 // curve is the price less only what the filters took. In are the points the waves were computed
 // from: the phase of a wave is taken at the last of them. The waves of fading wavelets (Wavelet,
 // Cycles above 0) know the price at the last point only: every new spectrum gives a point, the
-// points of the span of In stay and the room grows with In. The waves and a fading line of the
-// trend give the price back by weights solved by least squares once for the periods of the waves
-// (Trend mean or a line, as the wavelet removed it): (2 * waves)^3 / 6 steps, once. Filtered waves
-// of wavelets are taken before the filters with the gains of the filters (ArrayInfo): the weights
-// give the filtered price at the last point. A filter that shifts no phase needs the price after
-// the time it gives: with Delay the weights give it Lag seconds before the last point and the
-// point stands at that time; Lag "auto" is the time the filter looks ahead (99% of the energy of
-// its response), 17s for a lowpass of 1m of order 2, 0 without filters. The weights are solved
-// again when the gains change: 5 ms for 162 waves.
+// points of the stretch of the waves stay (the longest period, the span of In when it is longer),
+// so that the curve covers the window the spectrum of the waves shows on the chart; the room grows
+// with In and doubles when the stretch holds more points, up to restoreLimit. The waves and a
+// fading line of the trend give the price back by weights solved by least squares once for the
+// periods of the waves (Trend mean or a line, as the wavelet removed it): (2 * waves)^3 / 6 steps,
+// once. Filtered waves of wavelets are taken before the filters with the gains of the filters
+// (ArrayInfo): the weights give the filtered price at the last point. A filter that shifts no phase
+// needs the price after the time it gives: with Delay the weights give it Lag seconds before the
+// last point and the point stands at that time; Lag "auto" is the time the filter looks ahead (99%
+// of the energy of its response), 17s for a lowpass of 1m of order 2, 0 without filters. The
+// weights are solved again when the gains change: 5 ms for 162 waves.
 type Restore struct {
 	Conf struct {
 		Points synapse.AutoCount `min:"2" max:"4096"`
@@ -59,11 +61,15 @@ type Restore struct {
 	floor   float64
 	share   float64
 	lag     float64
+	reach   uint64
 	waves   uint64
 	points  uint64
 	gains   uint64
 	aimed   bool
 }
+
+// NOTE: restoreLimit is the most points the curve of wavelets keeps: the oldest ones leave past it.
+const restoreLimit = 1 << 20
 
 type restoreTerm struct {
 	value complex128
@@ -185,7 +191,7 @@ func (self *Restore) Free() {
 	self.factor, self.nodes, self.line, self.cycles = nil, nil, restoreLine{}, 0
 	self.removed = TrendEnds
 	self.floor, self.share, self.lag, self.aimed = 0, 0, 0, false
-	self.waves, self.points, self.gains = 0, 0, 0
+	self.reach, self.waves, self.points, self.gains = 0, 0, 0, 0
 }
 
 // NOTE: trend is the line the transform removed: the mean of the price held between the points,
@@ -249,7 +255,8 @@ func (self *Restore) prepare(span, step, floor float64) {
 
 // NOTE: follow gives the price of the waves of wavelets Lag seconds before the last point of In:
 // the weights are solved again for new periods and aimed again for new gains of the filters, the
-// line of the trend takes every new point, the points older than the first one of In leave.
+// line of the trend takes every new point, the points older than the first one of In and than the
+// longest wave leave. A full room doubles (an allocation, rare) while its oldest point stays.
 func (self *Restore) follow() error {
 	waves, input, output := self.In.Waves, self.In.In, &self.Out.Out
 	source, gains := waves, (*synapse.Array[synapse.Double])(nil)
@@ -289,11 +296,15 @@ func (self *Restore) follow() error {
 		value += real(self.weights[index] * source.Get(index).Value)
 	}
 	output.Reserve(input.Capacity())
-	edge, gone := first-min(lag, first), 0
+	edge, gone := min(first, now-min(self.reach, now)), 0
+	edge -= min(lag, edge)
 	for gone < output.Length() && output.Get(gone).Time.Microsecond() < edge {
 		gone++
 	}
 	if output.Drop(gone); output.Length() == 0 || output.Last().Time.Microsecond() < now-lag {
+		if output.Length() == output.Capacity() && output.Capacity() < restoreLimit {
+			output.Reserve(min(2*output.Capacity(), restoreLimit))
+		}
 		output.Push(synapse.Point{Time: quote.NewTime(now-lag, 0), Price: synapse.Double(value)})
 	}
 	return nil
@@ -329,9 +340,10 @@ func (self *Restore) known(waves *synapse.Array[synapse.Wave]) bool {
 func (self *Restore) solve(waves *synapse.Array[synapse.Wave]) error {
 	count := waves.Length()
 	self.periods, self.weights = self.periods[:0], make([]complex128, count)
-	self.factor, self.aimed = nil, false
+	self.factor, self.aimed, self.reach = nil, false, 0
 	for index := range count {
 		self.periods = append(self.periods, waves.Get(index).Period)
+		self.reach = max(self.reach, waves.Get(index).Period.Microsecond())
 	}
 	lowest, highest := self.bounds()
 	self.line, self.points = restoreLine{decay: 2 * lowest}, 0

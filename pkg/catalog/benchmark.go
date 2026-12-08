@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ferrobit/go-series"
+	"orion.io/tools/metabox/pkg/app"
 	"orion.io/tools/metabox/pkg/config"
 	"orion.io/tools/metabox/pkg/market/quote"
 	"orion.io/tools/metabox/pkg/market/synthetic"
@@ -150,6 +151,7 @@ func (self *benchmarkJob) Status() BenchmarkStatus {
 func (self *benchmarkJob) run(ctx context.Context, root string, database config.Database,
 	options series.BenchmarkOptions) {
 	settings, err := series.Benchmark(ctx, root, options, self.progress)
+	app.ReleaseMemory()
 	self.mutex.Lock()
 	defer self.mutex.Unlock()
 	self.status.Finished = time.Now().UTC()

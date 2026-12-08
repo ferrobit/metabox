@@ -196,6 +196,11 @@ udpcheck: mql5dll
 dbfilter:
 	@$(SAY) stream "Measure the database filters" $(GO) run ./scripts/stands/dbfilter $(DBFILTER)
 
+# NOTE: Memory of an import and of parallel reads (scripts/stands/importmem): synthetic ticks,
+# options in IMPORTMEM.
+importmem:
+	@$(SAY) stream "Measure the memory of an import" $(GO) run ./scripts/stands/importmem $(IMPORTMEM)
+
 # NOTE: lzbench (github.com/inikep/lzbench) measures the C codecs for scripts/stands/codecs: its
 # sources of LZBENCH_COMMIT are fetched into ../metabox-build/lzbench and built there once.
 lzbench:
@@ -338,5 +343,5 @@ vendor:
 
 .PHONY: all prepare metabox metabox.exe commit push run serve mql5 format ex5 mt5expert mt5run mt5 \
 	mql5dll prune dist lint \
-	test shots deskcheck udpcheck dbfilter lzbench codecs samples defaults textwidth \
+	test shots deskcheck udpcheck dbfilter importmem lzbench codecs samples defaults textwidth \
 	stress profile clean prerequisites sysconfig tidy vendor

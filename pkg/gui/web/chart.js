@@ -194,6 +194,15 @@ const STRETCH_TONE = 0.08;
 const STRETCH_LINK = 0.55;
 const SPECTRUM_SAME = 0.04;
 const SPECTRUM_FLOOR = -60;
+// NOTE: A price a robot restored over the prices (a curve, see robotLines) is told from the price by a wide pale
+// stroke of its color under the price and a solid line of its color over the price: it stays clear over a dense
+// price and over the lines of other robots, and the price stays seen through the stroke.
+const RESTORED_STYLE = { type: "solid", width: 2 };
+const RESTORED_HALO = { width: 9, opacity: 0.24, cap: "round", join: "round" };
+// NOTE: How far the color of a restored price keeps from the colors of the lines of the price: in degrees of hue,
+// for grays in RGB.
+const RESTORED_HUE = 30;
+const RESTORED_GRAY = 64;
 const WINDOW_EDGE = 0.08;
 const FILTER_FAMILIES = ["Bessel", "Butterworth", "Chebyshev"];
 const SPECTRUM_WINDOWS = ["Visible area", "M1", "M5", "M15", "M30", "H1", "H4", "D1", "W1", "MN1", "Custom"];
@@ -1020,10 +1029,47 @@ function robotLines(source, plots) {
   (plots.curves || []).forEach((curve, index) => {
     if (shown(curve.last.key)) {
       parts.push(line(curve.title, robotCurve(source, curve.last), { color: lines.length + index,
-        style: { type: "dashed", width: 1.25 } }));
+        style: RESTORED_STYLE, halo: RESTORED_HALO, over: true, apart: true }));
     }
   });
   return { parts, zones, marks };
+}
+
+// NOTE: The color of an element of a robot: the color of the robot moved on by the place of the element. An
+// element that must not be taken for the price (`apart`: a restored price over the prices) moves on while its color
+// is near the color of a line of the price: the bid and the ask of the palette are colors of the robots too.
+function elementColor(item, place, apart, colors) {
+  let index = item.color + place;
+  const near = (color) => [colors.bid, colors.ask, colors.mid].some((price) => colorsNear(color, price));
+  for (let step = 0; apart && step < STUDY_COLORS.length && near(STUDY_COLORS[index % STUDY_COLORS.length]);
+    step++) {
+    index++;
+  }
+  return STUDY_COLORS[index % STUDY_COLORS.length];
+}
+
+// NOTE: Two colors are near when their hues are less than RESTORED_HUE degrees apart, two grays (or a gray and a
+// color) when they are less than RESTORED_GRAY apart in RGB. A color that is not known is near none.
+function colorsNear(color, other) {
+  const [one, two] = [color, other].map((text) => {
+    const rgb = parseColor(text);
+    if (!rgb) {
+      return null;
+    }
+    const [red, green, blue] = rgb.map((value) => value / 255);
+    const high = Math.max(red, green, blue);
+    const chroma = high - Math.min(red, green, blue);
+    const sector = chroma === 0 ? 0 : high === red ? ((green - blue) / chroma + 6) % 6 :
+      high === green ? (blue - red) / chroma + 2 : (red - green) / chroma + 4;
+    return { rgb, hue: sector * 60, gray: chroma < 0.2 };
+  });
+  if (!one || !two) {
+    return false;
+  } else if (one.gray || two.gray) {
+    return Math.hypot(...one.rgb.map((value, channel) => value - two.rgb[channel])) < RESTORED_GRAY;
+  }
+  const turn = Math.abs(one.hue - two.hue);
+  return Math.min(turn, 360 - turn) < RESTORED_HUE;
 }
 
 // NOTE: A curve of a robot is a whole line for one moment: its values lie evenly in time over the `span`
@@ -2555,7 +2601,7 @@ class ChartStudy {
   }
 
   partColor(item, part, index, colors) {
-    return STUDY_COLORS[(item.color + (part.color || 0)) % STUDY_COLORS.length];
+    return elementColor(item, part.color || 0, !!part.apart, colors);
   }
 
   valueColor(item, part, index, colors) {
@@ -2672,9 +2718,14 @@ class ChartStudy {
         const split = splitDirection(source.x, part.values);
         list.push(lineOf(`${id}/up`, split.up, colors.up), lineOf(`${id}/down`, split.down, colors.down));
       } else {
-        list.push({ ...lineOf(id, packSeries(across(part), part.values), color, part.style),
+        // NOTE: A part with a halo has a wide pale stroke under the prices (z 3) and, `over`, its line over them.
+        const data = packSeries(across(part), part.values);
+        if (part.halo) {
+          list.push(lineOf(`${id}/halo`, data, color, part.halo));
+        }
+        list.push({ ...lineOf(id, data, color, part.style),
           ...(part.area ? { areaStyle: { color: alphaColor(color, 0.18), origin: "start" } } : {}),
-          ...(part.under ? { z: 2 } : {}) });
+          ...(part.under ? { z: 2 } : part.over ? { z: 5 } : {}) });
       }
     });
     if (result.labels) {
@@ -3660,7 +3711,7 @@ class ChartStudy {
     }
     if (item.guest && indicator.elements.length > 1) {
       const layers = iconButton("layers", `Elements of the ${item.placement === "pane" ? "pane" : "lines"}…`,
-        () => openElementsPopover(item, layers));
+        () => openElementsPopover(item, layers, colors));
       actions.append(layers);
     }
     actions.append(iconButton(item.hidden ? "eye-closed" : "eye", item.hidden ? "Show" : "Hide",
@@ -3964,7 +4015,7 @@ function openIndicatorPopover(study, id, anchor) {
 // NOTE: The elements of a robot in one place (see robotElements), each with a switch: what is off is not drawn and
 // keeps its color. The hint of a switch tells where the switch is kept: in the scheme of the robot or in this
 // browser.
-function openElementsPopover(item, anchor) {
+function openElementsPopover(item, anchor, colors) {
   const indicator = indicatorOf(item.key);
   const group = indicator.plots;
   const shown = robotFilter(group);
@@ -3986,7 +4037,7 @@ function openElementsPopover(item, anchor) {
         });
         row.dataset.key = entry.key;
         const swatch = element("span", "chart-swatch");
-        swatch.style.background = STUDY_COLORS[(item.color + index) % STUDY_COLORS.length];
+        swatch.style.background = elementColor(item, index, entry.kind === "curve" && !group.pane, colors);
         row.prepend(swatch);
         list.append(row);
       });

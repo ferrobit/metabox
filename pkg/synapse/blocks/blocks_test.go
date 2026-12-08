@@ -1324,6 +1324,16 @@ func TestParseScheme_Samples(t *testing.T) {
 		limits := map[bool][2]float64{false: {0.00035, 0.00017}, true: {0.00002, 0.00001}}[delay]
 		require.Less(t, worst, limits[0])
 		require.Less(t, math.Sqrt(sum/float64(count)), limits[1])
+		stretch := func(size int) float64 {
+			for index := len(picture.shapes) - 1; index >= 0; index-- {
+				if shape := picture.shapes[index]; len(shape) == size {
+					return shape[size-1]
+				}
+			}
+			return 0
+		}
+		require.Equal(t, 600000.0, stretch(4))
+		require.Equal(t, stretch(4), stretch(1))
 	}
 	for _, pass := range []string{`{"Period":"1m"}`, `{"Period":"0s"}`,
 		`{"Period":"0s","Detail":false}`} {
