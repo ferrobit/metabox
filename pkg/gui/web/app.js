@@ -3491,6 +3491,9 @@ const WEB_FROM_KEY = "metabox.web.from";
 const WEB_PARALLEL_KEY = "metabox.web.parallel";
 const WEB_THREADS_KEY = "metabox.web.threads";
 const WEB_STAGES = { listing: "Reading the list of archives of", downloading: "Waiting for", importing: "Importing" };
+const WEB_FILE_COLUMNS = ["", "", "web-file-number web-file-size", "web-file-number web-file-speed", "", ""];
+const WEB_FILE_STATES = { idle: "free", loading: "downloading", queued: "waits for import", importing: "importing",
+  imported: "imported", failed: "failed", missing: "no archive" };
 const web = { sources: [], folder: "", symbols: [], picked: new Set(), token: 0, loading: false };
 
 const DISK_STEPS = ["browse", "plan", "progress"];
@@ -4181,45 +4184,60 @@ function renderWebJob(status) {
     tile("Archives", `${info.finished} of ${info.archives}`, kept),
     tile("Downloaded", formatBytes(info.received), info.threads > 1 ? `${info.threads} threads` : "one thread"),
     tile("Speed", info.speed > 0 ? `${formatBytes(info.speed)}/s` : "—", "average"),
+    ...(running ? [tile("Queue", (info.queued || 0).toLocaleString(), "archives wait for import")] : []),
     ...recordTiles(status),
     ...(status.failed ? [tile("Failed", status.failed.toLocaleString(), "archives", "failed")] : []),
     ...(info.missing ? [tile("No archive", info.missing.toLocaleString(), "periods the site lists")] : []));
   const stage = WEB_STAGES[info.stage];
   byId("disk-current").textContent = stage ? `${stage} ${info.archive || info.symbol}` :
     status.error || (running ? "" : info.keep ? `The archives are in ${info.folder}.` : "");
-  renderWebFiles(running ? info.active || [] : []);
+  renderWebFiles(running ? info.active || [] : [], running ? info.slots || info.threads || 1 : 0);
 }
 
-// NOTE: As in pacman: a row for every archive that is downloaded now, in the order of the import;
-// a finished archive leaves the table, the next one comes at the bottom.
-function renderWebFiles(files) {
-  byId("web-files-wrap").hidden = files.length === 0;
+// NOTE: As in pacman, but the table does not shrink: a row for every archive that is downloaded at
+// once, in the order of the import. A downloaded archive keeps its row until the next archive
+// needs it: then the rows below move up and the new archive comes at the bottom.
+function renderWebFiles(files, slots) {
+  byId("web-files-wrap").hidden = slots === 0;
   const head = element("tr");
-  ["Archive", "Size", "Speed", "", ""].forEach((title, index) =>
-    head.append(element("th", index === 1 || index === 2 ? "web-file-number" : "", title)));
+  ["Archive", "State", "Size", "Speed", "", ""].forEach((title, index) =>
+    head.append(element("th", WEB_FILE_COLUMNS[index], title)));
   const top = element("thead");
   const body = element("tbody");
   for (const file of files) {
-    const percent = file.size > 0 ? Math.min(100, Math.floor(file.loaded * 100 / file.size)) : -1;
-    const bar = document.createElement("progress");
-    bar.max = 100;
-    if (percent < 0) {
-      bar.removeAttribute("value");
-    } else {
-      bar.value = percent;
-    }
-    const cell = element("td", "web-file-bar");
-    cell.append(bar);
-    const row = element("tr");
-    row.append(element("td", "column-symbol web-file-name", file.archive),
-      element("td", "web-file-number", file.size > 0 ? `${formatBytes(file.loaded)} of ${formatBytes(file.size)}` :
-        formatBytes(file.loaded)),
-      element("td", "web-file-number", file.speed > 0 ? `${formatBytes(file.speed)}/s` : ""), cell,
-      element("td", "web-file-number web-file-percent", percent < 0 ? "" : `${percent}%`));
-    body.append(row);
+    body.append(webFileRow(file));
+  }
+  for (let index = files.length; index < slots; index++) {
+    body.append(webFileRow(null));
   }
   top.append(head);
   byId("web-files").replaceChildren(top, body);
+}
+
+function webFileRow(file) {
+  const state = file ? file.state || "loading" : "idle";
+  const loading = state === "loading";
+  const done = state === "queued" || state === "importing" || state === "imported";
+  const percent = done ? 100 : loading ? (file.size > 0 ? Math.min(100, Math.floor(file.loaded * 100 / file.size)) :
+    -1) : 0;
+  const bar = document.createElement("progress");
+  bar.max = 100;
+  if (percent < 0) {
+    bar.removeAttribute("value");
+  } else {
+    bar.value = percent;
+  }
+  const cell = element("td", "web-file-bar");
+  cell.append(bar);
+  const size = !file ? "" : loading && file.size > 0 ? `${formatBytes(file.loaded)} of ${formatBytes(file.size)}` :
+    file.loaded > 0 ? formatBytes(file.loaded) : "";
+  const row = element("tr", `web-file-${state}`);
+  row.append(element("td", "column-symbol web-file-name", file ? file.archive : "—"),
+    element("td", "web-file-state", WEB_FILE_STATES[state] || state),
+    element("td", WEB_FILE_COLUMNS[2], size),
+    element("td", WEB_FILE_COLUMNS[3], file && file.speed > 0 ? `${formatBytes(file.speed)}/s` : ""), cell,
+    element("td", "web-file-number web-file-percent", file && percent >= 0 && (loading || done) ? `${percent}%` : ""));
+  return row;
 }
 
 async function stopDiskImport() {

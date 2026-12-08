@@ -16,6 +16,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 	"github.com/ferrobit/go-series"
+	"orion.io/tools/metabox/pkg/config"
 	imports "orion.io/tools/metabox/pkg/market/import"
 	"orion.io/tools/metabox/pkg/market/import/download"
 	"orion.io/tools/metabox/pkg/market/import/symbols"
@@ -37,15 +38,17 @@ type DownloadRequest struct {
 
 // NOTE: `Archives` counts the archives the job has to import, `Present` those that are in the
 // database already, `Reused` those that were taken from the folder without a download and
-// `Missing` the periods the source lists but has no archive for. `Active` lists the archives
-// that are downloaded at this moment in the order of the import; `Loaded` and `Size` are those of
-// `Archive`.
+// `Missing` the periods the source lists but has no archive for. `Active` holds a row for each of
+// the `Slots` archives that are downloaded at once, in the order of the import; `Queued` counts
+// the archives that wait for the import. `Loaded` and `Size` are those of `Archive`.
 type DownloadStatus struct {
 	Source   string         `json:"source"`
 	Folder   string         `json:"folder"`
 	Keep     bool           `json:"keep"`
 	Threads  int            `json:"threads"`
+	Slots    int            `json:"slots"`
 	Active   []DownloadFile `json:"active"`
+	Queued   int            `json:"queued"`
 	Stage    string         `json:"stage"`
 	Symbol   string         `json:"symbol"`
 	Archive  string         `json:"archive"`
@@ -63,10 +66,12 @@ type DownloadStatus struct {
 	since    time.Time
 }
 
-// NOTE: One archive that is downloaded now; `Size` is 0 while the site has not told it.
+// NOTE: One archive of the table of downloads; `Size` is 0 while the site has not told it. `State`
+// is one of the `File*` names: a downloaded archive keeps its row until another one needs it.
 type DownloadFile struct {
 	Symbol  string `json:"symbol"`
 	Archive string `json:"archive"`
+	State   string `json:"state"`
 	Loaded  int64  `json:"loaded"`
 	Size    int64  `json:"size"`
 	Speed   int64  `json:"speed"`
@@ -109,6 +114,7 @@ type downloadRun struct {
 	folder  string
 	started time.Time
 	missing map[string]bool
+	queue   int
 }
 
 // NOTE: What the download of one archive has left: the path of the file and whether it is a new
@@ -132,6 +138,12 @@ const (
 	StageListing       = "listing"
 	StageDownloading   = "downloading"
 	StageImporting     = "importing"
+	FileLoading        = "loading"
+	FileQueued         = "queued"
+	FileImporting      = "importing"
+	FileImported       = "imported"
+	FileFailed         = "failed"
+	FileMissing        = "missing"
 	PartSuffix         = ".part"
 	MissingName        = "missing.txt"
 	DownloadsName      = "downloads.toml"
@@ -233,11 +245,12 @@ func (self *Catalog) internalStartDownload(request DownloadRequest, source downl
 		Started: time.Now().UTC()}}
 	self.jobs[job.status.ID] = job
 	run := &downloadRun{source: source, request: request, folder: folder, started: time.Now(),
-		missing: make(map[string]bool),
+		missing: make(map[string]bool), queue: config.DefaultDownloadQueue(),
 		run: &importRun{catalog: self, job: job, kind: request.Kind, provider: provider,
 			auto: true, started: time.Now(), targets: make(map[string]string),
 			factory: factory, dictionary: dictionary, tasks: map[string]importTask{},
 			database: self.settings, ring: makeImportRing(), acceptFunc: acceptQuotes}}
+	job.status.Download.Slots, _ = run.threads()
 	self.running.Add(1)
 	go func() {
 		defer self.running.Done()
@@ -373,52 +386,111 @@ func (self *Job) progress(archive string) download.ProgressFunc {
 	}
 }
 
-// NOTE: The archives that are downloaded stay in the order of the import, whichever thread
-// started first.
+// NOTE: The table of downloads does not shrink: a new archive takes the row of the first archive
+// that is downloaded already, the rows below it move up and the new one comes at the bottom. The
+// rows stay in the order of the import, whichever thread started first.
 func (self *Job) addFetch(archive download.Archive, order int) {
 	now := time.Now()
 	self.mutex.Lock()
 	defer self.mutex.Unlock()
 	status := self.status.Download
-	if len(status.Active) == 0 {
+	if status.loading() == 0 {
 		status.since = now
+	}
+	if len(status.Active) >= status.Slots {
+		if index := slices.IndexFunc(status.Active, func(item DownloadFile) bool {
+			return item.State != FileLoading
+		}); index >= 0 {
+			status.Active = slices.Delete(status.Active, index, index+1)
+		}
 	}
 	place, _ := slices.BinarySearchFunc(status.Active, order, func(item DownloadFile,
 		order int) int {
 		return item.order - order
 	})
 	status.Active = slices.Insert(status.Active, place, DownloadFile{Symbol: archive.Symbol,
-		Archive: archive.Name, order: order, started: now})
+		Archive: archive.Name, State: FileLoading, order: order, started: now})
 }
 
-func (self *Job) dropFetch(archive download.Archive) {
+// NOTE: A downloaded archive keeps the average speed of its download.
+func (self *Job) dropFetch(archive download.Archive, err error) {
 	now := time.Now()
 	self.mutex.Lock()
 	defer self.mutex.Unlock()
 	status := self.status.Download
-	status.Active = slices.DeleteFunc(status.Active, func(item DownloadFile) bool {
-		return item.Archive == archive.Name
-	})
-	if len(status.Active) == 0 {
+	for index := range status.Active {
+		item := &status.Active[index]
+		if item.Archive != archive.Name {
+			continue
+		} else if err == nil {
+			item.State, item.Size = FileQueued, item.Loaded
+		} else if errors.Is(err, download.ErrNoArchive) {
+			item.State = FileMissing
+		} else {
+			item.State = FileFailed
+		}
+		if now.After(item.started) {
+			item.Speed = int64(float64(item.Loaded) / now.Sub(item.started).Seconds())
+		}
+	}
+	if status.loading() == 0 {
 		status.busy += now.Sub(status.since)
 	}
+}
+
+func (self *Job) fileState(archive download.Archive, state string) {
+	self.mutex.Lock()
+	defer self.mutex.Unlock()
+	for index := range self.status.Download.Active {
+		if item := &self.status.Download.Active[index]; item.Archive == archive.Name {
+			item.State = state
+		}
+	}
+}
+
+func (self *Job) queued(count int) {
+	self.mutex.Lock()
+	defer self.mutex.Unlock()
+	self.status.Download.Queued += count
+}
+
+// NOTE: The table of downloads is empty when the job is over.
+func (self *Job) endFetch() {
+	now := time.Now()
+	self.mutex.Lock()
+	defer self.mutex.Unlock()
+	status := self.status.Download
+	if status.loading() > 0 {
+		status.busy += now.Sub(status.since)
+	}
+	status.Active, status.Queued = []DownloadFile{}, 0
 }
 
 // NOTE: The average speed counts only the time when at least one archive was downloaded: the
 // listing of the site and the import of the last archive do not lower it.
 func (self *DownloadStatus) measure(now time.Time) {
 	busy := self.busy
-	if len(self.Active) > 0 {
+	if self.loading() > 0 {
 		busy += now.Sub(self.since)
 	}
 	if busy > 0 {
 		self.Speed = int64(float64(self.Received) / busy.Seconds())
 	}
 	for index := range self.Active {
-		if item := &self.Active[index]; now.After(item.started) {
+		if item := &self.Active[index]; item.State == FileLoading && now.After(item.started) {
 			item.Speed = int64(float64(item.Loaded) / now.Sub(item.started).Seconds())
 		}
 	}
+}
+
+func (self *DownloadStatus) loading() int {
+	result := 0
+	for _, item := range self.Active {
+		if item.State == FileLoading {
+			result++
+		}
+	}
+	return result
 }
 
 func (self *Job) archived(fetched, reused int) {
@@ -432,6 +504,7 @@ func (self *Job) archived(fetched, reused int) {
 func (self *downloadRun) start(ctx context.Context) {
 	err := self.internalStart(ctx)
 	self.run.closePipe()
+	self.run.job.endFetch()
 	self.run.job.stage("", "", "")
 	self.run.job.end(err)
 }
@@ -459,16 +532,16 @@ func (self *downloadRun) internalStart(ctx context.Context) error {
 }
 
 // NOTE: Up to `archives` archives are downloaded at once, ahead of the import, and the import
-// takes them one by one in the order of the list: by symbol, then by date. An archive keeps its
-// place until its import is over, so one thread downloads an archive, imports it and only then
-// downloads the next one.
+// takes them one by one in the order of the list: by symbol, then by date. A thread does not wait
+// for the import: it takes the next archive while fewer than `queue` downloaded archives wait for
+// their turn, so the downloaded archives never take more of the disk than that.
 func (self *downloadRun) process(ctx context.Context, items []download.Archive) error {
 	archives, _ := self.threads()
 	results := make([]chan fetchResult, len(items))
 	for index := range results {
 		results[index] = make(chan fetchResult, 1)
 	}
-	places, next := make(chan struct{}, archives), atomic.Int64{}
+	places, next := make(chan struct{}, archives+self.queue), atomic.Int64{}
 	fetchCtx, cancel := context.WithCancel(ctx)
 	var group sync.WaitGroup
 	defer func() {
@@ -497,6 +570,9 @@ func (self *downloadRun) process(ctx context.Context, items []download.Archive) 
 				var result fetchResult
 				result.path, result.fetched, result.err = self.obtain(fetchCtx, items[index],
 					index)
+				if result.err == nil {
+					self.run.job.queued(1)
+				}
 				results[index] <- result
 			}
 		})
@@ -509,7 +585,10 @@ func (self *downloadRun) process(ctx context.Context, items []download.Archive) 
 		result, err := self.wait(ctx, archive, results[index])
 		if err != nil {
 			return err
-		} else if errors.Is(result.err, download.ErrNoArchive) {
+		} else if result.err == nil {
+			self.run.job.queued(-1)
+		}
+		if errors.Is(result.err, download.ErrNoArchive) {
 			self.run.job.absent()
 			self.remember(archive)
 			continue
@@ -573,6 +652,7 @@ func (self *downloadRun) discard(result fetchResult) {
 func (self *downloadRun) take(ctx context.Context, archive download.Archive,
 	result fetchResult) error {
 	self.run.job.stage(StageImporting, archive.Symbol, archive.Name)
+	self.run.job.fileState(archive, FileImporting)
 	self.run.symbol = archive.Symbol
 	failures, records := self.run.job.failures()
 	err := self.run.walk(ctx, result.path)
@@ -593,6 +673,11 @@ func (self *downloadRun) take(ctx context.Context, archive download.Archive,
 		if err = self.mark(archive, moment, made, count-records); err != nil {
 			self.run.job.fail(archive.Name, err)
 		}
+	}
+	if err != nil {
+		self.run.job.fileState(archive, FileFailed)
+	} else {
+		self.run.job.fileState(archive, FileImported)
 	}
 	if result.fetched {
 		self.run.job.archived(1, 0)
@@ -780,10 +865,18 @@ func (self *downloadRun) obtain(ctx context.Context, archive download.Archive,
 		return "", false, fmt.Errorf("failed to remove file '%v': %w", path, err)
 	}
 	self.run.job.addFetch(archive, order)
-	defer self.run.job.dropFetch(archive)
+	err := self.save(ctx, archive, path, part)
+	if self.run.job.dropFetch(archive, err); err != nil {
+		return "", false, err
+	}
+	return path, true, nil
+}
+
+func (self *downloadRun) save(ctx context.Context, archive download.Archive, path,
+	part string) error {
 	file, err := os.Create(part)
 	if err != nil {
-		return "", false, fmt.Errorf("failed to create file '%v': %w", part, err)
+		return fmt.Errorf("failed to create file '%v': %w", part, err)
 	}
 	err = self.fetch(ctx, archive, file)
 	if closeErr := file.Close(); err == nil && closeErr != nil {
@@ -793,13 +886,13 @@ func (self *downloadRun) obtain(ctx context.Context, archive download.Archive,
 		if err = download.CheckZip(part); err != nil {
 			err = fmt.Errorf("downloaded archive is broken: %w", err)
 		} else if err = os.Rename(part, path); err == nil {
-			return path, true, nil
+			return nil
 		} else {
 			err = fmt.Errorf("failed to rename file '%v': %w", part, err)
 		}
 	}
 	_ = os.Remove(part)
-	return "", false, err
+	return err
 }
 
 func (self *downloadRun) fetch(ctx context.Context, archive download.Archive,

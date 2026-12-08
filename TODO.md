@@ -57,7 +57,15 @@ a table of the downloads as in pacman; the average speed. 06:56: this goes befor
 - [x] Tests: `TestStartDownload_Threads` (the order of `active` was the order of the start, so
       the test failed now and then); stand scenes `dialog-web-serial`, `dialog-web-threads`,
       `dialog-web-parts`; 26 scenes of the dialog, 0 problems.
+- [x] 07:13-07:14 UTC: the table keeps a row for every thread (free rows too) and does not
+      shrink: a downloaded archive keeps its row until the next one needs it, the rows below
+      move up, the new one comes at the bottom; the state of every archive (downloading, waits
+      for import, importing, imported, failed, no archive). With 8 threads only 3 downloaded:
+      a downloaded archive held its thread until its import was over, and the import is slower.
+      Now a thread takes the next archive at once while fewer than `downloadQueue` (64) wait
+      for the import; tile Queue. Test `TestStartDownload_Queue`.
 - [ ] Not checked: a real download on the computer of the user.
+- [ ] Offer: import of different symbols at once (each symbol has its own database).
 
 ### Now: memory that the program does not give back (2026-12-08)
 

@@ -428,12 +428,15 @@ pairs itself; a month without a file (status 404) is a period without an archive
 Parallel download: the request names the number of threads, 1 to 16 (`import.threads` of
 `defaults.json`, 8; `Parallel download` off sends 1). A site with one file per archive gets as
 many archives downloaded at once, ahead of the import. The import takes them one by one in the
-order of the list, by symbol and then by date, so a database is written in date order. An
-archive keeps its thread until its import is over, so no more than that many archives lie on the
-disk. A site that builds an archive from many files (`download.PartsSource`, Dukascopy) gets all
-threads for the files of one archive. The status of the job lists the archives that are
-downloaded now (`active`: archive, bytes, size, speed) in the order of the import, and the
-average speed over the time when anything was downloaded.
+order of the list, by symbol and then by date, so a database is written in date order. A thread
+does not wait for the import: it takes the next archive while fewer than `downloadQueue` of
+`defaults.json` (64) downloaded archives wait for it, so the disk holds no more than that. A site
+that builds an archive from many files (`download.PartsSource`, Dukascopy) gets all threads for
+the files of one archive. The status of the job has a row for each archive downloaded at once
+(`slots`; `active`: archive, state, bytes, size, speed) in the order of the import. A downloaded
+archive keeps its row (state `queued`, `importing`, `imported`, `failed` or `missing`) until the
+next archive needs it, so the table of the dialog never shrinks. `queued` counts the archives
+that wait for the import; the average speed counts the time when anything was downloaded.
 
 Rules of an update:
 

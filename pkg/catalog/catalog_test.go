@@ -1790,6 +1790,40 @@ func TestStartDownload_Partial(t *testing.T) {
 	}
 }
 
+func TestStartDownload_Queue(t *testing.T) {
+	root, folder := t.TempDir(), t.TempDir()
+	catalog := NewCatalog(root)
+	defer catalog.Free()
+	source := makeStubSource()
+	source.reset("EURUSD", 201201, 201202, 201203, 201204, 201205, 201206, 201207, 201208)
+	first := "STUB_EURUSD_ticks_201201.zip"
+	source.delays = map[string]time.Duration{first: 500 * time.Millisecond}
+	dictionary, err := symbols.Defaults()
+	require.NoError(t, err)
+	catalog.SetDictionary(dictionary)
+	request := DownloadRequest{Kind: KindTest, Data: quote.DataTicks, Symbols: []string{"EURUSD"},
+		Folder: folder, Threads: 2}
+	status, err := catalog.StartDownload(request, source, providers.NewFactory(), dictionary)
+	require.NoError(t, err)
+	require.Equal(t, 2, status.Download.Slots)
+	require.Eventually(t, func() bool {
+		status, err = catalog.JobStatus(status.ID)
+		require.NoError(t, err)
+		return status.Download.Queued == 7
+	}, 10*time.Second, time.Millisecond)
+	require.Len(t, status.Download.Active, 2)
+	require.Equal(t, first, status.Download.Active[0].Archive)
+	require.Equal(t, FileLoading, status.Download.Active[0].State)
+	require.Equal(t, "STUB_EURUSD_ticks_201208.zip", status.Download.Active[1].Archive)
+	require.Equal(t, FileQueued, status.Download.Active[1].State)
+	status = waitJob(t, catalog, status.ID)
+	require.Equal(t, JobDone, status.State)
+	require.Equal(t, 8, status.Download.Fetched)
+	require.Empty(t, status.Download.Active)
+	require.Zero(t, status.Download.Queued)
+	require.LessOrEqual(t, source.peak, 2)
+}
+
 func TestStartDownload_Threads(t *testing.T) {
 	root, folder := t.TempDir(), t.TempDir()
 	catalog := NewCatalog(root)
@@ -1823,6 +1857,8 @@ func TestStartDownload_Threads(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, "GBPUSD", status.Download.Active[0].Symbol)
 		require.Equal(t, name("GBPUSD", 201201), status.Download.Active[0].Archive)
+		require.Equal(t, FileLoading, status.Download.Active[0].State)
+		require.Equal(t, 4, status.Download.Slots)
 		status = waitJob(t, catalog, status.ID)
 		require.Equal(t, JobDone, status.State)
 		require.Zero(t, status.Failed)

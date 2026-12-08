@@ -1252,9 +1252,14 @@ dialog input[type="file"]::file-selector-button {
   display: none;
 }
 
+/* The dialog grows with the table of downloads, up to the height of the window. */
+#disk-dialog:has(#web-files-wrap:not([hidden])) .dialog-body,
+#disk-progress:has(#web-files-wrap:not([hidden])) {
+  flex-basis: auto;
+}
+
 .web-files-wrap {
   flex: 0 0 auto;
-  max-height: 220px;
 }
 
 .web-files .web-file-name {
@@ -1286,6 +1291,38 @@ dialog input[type="file"]::file-selector-button {
 
 .web-files .web-file-percent {
   width: 4ch;
+}
+
+.web-files .web-file-state {
+  width: 16ch;
+  white-space: nowrap;
+}
+
+.web-files .web-file-size {
+  width: 18ch;
+}
+
+.web-files .web-file-speed {
+  width: 12ch;
+}
+
+.web-files .web-file-idle td,
+.web-files .web-file-queued td,
+.web-files .web-file-imported td,
+.web-files .web-file-missing td {
+  color: var(--text-secondary);
+}
+
+.web-files .web-file-idle progress {
+  opacity: 0.35;
+}
+
+.web-files .web-file-importing .web-file-state {
+  color: var(--mb-accent);
+}
+
+.web-files .web-file-failed .web-file-state {
+  color: var(--error-color);
 }
 
 .web-parallel {
