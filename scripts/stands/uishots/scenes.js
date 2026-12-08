@@ -301,8 +301,9 @@ const served = (page) => page.waitForFunction(() => desk.model.terminals.some((i
   desk.model.instances.some((item) => item.remote));
 const emulated = (page) => page.waitForFunction(() => desk.model.terminals.some((item) => item.remote) &&
   desk.model.instances.some((item) => item.remote));
-// NOTE: The list of robots of the open dialog must have these groups (none: a plain list); it is then shown
-// open as a list box, as a picture of a native drop-down list cannot be taken.
+// NOTE: The list of robots of the open dialog must have these groups (none: a plain list), My Schemes aside: the
+// stand does not know the schemes of the user. The list is then shown open as a list box, as a picture of a
+// native drop-down list cannot be taken.
 const robotGroups = (labels) => async (page) => {
   const found = await page.evaluate(() => {
     const select = [...document.querySelectorAll('dialog[open] select')].find((item) =>
@@ -314,8 +315,9 @@ const robotGroups = (labels) => async (page) => {
       server: [...group.children].every((option) => desk.robot(option.value).server) })),
     plain: [...select.children].every((item) => item.tagName === 'OPTION') };
   });
-  const wanted = labels.map((label, index) => ({ label, server: index === 0 }));
-  if (labels.length === 0 ? !found.plain : JSON.stringify(found.groups) !== JSON.stringify(wanted)) {
+  const wanted = labels.map((label) => ({ label, server: !label.startsWith('Demo') }));
+  const groups = found.groups.filter((group) => group.label !== 'My Schemes');
+  if (labels.length === 0 ? !found.plain : JSON.stringify(groups) !== JSON.stringify(wanted)) {
     throw new Error(`the list of robots must have the groups ${JSON.stringify(wanted)}: ${JSON.stringify(found)}`);
   }
 };
@@ -2453,13 +2455,13 @@ const scenes = [
   { group: 'Dialogs', name: 'dialog-attach', title: 'Attach a robot to a symbol', run: (page) =>
     page.evaluate(() => openAttachDialog({ robot: 'grid-master', terminal: 'mt5-main', symbol: 'XAUUSD' })) },
   { group: 'Dialogs', name: 'dialog-attach-groups', size: TALL,
-    title: 'Attach Robot: the robots of the server and the sample robots of the demo are two groups of the list',
+    title: 'Attach Robot: robots, schemes and the sample robots of the demo in groups, names in alphabetical order',
     run: steps((page) => page.evaluate(() => openAttachDialog({ robot: 'standard:minimax', terminal: 'mt5-main',
-      symbol: 'EURUSD' })), robotGroups(['Robots of the server', 'Demo: sample robots'])) },
+      symbol: 'EURUSD' })), robotGroups(['Robots', 'Standard Schemes', 'Test Schemes', 'Demo: sample robots'])) },
   { group: 'Dialogs', name: 'dialog-attach-no-demo', size: TALL,
-    title: 'Attach Robot with the demo off: only the robots of the server, no groups',
+    title: 'Attach Robot with the demo off: only the robots of the server, in their groups',
     storage: NO_DEMO, mock: EMULATOR, run: steps(emulated, (page) => page.evaluate(() =>
-      openAttachDialog({ robot: 'standard:minimax' })), robotGroups([])) },
+      openAttachDialog({ robot: 'standard:minimax' })), robotGroups(['Robots', 'Standard Schemes', 'Test Schemes'])) },
   { group: 'Dialogs', name: 'dialog-robot-inputs', size: TALL,
     title: 'Inputs of a robot that works already: every number is tuned in the window, the replay starts again',
     mock: PAIR, run: steps(emulated, call('openInputsDialog', 'bot-5002')) },
