@@ -6,6 +6,23 @@ The running plan of the current work: every request and every remark found
 on the way goes here first. Done items stay until the next commit, then
 move to the sections below.
 
+### Now: downloads start while the list of archives is read (2026-12-08)
+
+Asked (2026-12-08 11:32 UTC): in Import from Web the list of files is prepared by a thread of
+its own and the downloads go at the same time, so the list never holds the downloads back.
+
+- [x] `pkg/catalog`: the list is a producer thread (`downloadRun.list`) that hands every archive
+      to a growing queue (`archiveQueue`); the threads download from it at once, the import keeps
+      the order symbol, then date; slots, queue, retries and stop on error stay as they were.
+- [x] `download.StreamSource`: HistData hands over the archives of a year as soon as its page is
+      read (years from the oldest); `Archives` uses the same walk. An archive out of date order
+      is an error of its symbol.
+- [x] A streamed symbol reads its coverage first and closes its database (`downloadRun.freeze`):
+      the import may write it while the list goes on. Duplicate symbols of a request dropped.
+- [x] Status `listing`; the dialog shows `listing <symbol>…` under Archives and the symbol in the
+      line of the state. Tests `TestStartDownload_Listing`, `TestSource_Stream`.
+- [ ] Not checked: a real download on the computer of the user.
+
 ### Now: history and autocomplete of every field (2026-12-08)
 
 Asked (2026-12-08 08:20 UTC): every dialog keeps the state of its controls; a plain field keeps a

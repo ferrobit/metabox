@@ -4212,7 +4212,9 @@ function recordTiles(status, data) {
     ...(data !== "ticks" ? [tile("Candles", (status.candles || 0).toLocaleString())] : [])];
 }
 
-// NOTE: A download counts archives, not files: the bar waits until the site has listed them.
+// NOTE: A download counts archives, not files: the bar waits while the import waits for the list.
+// The list of the site is read while the archives listed already are downloaded, so the number of
+// archives grows until the listing ends.
 function renderWebJob(status) {
   const info = status.download;
   const bar = byId("disk-bar");
@@ -4223,7 +4225,8 @@ function renderWebJob(status) {
     bar.max = Math.max(info.archives, 1);
     bar.value = running ? info.finished : bar.max;
   }
-  const kept = [info.present ? `${info.present} in the database` : "",
+  const kept = [info.listing ? `listing ${info.listing}…` : "",
+    info.present ? `${info.present} in the database` : "",
     info.reused ? `${info.reused} from the folder` : ""].filter(Boolean).join(", ");
   byId("disk-status").replaceChildren(
     tile("Archives", `${info.finished} of ${info.archives}`, kept),
@@ -4234,7 +4237,8 @@ function renderWebJob(status) {
     tile("Failed", status.failed.toLocaleString(), "archives", status.failed ? "failed" : ""),
     tile("No archive", (info.missing || 0).toLocaleString(), "periods the site lists"));
   const stage = WEB_STAGES[info.stage];
-  byId("disk-current").textContent = stage ? `${stage} ${info.archive || info.symbol}` :
+  const subject = info.archive || info.symbol || info.listing || "the site";
+  byId("disk-current").textContent = stage ? `${stage} ${subject}` :
     status.error || (running ? "" : info.keep ? `The archives are in ${info.folder}.` : "");
   renderWebFiles(running ? info.active || [] : [], running ? info.slots || info.threads || 1 : 0, info.retries || 0);
 }

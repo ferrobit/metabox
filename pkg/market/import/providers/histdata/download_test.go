@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -278,6 +279,44 @@ func TestSource_Pause(t *testing.T) {
 		defer cancel()
 		_, err := source.Symbols(ctx, quote.DataTicks)
 		require.ErrorIs(t, err, context.DeadlineExceeded)
+	}
+}
+
+func TestSource_Stream(t *testing.T) {
+	site, source := makeSite(t)
+	ctx := context.Background()
+	{
+		var names []string
+		require.NoError(t, source.Stream(ctx, quote.DataCandles, "EURUSD", all,
+			func(archive download.Archive) error {
+				names = append(names, archive.Name)
+				return nil
+			}))
+		require.Equal(t, []string{"HISTDATA_COM_ASCII_EURUSD_M1_2024.zip",
+			"HISTDATA_COM_ASCII_EURUSD_M1_2025.zip", "HISTDATA_COM_ASCII_EURUSD_M1_202601.zip",
+			"HISTDATA_COM_ASCII_EURUSD_M1_202602.zip"}, names)
+		require.Len(t, site.requests, 3)
+	}
+	{
+		site.requests = nil
+		var names []string
+		err := source.Stream(ctx, quote.DataTicks, "EURUSD", all,
+			func(archive download.Archive) error {
+				names = append(names, archive.Name)
+				return errors.New("list is full")
+			})
+		require.ErrorContains(t, err, "download.Stream failed for 'EURUSD'")
+		require.ErrorContains(t, err, "list is full")
+		require.Equal(t, []string{"HISTDATA_COM_ASCII_EURUSD_T_202511.zip"}, names)
+		require.Len(t, site.requests, 2)
+	}
+	{
+		site.broken = "pages"
+		err := source.Stream(ctx, quote.DataTicks, "EURUSD", all,
+			func(archive download.Archive) error {
+				return nil
+			})
+		require.ErrorContains(t, err, "failed to read the list of years")
 	}
 }
 

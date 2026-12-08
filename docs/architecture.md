@@ -395,7 +395,8 @@ the curve of the closed profit. The web interface asks for the snapshots once a 
 - `pkg/market/import/decode`: Shared code of the importers: `Decoder` (fields, symbol, time zone),
   `HeaderDecoder` (columns by header), parsing of prices, times and file names.
 - `pkg/market/import/download`: `Source`: the symbols of a site, the archives of a symbol, the fetch
-  of one archive. `CheckZip` checks a downloaded archive, `Buffer` checks the first bytes and
+  of one archive. `StreamSource`: a site that hands over every archive as soon as its page is
+  read (HistData). `CheckZip` checks a downloaded archive, `Buffer` checks the first bytes and
   reports progress, `ErrNoArchive` marks a period without archive.
 - `pkg/catalog` (`download.go`): `StartDownload` runs one job: list, download, check, import, mark,
   delete or keep. `DownloadSymbols` adds what the databases hold.
@@ -472,6 +473,17 @@ the files of one archive. The status of the job has a row for each archive downl
 archive keeps its row (state `queued`, `importing`, `imported`, `failed` or `missing`) until the
 next archive needs it, so the table of the dialog never shrinks. `queued` counts the archives
 that wait for the import; the average speed counts the time when anything was downloaded.
+
+The list of archives is read by a thread of its own: the threads download the archives that are
+listed already while the next symbols are listed, so the listing never holds the downloads
+back. The list goes symbol by symbol in the order of the import; a source that is a
+`download.StreamSource` hands over each archive of a symbol as soon as the page of its year is
+read, in the order of the dates (an archive out of that order is an error of the symbol). The
+import that is ahead of the list waits for it (stage `listing`). `listing` of the status names
+the symbol whose archives are read and is empty when the list is over; `archives` grows until
+then. A database is open for one user at a time, so before a streamed list the periods of the
+source around the records of the database are read and the database is closed: the import may
+write it while its list goes on.
 
 Rules of an update:
 

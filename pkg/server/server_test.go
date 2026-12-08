@@ -39,7 +39,7 @@ const ticks = "<DATE>\t<TIME>\t<BID>\t<ASK>\n" +
 	"2024.01.02\t00:00:00.200\t1.10373\t1.10380\n"
 
 type stubSource struct {
-	*histdata.Source
+	download.Source
 }
 
 var _ download.Source = stubSource{}

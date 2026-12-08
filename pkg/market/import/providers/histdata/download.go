@@ -43,6 +43,7 @@ const (
 )
 
 var _ download.Source = &Source{}
+var _ download.StreamSource = &Source{}
 
 var (
 	symbolPattern = regexp.MustCompile(`quotes/([A-Za-z0-9]+)"[^>]*>\s*<strong>([^<]*)</strong>` +
@@ -101,55 +102,80 @@ func (self *Source) Symbols(ctx context.Context, data quote.Data) ([]download.Sy
 
 func (self *Source) Archives(ctx context.Context, data quote.Data, symbol string,
 	need func(year int) bool) ([]download.Archive, error) {
-	result, err := self.internalArchives(ctx, data, symbol, need)
-	if err != nil {
+	var result []download.Archive
+	if err := self.internalStream(ctx, data, symbol, need, func(archive download.Archive) error {
+		result = append(result, archive)
+		return nil
+	}); err != nil {
 		return nil, fmt.Errorf("download.Archives failed for '%v': %w", symbol, err)
 	}
 	return result, nil
 }
 
-func (self *Source) internalArchives(ctx context.Context, data quote.Data, symbol string,
-	need func(year int) bool) ([]download.Archive, error) {
+func (self *Source) Stream(ctx context.Context, data quote.Data, symbol string,
+	need func(year int) bool, found download.FoundFunc) error {
+	if err := self.internalStream(ctx, data, symbol, need, found); err != nil {
+		return fmt.Errorf("download.Stream failed for '%v': %w", symbol, err)
+	}
+	return nil
+}
+
+// NOTE: The years go from the oldest one, so the archives come in the order of their dates, each
+// one as soon as the page of its year is read.
+func (self *Source) internalStream(ctx context.Context, data quote.Data, symbol string,
+	need func(year int) bool, found download.FoundFunc) error {
 	section, _, err := section(data)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	root := self.base + Pages + section + "/" + strings.ToLower(symbol)
 	page, err := self.page(ctx, root)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read the list of years: %w", err)
+		return fmt.Errorf("failed to read the list of years: %w", err)
 	}
 	years, months := periods(page, symbol)
 	if len(years) == 0 && len(months) == 0 {
-		return nil, errors.New("page lists no years")
+		return errors.New("page lists no years")
 	}
-	var result []download.Archive
+	for year := range months {
+		if !slices.Contains(years, year) {
+			years = append(years, year)
+		}
+	}
+	slices.Sort(years)
 	for _, year := range years {
-		if len(months[year]) != 0 || !need(year) {
+		if !need(year) {
 			continue
-		}
-		address := root + "/" + strconv.Itoa(year)
-		if page, err = self.page(ctx, address); err != nil {
-			return nil, fmt.Errorf("failed to read the list of months of (%v): %w", year, err)
-		} else if formPattern.MatchString(page) {
-			result = append(result, makeArchive(data, symbol, year, 0, address))
-		} else {
-			_, listed := periods(page, symbol)
-			months[year] = listed[year]
+		} else if err = self.year(ctx, data, symbol, root, year, months[year], found); err != nil {
+			return err
 		}
 	}
-	for year, listed := range months {
-		for _, month := range listed {
-			if need(year) {
-				result = append(result, makeArchive(data, symbol, year, month,
-					root+"/"+strconv.Itoa(year)+"/"+strconv.Itoa(month)))
-			}
+	return nil
+}
+
+// NOTE: A year that the page of the symbol lists with its months needs no page of its own. The
+// page of a year holds either the form of the archive of the whole year or the links of its
+// months.
+func (self *Source) year(ctx context.Context, data quote.Data, symbol, root string, year int,
+	months []int, found download.FoundFunc) error {
+	address := root + "/" + strconv.Itoa(year)
+	if len(months) != 0 {
+		months = slices.Sorted(slices.Values(months))
+	} else if page, err := self.page(ctx, address); err != nil {
+		return fmt.Errorf("failed to read the list of months of (%v): %w", year, err)
+	} else if formPattern.MatchString(page) {
+		return found(makeArchive(data, symbol, year, 0, address))
+	} else {
+		_, listed := periods(page, symbol)
+		months = slices.Sorted(slices.Values(listed[year]))
+	}
+	for _, month := range months {
+		if err := found(makeArchive(data, symbol, year, month,
+			address+"/"+strconv.Itoa(month))); err != nil {
+			return err
 		}
 	}
-	slices.SortFunc(result, func(first, second download.Archive) int {
-		return first.From.Compare(second.From)
-	})
-	return result, nil
+	return nil
 }
 
 func periods(page, symbol string) ([]int, map[int][]int) {

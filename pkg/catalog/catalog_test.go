@@ -395,10 +395,11 @@ func TestImportSymbol_Candles(t *testing.T) {
 
 // NOTE: A period is 'yyyymm', month 00 is an archive of the whole year. The site makes an archive
 // two days after its period, a `partial` one in the middle of it with the first record only.
-// `delays` hold downloads back, `peak` counts the downloads that ran at once, `flaky` counts the
-// downloads of an archive that fail before one succeeds.
+// `delays` hold downloads back, `lists` the lists of archives of symbols, `peak` counts the
+// downloads that ran at once, `flaky` counts the downloads of an archive that fail before one
+// succeeds.
 type stubSource struct {
-	*histdata.Source
+	download.Source
 	mutex   sync.Mutex
 	periods map[string][]int
 	fetched []string
@@ -409,12 +410,20 @@ type stubSource struct {
 	failing []string
 	flaky   map[string]int
 	delays  map[string]time.Duration
+	lists   map[string]time.Duration
 	active  int
 	peak    int
 	broken  bool
 }
 
+// NOTE: A source that lists the archives one by one, `pace` apart, in the order of `periods`.
+type streamSource struct {
+	*stubSource
+	pace time.Duration
+}
+
 var _ download.Source = &stubSource{}
+var _ download.StreamSource = &streamSource{}
 
 func (self *stubSource) Symbols(ctx context.Context, data quote.Data) ([]download.Symbol,
 	error) {
@@ -424,6 +433,11 @@ func (self *stubSource) Symbols(ctx context.Context, data quote.Data) ([]downloa
 
 func (self *stubSource) Archives(ctx context.Context, data quote.Data, symbol string,
 	need func(year int) bool) ([]download.Archive, error) {
+	select {
+	case <-time.After(self.listDelay(symbol)):
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 	self.mutex.Lock()
 	defer self.mutex.Unlock()
 	periods, ok := self.periods[symbol]
@@ -506,6 +520,12 @@ func (self *stubSource) begin(archive download.Archive) ([]byte, time.Duration, 
 	return data, self.delays[archive.Name], nil
 }
 
+func (self *stubSource) listDelay(symbol string) time.Duration {
+	self.mutex.Lock()
+	defer self.mutex.Unlock()
+	return self.lists[symbol]
+}
+
 func (self *stubSource) end() {
 	self.mutex.Lock()
 	defer self.mutex.Unlock()
@@ -522,7 +542,48 @@ func makeStubSource() *stubSource {
 	return &stubSource{Source: histdata.NewSource(nil, "", 0), periods: map[string][]int{}}
 }
 
-func runDownload(t *testing.T, catalog *Catalog, source *stubSource,
+func (self *streamSource) Stream(ctx context.Context, data quote.Data, symbol string,
+	need func(year int) bool, found download.FoundFunc) error {
+	listed, err := self.Archives(ctx, data, symbol, need)
+	if err != nil {
+		return err
+	}
+	for _, archive := range listed {
+		select {
+		case <-time.After(self.pace):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		if err = found(archive); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func startDownload(t *testing.T, catalog *Catalog, source download.Source,
+	request DownloadRequest) JobStatus {
+	dictionary, err := symbols.Defaults()
+	require.NoError(t, err)
+	catalog.SetDictionary(dictionary)
+	status, err := catalog.StartDownload(request, source, providers.NewFactory(), dictionary)
+	require.NoError(t, err)
+	return status
+}
+
+func watchJob(t *testing.T, catalog *Catalog, id int,
+	doneFunc func(status JobStatus) bool) JobStatus {
+	var result JobStatus
+	require.Eventually(t, func() bool {
+		status, err := catalog.JobStatus(id)
+		require.NoError(t, err)
+		result = status
+		return doneFunc(status)
+	}, 10*time.Second, time.Millisecond)
+	return result
+}
+
+func runDownload(t *testing.T, catalog *Catalog, source download.Source,
 	request DownloadRequest) JobStatus {
 	dictionary, err := symbols.Defaults()
 	require.NoError(t, err)
@@ -1762,6 +1823,93 @@ func TestStartDownload_Errors(t *testing.T) {
 		status := runDownload(t, catalog, source, bad)
 		require.Equal(t, JobFailed, status.State)
 		require.Contains(t, status.Error, "failed to create folder")
+	}
+}
+
+func TestStartDownload_Listing(t *testing.T) {
+	root, folder := t.TempDir(), t.TempDir()
+	catalog := NewCatalog(root)
+	defer catalog.Free()
+	source := makeStubSource()
+	request := DownloadRequest{Kind: KindTest, Data: quote.DataTicks,
+		Symbols: []string{"GBPUSD", "EURUSD"}, Folder: folder, Threads: 2}
+	{
+		source.reset("EURUSD", 201201, 201202, 201203)
+		source.reset("GBPUSD", 201201, 201202)
+		source.lists = map[string]time.Duration{"GBPUSD": time.Second}
+		status := startDownload(t, catalog, source, request)
+		status = watchJob(t, catalog, status.ID, func(status JobStatus) bool {
+			return status.Download.Finished == 3 && status.Download.Stage == StageListing
+		})
+		require.Equal(t, "GBPUSD", status.Download.Listing)
+		require.Equal(t, 3, status.Download.Archives)
+		require.Equal(t, int64(6), status.Ticks)
+		status = waitJob(t, catalog, status.ID)
+		require.Equal(t, JobDone, status.State)
+		require.Zero(t, status.Failed)
+		require.Empty(t, status.Download.Listing)
+		require.Empty(t, status.Download.Stage)
+		require.Equal(t, 5, status.Download.Archives)
+		require.Equal(t, 5, status.Download.Fetched)
+		require.Equal(t, int64(10), status.Ticks)
+	}
+	{
+		source.reset("EURUSD", 201301, 201302, 201303)
+		source.reset("GBPUSD", 201301)
+		source.lists = nil
+		stream := &streamSource{stubSource: source, pace: 300 * time.Millisecond}
+		status := startDownload(t, catalog, stream, request)
+		status = watchJob(t, catalog, status.ID, func(status JobStatus) bool {
+			return status.Download.Finished == 1
+		})
+		require.Equal(t, "EURUSD", status.Download.Listing)
+		require.Less(t, status.Download.Archives, 3)
+		status = waitJob(t, catalog, status.ID)
+		require.Equal(t, JobDone, status.State)
+		require.Zero(t, status.Failed)
+		require.Equal(t, 4, status.Download.Fetched)
+		require.Equal(t, int64(8), status.Ticks)
+		info, err := catalog.SymbolInfo(KindTest, "histdata", "EURUSD")
+		require.NoError(t, err)
+		require.Equal(t, int64(12), info.Count)
+		source.reset("EURUSD", 201201, 201301, 201302, 201303, 201304)
+		source.reset("GBPUSD", 201301)
+		stream.pace = 0
+		status = runDownload(t, catalog, stream, request)
+		require.Equal(t, JobDone, status.State)
+		require.Equal(t, []string{"STUB_EURUSD_ticks_201304.zip"}, source.fetched)
+		require.Equal(t, 5, status.Download.Present)
+		info, err = catalog.SymbolInfo(KindTest, "histdata", "EURUSD")
+		require.NoError(t, err)
+		require.Equal(t, int64(14), info.Count)
+	}
+	{
+		source.reset("EURUSD", 201403, 201401, 201402)
+		source.reset("GBPUSD", 201401)
+		stream := &streamSource{stubSource: source}
+		status := runDownload(t, catalog, stream, request)
+		require.Equal(t, JobDone, status.State)
+		require.Equal(t, 1, status.Failed)
+		require.Contains(t, status.Errors[0], "STUB_EURUSD_ticks_201401.zip")
+		require.Contains(t, status.Errors[0], "breaks the order of dates")
+		require.Equal(t, []string{"STUB_EURUSD_ticks_201403.zip", "STUB_GBPUSD_ticks_201401.zip"},
+			source.fetched)
+		require.Equal(t, 2, status.Download.Fetched)
+	}
+	{
+		source.reset("EURUSD", 201501)
+		source.lists = map[string]time.Duration{"EURUSD": time.Minute}
+		status := startDownload(t, catalog, source, request)
+		watchJob(t, catalog, status.ID, func(status JobStatus) bool {
+			return status.Download.Listing == "EURUSD"
+		})
+		_, err := catalog.CancelJob(status.ID)
+		require.NoError(t, err)
+		status = waitJob(t, catalog, status.ID)
+		require.Equal(t, JobCancelled, status.State)
+		require.Zero(t, status.Failed)
+		require.Empty(t, status.Download.Listing)
+		require.Empty(t, source.fetched)
 	}
 }
 

@@ -40,9 +40,11 @@ type DownloadRequest struct {
 
 // NOTE: `Archives` counts the archives the job has to import, `Present` those that are in the
 // database already, `Reused` those that were taken from the folder without a download and
-// `Missing` the periods the source lists but has no archive for. `Active` holds a row for each of
-// the `Slots` archives that are downloaded at once, in the order of the import; `Queued` counts
-// the archives that wait for the import. `Loaded` and `Size` are those of `Archive`.
+// `Missing` the periods the source lists but has no archive for. The counts grow while `Listing`
+// names the symbol whose archives are read from the site; it is empty once the list is over.
+// `Active` holds a row for each of the `Slots` archives that are downloaded at once, in the order
+// of the import; `Queued` counts the archives that wait for the import. `Loaded` and `Size` are
+// those of `Archive`.
 type DownloadStatus struct {
 	Source   string         `json:"source"`
 	Folder   string         `json:"folder"`
@@ -54,6 +56,7 @@ type DownloadStatus struct {
 	Active   []DownloadFile `json:"active"`
 	Queued   int            `json:"queued"`
 	Stage    string         `json:"stage"`
+	Listing  string         `json:"listing"`
 	Symbol   string         `json:"symbol"`
 	Archive  string         `json:"archive"`
 	Archives int            `json:"archives"`
@@ -112,13 +115,15 @@ type downloadMarks struct {
 }
 
 // NOTE: `missing` holds the names of the archives the source did not have; the list is kept in
-// the folder of the downloads, so that an update does not ask for them again.
+// the folder of the downloads, so that an update does not ask for them again. The list of
+// archives and the import read it at once, so it goes under `mutex`.
 type downloadRun struct {
 	run     *importRun
 	source  download.Source
 	request DownloadRequest
 	folder  string
 	started time.Time
+	mutex   sync.Mutex
 	missing map[string]bool
 }
 
@@ -130,13 +135,27 @@ type fetchResult struct {
 	err     error
 }
 
+// NOTE: The list of archives grows while the site is read. A thread or the import that is ahead
+// of the list waits on `changed`: it is closed and replaced by every new archive and stays closed
+// once the list is over.
+type archiveQueue struct {
+	mutex   sync.Mutex
+	items   []download.Archive
+	results []chan fetchResult
+	changed chan struct{}
+	closed  bool
+}
+
 // NOTE: The records of a local database as the download sees them: `unit` is the number of keys
-// in a second.
+// in a second. `known` holds the answers of `has` for periods that were read before the database
+// was closed.
 type coverage struct {
 	database series.Database
 	freeFunc series.FreeFunc
 	unit     uint64
+	first    uint64
 	last     uint64
+	known    map[[2]int64]bool
 }
 
 const (
@@ -238,6 +257,7 @@ func (self *Catalog) internalStartDownload(request DownloadRequest, source downl
 		request.Symbols[index] = strings.ToUpper(symbol)
 	}
 	slices.SortFunc(request.Symbols, CompareSymbols)
+	request.Symbols = slices.Compact(request.Symbols)
 	folder := filepath.Join(filepath.Clean(request.Folder), provider)
 	self.mutex.Lock()
 	defer self.mutex.Unlock()
@@ -290,7 +310,7 @@ func makeCoverage[T any](database series.Database, keyFunc func(record *T) uint6
 	unit uint64) coverage {
 	result := coverage{freeFunc: series.NilFreeFunc, unit: unit}
 	if state, err := readRange(database, keyFunc); err == nil && state.Last != 0 {
-		result.database, result.last = database, state.Last
+		result.database, result.first, result.last = database, state.First, state.Last
 	}
 	return result
 }
@@ -331,7 +351,9 @@ func (self coverage) key(moment time.Time) uint64 {
 }
 
 func (self coverage) has(from, to time.Time) bool {
-	if self.database == nil {
+	if found, ok := self.known[[2]int64{from.Unix(), to.Unix()}]; ok {
+		return found
+	} else if self.database == nil {
 		return false
 	}
 	found, ok := uint64(0), false
@@ -344,7 +366,7 @@ func (self coverage) has(from, to time.Time) bool {
 }
 
 func (self coverage) ends(from, to time.Time) bool {
-	return self.database != nil && self.last >= self.key(from) && self.last < self.key(to)
+	return self.last != 0 && self.last >= self.key(from) && self.last < self.key(to)
 }
 
 // NOTE: An archive is taken again when the database has none of its records, when the database
@@ -367,6 +389,12 @@ func (self *Job) planned(archives, present, missing int) {
 	self.status.Download.Archives += archives
 	self.status.Download.Present += present
 	self.status.Download.Missing += missing
+}
+
+func (self *Job) listing(symbol string) {
+	self.mutex.Lock()
+	defer self.mutex.Unlock()
+	self.status.Download.Listing = symbol
 }
 
 func (self *Job) absent() {
@@ -541,46 +569,29 @@ func (self *downloadRun) internalStart(ctx context.Context) error {
 	} else if err = self.load(); err != nil {
 		return fmt.Errorf("failed to read folder '%v': %w", self.folder, err)
 	}
-	var items []download.Archive
-	for _, symbol := range self.request.Symbols {
-		self.run.job.stage(StageListing, symbol, "")
-		listed, present, missing, err := self.plan(ctx, symbol)
-		if ctx.Err() != nil {
-			return ctx.Err()
-		} else if err != nil {
-			self.run.job.fail(symbol, err)
-			continue
-		}
-		items = append(items, listed...)
-		self.run.job.planned(len(listed), present, missing)
-	}
-	return self.process(ctx, items)
+	return self.process(ctx)
 }
 
-// NOTE: Up to `archives` archives are downloaded at once, ahead of the import, and the import
-// takes them one by one in the order of the list: by symbol, then by date. A thread does not wait
-// for the import: it takes the next archive while the archives that are downloaded, imported or
-// wait for the import are fewer than twice `archives`, so no more of them take the disk.
-func (self *downloadRun) process(ctx context.Context, items []download.Archive) error {
+// NOTE: The list of archives is read by a thread of its own, so the download of the archives that
+// are listed already does not wait for the rest of the list. Up to `archives` archives are
+// downloaded at once, ahead of the import, and the import takes them one by one in the order of
+// the list: by symbol, then by date. A thread does not wait for the import: it takes the next
+// archive while the archives that are downloaded, imported or wait for the import are fewer than
+// twice `archives`, so no more of them take the disk.
+func (self *downloadRun) process(ctx context.Context) error {
 	archives, _ := self.threads()
-	results := make([]chan fetchResult, len(items))
-	for index := range results {
-		results[index] = make(chan fetchResult, 1)
-	}
-	places, next := make(chan struct{}, 2*archives), atomic.Int64{}
+	queue, places, next := makeArchiveQueue(), make(chan struct{}, 2*archives), atomic.Int64{}
 	fetchCtx, cancel := context.WithCancel(ctx)
 	var group sync.WaitGroup
 	defer func() {
 		cancel()
 		group.Wait()
-		for _, result := range results {
-			select {
-			case result := <-result:
-				self.discard(result)
-			default:
-			}
-		}
+		queue.drain(self.discard)
 	}()
+	group.Go(func() {
+		defer queue.close()
+		self.list(fetchCtx, queue)
+	})
 	for range archives {
 		group.Go(func() {
 			for {
@@ -590,24 +601,33 @@ func (self *downloadRun) process(ctx context.Context, items []download.Archive) 
 					return
 				}
 				index := int(next.Add(1) - 1)
-				if index >= len(items) {
+				archive, results, ok := queue.get(fetchCtx, index)
+				if !ok {
 					return
 				}
 				var result fetchResult
-				result.path, result.fetched, result.err = self.obtain(fetchCtx, items[index],
-					index)
+				result.path, result.fetched, result.err = self.obtain(fetchCtx, archive, index)
 				if result.err == nil {
 					self.run.job.queued(1)
 				}
-				results[index] <- result
+				results <- result
 			}
 		})
 	}
-	for index, archive := range items {
-		if index != 0 {
-			<-places
+	for index := 0; ; index++ {
+		archive, results, err := self.next(ctx, queue, index)
+		if err != nil {
+			return err
+		} else if results == nil {
+			return nil
+		} else if index != 0 {
+			select {
+			case <-places:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
 		}
-		result, err := self.wait(ctx, archive, results[index])
+		result, err := self.wait(ctx, archive, results)
 		if err != nil {
 			return err
 		} else if result.err == nil {
@@ -629,7 +649,34 @@ func (self *downloadRun) process(ctx context.Context, items []download.Archive) 
 			return err
 		}
 	}
-	return nil
+}
+
+// NOTE: The symbols are listed one by one in the order of the import; a symbol that fails to list
+// is an error of its own, the list goes on with the next one.
+func (self *downloadRun) list(ctx context.Context, queue *archiveQueue) {
+	defer self.run.job.listing("")
+	for _, symbol := range self.request.Symbols {
+		self.run.job.listing(symbol)
+		if err := self.plan(ctx, symbol, queue); ctx.Err() != nil {
+			return
+		} else if err != nil {
+			self.run.job.fail(symbol, err)
+		}
+	}
+}
+
+// NOTE: The import that is ahead of the list waits for it and tells so. No archive and no error
+// means that the list is over.
+func (self *downloadRun) next(ctx context.Context, queue *archiveQueue, index int) (
+	download.Archive, chan fetchResult, error) {
+	if archive, results, changed := queue.peek(index); changed == nil {
+		return archive, results, nil
+	}
+	self.run.job.stage(StageListing, "", "")
+	if archive, results, ok := queue.get(ctx, index); ok {
+		return archive, results, nil
+	}
+	return download.Archive{}, nil, ctx.Err()
 }
 
 // NOTE: A source that puts an archive together from many files gets all threads for one archive;
@@ -816,6 +863,8 @@ func (self *downloadRun) append(name, line string) {
 // NOTE: A period that is over only for a short time may get its archive later, so it is asked
 // for again by the next update.
 func (self *downloadRun) remember(archive download.Archive) {
+	self.mutex.Lock()
+	defer self.mutex.Unlock()
 	if archive.To.Add(MissingAge).After(self.started) || self.missing[archive.Name] {
 		return
 	}
@@ -823,45 +872,90 @@ func (self *downloadRun) remember(archive download.Archive) {
 	self.append(MissingName, archive.Name)
 }
 
+func (self *downloadRun) absent(name string) bool {
+	self.mutex.Lock()
+	defer self.mutex.Unlock()
+	return self.missing[name]
+}
+
 // NOTE: A complete archive is not taken again while the database holds its records, even when
-// the database ends inside it. The archives of a symbol go in the order of their dates.
-func (self *downloadRun) plan(ctx context.Context, symbol string) ([]download.Archive, int, int,
-	error) {
+// the database ends inside it. The archives of a symbol go to the queue in the order of their
+// dates, each one as soon as the source tells it: a source that streams its list must keep that
+// order, the import writes the database in it.
+func (self *downloadRun) plan(ctx context.Context, symbol string, queue *archiveQueue) error {
 	info := self.source.Info()
 	name, err := downloadName(symbol, self.request.Data, info.Timeframe)
 	if err != nil {
-		return nil, 0, 0, err
+		return err
 	}
+	source, streams := self.source.(download.StreamSource)
 	state := self.run.catalog.coverage(self.run.kind, self.run.provider, name)
+	if streams {
+		state = self.freeze(state)
+	}
 	defer state.freeFunc()
 	complete := map[string]bool{}
 	if path, err := self.databasePath(symbol); err == nil {
 		complete = completeMarks(readMarks(path), info.ID)
 	}
-	listed, err := self.source.Archives(ctx, self.request.Data, symbol, func(year int) bool {
+	need := func(year int) bool {
 		return year >= self.request.From && self.needs(state, year)
-	})
+	}
+	var last time.Time
+	found := func(archive download.Archive) error {
+		if archive.From.Before(last) {
+			return fmt.Errorf("archive '%v' breaks the order of dates", archive.Name)
+		}
+		last = archive.From
+		if archive.Year < self.request.From {
+			return nil
+		} else if self.absent(archive.Name) {
+			self.run.job.planned(0, 0, 1)
+		} else if !state.wants(archive.From, archive.To, self.started) ||
+			complete[archive.Name] && state.has(archive.From, archive.To) {
+			self.run.job.planned(0, 1, 0)
+		} else {
+			self.run.job.planned(1, 0, 0)
+			queue.push(archive)
+		}
+		return nil
+	}
+	if streams {
+		return source.Stream(ctx, self.request.Data, symbol, need, found)
+	}
+	listed, err := self.source.Archives(ctx, self.request.Data, symbol, need)
 	if err != nil {
-		return nil, 0, 0, err
+		return err
 	}
 	slices.SortStableFunc(listed, func(left, right download.Archive) int {
 		return left.From.Compare(right.From)
 	})
-	var result []download.Archive
-	present, missing := 0, 0
 	for _, archive := range listed {
-		if archive.Year < self.request.From {
-			continue
-		} else if self.missing[archive.Name] {
-			missing++
-		} else if !state.wants(archive.From, archive.To, self.started) ||
-			complete[archive.Name] && state.has(archive.From, archive.To) {
-			present++
-		} else {
-			result = append(result, archive)
+		if err = found(archive); err != nil {
+			return err
 		}
 	}
-	return result, present, missing, nil
+	return nil
+}
+
+// NOTE: The import may write a database while its list is streamed, and a database is open for one
+// user at a time. So every period of the source around the records is read before the list, and
+// the database is closed: a period that was not read has no records.
+func (self *downloadRun) freeze(state coverage) coverage {
+	result := coverage{freeFunc: series.NilFreeFunc, unit: state.unit, first: state.first,
+		last: state.last, known: make(map[[2]int64]bool)}
+	if state.database != nil {
+		first, last := time.Unix(int64(state.first/state.unit), 0).UTC().Year()-1,
+			time.Unix(int64(state.last/state.unit), 0).UTC().Year()+1
+		for year := max(first, self.request.From); year <= last; year++ {
+			for month := range 13 {
+				from, to := self.source.Period(year, month)
+				result.known[[2]int64{from.Unix(), to.Unix()}] = state.has(from, to)
+			}
+		}
+	}
+	state.freeFunc()
+	return result
 }
 
 func (self *downloadRun) needs(state coverage, year int) bool {
@@ -949,4 +1043,68 @@ func (self *downloadRun) fetch(ctx context.Context, archive download.Archive,
 		return source.FetchParts(ctx, archive, target, progress, workers)
 	}
 	return self.source.Fetch(ctx, archive, target, progress)
+}
+
+func makeArchiveQueue() *archiveQueue {
+	return &archiveQueue{changed: make(chan struct{})}
+}
+
+func (self *archiveQueue) push(archive download.Archive) {
+	self.mutex.Lock()
+	defer self.mutex.Unlock()
+	self.items, self.results = append(self.items, archive), append(self.results,
+		make(chan fetchResult, 1))
+	close(self.changed)
+	self.changed = make(chan struct{})
+}
+
+func (self *archiveQueue) close() {
+	self.mutex.Lock()
+	defer self.mutex.Unlock()
+	if !self.closed {
+		self.closed = true
+		close(self.changed)
+	}
+}
+
+// NOTE: The third result is the channel to wait on while the archive is not listed yet; it is nil
+// when the archive is there or when the list is over without it.
+func (self *archiveQueue) peek(index int) (download.Archive, chan fetchResult, chan struct{}) {
+	self.mutex.Lock()
+	defer self.mutex.Unlock()
+	if index < len(self.items) {
+		return self.items[index], self.results[index], nil
+	} else if self.closed {
+		return download.Archive{}, nil, nil
+	}
+	return download.Archive{}, nil, self.changed
+}
+
+func (self *archiveQueue) get(ctx context.Context, index int) (download.Archive,
+	chan fetchResult, bool) {
+	for {
+		archive, results, changed := self.peek(index)
+		if changed == nil {
+			return archive, results, results != nil
+		}
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			return download.Archive{}, nil, false
+		}
+	}
+}
+
+// NOTE: Only for the end of the job, when no thread is left: an archive that was downloaded and
+// not imported is not kept.
+func (self *archiveQueue) drain(discardFunc func(result fetchResult)) {
+	self.mutex.Lock()
+	defer self.mutex.Unlock()
+	for _, results := range self.results {
+		select {
+		case result := <-results:
+			discardFunc(result)
+		default:
+		}
+	}
 }

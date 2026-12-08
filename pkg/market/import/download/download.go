@@ -13,6 +13,7 @@ import (
 )
 
 type ProgressFunc func(received, size int64)
+type FoundFunc func(archive Archive) error
 
 type Buffer struct {
 	Target   io.Writer
@@ -69,6 +70,15 @@ type Source interface {
 type PartsSource interface {
 	FetchParts(ctx context.Context, archive Archive, target io.Writer, progress ProgressFunc,
 		workers int) error
+}
+
+// NOTE: A source that reads its list of archives page by page hands every archive to `found` as
+// soon as it is known, so the download of the first archives starts while the rest of the list
+// is read. The archives of a symbol come in the order of their dates; an error of `found` ends
+// the list.
+type StreamSource interface {
+	Stream(ctx context.Context, data quote.Data, symbol string, need func(year int) bool,
+		found FoundFunc) error
 }
 
 const (
