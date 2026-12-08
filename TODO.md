@@ -22,6 +22,9 @@ its own and the downloads go at the same time, so the list never holds the downl
 - [x] Status `listing`; the dialog shows `listing <symbol>…` under Archives and the symbol in the
       line of the state. Tests `TestStartDownload_Listing`, `TestSource_Stream`.
 - [ ] Not checked: a real download on the computer of the user.
+- [x] Found on the way, fixed 12:28 UTC: a data race in `TestSource_Fetch` of Dukascopy (`-race`):
+      the test changed the fake feed while a request of the previous fetch was served; now under
+      its mutex (`fakeFeed.update`).
 
 ### Now: history and autocomplete of every field (2026-12-08)
 

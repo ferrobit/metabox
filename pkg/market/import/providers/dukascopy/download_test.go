@@ -79,6 +79,12 @@ func (self *fakeFeed) ServeHTTP(writer http.ResponseWriter, request *http.Reques
 	}
 }
 
+func (self *fakeFeed) update(updateFunc func()) {
+	self.mutex.Lock()
+	defer self.mutex.Unlock()
+	updateFunc()
+}
+
 func makeFeed(t *testing.T) (*fakeFeed, *Source) {
 	feed := &fakeFeed{files: map[string][]byte{}, flaky: map[string]bool{}}
 	server := httptest.NewServer(feed)
@@ -213,19 +219,20 @@ func TestSource_Fetch(t *testing.T) {
 		require.ErrorContains(t, err, "symbol 'GBPUSD' is not listed")
 	}
 	{
-		feed.broken = "feed"
+		feed.update(func() { feed.broken = "feed" })
 		err := source.internalFetch(ctx, ticks, &bytes.Buffer{}, download.NilProgress, 2, now)
 		require.ErrorContains(t, err, "failed to fetch ticks of 2012-01-01 00:00:00")
 		require.ErrorContains(t, err, "failed after (6) attempts")
 		require.ErrorContains(t, err, "unexpected status '503")
-		feed.broken = "packed"
+		feed.update(func() { feed.broken = "packed" })
 		err = source.internalFetch(ctx, ticks, &bytes.Buffer{}, download.NilProgress, 2, now)
 		require.ErrorContains(t, err, "failed to open LZMA stream")
-		feed.broken = ""
-		feed.files["/feed/EURUSD/2012/00/01/00h_ticks.bi5"] = []byte{1, 2, 3}
+		feed.update(func() {
+			feed.broken, feed.files["/feed/EURUSD/2012/00/01/00h_ticks.bi5"] = "", []byte{1, 2, 3}
+		})
 		err = source.internalFetch(ctx, ticks, &bytes.Buffer{}, download.NilProgress, 2, now)
 		require.ErrorContains(t, err, "unexpected size of ticks (3)")
-		delete(feed.files, "/feed/EURUSD/2012/00/01/00h_ticks.bi5")
+		feed.update(func() { delete(feed.files, "/feed/EURUSD/2012/00/01/00h_ticks.bi5") })
 		cancelled, cancel := context.WithCancel(ctx)
 		cancel()
 		err = source.internalFetch(cancelled, ticks, &bytes.Buffer{}, download.NilProgress, 2, now)
