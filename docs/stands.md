@@ -73,8 +73,8 @@ are in `AGENTS.md` ("Stands").
   inside the window, that the last point is no better than the price (no future leaks into
   it), that the smooth cut has settled a period back and that Butterworth is late as theory
   says (`ok` / `FAIL`). Report with charts (hover for values): `report.html` in
-  `../metabox-build/filters`; the charts lie around the strongest move of the day or around the
-  time `-at` (15:04).
+  `../metabox-build/filters`, printed as a `file://` link that a terminal opens by a click; the
+  charts lie around the strongest move of the day or around the time `-at` (15:04).
 - The Go tests and benchmarks: `make test`, `make stress`, `make profile`.
 - `make textwidth`: no line of a Markdown file is longer than 100 characters.
 

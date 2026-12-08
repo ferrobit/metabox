@@ -19,7 +19,10 @@ not lag; charts of the difference on real data; a stand with data on the compute
 - [x] In the cloud on EURUSD 202612.tkc (4 days, 874 000 ticks): 5 checks ok in 8 s; the last
       point is 0.92 of the noise taken away, 0.16 a quarter of the period back, 0.01 a period
       back; EMA 0.96, Butterworth 1.46 (late by 71 s), Brown 1.05.
-- [ ] `make filters` on the computer of the user.
+- [x] `make filters` on the computer of the user: 5 checks ok in 1.5 s, the same numbers as
+      in the cloud (commit 92159b7).
+- [x] Asked (17:23 UTC): the stand prints the report as a link (`report: file:///...`) that a
+      terminal opens by a click.
 - Remark: Wavelet `Waves` "auto" (pi * Cycles * ln of the ratio of the periods) is too sparse
   for Restore: a wave comes back 0.80-1.55 of itself near the shortest period, rms 28% (1-3
   shortest periods), 14% (3-10), 5% above. Twice the waves: 7%, 3%, 0.9%. Waits for the user.

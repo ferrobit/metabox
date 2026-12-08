@@ -7,6 +7,7 @@ import (
 	"math"
 	"math/cmplx"
 	"math/rand/v2"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -176,8 +177,17 @@ func (self *stand) run(files []string) error {
 	} else if err = os.WriteFile(path, self.page(), 0o644); err != nil {
 		return fmt.Errorf("failed to write report '%v': %w", path, err)
 	}
-	fmt.Printf("report: %v\n", path)
+	fmt.Printf("report: %v\n", fileLink(path))
 	return nil
+}
+
+// NOTE: fileLink is the path of a file as a link that a terminal opens by a click.
+func fileLink(path string) string {
+	if absolute, err := filepath.Abs(path); err == nil {
+		path = absolute
+	}
+	link := url.URL{Scheme: "file", Path: filepath.ToSlash(path)}
+	return link.String()
 }
 
 func compareTicks(left, right tick) int {
