@@ -12,27 +12,28 @@ account, then the fit for MetaTrader (bid and ask ticks).
 | Dukascopy    | FX, metals, indices, stocks, crypto: ticks, M1 | 2003    | LZMA an hour        |
 | Exness       | 28 FX pairs: ticks (bid, ask)                  | 2015-08 | zip a month         |
 | Binance      | crypto spot: trades, 1m bars                   | 2017-08 | zip a month or day  |
+| Bybit        | crypto derivatives: trades                     | 2019-10 | csv.gz a day        |
 
 Details of the sites: `docs/architecture.md`, "Import from the web".
 
 ## Free without an account: next in order
 
-1. **Bybit** (`public.bybit.com`): trades of derivatives since 2019-10 (`trading/<SYMBOL>/`) and
-   of spot since 2022 (`spot/`), one `csv.gz` a day. Importer `bybit` exists. The site gives
-   gzip, not zip: the source must pack a month into a zip, as for Dukascopy.
-2. **OKX**: daily zip files of trades of spot and swaps (page `okx.com/data-download`). No
+1. **OKX**: daily zip files of trades of spot and swaps (page `okx.com/data-download`). No
    importer yet; the paths of the files are to be checked.
-3. **Kraken** (`assets.kraken.com`): the whole trade history of all pairs (about 28 GB in 14
+2. **Kraken** (`assets.kraken.com`): the whole trade history of all pairs (about 28 GB in 14
    parts of 2 GB) and a zip a quarter; one CSV a pair (`timestamp, price, volume, type,
    order_type, misc, trade_id`). Importer `kraken` exists. Heavy: one pair cannot be taken
    alone.
-4. **Tardis.dev** (`datasets.tardis.dev/v1/<exchange>/<type>/<yyyy>/<mm>/<dd>/<symbol>.csv.gz`):
+3. **Tardis.dev** (`datasets.tardis.dev/v1/<exchange>/<type>/<yyyy>/<mm>/<dd>/<symbol>.csv.gz`):
    without an API key only the first day of each month. Has bid and ask (`quotes`) of 40 and more
    exchanges. Importers `tardis` exist.
-5. **Axiory** (`axiory.com/jp/assets/download/historical/mt4_standard/<yyyy>/<PAIR>.zip`): FX
+4. **Axiory** (`axiory.com/jp/assets/download/historical/mt4_standard/<yyyy>/<PAIR>.zip`): FX
    pairs 2015-2026 as CSV for MetaTrader 4; most likely one-minute bars, not ticks (to check).
-6. **FXCM**: bars m1, H1, D1 of 2017-2020 at `candledata.fxcorporate.com` are free; the ticks
+5. **FXCM**: bars m1, H1, D1 of 2017-2020 at `candledata.fxcorporate.com` are free; the ticks
    (2015-2019, a `csv.gz` a week at `tickdata.fxcorporate.com`) are now given on request by mail.
+
+- **Bybit spot** (`public.bybit.com/spot/`, since 2022): files with another CSV layout, which
+  the importer `bybit` does not read; needs a decoder of its own.
 
 ## An account or money
 

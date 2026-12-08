@@ -390,8 +390,8 @@ the curve of the closed profit. The web interface asks for the snapshots once a 
 - `pkg/market/import/providers`: `NewFactory` lists the importers of all providers, `NewSources` the
   sites of the web import.
 - `pkg/market/import/providers/<id>`: One folder per provider (`histdata`, `dukascopy`, `exness`,
-  `binance`, `metatrader5`, `generic`, …): `ticks.go` imports ticks, `bars.go` imports bars,
-  `download.go` is the `download.Source` of the provider's site.
+  `binance`, `bybit`, `metatrader5`, `generic`, …): `ticks.go` imports ticks, `bars.go` imports
+  bars, `download.go` is the `download.Source` of the provider's site.
 - `pkg/market/import/decode`: Shared code of the importers: `Decoder` (fields, symbol, time zone),
   `HeaderDecoder` (columns by header), parsing of prices, times and file names.
 - `pkg/market/import/download`: `Source`: the symbols of a site, the archives of a symbol, the fetch
@@ -434,6 +434,15 @@ S3 bucket `s3-ap-northeast-1.amazonaws.com/data.binance.vision` lists the files 
 symbols, the folder of a symbol its months. A month without a file of its own is packed from
 the files of its days, entries copied as they are; the page of such an archive is the folder of
 the days. Spot times are milliseconds, since 2025 microseconds; a trade has one price.
+
+Bybit keeps the trades of every derivatives symbol in one gzipped CSV file a day:
+`public.bybit.com/trading/<SYMBOL>/<SYMBOL><yyyy-mm-dd>.csv.gz`, since 2019-10 (USDT contracts
+since 2020-03). The folders are HTML pages of links: `trading/` gives the symbols, the folder of
+a symbol its days. The source is a `download.PartsSource`: the workers fetch the days of a month
+into temporary files next to the archive (`bybit-*.part`, removed by the next job after a crash),
+and the days are unpacked into one zip archive in their order. Its entries carry the time of the
+fetch, or the end of the month while its last day is missing, so such a month is taken again.
+The spot folder (`spot/`) has files of another CSV layout, which the importer does not read.
 
 Parallel download: the request names the number of threads, 1 to 16 (`import.threads` of
 `defaults.json`, 8; `Parallel download` off sends 1). A site with one file per archive gets as

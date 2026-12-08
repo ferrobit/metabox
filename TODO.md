@@ -6,7 +6,7 @@ The running plan of the current work: every request and every remark found
 on the way goes here first. Done items stay until the next commit, then
 move to the sections below.
 
-### Now: Binance in Import from Web (2026-12-08)
+### Now: Binance and Bybit in Import from Web (2026-12-08)
 
 Asked (2026-12-08 07:53 UTC): which providers publish free tick data on their sites, which of
 them rank first, save the list, build the import from the site of the first one. 08:03 UTC:
@@ -18,8 +18,14 @@ them rank first, save the list, build the import from the site of the first one.
       spot symbols of `data.binance.vision`; symbols and months from the listing of its S3
       bucket; a month without a file of its own is packed from the files of its days. Tests
       `TestSource_Archives`, `_Fetch`, `_Info`, `_Symbols` (coverage 95%).
-- [ ] Not checked: a real download on the computer of the user (the cloud proxy blocks the site).
-- [ ] Next: Bybit (a `csv.gz` a day, packed into a zip a month), then OKX.
+- [x] Live on the computer of the user: 3776 symbols, BTCUSDT candles of 2026 imported (12
+      archives, 491 040 candles, 0 errors, 169 s); commits 6526666, 01d257b (test of the list).
+- [x] 08:25 UTC "add the next one": Bybit. `bybit.Source` (`providers/bybit/download.go`,
+      `download.PartsSource`): trades of the derivatives of `public.bybit.com/trading/`, a
+      `csv.gz` a day; the workers fetch the days of a month into temporary files, the days are
+      unpacked into one zip archive. Tests `TestSource_*` (coverage 95%).
+- [ ] Not checked: Bybit on the computer of the user.
+- [ ] Next: OKX; days of a Binance month in parallel (now about 2 s a day, one after another).
 
 ### Now: symbols in alphabetical order everywhere (2026-12-08)
 
