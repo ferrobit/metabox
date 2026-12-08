@@ -128,7 +128,6 @@ func TestLoadDefaults_File(t *testing.T) {
 		require.Equal(t, DefaultBenchmarkSize(), result.BenchmarkSize)
 		require.Equal(t, DefaultDatabaseMemory(), result.DatabaseMemory)
 		require.Positive(t, result.DatabaseMemory)
-		require.Equal(t, DefaultDownloadQueue(), result.DownloadQueue)
 		require.Equal(t, DefaultLogFile(), result.LogFile)
 		require.Equal(t, getDefaults().DataPath, result.DataPath)
 		require.NoError(t, result.Database.Validate())
@@ -191,9 +190,6 @@ func TestLoadDefaults_File(t *testing.T) {
 	})
 	requireDefaultsError(t, "database memory (0) is out of range", func(value map[string]any) {
 		value["databaseMemory"] = 0
-	})
-	requireDefaultsError(t, "download queue (0) is out of range", func(value map[string]any) {
-		value["downloadQueue"] = 0
 	})
 	requireDefaultsError(t, "failed to check log file", func(value map[string]any) {
 		value["logFile"].(map[string]any)["path"] = "log"

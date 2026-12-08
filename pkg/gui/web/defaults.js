@@ -26,7 +26,6 @@ const DEFAULTS = {
   "benchmarkSize": 2147483648,
   "databaseIdleSeconds": 60,
   "databaseMemory": 1073741824,
-  "downloadQueue": 64,
   "logFile": {
     "enabled": true
   },

@@ -1809,12 +1809,16 @@ func TestStartDownload_Queue(t *testing.T) {
 	require.Eventually(t, func() bool {
 		status, err = catalog.JobStatus(status.ID)
 		require.NoError(t, err)
-		return status.Download.Queued == 7
+		return status.Download.Queued == 3
 	}, 10*time.Second, time.Millisecond)
+	time.Sleep(100 * time.Millisecond)
+	status, err = catalog.JobStatus(status.ID)
+	require.NoError(t, err)
+	require.Equal(t, 3, status.Download.Queued)
 	require.Len(t, status.Download.Active, 2)
 	require.Equal(t, first, status.Download.Active[0].Archive)
 	require.Equal(t, FileLoading, status.Download.Active[0].State)
-	require.Equal(t, "STUB_EURUSD_ticks_201208.zip", status.Download.Active[1].Archive)
+	require.Equal(t, "STUB_EURUSD_ticks_201204.zip", status.Download.Active[1].Archive)
 	require.Equal(t, FileQueued, status.Download.Active[1].State)
 	status = waitJob(t, catalog, status.ID)
 	require.Equal(t, JobDone, status.State)

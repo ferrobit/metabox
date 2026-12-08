@@ -26,7 +26,6 @@ type Defaults struct {
 	BenchmarkSize  int64             `json:"benchmarkSize"`
 	DatabaseIdle   int               `json:"databaseIdleSeconds"`
 	DatabaseMemory int64             `json:"databaseMemory"`
-	DownloadQueue  int               `json:"downloadQueue"`
 	LogFile        LogFile           `json:"logFile"`
 	MetaTrader     MetaTrader        `json:"metatrader"`
 }
@@ -62,12 +61,6 @@ func DefaultDatabaseMemory() int64 {
 	return getDefaults().DatabaseMemory
 }
 
-// NOTE: A download from the web keeps at most this many downloaded archives that wait for the
-// import.
-func DefaultDownloadQueue() int {
-	return max(getDefaults().DownloadQueue, 1)
-}
-
 // NOTE: A broken defaults.json gives empty defaults here; Load and LoadDefaults tell the error.
 func getDefaults() Defaults {
 	if result, err := loadDefaults(); err == nil {
@@ -90,8 +83,6 @@ func parseDefaults(data []byte) (Defaults, error) {
 		"databaseIdleSeconds"); err != nil {
 		return Defaults{}, err
 	} else if err = defaults.DecodeFrom(data, &result.DatabaseMemory, "databaseMemory"); err != nil {
-	} else if err = defaults.DecodeFrom(data, &result.DownloadQueue, "downloadQueue"); err != nil {
-		return Defaults{}, err
 	} else if err = defaults.DecodeFrom(data, &result.LogFile, "logFile"); err != nil {
 		return Defaults{}, err
 	} else if err = defaults.DecodeFrom(data, &result.MetaTrader, "metatrader"); err != nil {
@@ -143,8 +134,6 @@ func (self *Defaults) check() error {
 		return fmt.Errorf("database idle time (%v) is out of range", self.DatabaseIdle)
 	} else if self.DatabaseMemory <= 0 {
 		return fmt.Errorf("database memory (%v) is out of range", self.DatabaseMemory)
-	} else if self.DownloadQueue <= 0 {
-		return fmt.Errorf("download queue (%v) is out of range", self.DownloadQueue)
 	} else if self.LogFile, err = self.LogFile.Normalize(); err != nil {
 		return fmt.Errorf("failed to check log file: %w", err)
 	} else if self.MetaTrader, err = self.MetaTrader.Normalize(); err != nil {

@@ -16,7 +16,6 @@ import (
 
 	"github.com/BurntSushi/toml"
 	"github.com/ferrobit/go-series"
-	"orion.io/tools/metabox/pkg/config"
 	imports "orion.io/tools/metabox/pkg/market/import"
 	"orion.io/tools/metabox/pkg/market/import/download"
 	"orion.io/tools/metabox/pkg/market/import/symbols"
@@ -114,7 +113,6 @@ type downloadRun struct {
 	folder  string
 	started time.Time
 	missing map[string]bool
-	queue   int
 }
 
 // NOTE: What the download of one archive has left: the path of the file and whether it is a new
@@ -245,7 +243,7 @@ func (self *Catalog) internalStartDownload(request DownloadRequest, source downl
 		Started: time.Now().UTC()}}
 	self.jobs[job.status.ID] = job
 	run := &downloadRun{source: source, request: request, folder: folder, started: time.Now(),
-		missing: make(map[string]bool), queue: config.DefaultDownloadQueue(),
+		missing: make(map[string]bool),
 		run: &importRun{catalog: self, job: job, kind: request.Kind, provider: provider,
 			auto: true, started: time.Now(), targets: make(map[string]string),
 			factory: factory, dictionary: dictionary, tasks: map[string]importTask{},
@@ -533,15 +531,15 @@ func (self *downloadRun) internalStart(ctx context.Context) error {
 
 // NOTE: Up to `archives` archives are downloaded at once, ahead of the import, and the import
 // takes them one by one in the order of the list: by symbol, then by date. A thread does not wait
-// for the import: it takes the next archive while fewer than `queue` downloaded archives wait for
-// their turn, so the downloaded archives never take more of the disk than that.
+// for the import: it takes the next archive while the archives that are downloaded, imported or
+// wait for the import are fewer than twice `archives`, so no more of them take the disk.
 func (self *downloadRun) process(ctx context.Context, items []download.Archive) error {
 	archives, _ := self.threads()
 	results := make([]chan fetchResult, len(items))
 	for index := range results {
 		results[index] = make(chan fetchResult, 1)
 	}
-	places, next := make(chan struct{}, archives+self.queue), atomic.Int64{}
+	places, next := make(chan struct{}, 2*archives), atomic.Int64{}
 	fetchCtx, cancel := context.WithCancel(ctx)
 	var group sync.WaitGroup
 	defer func() {

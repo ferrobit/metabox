@@ -429,8 +429,8 @@ Parallel download: the request names the number of threads, 1 to 16 (`import.thr
 `defaults.json`, 8; `Parallel download` off sends 1). A site with one file per archive gets as
 many archives downloaded at once, ahead of the import. The import takes them one by one in the
 order of the list, by symbol and then by date, so a database is written in date order. A thread
-does not wait for the import: it takes the next archive while fewer than `downloadQueue` of
-`defaults.json` (64) downloaded archives wait for it, so the disk holds no more than that. A site
+does not wait for the import: as many archives as there are threads may wait for the import, so
+the disk holds at most twice as many archives as there are threads. A site
 that builds an archive from many files (`download.PartsSource`, Dukascopy) gets all threads for
 the files of one archive. The status of the job has a row for each archive downloaded at once
 (`slots`; `active`: archive, state, bytes, size, speed) in the order of the import. A downloaded

@@ -62,8 +62,9 @@ a table of the downloads as in pacman; the average speed. 06:56: this goes befor
       move up, the new one comes at the bottom; the state of every archive (downloading, waits
       for import, importing, imported, failed, no archive). With 8 threads only 3 downloaded:
       a downloaded archive held its thread until its import was over, and the import is slower.
-      Now a thread takes the next archive at once while fewer than `downloadQueue` (64) wait
-      for the import; tile Queue. Test `TestStartDownload_Queue`.
+      Now a thread takes the next archive at once; tile Queue. Test `TestStartDownload_Queue`.
+- [x] 07:52 UTC: as many archives may wait for the import as are downloaded at once, so at most
+      twice as many archives as threads (no setting of its own; `downloadQueue` 64 removed).
 - [ ] Not checked: a real download on the computer of the user.
 - [ ] Offer: import of different symbols at once (each symbol has its own database).
 
