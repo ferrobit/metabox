@@ -27,6 +27,7 @@ const FIELD_SKIP = ".palette, .picker-popover, .theme-window, .suggest, [data-hi
 
 const fields = (() => {
   const sessions = new WeakMap();
+  const opened = new Set();
   const hooked = new WeakSet();
   const watched = new WeakSet();
   const started = new WeakMap();
@@ -584,17 +585,29 @@ const fields = (() => {
   // NOTE: Called when a dialog opens, after it is built. A control gets its last value back when the dialog built
   // the value it built the last time: a value the dialog takes from what it is opened for stays. A value put back
   // fires `input` and `change`, so a control that changes others (a robot changes the inputs) changes them; the
-  // controls are listed again after every one.
+  // controls are listed again after every one. The browser fires `close` a task after the dialog closed: a dialog
+  // closed but not yet kept is kept first, so a dialog opened again at once gets the values it was closed with, and
+  // the late `close` of a dialog that is open again is left alone.
   function restore(dialog) {
     if (!hooked.has(dialog)) {
       hooked.add(dialog);
-      dialog.addEventListener("close", () => keep(dialog));
+      dialog.addEventListener("close", () => {
+        if (!dialog.open) {
+          keep(dialog);
+        }
+      });
+    }
+    for (const other of opened) {
+      if (!other.open) {
+        keep(other);
+      }
     }
     if (sessions.has(dialog)) {
       return;
     }
     const session = { key: dialogKey(dialog), entries: new Map(), initial: new Map(), restored: new WeakSet() };
     sessions.set(dialog, session);
+    opened.add(dialog);
     if (!remembers(dialog)) {
       return;
     }
@@ -618,6 +631,7 @@ const fields = (() => {
   function keep(dialog) {
     const session = sessions.get(dialog);
     sessions.delete(dialog);
+    opened.delete(dialog);
     if (!session || !remembers(dialog)) {
       return;
     }
