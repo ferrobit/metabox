@@ -32,13 +32,16 @@ type tick struct {
 	bid         float64
 }
 
-type causal struct {
+type follower struct {
 	name  string
 	note  string
+	kind  string
 	class string
+	brief bool
 	curve []float64
 	miss  float64
 	lag   float64
+	left  float64
 }
 
 type stand struct {
@@ -57,7 +60,8 @@ type stand struct {
 	rough    float64
 	backs    []float64
 	misses   [][]float64
-	filters  []causal
+	filters  []follower
+	floor    float64
 	checks   []check
 	failures int
 }
@@ -79,6 +83,9 @@ const (
 	Day         = 86400 * Microsecond
 	Reach       = 12
 	Hour        = 3600.0
+	Faint       = 1e-5
+	Window      = "window drawn anew"
+	Past        = "past only"
 )
 
 func main() {
@@ -117,7 +124,8 @@ func parseOptions() (options, []string, error) {
 		fmt.Fprintf(flag.CommandLine.Output(), "usage: filters [options] [file]\n"+
 			"Takes the short waves out of the ticks of a file (any import format, e.g. MetaTrader 5\n"+
 			"tkc) by a Fourier transform of a window of 24 hours and by filters of the past only,\n"+
-			"measures the error at the right edge and the lag, and writes a report with charts.\n")
+			"measures the error at the right edge and the lag, compares the last points of a\n"+
+			"dozen of filters, and writes a report with charts.\n")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -280,24 +288,28 @@ func (self *stand) measure() {
 	shift := float64(self.shift(self.smooth, self.values, limit)) * step
 	self.check(math.Abs(shift) <= period/50, "inside the window the line has no lag: best shift "+
 		"against the price %.1f s", shift)
-	self.misses = [][]float64{self.edge(self.smooth, false), self.edge(self.sharp, true)}
+	paths, gaps := [][]float64{self.ends(false), self.ends(true)}, []float64{0, 0}
+	self.misses = make([][]float64, 2)
+	self.misses[0], gaps[0] = self.edge(self.smooth, paths[0], false)
+	self.misses[1], gaps[1] = self.edge(self.sharp, paths[1], true)
+	self.check(max(gaps[0], gaps[1]) < 1e-3*self.noise, "the sliding transform gives the last "+
+		"points of the windows: worst difference %.1e of the noise (below 1e-03)",
+		max(gaps[0], gaps[1])/self.noise)
 	self.check(self.misses[0][0] > 0.5, "the last point knows no future: its error is %.2f of "+
 		"the noise taken away (above 0.5)", self.misses[0][0])
 	self.check(self.misses[0][3] < 0.05, "a period back from the edge the smooth cut has "+
 		"settled: error %.3f of the noise (below 0.05)", self.misses[0][3])
-	self.filters = []causal{
-		{name: "EMA", note: "exponential average", curve: self.average(1, false)},
-		{name: "Butterworth 2", note: "smooth, late", class: "two", curve: self.butterworth()},
-		{name: "Brown line", note: "2 EMA - EMA of EMA: lead, overshoot", class: "three",
-			curve: self.average(brownRate(), true)}}
-	for index := range self.filters {
-		filter := &self.filters[index]
-		filter.miss = self.distance(filter.curve, self.smooth, 0) / self.noise
-		filter.lag = float64(self.shift(filter.curve, self.smooth, limit)) * step
+	self.filters = self.build(paths)
+	self.rate(limit)
+	for _, filter := range self.filters {
+		if filter.name == "Butterworth 2" {
+			self.check(math.Abs(filter.lag-0.225*period) < 0.25*0.225*period, "Butterworth 2 of "+
+				"the past only is late by %.0f s (theory %.0f s)", filter.lag, 0.225*period)
+		} else if filter.name == "Fourier, last price held" {
+			self.check(filter.miss < 0.85, "the last price held past the edge gives the best last "+
+				"point: error %.2f of the noise (theory for a random walk 0.71)", filter.miss)
+		}
 	}
-	lag := self.filters[1].lag
-	self.check(math.Abs(lag-0.225*period) < 0.25*0.225*period, "Butterworth 2 of the past only "+
-		"is late by %.0f s (theory %.0f s)", lag, 0.225*period)
 	self.print()
 }
 
@@ -330,9 +342,13 @@ func (self *stand) print() {
 			fmt.Printf("%10.2f", miss)
 		}
 	}
-	fmt.Printf("\n\nfilters of the past only\n%-22v%12v%10v\n", "filter", "error now", "lag s")
+	fmt.Printf("\n\nthe last point of the filters\n%-26v%-20v%10v%8v%18v\n", "filter", "kind",
+		"error now", "lag s", "short waves left")
+	fmt.Printf("%-26v%-20v%10.2f%8.0f%18.2f\n", "price itself", "", 1.0, 0.0, 1.0)
+	fmt.Printf("%-26v%-20v%10.2f%8.0f%18.2f\n", "line known afterwards", "", 0.0, 0.0, self.floor)
 	for _, filter := range self.filters {
-		fmt.Printf("%-22v%12.2f%10.0f\n", filter.name, filter.miss, filter.lag)
+		fmt.Printf("%-26v%-20v%10.2f%8.0f%18.2f\n", filter.name, filter.kind, filter.miss,
+			filter.lag, filter.left)
 	}
 	fmt.Println()
 }
@@ -377,13 +393,14 @@ func (self *stand) shift(left, right []float64, limit int) int {
 
 // NOTE: edge is the error of the line of a window that ends at a moment against the line known
 // afterwards, at every distance of backs from the moment, in parts of the noise taken away at
-// the same moments.
-func (self *stand) edge(reference []float64, sharp bool) []float64 {
+// the same moments, and the worst difference of the last points of the windows from the path.
+func (self *stand) edge(reference, path []float64, sharp bool) ([]float64, float64) {
 	samples, period, moments := self.options.samples, self.options.period, self.options.moments
-	squares := make([]float64, moments*len(self.backs))
-	self.parallel(moments, func(worker *transformer, index int) {
+	squares, gaps := make([]float64, moments*len(self.backs)), make([]float64, moments)
+	self.parallel(samples, moments, func(worker *transformer, index int) {
 		now := self.moment(index)
 		worker.lowpass(self.values[now-samples+1:now+1], worker.curve, self.step, period, sharp)
+		gaps[index] = math.Abs(worker.curve[samples-1] - path[now])
 		for offset, back := range self.backs {
 			shift := int(math.Round(back * period / self.step))
 			difference := worker.curve[samples-1-shift] - reference[now-shift]
@@ -401,17 +418,268 @@ func (self *stand) edge(reference []float64, sharp bool) []float64 {
 	for index := range result {
 		result[index] = math.Sqrt(result[index] / noise)
 	}
+	return result, slices.Max(gaps)
+}
+
+// NOTE: ends is the last point of the window of 24 hours that ends at every grid point of the
+// second day, the price itself before it. The spectrum of a window comes from the spectrum of
+// the window one point earlier (a sliding transform): the oldest point leaves, the new one
+// comes, every harmonic turns by its angle. The line through the ends of the window is taken
+// out of the harmonics by its known spectrum. The harmonics with a gain below Faint are left out.
+func (self *stand) ends(sharp bool) []float64 {
+	samples, values, step, period := self.options.samples, self.values, self.step, self.options.period
+	result, start := slices.Clone(values), makeTransformer(samples)
+	for index := range start.buffer {
+		start.buffer[index] = complex(values[index]-values[0], 0)
+	}
+	start.forward()
+	count, total := 0, real(start.buffer[0])
+	for count+2 < samples/2 && start.gain(count+1, step, period, sharp) >= Faint {
+		count++
+	}
+	for now := samples; now < 2*samples; now++ {
+		total += values[now] - values[now-samples]
+		result[now] = values[0] + total/float64(samples) + (values[now]-values[now-samples+1])/2
+	}
+	var group sync.WaitGroup
+	var lock sync.Mutex
+	var next atomic.Int64
+	for range min(runtime.GOMAXPROCS(0), count) {
+		group.Add(1)
+		go func() {
+			defer group.Done()
+			partial := make([]float64, samples)
+			for wave := int(next.Add(1)); wave <= count; wave = int(next.Add(1)) {
+				sin, cos := math.Sincos(2 * math.Pi * float64(wave) / float64(samples))
+				rotor, back := complex(cos, sin), complex(cos, -sin)
+				ramp := -complex(float64(samples), 0) / (1 - back)
+				weight := back * complex(2*start.gain(wave, step, period, sharp)/float64(samples), 0)
+				value := start.buffer[wave]
+				for now := samples; now < 2*samples; now++ {
+					value = (value + complex(values[now]-values[now-samples], 0)) * rotor
+					slope := (values[now] - values[now-samples+1]) / float64(samples-1)
+					partial[now-samples] += real((value - complex(slope, 0)*ramp) * weight)
+				}
+			}
+			lock.Lock()
+			for index, value := range partial {
+				result[samples+index] += value
+			}
+			lock.Unlock()
+		}()
+	}
+	group.Wait()
 	return result
 }
 
-func (self *stand) parallel(count int, workFunc func(worker *transformer, index int)) {
+// NOTE: build is the filters of the comparison of the last points. Every filter of the past only
+// is set to pass 71% of the wave of the cut period.
+func (self *stand) build(paths [][]float64) []follower {
+	values, step := self.values, self.step
+	mean, slant, bell := self.tune(meanTaps), self.tune(slantTaps), self.tune(bellTaps)
+	hull, fit := self.tune(hullTaps), self.tune(fitTaps)
+	length := func(taps []float64) string {
+		return fmt.Sprintf("%.0f s", float64(len(taps))*step)
+	}
+	return []follower{
+		{name: "Fourier, smooth cut", kind: Window, curve: paths[0],
+			note: "last point of the window of 24 hours, the gain falls smoothly"},
+		{name: "Fourier, sharp cut", kind: Window, curve: paths[1],
+			note: "last point of the window of 24 hours, the harmonics above the cut are dropped"},
+		{name: "Fourier, last price held", kind: Window, curve: self.weigh(self.edgeTaps(true)),
+			note: "smooth cut of a window continued past its edge by the last price: half the " +
+				"price now, half an average of the past; the best guess for a random walk"},
+		{name: "Fourier, mirrored window", kind: Window, curve: self.weigh(self.edgeTaps(false)),
+			note: "smooth cut of a window continued past its edge by its mirror image"},
+		{name: "EMA", kind: Past, brief: true, curve: self.average(1, 1),
+			note: "exponential average (also the Kalman filter of a level)"},
+		{name: "SMA", kind: Past, curve: self.weigh(mean),
+			note: "plain average of the last " + length(mean)},
+		{name: "WMA", kind: Past, curve: self.weigh(slant),
+			note: "average of the last " + length(slant) + ", the weights fall in a line"},
+		{name: "Gauss", kind: Past, curve: self.weigh(bell),
+			note: "average of the last " + length(bell) + ", the weights are a bell"},
+		{name: "Butterworth 2", kind: Past, brief: true, class: "two",
+			curve: self.section(values, math.Sqrt2), note: "smooth, late"},
+		{name: "Butterworth 4", kind: Past, note: "smoother, later",
+			curve: self.section(self.section(values, 0.7653668647), 1.8477590650)},
+		{name: "Brown line", kind: Past, brief: true, class: "three",
+			curve: self.average(leadRate(2), 2), note: "2 EMA - EMA of EMA: lead, overshoot"},
+		{name: "TEMA", kind: Past, curve: self.average(leadRate(3), 3),
+			note: "3 EMA - 3 EMA of EMA + EMA of EMA of EMA: more lead, more overshoot"},
+		{name: "Hull", kind: Past, curve: self.weigh(hull),
+			note: "2 WMA of a half - WMA of the whole, averaged again; " + length(hull)},
+		{name: "Line fit", kind: Past, curve: self.weigh(fit),
+			note: "end of a straight line fitted to the last " + length(fit)}}
+}
+
+// NOTE: rate measures every filter against the line known afterwards: the error now and the lag,
+// and the short waves left: the distance of the line from its own smooth cut, in parts of the
+// noise taken away from the price. The floor is the short waves left in the line known afterwards.
+func (self *stand) rate(limit int) {
+	count, step, period := len(self.filters), self.step, self.options.period
+	self.parallel(2*self.options.samples, count+1, func(worker *transformer, index int) {
+		if index == count {
+			worker.lowpass(self.smooth, worker.curve, step, period, false)
+			self.floor = self.distance(self.smooth, worker.curve, 0) / self.noise
+			return
+		}
+		filter := &self.filters[index]
+		worker.lowpass(filter.curve, worker.curve, step, period, false)
+		filter.left = self.distance(filter.curve, worker.curve, 0) / self.noise
+		filter.miss = self.distance(filter.curve, self.smooth, 0) / self.noise
+		filter.lag = float64(self.shift(filter.curve, self.smooth, limit)) * step
+	})
+}
+
+// NOTE: tune is the weights of the length that passes 71% of the wave of the cut period.
+func (self *stand) tune(tapsFunc func(length int) []float64) []float64 {
+	turn := 2 * math.Pi * self.step / self.options.period
+	low, high := 2, int(16*self.options.period/self.step)
+	for high-low > 1 {
+		middle, sum := (low+high)/2, complex(0, 0)
+		for index, tap := range tapsFunc(middle) {
+			sum += complex(tap, 0) * cmplx.Rect(1, -turn*float64(index))
+		}
+		if cmplx.Abs(sum) > math.Sqrt(0.5) {
+			low = middle
+		} else {
+			high = middle
+		}
+	}
+	return tapsFunc(low)
+}
+
+// NOTE: weigh is the sum of the newest prices with the weights, the newest price first.
+func (self *stand) weigh(taps []float64) []float64 {
+	values := self.values
+	result := make([]float64, len(values))
+	split(len(values), func(from, to int) {
+		for index := from; index < to; index++ {
+			sum := 0.0
+			if index >= len(taps) {
+				for offset, tap := range taps {
+					sum += tap * values[index-offset]
+				}
+			} else {
+				for offset, tap := range taps {
+					sum += tap * values[max(index-offset, 0)]
+				}
+			}
+			result[index] = sum
+		}
+	})
+	return result
+}
+
+// NOTE: edgeTaps is the weights of the last point of the smooth cut of a window that goes on
+// past its edge: as its mirror image (the future half of the weights folds onto the past half),
+// or as the last price held (the future half of the weights goes to the last price).
+func (self *stand) edgeTaps(hold bool) []float64 {
+	samples, step, period := self.options.samples, self.step, self.options.period
+	kernel := makeTransformer(samples)
+	for index := range kernel.buffer {
+		kernel.buffer[index] = complex(kernel.gain(index, step, period, false), 0)
+	}
+	kernel.inverse()
+	result := make([]float64, min(int(6*period/step), samples/2))
+	for index := range result {
+		result[index] = 2 * real(kernel.buffer[index])
+	}
+	result[0] /= 2
+	if normal(result); hold {
+		for index := range result {
+			result[index] /= 2
+		}
+		result[0] += 0.5
+	}
+	return result
+}
+
+func split(count int, workFunc func(from, to int)) {
+	var group sync.WaitGroup
+	parts := runtime.GOMAXPROCS(0)
+	for part := range parts {
+		group.Add(1)
+		go func() {
+			defer group.Done()
+			workFunc(count*part/parts, count*(part+1)/parts)
+		}()
+	}
+	group.Wait()
+}
+
+func normal(taps []float64) []float64 {
+	sum := 0.0
+	for _, tap := range taps {
+		sum += tap
+	}
+	for index := range taps {
+		taps[index] /= sum
+	}
+	return taps
+}
+
+func meanTaps(length int) []float64 {
+	result := make([]float64, length)
+	for index := range result {
+		result[index] = 1
+	}
+	return normal(result)
+}
+
+func slantTaps(length int) []float64 {
+	result := make([]float64, length)
+	for index := range result {
+		result[index] = float64(length - index)
+	}
+	return normal(result)
+}
+
+func bellTaps(length int) []float64 {
+	result := make([]float64, length)
+	for index := range result {
+		place := (float64(index) - float64(length-1)/2) / (float64(length) / 6)
+		result[index] = math.Exp(-place * place / 2)
+	}
+	return normal(result)
+}
+
+// NOTE: hullTaps is the average of Hull: twice the slanted average of a half of the length less
+// the slanted average of the whole, averaged again over the square root of the length.
+func hullTaps(length int) []float64 {
+	half, whole := slantTaps(max(length/2, 1)), slantTaps(length)
+	last := slantTaps(max(int(math.Round(math.Sqrt(float64(length)))), 1))
+	result := make([]float64, length+len(last)-1)
+	for index, tap := range whole {
+		lead := -tap
+		if index < len(half) {
+			lead += 2 * half[index]
+		}
+		for offset, weight := range last {
+			result[index+offset] += lead * weight
+		}
+	}
+	return result
+}
+
+// NOTE: fitTaps is the end of the straight line of least squares through the last points.
+func fitTaps(length int) []float64 {
+	result := make([]float64, length)
+	for index := range result {
+		result[index] = 2 * float64(2*length-1-3*index) / float64(length*(length+1))
+	}
+	return result
+}
+
+func (self *stand) parallel(size, count int, workFunc func(worker *transformer, index int)) {
 	var group sync.WaitGroup
 	var next atomic.Int64
 	for range min(runtime.GOMAXPROCS(0), count) {
 		group.Add(1)
 		go func() {
 			defer group.Done()
-			worker := makeTransformer(self.options.samples)
+			worker := makeTransformer(size)
 			for index := int(next.Add(1)) - 1; index < count; index = int(next.Add(1)) - 1 {
 				workFunc(worker, index)
 			}
@@ -421,29 +689,38 @@ func (self *stand) parallel(count int, workFunc func(worker *transformer, index 
 }
 
 // NOTE: average is an exponential average of the price held (rate times the rate of the cut
-// period), or the line of Brown of two such averages: twice the first less the second.
-func (self *stand) average(rate float64, line bool) []float64 {
+// period) of order 1, or the line of two or three such averages one of another that leads: twice
+// the first less the second (Brown), or three times the first less three times the second plus
+// the third.
+func (self *stand) average(rate float64, order int) []float64 {
 	share := -math.Expm1(-self.step * rate * 2 * math.Pi / self.options.period)
 	result := make([]float64, len(self.values))
-	first, second := self.values[0], self.values[0]
+	first, second, third := self.values[0], self.values[0], self.values[0]
 	for index, value := range self.values {
 		first += share * (value - first)
 		second += share * (first - second)
-		if result[index] = first; line {
+		third += share * (second - third)
+		if result[index] = first; order == 2 {
 			result[index] = 2*first - second
+		} else if order == 3 {
+			result[index] = 3*first - 3*second + third
 		}
 	}
 	return result
 }
 
-// NOTE: brownRate is the rate of the averages of the line of Brown that passes 71% of the wave of
-// the cut period, in rates of that period.
-func brownRate() float64 {
+// NOTE: leadRate is the rate of the averages of the leading line of the order that passes 71% of
+// the wave of the cut period, in rates of that period.
+func leadRate(order int) float64 {
 	low, high := 0.01, 100.0
 	for range 100 {
 		middle := math.Sqrt(low * high)
 		gain := 1 / complex(1, 1/middle)
-		if cmplx.Abs(2*gain-gain*gain) > math.Sqrt(0.5) {
+		line := 2*gain - gain*gain
+		if order == 3 {
+			line = 3*gain - 3*gain*gain + gain*gain*gain
+		}
+		if cmplx.Abs(line) > math.Sqrt(0.5) {
 			high = middle
 		} else {
 			low = middle
@@ -452,15 +729,17 @@ func brownRate() float64 {
 	return low
 }
 
-func (self *stand) butterworth() []float64 {
+// NOTE: section is a low pass filter of the past only of order 2 with the damping: the square
+// root of 2 gives the filter of Butterworth, two sections one after another its order 4.
+func (self *stand) section(source []float64, damping float64) []float64 {
 	warp := math.Tan(math.Pi * self.step / self.options.period)
-	norm := 1 / (1 + math.Sqrt2*warp + warp*warp)
+	norm := 1 / (1 + damping*warp + warp*warp)
 	gain := warp * warp * norm
-	first, second := 2*(warp*warp-1)*norm, (1-math.Sqrt2*warp+warp*warp)*norm
-	result := make([]float64, len(self.values))
-	before, earlier := self.values[0], self.values[0]
-	output, older := self.values[0], self.values[0]
-	for index, value := range self.values {
+	first, second := 2*(warp*warp-1)*norm, (1-damping*warp+warp*warp)*norm
+	result := make([]float64, len(source))
+	before, earlier := source[0], source[0]
+	output, older := source[0], source[0]
+	for index, value := range source {
 		next := gain*(value+2*before+earlier) - first*output - second*older
 		earlier, before, older, output = before, value, output, next
 		result[index] = next
@@ -511,10 +790,21 @@ func (self *transformer) inverse() {
 	}
 }
 
+// NOTE: gain is the gain of a harmonic that shifts no phase. The sharp gain drops the harmonics
+// above the cut; the smooth one is a Butterworth filter of order 2 run forth and back.
+func (self *transformer) gain(index int, step, period float64, sharp bool) float64 {
+	ratio := float64(min(index, self.size-index)) / (float64(self.size) * step) * period
+	if sharp && ratio <= 1 {
+		return 1
+	} else if sharp {
+		return 0
+	}
+	return 1 / (1 + ratio*ratio*ratio*ratio)
+}
+
 // NOTE: lowpass takes the waves shorter than the period out of the source: the line through its
-// ends is removed (the window has no seam then), the spectrum is multiplied by a gain that shifts
-// no phase, the line is added back. The sharp gain drops the harmonics above the cut; the smooth
-// one is a Butterworth filter of order 2 run forth and back.
+// ends is removed (the window has no seam then), the spectrum is multiplied by the gain, the line
+// is added back.
 func (self *transformer) lowpass(source, target []float64, step, period float64, sharp bool) {
 	size := self.size
 	base, slope := source[0], (source[size-1]-source[0])/float64(size-1)
@@ -523,14 +813,7 @@ func (self *transformer) lowpass(source, target []float64, step, period float64,
 	}
 	self.forward()
 	for index := range self.buffer {
-		ratio := float64(min(index, size-index)) / (float64(size) * step) * period
-		gain := 1 / (1 + ratio*ratio*ratio*ratio)
-		if sharp && ratio <= 1 {
-			gain = 1
-		} else if sharp {
-			gain = 0
-		}
-		self.buffer[index] *= complex(gain, 0)
+		self.buffer[index] *= complex(self.gain(index, step, period, sharp), 0)
 	}
 	self.inverse()
 	for index := range target {

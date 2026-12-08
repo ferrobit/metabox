@@ -72,7 +72,15 @@ are in `AGENTS.md` ("Stands").
   seconds. It checks that the inverse transform gives the grid back, that the line has no lag
   inside the window, that the last point is no better than the price (no future leaks into
   it), that the smooth cut has settled a period back and that Butterworth is late as theory
-  says (`ok` / `FAIL`). Report with charts (hover for values): `report.html` in
+  says (`ok` / `FAIL`). The last part compares the last point, all a robot has in real time, of
+  14 filters: the window of 24 hours (smooth, sharp, continued past its edge by the last price
+  held or by its mirror image; its last point at every point of the grid comes from a sliding
+  transform, checked against the windows) and filters of the past only set to one cut (EMA,
+  SMA, WMA, Gauss, Butterworth 2 and 4, the line of Brown, TEMA, Hull, the end of a fitted
+  line). For each: error now, lag, the short waves left in the line, and a chart of the price,
+  the line known afterwards and the last points. It checks that the last price held gives the
+  best last point (0.71 of the noise for a random walk). Report with charts (hover for
+  values): `report.html` in
   `../metabox-build/filters`, printed as a `file://` link that a terminal opens by a click; the
   charts lie around the strongest move of the day or around the time `-at` (15:04).
 - The Go tests and benchmarks: `make test`, `make stress`, `make profile`.

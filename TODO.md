@@ -23,6 +23,16 @@ not lag; charts of the difference on real data; a stand with data on the compute
       in the cloud (commit 92159b7).
 - [x] Asked (17:23 UTC): the stand prints the report as a link (`report: file:///...`) that a
       terminal opens by a click.
+- [x] Asked (17:30 UTC): only the last point matters (a robot has nothing else); at the foot
+      of the report the same chart for different filters. Done: 14 filters (window of 24 hours:
+      smooth, sharp, last price held, mirror; past only: EMA, SMA, WMA, Gauss, Butterworth 2
+      and 4, Brown, TEMA, Hull, line fit), for each the error now, the lag, the short waves
+      left and a chart; the last point of every window by a sliding transform; 7 checks.
+- [x] In the cloud on EURUSD 4 December: the last point of the Fourier window is half the
+      price, half an average of the past, plus a trace of the other end of the window: error
+      0.82, lag 18 s, 0.67 of the short waves left. The last price held past the edge: 0.69
+      (theory for a random walk 0.71, the least a filter of the past can have), 18 s, 0.60.
+      EMA 0.96, 43 s, 0.42; Butterworth 2: 1.46, 71 s, 0.33.
 - Remark: Wavelet `Waves` "auto" (pi * Cycles * ln of the ratio of the periods) is too sparse
   for Restore: a wave comes back 0.80-1.55 of itself near the shortest period, rms 28% (1-3
   shortest periods), 14% (3-10), 5% above. Twice the waves: 7%, 3%, 0.9%. Waits for the user.

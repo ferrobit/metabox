@@ -57,6 +57,8 @@ type report struct {
 	Edges   []row
 	Filters []row
 	Figures []figure
+	Lasts   []row
+	Compare []figure
 }
 
 type reportCheck struct {
@@ -72,6 +74,7 @@ const (
 	ChartTop    = 12.0
 	ChartBottom = 44.0
 	ChartPoints = 2400
+	ChartBrief  = 1200
 )
 
 var pageTemplate = template.Must(template.New("page").Parse(pageText))
@@ -102,21 +105,20 @@ func (self *stand) page() []byte {
 		}
 		result.Edges = append(result.Edges, row{Name: name, Cells: cells})
 	}
+	result.Lasts = []row{{Name: "Price itself", Cells: []string{"", "1.00", "0 s", "1.00"}},
+		{Name: "Line known afterwards (not there in real time)",
+			Cells: []string{"", "0.00", "0 s", fmt.Sprintf("%.2f", self.floor)}}}
 	for _, filter := range self.filters {
-		result.Filters = append(result.Filters, row{Name: filter.name + " (" + filter.note + ")",
-			Cells: []string{fmt.Sprintf("%.2f", filter.miss), fmt.Sprintf("%.0f s", filter.lag)}})
-	}
-	for _, item := range self.charts() {
-		source, _ := json.Marshal(item)
-		keys := []chartLine{}
-		for _, line := range item.Lines {
-			if !line.Quiet {
-				keys = append(keys, line)
-			}
+		cells := []string{fmt.Sprintf("%.2f", filter.miss), fmt.Sprintf("%.0f s", filter.lag+0)}
+		if filter.brief {
+			result.Filters = append(result.Filters, row{Name: filter.name + " (" + filter.note + ")",
+				Cells: cells})
 		}
-		result.Figures = append(result.Figures, figure{Title: item.Title, Note: item.Note,
-			Keys: keys, Image: template.HTML(item.image()), Source: template.JS(source)})
+		result.Lasts = append(result.Lasts, row{Name: filter.name + ": " + filter.note,
+			Cells: append([]string{filter.kind}, append(cells, fmt.Sprintf("%.2f", filter.left))...)})
 	}
+	from, to := self.stretch()
+	result.Figures, result.Compare = figures(self.charts(from, to)), figures(self.compare(from, to))
 	var buffer bytes.Buffer
 	if err := pageTemplate.Execute(&buffer, result); err != nil {
 		return []byte(err.Error())
@@ -124,13 +126,27 @@ func (self *stand) page() []byte {
 	return buffer.Bytes()
 }
 
-// NOTE: charts are the pictures of the report around the strongest move of the line within the
-// moments (or the time of the option at): the line inside the window, the tails of windows that
-// end at five moments with the path of their last points, the filters of the past only, the
-// error against the distance.
-func (self *stand) charts() []chart {
-	samples, period, step := self.options.samples, self.options.period, self.step
-	half, around := int(period/2/step), int(20*60/step)
+func figures(charts []chart) []figure {
+	result := []figure{}
+	for _, item := range charts {
+		source, _ := json.Marshal(item)
+		keys := []chartLine{}
+		for _, line := range item.Lines {
+			if !line.Quiet {
+				keys = append(keys, line)
+			}
+		}
+		result = append(result, figure{Title: item.Title, Note: item.Note, Keys: keys,
+			Image: template.HTML(item.image()), Source: template.JS(source)})
+	}
+	return result
+}
+
+// NOTE: stretch is the 40 minutes of the charts around the strongest move of the line within the
+// moments, or around the time of the option at.
+func (self *stand) stretch() (int, int) {
+	samples, step := self.options.samples, self.step
+	half, around := int(self.options.period/2/step), int(20*60/step)
 	center, strongest := self.first+around, 0.0
 	for index := self.first + around; index <= self.last-around; index++ {
 		if move := math.Abs(self.smooth[index+half] - self.smooth[index-half]); move > strongest {
@@ -141,9 +157,18 @@ func (self *stand) charts() []chart {
 		center = samples + int(self.options.at/step)
 		center = min(max(center, self.first+around), self.last-around)
 	}
-	from, to := center-around, center+around
-	price := self.line("Price (bid)", "price", self.values, from, to)
-	known := self.line("Line known afterwards (the future is there)", "one", self.smooth, from, to)
+	return center - around, center + around
+}
+
+// NOTE: charts are the pictures of the report: the line inside the window, the tails of windows
+// that end at five moments with the path of their last points, the filters of the past only, the
+// error against the distance.
+func (self *stand) charts(from, to int) []chart {
+	samples, period, step, center := self.options.samples, self.options.period, self.step, (from+to)/2
+	points := ChartPoints
+	price := self.line("Price (bid)", "price", self.values, from, to, points)
+	known := self.line("Line known afterwards (the future is there)", "one", self.smooth, from, to,
+		points)
 	inside := chart{Title: "Inside the window the Fourier line runs with the price, no lag",
 		Note: "Every point has prices on both sides of it.", Lines: []chartLine{price, known}}
 	tails := chart{Title: "At the right edge the line is drawn anew: the future is not there yet",
@@ -151,7 +176,7 @@ func (self *stand) charts() []chart {
 			"moves to the blue line a period later.", Lines: []chartLine{price, known}}
 	stride, tail := int(2*60/step), int(7*60/step)
 	curves := make([][]float64, 5)
-	self.parallel(len(curves), func(worker *transformer, index int) {
+	self.parallel(samples, len(curves), func(worker *transformer, index int) {
 		now := center + (index-2)*stride
 		worker.lowpass(self.values[now-samples+1:now+1], worker.curve, step, period, false)
 		curves[index] = append([]float64{}, worker.curve[samples-1-tail:]...)
@@ -170,20 +195,11 @@ func (self *stand) charts() []chart {
 		ends.labels = append(ends.labels, clockText(self.clock(now)))
 	}
 	tails.Lines = append(tails.Lines, ends)
-	pace := max(int(math.Round(2/step)), 1)
-	count := (to - from) / pace
-	lasts := make([]float64, count)
-	self.parallel(count, func(worker *transformer, index int) {
-		now := from + index*pace
-		worker.lowpass(self.values[now-samples+1:now+1], worker.curve, step, period, false)
-		lasts[index] = worker.curve[samples-1]
-	})
-	live := chartLine{Name: "What a robot gets: the last point of every window", Class: "two"}
-	for index, value := range lasts {
-		live.Xs, live.Ys = append(live.Xs, self.clock(from+index*pace)), append(live.Ys, value)
-	}
-	path := chart{Title: "The last point alone nearly repeats the price with its noise",
-		Note:  "A robot in real time has only the last point of each window.",
+	live := self.line("What a robot gets: the last point of every window", "two",
+		self.filters[0].curve, from, to, points)
+	path := chart{Title: "The last point alone is half the price with its noise, half a late average",
+		Note: "A robot in real time has only the last point of each window. The other end of the " +
+			"window adds a trace of its own to it.",
 		Lines: []chartLine{price, known, live}}
 	past := chart{Title: "Filters of the past only are not drawn anew, they pay otherwise",
 		Note: "Butterworth is smooth and late; the line of Brown is less late and overshoots " +
@@ -191,7 +207,7 @@ func (self *stand) charts() []chart {
 	for _, filter := range self.filters {
 		if filter.class != "" {
 			past.Lines = append(past.Lines, self.line(filter.name+": "+filter.note, filter.class,
-				filter.curve, from, to))
+				filter.curve, from, to, points))
 		}
 	}
 	result := []chart{inside, tails, path, past}
@@ -215,9 +231,25 @@ func (self *stand) charts() []chart {
 	return append(result, edge)
 }
 
-func (self *stand) line(name, class string, values []float64, from, to int) chartLine {
+// NOTE: compare are the pictures of the last points: one chart of the same kind for every filter.
+func (self *stand) compare(from, to int) []chart {
+	result := []chart{}
+	price := self.line("Price (bid)", "price", self.values, from, to, ChartBrief)
+	known := self.line("Line known afterwards (not there in real time)", "one", self.smooth, from,
+		to, ChartBrief)
+	for _, filter := range self.filters {
+		result = append(result, chart{Title: filter.name + " (" + filter.kind + ")",
+			Note: fmt.Sprintf("%v. Error now %.2f, lag %.0f s, short waves left %.2f.",
+				strings.ToUpper(filter.note[:1])+filter.note[1:], filter.miss, filter.lag+0, filter.left),
+			Lines: []chartLine{price, known, self.line(filter.name+": what a robot gets", "two",
+				filter.curve, from, to, ChartBrief)}, Clock: true, Digits: self.digits() - 1})
+	}
+	return result
+}
+
+func (self *stand) line(name, class string, values []float64, from, to, points int) chartLine {
 	result := chartLine{Name: name, Class: class}
-	for index := from; index <= to; index += max((to-from)/ChartPoints, 1) {
+	for index := from; index <= to; index += max((to-from)/points, 1) {
 		result.Xs = append(result.Xs, self.clock(index))
 		result.Ys = append(result.Ys, values[index])
 	}
@@ -348,11 +380,12 @@ const pageText = `<!doctype html>
   --three: #00a888; } }
 body { background: var(--surface); color: var(--ink); font: 15px/1.45 system-ui, sans-serif;
   max-width: 1140px; margin: 24px auto; padding: 0 20px; }
-h1 { font-size: 22px; } h2 { font-size: 18px; margin: 36px 0 2px; }
+h1 { font-size: 22px; } h1.part { margin-top: 56px; } h2 { font-size: 18px; margin: 36px 0 2px; }
 p, figcaption, .keys { color: var(--ink2); margin: 2px 0 8px; }
 table { border-collapse: collapse; margin: 8px 0 20px; }
 th, td { padding: 4px 14px 4px 0; text-align: right; border-bottom: 1px solid var(--grid); }
-th:first-child, td:first-child { text-align: left; } th { color: var(--ink2); font-weight: 500; }
+th:first-child, td:first-child { text-align: left; white-space: normal; }
+th, td { white-space: nowrap; } th { color: var(--ink2); font-weight: 500; }
 .ok { color: var(--ink2); } .FAIL { font-weight: 700; } .checks td { text-align: left; }
 figure { margin: 0; position: relative; } svg { width: 100%; height: auto; display: block; }
 svg text { fill: var(--ink2); font-size: 12px; } svg text.value { fill: var(--ink); }
@@ -382,10 +415,22 @@ i.two { border-color: var(--two); } i.three { border-color: var(--three); }
 <h2>Filters of the past only</h2>
 <table><tr><th>Filter</th><th>Error now</th><th>Lag</th></tr>
 {{range .Filters}}<tr><td>{{.Name}}</td>{{range .Cells}}<td>{{.}}</td>{{end}}</tr>{{end}}</table>
-{{range .Figures}}<h2>{{.Title}}</h2><figure><figcaption>{{.Note}}</figcaption>
-<div class="keys">{{range .Keys}}<span><i class="{{.Class}}"></i>{{.Name}}</span>{{end}}</div>
-{{.Image}}<div class="tip"></div><script type="application/json">{{.Source}}</script></figure>
-{{end}}<script>
+{{range .Figures}}{{template "figure" .}}{{end}}
+<h1 class="part">The last point of different filters</h1>
+<p>A robot in real time has one point of a filter: the newest. Every chart below is the chart
+of the last point above drawn for one filter: the price, the line known afterwards and the
+points the filter gave at their moments. The filters of the past only are set to one cut: they
+pass 71% of a wave of the cut period.</p>
+<p>Error now: the distance to the line known afterwards, in parts of the noise taken away (1.00
+is no better than the price). Lag: the shift back in time at which the line fits best. Short
+waves left: the part of the waves the cut takes away that is still in the line (1.00 is all of
+them, as in the price). No filter is good in all three. The numbers are taken at every point
+of the grid of the day, the table of the distances above at its moments only, so they differ a
+little.</p>
+<table><tr><th>Filter</th><th>Kind</th><th>Error now</th><th>Lag</th><th>Short waves left</th>
+</tr>{{range .Lasts}}<tr><td>{{.Name}}</td>{{range .Cells}}<td>{{.}}</td>{{end}}</tr>{{end}}
+</table>
+{{range .Compare}}{{template "figure" .}}{{end}}<script>
 for (const figure of document.querySelectorAll("figure")) {
   const data = JSON.parse(figure.querySelector("script").textContent);
   const image = figure.querySelector("svg"), tip = figure.querySelector(".tip");
@@ -420,4 +465,7 @@ for (const figure of document.querySelectorAll("figure")) {
   });
 }
 </script></body></html>
-`
+{{define "figure"}}<h2>{{.Title}}</h2><figure><figcaption>{{.Note}}</figcaption>
+<div class="keys">{{range .Keys}}<span><i class="{{.Class}}"></i>{{.Name}}</span>{{end}}</div>
+{{.Image}}<div class="tip"></div><script type="application/json">{{.Source}}</script></figure>
+{{end}}`
