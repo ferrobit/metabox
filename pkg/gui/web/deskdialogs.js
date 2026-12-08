@@ -822,7 +822,7 @@ function openProviderEditor(id, options = {}) {
       const fill = () => {
         const origin = desk.provider(source.value);
         const from = origin || blank;
-        name.value = origin ? `${origin.name} copy` : "";
+        name.value = origin ? `Copy of ${origin.name}` : "";
         key.value = origin ? freeProviderId(origin.id) : "";
         key.dataset.edited = origin ? "true" : "";
         website.value = from.website;

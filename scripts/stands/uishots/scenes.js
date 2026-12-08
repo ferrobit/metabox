@@ -3044,28 +3044,27 @@ const scenes = [
       }
     }) },
   { group: 'Scheme', name: 'scheme-blocks-cycles',
-    title: 'Blocks of the group Cycles, the parts of Minimax, in alphabetical order, beside the standard scheme Minimax',
+    title: 'Blocks of the group Cycles, the parts of Minimax, beside the standard scheme Minimax',
     run: steps(minimaxStandard, (page) => page.locator('.blocks-side input[type=search]').fill('cycles'),
       async (page) => {
         const names = await page.locator('.blocks-side .block-row').evaluateAll((rows) =>
           rows.map((row) => row.dataset.block).filter((name) => name.startsWith('cycles.')));
-        if (names.join() !== 'cycles.Dip,cycles.Lowpass,cycles.Noise,cycles.Samples') {
-          throw new Error(`the group Cycles must list Dip, Lowpass, Noise and Samples: ${names}`);
+        if (names.join() !== 'cycles.Samples,cycles.Dip,cycles.Lowpass,cycles.Noise') {
+          throw new Error(`the group Cycles must list Samples, Dip, Lowpass and Noise: ${names}`);
         }
       }) },
   { group: 'Scheme', name: 'scheme-blocks-math',
-    title: 'Blocks of the group Math in alphabetical order: the blocks of two operands with three variants, Const, ' +
-      'Function',
+    title: 'Blocks of the group Math: Const, the blocks of two operands with three variants, Function',
     storage: BLOCKS_LIST, run: steps(side('blocks'), (page) => page.locator('.blocks-side input[type=search]')
       .fill('math.'), async (page) => {
       const rows = await page.locator('.blocks-side .block-row').evaluateAll((items) =>
         items.map((row) => [row.dataset.block, row.textContent]));
       const names = rows.map(([block]) => block.replace('math.', '')).join();
-      if (names !== 'Add,Const,Div,Function,Max,Min,Mod,Mul,Pow,Sub') {
+      if (names !== 'Const,Add,Sub,Mul,Div,Mod,Pow,Min,Max,Function') {
         throw new Error(`the group Math lists ${names}`);
-      } else if (!rows[0][1].includes('T, U → T') || !rows[0][1].includes('3 types') ||
-        !rows[0][1].includes('[]Point, Double')) {
-        throw new Error(`Add must tell its ports and types: ${rows[0][1]}`);
+      } else if (!rows[1][1].includes('T, U → T') || !rows[1][1].includes('3 types') ||
+        !rows[1][1].includes('[]Point, Double')) {
+        throw new Error(`Add must tell its ports and types: ${rows[1][1]}`);
       }
     }) },
   { group: 'Scheme', name: 'scheme-schemes',

@@ -169,7 +169,7 @@ of toolbars and panels keep their order.
 - [x] Browser: `sortByName` / `compareNames` (`app.js`); providers of the test data tree and of
       the dialogs by the name people read, the provider catalog (`desk.js`), Market Watch and
       Terminals, terminals of Settings, attached robots, the robot library, My Schemes,
-      Standard and Test schemes, the blocks of a group of the palette, themes.
+      Standard and Test schemes, themes.
 - [x] Supported Import Formats: a caption per provider (its name of the catalog), the formats of
       a provider together, by title.
 - [x] Add Robot (and the robot library): groups Robots, My Schemes, Standard Schemes, Test
@@ -178,6 +178,9 @@ of toolbars and panels keep their order.
 - [x] Server: `/api/import/formats` by provider and title, `/api/import/web` sources by title.
 - [x] Copy of a scheme: "Copy of <name>", then "Copy 2 of <name>".
 - [x] The symbols of the test run dialog in alphabetical order (missed before).
+- [x] uishots: 532 scenes in the cloud, 4 fixed for the new order (57b21d3).
+- [x] 17:40 UTC: the blocks of the palette keep the order of their meaning; a copy of a provider
+      is "Copy of <name>" too.
 
 ### Now: symbols in alphabetical order everywhere (2026-12-08)
 

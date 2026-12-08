@@ -1384,7 +1384,7 @@ class BlocksSide {
     for (const [name, blocks] of groups) {
       const group = synapseGroup(name);
       const list = element("div", this.mode === "tiles" ? "block-tiles" : "list");
-      for (const block of sortByName(blocks)) {
+      for (const block of blocks) {
         list.append(this.mode === "tiles" ? this.tile(block) : this.row(block, group));
       }
       const head = sideSection(group.title, blocks.length, `blocks.group.${name}`, list);
