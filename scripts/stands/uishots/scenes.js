@@ -301,9 +301,8 @@ const served = (page) => page.waitForFunction(() => desk.model.terminals.some((i
   desk.model.instances.some((item) => item.remote));
 const emulated = (page) => page.waitForFunction(() => desk.model.terminals.some((item) => item.remote) &&
   desk.model.instances.some((item) => item.remote));
-// NOTE: The list of robots of the open dialog must have these groups (none: a plain list), My Schemes aside: the
-// stand does not know the schemes of the user. The list is then shown open as a list box, as a picture of a
-// native drop-down list cannot be taken.
+// NOTE: The list of robots of the open dialog must have these groups (none: a plain list); it is then shown
+// open as a list box, as a picture of a native drop-down list cannot be taken.
 const robotGroups = (labels) => async (page) => {
   const found = await page.evaluate(() => {
     const select = [...document.querySelectorAll('dialog[open] select')].find((item) =>
@@ -316,8 +315,7 @@ const robotGroups = (labels) => async (page) => {
     plain: [...select.children].every((item) => item.tagName === 'OPTION') };
   });
   const wanted = labels.map((label) => ({ label, server: !label.startsWith('Demo') }));
-  const groups = found.groups.filter((group) => group.label !== 'My Schemes');
-  if (labels.length === 0 ? !found.plain : JSON.stringify(groups) !== JSON.stringify(wanted)) {
+  if (labels.length === 0 ? !found.plain : JSON.stringify(found.groups) !== JSON.stringify(wanted)) {
     throw new Error(`the list of robots must have the groups ${JSON.stringify(wanted)}: ${JSON.stringify(found)}`);
   }
 };
@@ -1719,7 +1717,8 @@ const scenes = [
     'front, the wave of a key starts at the left', run: steps(raise('terminals'), waveHold, press('Control+Alt+5'), waveOver('side:terminals', 'left')) },
   { group: 'Workbench', name: 'main-wave-page', title: 'Wave over a panel: a row of Market Watch leads to its chart ' +
     'that is open already', run: steps(chart(LIVE), waveNone('a chart opened anew'), waveHold,
-    click('.quote-row', 'EURUSD'), waveOver('chart:live/mt5-main/EURUSD', 'left')) },
+    click('.side-section:has-text("MT5 Main") + .quote-list .quote-row', 'EURUSD'),
+    waveOver('chart:live/mt5-main/EURUSD', 'left')) },
   { group: 'Workbench', name: 'main-wave-none', title: 'No wave: a page opened anew, a view in the group of the ' +
     'link, the side bar and the panel hidden and shown with their keys',
   run: steps(waveHold, click('.cell-link', 'MA Cross'), waveNone('a page opened anew'),
@@ -2457,11 +2456,11 @@ const scenes = [
   { group: 'Dialogs', name: 'dialog-attach-groups', size: TALL,
     title: 'Attach Robot: robots, schemes and the sample robots of the demo in groups, names in alphabetical order',
     run: steps((page) => page.evaluate(() => openAttachDialog({ robot: 'standard:minimax', terminal: 'mt5-main',
-      symbol: 'EURUSD' })), robotGroups(['Robots', 'Standard Schemes', 'Test Schemes', 'Demo: sample robots'])) },
+      symbol: 'EURUSD' })), robotGroups(['Robots', 'Standard Schemes', 'Demo: sample robots'])) },
   { group: 'Dialogs', name: 'dialog-attach-no-demo', size: TALL,
     title: 'Attach Robot with the demo off: only the robots of the server, in their groups',
     storage: NO_DEMO, mock: EMULATOR, run: steps(emulated, (page) => page.evaluate(() =>
-      openAttachDialog({ robot: 'standard:minimax' })), robotGroups(['Robots', 'Standard Schemes', 'Test Schemes'])) },
+      openAttachDialog({ robot: 'standard:minimax' })), robotGroups(['Robots', 'Standard Schemes'])) },
   { group: 'Dialogs', name: 'dialog-robot-inputs', size: TALL,
     title: 'Inputs of a robot that works already: every number is tuned in the window, the replay starts again',
     mock: PAIR, run: steps(emulated, call('openInputsDialog', 'bot-5002')) },
@@ -3045,27 +3044,28 @@ const scenes = [
       }
     }) },
   { group: 'Scheme', name: 'scheme-blocks-cycles',
-    title: 'Blocks of the group Cycles, the parts of Minimax, beside the standard scheme Minimax',
+    title: 'Blocks of the group Cycles, the parts of Minimax, in alphabetical order, beside the standard scheme Minimax',
     run: steps(minimaxStandard, (page) => page.locator('.blocks-side input[type=search]').fill('cycles'),
       async (page) => {
         const names = await page.locator('.blocks-side .block-row').evaluateAll((rows) =>
           rows.map((row) => row.dataset.block).filter((name) => name.startsWith('cycles.')));
-        if (names.join() !== 'cycles.Samples,cycles.Dip,cycles.Lowpass,cycles.Noise') {
-          throw new Error(`the group Cycles must list Samples, Dip, Lowpass and Noise: ${names}`);
+        if (names.join() !== 'cycles.Dip,cycles.Lowpass,cycles.Noise,cycles.Samples') {
+          throw new Error(`the group Cycles must list Dip, Lowpass, Noise and Samples: ${names}`);
         }
       }) },
   { group: 'Scheme', name: 'scheme-blocks-math',
-    title: 'Blocks of the group Math: Const, the blocks of two operands with three variants, Function',
+    title: 'Blocks of the group Math in alphabetical order: the blocks of two operands with three variants, Const, ' +
+      'Function',
     storage: BLOCKS_LIST, run: steps(side('blocks'), (page) => page.locator('.blocks-side input[type=search]')
       .fill('math.'), async (page) => {
       const rows = await page.locator('.blocks-side .block-row').evaluateAll((items) =>
         items.map((row) => [row.dataset.block, row.textContent]));
       const names = rows.map(([block]) => block.replace('math.', '')).join();
-      if (names !== 'Const,Add,Sub,Mul,Div,Mod,Pow,Min,Max,Function') {
+      if (names !== 'Add,Const,Div,Function,Max,Min,Mod,Mul,Pow,Sub') {
         throw new Error(`the group Math lists ${names}`);
-      } else if (!rows[1][1].includes('T, U → T') || !rows[1][1].includes('3 types') ||
-        !rows[1][1].includes('[]Point, Double')) {
-        throw new Error(`Add must tell its ports and types: ${rows[1][1]}`);
+      } else if (!rows[0][1].includes('T, U → T') || !rows[0][1].includes('3 types') ||
+        !rows[0][1].includes('[]Point, Double')) {
+        throw new Error(`Add must tell its ports and types: ${rows[0][1]}`);
       }
     }) },
   { group: 'Scheme', name: 'scheme-schemes',
@@ -3117,13 +3117,13 @@ const scenes = [
       return view.readOnly && ids.length === 16 && ids.includes('peak') && ids.includes('level') &&
         view.graph.getEdges().length === 19;
     }, 'the test scheme Noise Peaks must open with its 16 blocks and 19 links')) },
-  { group: 'Scheme', name: 'scheme-test-copy', title: 'Copy Scheme: the test scheme Fourier Filter becomes "Fourier Filter copy"',
+  { group: 'Scheme', name: 'scheme-test-copy', title: 'Copy Scheme: the test scheme Fourier Filter becomes "Copy of Fourier Filter"',
     run: steps(side('schemes'), standard('Fourier Filter'), (page) => page.locator('.scheme-view .text-button',
       { hasText: 'Copy to My Schemes' }).click(), (page) => page.waitForSelector('dialog[open]'), keysExpect(() =>
       document.querySelector('dialog[open]').innerText.includes('Test scheme "Fourier Filter"') &&
-      document.querySelector('dialog[open] input').value === 'Fourier Filter copy' &&
+      document.querySelector('dialog[open] input').value === 'Copy of Fourier Filter' &&
       [...document.querySelectorAll('.dv-tab')].some((tab) => tab.textContent.includes('Fourier Filter · Test')),
-    'the copy dialog must name the test scheme and offer "Fourier Filter copy"')) },
+    'the copy dialog must name the test scheme and offer "Copy of Fourier Filter"')) },
   { group: 'Scheme', name: 'scheme-schemes-rename', title: 'Schemes: F2 renames a scheme in place',
     run: steps(side('schemes'), (page) => schemeRow('Minimax')(page).focus(), press('F2'), type('Minimax 2'),
       keysExpect(() => document.activeElement.classList.contains('scheme-rename') &&

@@ -553,14 +553,14 @@ const DESK_KINDS = [{ id: 'emulator', name: 'Terminal emulator',
   description: 'A virtual MetaTrader 5 trade server inside metabox that makes its own ticks by the clock.' },
 { id: 'mt5', name: 'MetaTrader 5 terminal',
   description: 'A real MetaTrader 5 terminal with the connector expert of metabox, over UDP.' }];
-const DESK_ROBOTS = [{ id: 'ma-cross', name: 'MA Cross', version: '1.5.0', style: 'Trend',
+const DESK_ROBOTS = [{ id: 'ma-cross', name: 'MA Cross', version: '1.5.0', style: 'Trend', group: 'robot',
   description: 'Follows the trend: enters when the fast moving average crosses the slow one, protects the ' +
     'position with a stop loss, a take profit and a trailing stop.',
   inputs: [{ key: 'fast', title: 'Fast period', value: 12 }, { key: 'slow', title: 'Slow period', value: 48 },
     { key: 'lots', title: 'Volume, lots', value: 0.1 }, { key: 'stop', title: 'Stop loss, points', value: 350 },
     { key: 'take', title: 'Take profit, points', value: 700 },
     { key: 'trail', title: 'Trailing stop, points', value: 200 }] },
-{ id: 'minimax', name: 'Minimax', version: '2.3.0', style: 'Cycles',
+{ id: 'minimax', name: 'Minimax', version: '2.3.0', style: 'Cycles', group: 'robot',
   description: 'Filters the price at the first dip of its spectrum (Fourier or wavelets). Trades when the price ' +
     'leaves the band of the noise around the filtered line; without the band, at the turns of the line.',
   inputs: [{ key: 'window', title: 'Length, seconds (0: by samples)', value: 600, group: 'Window' },
@@ -596,10 +596,10 @@ const DESK_ROBOTS = [{ id: 'ma-cross', name: 'MA Cross', version: '1.5.0', style
     { key: 'back', title: 'Pullback, noise multiplier', value: 0.25, group: 'Protection' },
     { key: 'again', title: 'After a stop (0: back inside the band, 1: the other side only, 2: at once)', value: 0,
       group: 'Protection' }] },
-{ id: 'standard:ma-cross', name: 'MA Cross Scheme', version: '1.0.0', style: 'Scheme',
+{ id: 'standard:ma-cross', name: 'MA Cross Scheme', version: '1.0.0', style: 'Scheme', group: 'standard',
   description: 'MA Cross robot built of blocks: bars of the bid, two simple moving averages, their cross, a trade ' +
     'with a stop loss and a take profit and a trailing stop.', inputs: [] },
-{ id: 'standard:minimax', name: 'Minimax Scheme', version: '1.0.0', style: 'Scheme',
+{ id: 'standard:minimax', name: 'Minimax Scheme', version: '1.0.0', style: 'Scheme', group: 'standard',
   description: 'Minimax robot built of blocks: the window of samples, the first dip of its spectrum, the low-pass ' +
     'filter at that period, the band of the noise around the filtered line and the trade of the band with stops by ' +
     'the noise.', inputs: [] }];
