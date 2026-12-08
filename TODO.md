@@ -70,6 +70,8 @@ them rank first, save the list, build the import from the site of the first one.
       fixed in ecdc4fb, `TestNewClient` keeps the TLS settings of the client.
 - [x] OKX: trades and 1m candles of spot and swaps; monthly archives, the last months packed
       from days (UTC+8).
+- [x] Forex sources checked (docs/data-sources.md, Forex); next for forex: TrueFX (login) or FXCM
+      M1 (bid and ask).
 - [ ] Next: Kraken; days of a Binance month in parallel (now about 2 s a day, one after
       another).
 
