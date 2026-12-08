@@ -887,7 +887,7 @@ const webImport = () => async (page) => {
 const startWeb = (pattern) => async (page) => {
   await webImport()(page);
   await page.locator('#disk-auto').click();
-  await page.waitForFunction((source) => new RegExp(source, 'i').test(document.getElementById('disk-status')
+  await page.waitForFunction((source) => new RegExp(source, 'i').test(document.getElementById('disk-state')
     .textContent), pattern.source);
 };
 
@@ -2521,7 +2521,7 @@ const scenes = [
     mock: { 'POST /api/import/scan$': mock.DATABASE_PLAN, 'GET /api/import/jobs/1$': mock.databaseJob() },
     run: steps(disk('Folder', '/media/backup/metabox/data'), scanDisk, async (page) => {
       await page.locator('#disk-run').click();
-      await page.waitForFunction(() => /^done/i.test(document.getElementById('disk-status').textContent));
+      await page.waitForFunction(() => /^done/i.test(document.getElementById('disk-state').textContent));
     }) },
   { group: 'Dialogs', name: 'dialog-disk-progress', title: 'Import test data: running', run: steps(disk('Folder',
     '/home/user/quotes'), async (page) => {
@@ -2534,7 +2534,7 @@ const scenes = [
       async (page) => {
         await page.locator('#disk-scan').click();
         await page.locator('#disk-run').click();
-        await page.waitForFunction(() => /^done/i.test(document.getElementById('disk-status').textContent));
+        await page.waitForFunction(() => /^done/i.test(document.getElementById('disk-state').textContent));
       }) },
   { group: 'Dialogs', name: 'dialog-web', title: 'Import from web: symbols of the site', run: webImport() },
   { group: 'Dialogs', name: 'dialog-web-filter', title: 'Import from web: filter, keep the archives',
@@ -2548,6 +2548,22 @@ const scenes = [
     run: steps(webImport(), async (page) => {
       await page.locator('#web-source').selectOption('dukascopy');
       await page.locator('#web-symbols tbody tr').first().waitFor();
+    }) },
+  { group: 'Dialogs', name: 'dialog-web-serial', title: 'Import from web: one archive at a time',
+    run: steps(webImport(), async (page) => {
+      await page.locator('#web-parallel').uncheck();
+      await page.waitForFunction(() => document.getElementById('web-threads').disabled);
+    }) },
+  { group: 'Dialogs', name: 'dialog-web-threads', title: 'Import from web: too many threads are cut to 16',
+    run: steps(webImport(), async (page) => {
+      await page.locator('#web-threads').fill('40');
+      await page.locator('#web-threads').blur();
+      await page.waitForFunction(() => document.getElementById('web-threads').value === '16');
+    }) },
+  { group: 'Dialogs', name: 'dialog-web-parts', title: 'Import from web: threads share the files of one archive',
+    run: steps(webImport(), async (page) => {
+      await page.locator('#web-source').selectOption('dukascopy');
+      await page.waitForFunction(() => /many files/.test(document.getElementById('web-threads-hint').textContent));
     }) },
   { group: 'Dialogs', name: 'dialog-web-empty', title: 'Import from web: the site does not answer',
     mock: { 'GET /api/import/web/histdata/symbols': { status: 500, json: { error: 'catalog.DownloadSymbols failed: ' +

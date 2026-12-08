@@ -14,8 +14,15 @@ import (
 )
 
 type webRecord struct {
-	Folder  string          `json:"folder"`
-	Sources []download.Info `json:"sources"`
+	Folder  string      `json:"folder"`
+	Sources []webSource `json:"sources"`
+}
+
+// NOTE: `Parts` tells that the site gives an archive in many files: the threads of a download
+// fetch the files of one archive, not several archives.
+type webSource struct {
+	download.Info
+	Parts bool `json:"parts"`
 }
 
 func (self *apiHandler) source(id string) (download.Source, error) {
@@ -34,9 +41,10 @@ func (self *apiHandler) listWeb(writer http.ResponseWriter, request *http.Reques
 		writeError(writer, err)
 		return
 	}
-	result := webRecord{Folder: folder, Sources: make([]download.Info, len(self.sources))}
+	result := webRecord{Folder: folder, Sources: make([]webSource, len(self.sources))}
 	for index, source := range self.sources {
-		result.Sources[index] = source.Info()
+		_, parts := source.(download.PartsSource)
+		result.Sources[index] = webSource{Info: source.Info(), Parts: parts}
 	}
 	writeJSON(writer, http.StatusOK, result)
 }

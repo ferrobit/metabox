@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -162,7 +164,7 @@ func TestSource_Fetch(t *testing.T) {
 		var received, size int64
 		err := source.internalFetch(ctx, ticks, &buffer, func(done, total int64) {
 			received, size = done, total
-		}, now)
+		}, 3, now)
 		require.NoError(t, err)
 		require.Equal(t, map[string]string{"EURUSD_Ticks_2012.01.csv": "Time,Ask,Bid," +
 			"AskVolume,BidVolume\n02.01.2012 00:00:01.500,1.30670,1.30660,1.5,2.25\n" +
@@ -171,6 +173,11 @@ func TestSource_Fetch(t *testing.T) {
 		require.Positive(t, received)
 		require.Equal(t, received, size)
 		require.Len(t, feed.requests, 30)
+		path := filepath.Join(t.TempDir(), ticks.Name)
+		require.NoError(t, os.WriteFile(path, buffer.Bytes(), 0o644))
+		made, err := download.Made(path)
+		require.NoError(t, err)
+		require.Equal(t, now, made)
 	}
 	{
 		feed.files["/feed/USDJPY/2012/00/02/BID_candles_min_1.bi5"] = feedRecords(uint32(60),
@@ -179,7 +186,7 @@ func TestSource_Fetch(t *testing.T) {
 		bars := ticks
 		bars.Symbol, bars.Data, bars.Name = "USDJPY", quote.DataCandles, "bars.zip"
 		var buffer bytes.Buffer
-		require.NoError(t, source.internalFetch(ctx, bars, &buffer, download.NilProgress, now))
+		require.NoError(t, source.internalFetch(ctx, bars, &buffer, download.NilProgress, 2, now))
 		require.Equal(t, map[string]string{"USDJPY_Candlestick_1_M_BID_01.01.2012-31.01.2012.csv": "" +
 			"Gmt time,Open,High,Low,Close,Volume\n02.01.2012 00:01:00.000,76.950,77.000,76.940," +
 			"76.990,12.5\n"}, readZip(t, buffer.Bytes()))
@@ -190,6 +197,9 @@ func TestSource_Fetch(t *testing.T) {
 		require.NoError(t, source.Fetch(ctx, bars, &buffer, download.NilProgress))
 		require.Contains(t, readZip(t, buffer.Bytes())["BTCUSD_Candlestick_1_M_BID_01.01.2012-"+
 			"31.01.2012.csv"], "01.01.2012 00:00:00.000,900000.5,900002.0,900000.0,900001.5,0.5\n")
+		buffer.Reset()
+		require.NoError(t, source.FetchParts(ctx, bars, &buffer, download.NilProgress, 0))
+		require.Len(t, readZip(t, buffer.Bytes()), 1)
 	}
 	{
 		empty := ticks
@@ -204,21 +214,21 @@ func TestSource_Fetch(t *testing.T) {
 	}
 	{
 		feed.broken = "feed"
-		err := source.internalFetch(ctx, ticks, &bytes.Buffer{}, download.NilProgress, now)
+		err := source.internalFetch(ctx, ticks, &bytes.Buffer{}, download.NilProgress, 2, now)
 		require.ErrorContains(t, err, "failed to fetch ticks of 2012-01-01 00:00:00")
 		require.ErrorContains(t, err, "failed after (6) attempts")
 		require.ErrorContains(t, err, "unexpected status '503")
 		feed.broken = "packed"
-		err = source.internalFetch(ctx, ticks, &bytes.Buffer{}, download.NilProgress, now)
+		err = source.internalFetch(ctx, ticks, &bytes.Buffer{}, download.NilProgress, 2, now)
 		require.ErrorContains(t, err, "failed to open LZMA stream")
 		feed.broken = ""
 		feed.files["/feed/EURUSD/2012/00/01/00h_ticks.bi5"] = []byte{1, 2, 3}
-		err = source.internalFetch(ctx, ticks, &bytes.Buffer{}, download.NilProgress, now)
+		err = source.internalFetch(ctx, ticks, &bytes.Buffer{}, download.NilProgress, 2, now)
 		require.ErrorContains(t, err, "unexpected size of ticks (3)")
 		delete(feed.files, "/feed/EURUSD/2012/00/01/00h_ticks.bi5")
 		cancelled, cancel := context.WithCancel(ctx)
 		cancel()
-		err = source.internalFetch(cancelled, ticks, &bytes.Buffer{}, download.NilProgress, now)
+		err = source.internalFetch(cancelled, ticks, &bytes.Buffer{}, download.NilProgress, 2, now)
 		require.ErrorIs(t, err, context.Canceled)
 	}
 }

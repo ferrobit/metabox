@@ -193,7 +193,9 @@ const DEFAULTS = {
   "import": {
     "source": "folder",
     "data": "ticks",
-    "keep": false
+    "keep": false,
+    "parallel": true,
+    "threads": 8
   },
   "robots": {
     "timeframe": 60,

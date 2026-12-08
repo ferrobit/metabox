@@ -69,6 +69,7 @@ type slot struct {
 
 type writer struct {
 	archive    *zip.Writer
+	made       time.Time
 	buffer     *bufio.Writer
 	instrument instrument
 	data       quote.Data
@@ -94,7 +95,10 @@ const (
 	MaxFeedSize = 16 << 20
 )
 
-var _ download.Source = &Source{}
+var (
+	_ download.Source      = &Source{}
+	_ download.PartsSource = &Source{}
+)
 
 func NewSource(client *http.Client, feed, list string, workers int,
 	retry time.Duration) *Source {
@@ -211,7 +215,13 @@ func (self *Source) internalArchives(ctx context.Context, data quote.Data, symbo
 
 func (self *Source) Fetch(ctx context.Context, archive download.Archive, target io.Writer,
 	progress download.ProgressFunc) error {
-	if err := self.internalFetch(ctx, archive, target, progress, time.Now().UTC()); err != nil {
+	return self.FetchParts(ctx, archive, target, progress, self.workers)
+}
+
+func (self *Source) FetchParts(ctx context.Context, archive download.Archive, target io.Writer,
+	progress download.ProgressFunc, workers int) error {
+	if err := self.internalFetch(ctx, archive, target, progress, max(workers, 1),
+		time.Now().UTC()); err != nil {
 		return fmt.Errorf("download.Fetch failed for '%v': %w", archive.Name, err)
 	}
 	return nil
@@ -221,7 +231,7 @@ func (self *Source) Fetch(ctx context.Context, archive download.Archive, target 
 // a worker runs at most twice the number of workers ahead of the writer.
 // The size of the archive is not known before, so the progress reports an estimate of it.
 func (self *Source) internalFetch(ctx context.Context, archive download.Archive, target io.Writer,
-	progress download.ProgressFunc, now time.Time) error {
+	progress download.ProgressFunc, workers int, now time.Time) error {
 	instrument, err := self.instrument(ctx, archive.Symbol)
 	if err != nil {
 		return err
@@ -235,19 +245,19 @@ func (self *Source) internalFetch(ctx context.Context, archive download.Archive,
 		moment.Add(step) {
 		moments = append(moments, moment)
 	}
-	writer := makeWriter(target, instrument, archive)
+	writer := makeWriter(target, instrument, archive, now)
 	results := make([]chan slot, len(moments))
 	for index := range results {
 		results[index] = make(chan slot, 1)
 	}
-	ahead, next := make(chan struct{}, 2*self.workers), atomic.Int64{}
+	ahead, next := make(chan struct{}, 2*workers), atomic.Int64{}
 	ctx, cancel := context.WithCancel(ctx)
 	var group sync.WaitGroup
 	defer func() {
 		cancel()
 		group.Wait()
 	}()
-	for range self.workers {
+	for range workers {
 		group.Go(func() {
 			for {
 				select {
@@ -424,8 +434,11 @@ func (self *Source) get(ctx context.Context, address string, limit int64,
 	return result, nil
 }
 
-func makeWriter(target io.Writer, instrument instrument, archive download.Archive) *writer {
-	result := &writer{archive: zip.NewWriter(target), instrument: instrument,
+// NOTE: The file of the archive carries the time of the fetch: it tells the import when the feed
+// was read.
+func makeWriter(target io.Writer, instrument instrument, archive download.Archive,
+	made time.Time) *writer {
+	result := &writer{archive: zip.NewWriter(target), made: made, instrument: instrument,
 		data: archive.Data}
 	if archive.Data == quote.DataCandles {
 		last := archive.To.Add(-time.Second)
@@ -438,7 +451,8 @@ func makeWriter(target io.Writer, instrument instrument, archive download.Archiv
 }
 
 func (self *writer) open() error {
-	file, err := self.archive.Create(self.entry)
+	file, err := self.archive.CreateHeader(&zip.FileHeader{Name: self.entry, Method: zip.Deflate,
+		Modified: self.made})
 	if err != nil {
 		return fmt.Errorf("failed to create entry '%v': %w", self.entry, err)
 	}

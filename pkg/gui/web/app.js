@@ -3488,7 +3488,9 @@ const DISK_SOURCES = {
 const WEB_KEEP_KEY = "metabox.web.keep";
 const WEB_DATA_KEY = "metabox.web.data";
 const WEB_FROM_KEY = "metabox.web.from";
-const WEB_STAGES = { listing: "Reading the list of archives of", downloading: "Downloading", importing: "Importing" };
+const WEB_PARALLEL_KEY = "metabox.web.parallel";
+const WEB_THREADS_KEY = "metabox.web.threads";
+const WEB_STAGES = { listing: "Reading the list of archives of", downloading: "Waiting for", importing: "Importing" };
 const web = { sources: [], folder: "", symbols: [], picked: new Set(), token: 0, loading: false };
 
 const DISK_STEPS = ["browse", "plan", "progress"];
@@ -3612,6 +3614,11 @@ async function loadWebSources() {
       const keep = storageGet(WEB_KEEP_KEY);
       byId("web-keep").checked = keep === "true" || keep === "false" ? keep === "true" : DEFAULTS.import.keep;
       byId("web-from").value = storageGet(WEB_FROM_KEY) || "";
+      const parallel = storageGet(WEB_PARALLEL_KEY);
+      byId("web-parallel").checked = parallel === "true" || parallel === "false" ? parallel === "true" :
+        DEFAULTS.import.parallel;
+      byId("web-threads").value = String(storageGet(WEB_THREADS_KEY) || DEFAULTS.import.threads);
+      byId("web-threads").value = String(webThreads());
     }
     renderWebSource();
     await loadWebSymbols();
@@ -3632,6 +3639,26 @@ function renderWebSource() {
     `${desk.providerName(source.providerId)}. Each archive is downloaded once: the database marks ` +
     "every archive it took in full. A month that is not over yet is downloaded again." : "";
   renderWebFolder();
+  renderWebThreads();
+}
+
+// NOTE: The limits of the number of threads are those of the field, the server checks the same.
+function webThreads() {
+  const field = byId("web-threads");
+  const value = Math.round(Number(field.value) || DEFAULTS.import.threads);
+  return Math.min(Math.max(value, Number(field.min)), Number(field.max));
+}
+
+function renderWebThreads() {
+  const source = webSource();
+  const parallel = byId("web-parallel").checked;
+  const threads = parallel ? webThreads() : 1;
+  byId("web-threads").disabled = !parallel;
+  byId("web-threads-hint").textContent = !source ? "" : threads === 1 ? "One archive at a time." :
+    source.parts ? `${source.title} gives an archive in many files: ${threads} of them are downloaded ` +
+      "at once, the archives one after another." :
+      `Up to ${threads} archives are downloaded at once, ahead of the import. The database takes them ` +
+      "one by one in date order.";
 }
 
 function renderWebFolder() {
@@ -3739,9 +3766,13 @@ async function startWebDownload() {
   storageSet(WEB_KEEP_KEY, String(byId("web-keep").checked));
   storageSet(WEB_DATA_KEY, byId("web-data").value);
   storageSet(WEB_FROM_KEY, from ? String(from) : "");
+  const parallel = byId("web-parallel").checked;
+  storageSet(WEB_PARALLEL_KEY, String(parallel));
+  storageSet(WEB_THREADS_KEY, String(webThreads()));
   try {
     const status = await api("POST", `/api/import/web/${source.id}`, JSON.stringify({ kind: state.kind,
-      data: byId("web-data").value, symbols, from, keep: byId("web-keep").checked }));
+      data: byId("web-data").value, symbols, from, keep: byId("web-keep").checked,
+      threads: parallel ? webThreads() : 1 }));
     disk.job = status.id;
     disk.auto = true;
     byId("disk-errors").replaceChildren();
@@ -4023,10 +4054,12 @@ async function pollDiskJob() {
       return;
     }
     disk.timer = 0;
-    const loaded = status.download ? `${status.download.fetched} archives downloaded, ` : "";
+    const loaded = status.download ? `${status.download.fetched} archives downloaded` +
+      `${status.download.speed > 0 ? ` at ${formatBytes(status.download.speed)}/s` : ""}, ` : "";
+    const records = [status.ticks ? `${status.ticks.toLocaleString()} ticks` : "",
+      status.candles ? `${status.candles.toLocaleString()} candles` : ""].filter(Boolean).join(", ") || "no records";
     const text = `Import ${status.state}: ${loaded}${status.done - status.skipped} files, ${status.skipped} skipped, ` +
-      `${status.failed} failed, ${status.ticks.toLocaleString()} ticks, ` +
-      `${status.candles.toLocaleString()} candles into ` +
+      `${status.failed} failed, ${records} into ` +
       `${status.symbols.map(symbolLabel).join(", ") || "no symbols"}` +
       `${(status.providers || []).length ? ` of ${status.providers.map(desk.providerName).join(", ")}` : ""}.`;
     (status.replaced || []).forEach((line) => log(`Replaced ${line}`));
@@ -4100,27 +4133,39 @@ function renderDiskJob(status) {
     bar.max = Math.max(status.files, 1);
     bar.value = running ? status.done : bar.max;
   }
-  const counts = disk.auto ? `${status.done} files` : `${status.done} of ${status.files} files`;
-  const skipped = status.skipped ? `, ${status.skipped} skipped` : "";
-  const failed = status.failed ? `, ${status.failed} failed` : "";
-  const symbols = status.symbols.length ? ` Symbols: ${status.symbols.map(symbolLabel).join(", ")}.` : "";
   const title = status.state.charAt(0).toUpperCase() + status.state.slice(1);
-  byId("disk-status").textContent = `${title}: ${counts}${skipped}${failed}, ` +
-    `${formatBytes(status.bytes)} read, ${status.ticks.toLocaleString()} ticks, ` +
-    `${status.candles.toLocaleString()} candles.${symbols}`;
+  byId("disk-state").textContent = title;
   renderDiskEntries(status);
-  byId("disk-current").textContent = status.current || (status.error ? status.error : "");
   if (status.download) {
-    renderWebJob(status, title);
+    renderWebJob(status);
+  } else {
+    const symbols = status.symbols.map(symbolLabel);
+    byId("disk-status").replaceChildren(
+      tile("Files", disk.auto ? status.done.toLocaleString() : `${status.done} of ${status.files}`),
+      tile("Read", formatBytes(status.bytes)),
+      ...recordTiles(status),
+      ...(status.skipped ? [tile("Skipped", status.skipped.toLocaleString(), "files")] : []),
+      ...(status.failed ? [tile("Failed", status.failed.toLocaleString(), "files", "failed")] : []),
+      ...(symbols.length ? [tile("Symbols", symbols.length.toLocaleString(), symbols.join(", "))] : []));
+    byId("disk-current").textContent = status.current || (status.error ? status.error : "");
+    byId("web-files-wrap").hidden = true;
   }
-  byId("disk-errors").replaceChildren(...status.errors.map((text) => element("li", "error", text)),
+  const errors = [...status.errors.map((text) => element("li", "error", text)),
     ...(status.replaced || []).map((text) => element("li", "hint", `replaced ${text}`)),
-    ...status.ignored.map((text) => element("li", "hint", `skipped ${text}`)));
+    ...status.ignored.map((text) => element("li", "hint", `skipped ${text}`))];
+  byId("disk-errors").replaceChildren(...errors);
+  byId("disk-errors").hidden = errors.length === 0;
   byId("disk-stop").hidden = status.state !== "running";
 }
 
+// NOTE: Ticks and candles are shown only when the job has written some.
+function recordTiles(status) {
+  return [...(status.ticks ? [tile("Ticks", status.ticks.toLocaleString())] : []),
+    ...(status.candles ? [tile("Candles", status.candles.toLocaleString())] : [])];
+}
+
 // NOTE: A download counts archives, not files: the bar waits until the site has listed them.
-function renderWebJob(status, title) {
+function renderWebJob(status) {
   const info = status.download;
   const bar = byId("disk-bar");
   const running = status.state === "running";
@@ -4130,18 +4175,51 @@ function renderWebJob(status, title) {
     bar.max = Math.max(info.archives, 1);
     bar.value = running ? info.finished : bar.max;
   }
-  const failed = status.failed ? `, ${status.failed} failed` : "";
-  const present = info.present ? ` ${info.present} more are in the database already.` : "";
-  const reused = info.reused ? ` ${info.reused} taken from the folder.` : "";
-  const missing = info.missing ? ` The site has no archive for ${info.missing} of the listed periods.` : "";
-  byId("disk-status").textContent = `${title}: ${info.finished} of ${info.archives} archives${failed}, ` +
-    `${formatBytes(info.received)} downloaded, ${status.ticks.toLocaleString()} ticks, ` +
-    `${status.candles.toLocaleString()} candles.${present}${reused}${missing}`;
-  const size = info.stage === "downloading" ? `: ${formatBytes(info.loaded)}` +
-    `${info.size > 0 ? ` of ${formatBytes(info.size)}` : ""}` : "";
+  const kept = [info.present ? `${info.present} in the database` : "",
+    info.reused ? `${info.reused} from the folder` : ""].filter(Boolean).join(", ");
+  byId("disk-status").replaceChildren(
+    tile("Archives", `${info.finished} of ${info.archives}`, kept),
+    tile("Downloaded", formatBytes(info.received), info.threads > 1 ? `${info.threads} threads` : "one thread"),
+    tile("Speed", info.speed > 0 ? `${formatBytes(info.speed)}/s` : "—", "average"),
+    ...recordTiles(status),
+    ...(status.failed ? [tile("Failed", status.failed.toLocaleString(), "archives", "failed")] : []),
+    ...(info.missing ? [tile("No archive", info.missing.toLocaleString(), "periods the site lists")] : []));
   const stage = WEB_STAGES[info.stage];
-  byId("disk-current").textContent = stage ? `${stage} ${info.archive || info.symbol}${size}` :
+  byId("disk-current").textContent = stage ? `${stage} ${info.archive || info.symbol}` :
     status.error || (running ? "" : info.keep ? `The archives are in ${info.folder}.` : "");
+  renderWebFiles(running ? info.active || [] : []);
+}
+
+// NOTE: As in pacman: a row for every archive that is downloaded now, in the order of the import;
+// a finished archive leaves the table, the next one comes at the bottom.
+function renderWebFiles(files) {
+  byId("web-files-wrap").hidden = files.length === 0;
+  const head = element("tr");
+  ["Archive", "Size", "Speed", "", ""].forEach((title, index) =>
+    head.append(element("th", index === 1 || index === 2 ? "web-file-number" : "", title)));
+  const top = element("thead");
+  const body = element("tbody");
+  for (const file of files) {
+    const percent = file.size > 0 ? Math.min(100, Math.floor(file.loaded * 100 / file.size)) : -1;
+    const bar = document.createElement("progress");
+    bar.max = 100;
+    if (percent < 0) {
+      bar.removeAttribute("value");
+    } else {
+      bar.value = percent;
+    }
+    const cell = element("td", "web-file-bar");
+    cell.append(bar);
+    const row = element("tr");
+    row.append(element("td", "column-symbol web-file-name", file.archive),
+      element("td", "web-file-number", file.size > 0 ? `${formatBytes(file.loaded)} of ${formatBytes(file.size)}` :
+        formatBytes(file.loaded)),
+      element("td", "web-file-number", file.speed > 0 ? `${formatBytes(file.speed)}/s` : ""), cell,
+      element("td", "web-file-number web-file-percent", percent < 0 ? "" : `${percent}%`));
+    body.append(row);
+  }
+  top.append(head);
+  byId("web-files").replaceChildren(top, body);
 }
 
 async function stopDiskImport() {
@@ -4769,6 +4847,12 @@ function start() {
   });
   byId("web-data").addEventListener("change", loadWebSymbols);
   byId("web-keep").addEventListener("change", renderWebFolder);
+  byId("web-parallel").addEventListener("change", renderWebThreads);
+  byId("web-threads").addEventListener("input", renderWebThreads);
+  byId("web-threads").addEventListener("change", () => {
+    byId("web-threads").value = String(webThreads());
+    renderWebThreads();
+  });
   byId("web-filter").addEventListener("input", renderWebSymbols);
   byId("web-pick-local").addEventListener("click", () => pickWebSymbols((item) => item.local));
   byId("web-pick-all").addEventListener("click", () => pickWebSymbols(() => true));

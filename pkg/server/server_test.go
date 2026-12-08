@@ -1342,6 +1342,8 @@ func TestNewHandler_Web(t *testing.T) {
 		require.Len(t, record.Sources, 1)
 		require.Equal(t, "histdata", record.Sources[0].ID)
 		require.Equal(t, "HistData.com", record.Sources[0].Title)
+		require.False(t, record.Sources[0].Parts)
+		require.Contains(t, body, `"parts":false`)
 	}
 	{
 		status, body := doRequest(t, "GET", api+"/histdata/symbols?kind=test&data=ticks", "")
@@ -1355,13 +1357,14 @@ func TestNewHandler_Web(t *testing.T) {
 	}
 	{
 		status, body := doRequest(t, "POST", api+"/histdata",
-			`{"kind":"test","data":"ticks","symbols":["EURUSD"],"keep":true}`)
+			`{"kind":"test","data":"ticks","symbols":["EURUSD"],"keep":true,"threads":3}`)
 		require.Equal(t, http.StatusAccepted, status)
 		var job catalog.JobStatus
 		require.NoError(t, json.Unmarshal([]byte(body), &job))
 		require.Equal(t, filepath.Join(cache, "metabox", "downloads", "histdata"),
 			job.Download.Folder)
 		require.True(t, job.Download.Keep)
+		require.Equal(t, 3, job.Download.Threads)
 		require.Eventually(t, func() bool {
 			status, body := doRequest(t, "GET", fmt.Sprintf("%v/api/import/jobs/%v", server.URL,
 				job.ID), "")
@@ -1376,6 +1379,24 @@ func TestNewHandler_Web(t *testing.T) {
 		require.Equal(t, http.StatusBadRequest, status)
 		status, _ = doRequest(t, "POST", api+"/other", `{"kind":"test"}`)
 		require.Equal(t, http.StatusNotFound, status)
+		status, _ = doRequest(t, "POST", api+"/histdata",
+			`{"kind":"test","data":"ticks","symbols":["EURUSD"],"threads":17}`)
+		require.Equal(t, http.StatusBadRequest, status)
+	}
+	{
+		server := httptest.NewServer(makeHandler(library, makeDictionary(t),
+			makeTerminals(t, library), providers.NewSources()))
+		defer server.Close()
+		status, body := doRequest(t, "GET", server.URL+"/api/import/web", "")
+		require.Equal(t, http.StatusOK, status)
+		var record webRecord
+		require.NoError(t, json.Unmarshal([]byte(body), &record))
+		parts := map[string]bool{}
+		for _, source := range record.Sources {
+			parts[source.ID] = source.Parts
+		}
+		require.Equal(t, map[string]bool{"histdata": false, "dukascopy": true, "exness": false},
+			parts)
 	}
 }
 

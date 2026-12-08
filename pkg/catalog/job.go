@@ -321,6 +321,8 @@ func (self *Job) Status() JobStatus {
 	result.Entries, result.Replaced = slices.Clone(result.Entries), slices.Clone(result.Replaced)
 	if result.Download != nil {
 		status := *result.Download
+		status.Active = slices.Clone(status.Active)
+		status.measure(time.Now())
 		result.Download = &status
 	}
 	return result

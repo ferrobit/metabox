@@ -425,13 +425,25 @@ Exness keeps one zip file per symbol and month at
 that lists the symbols does not answer programs, so the source knows the 28 major and cross FX
 pairs itself; a month without a file (status 404) is a period without an archive.
 
+Parallel download: the request names the number of threads, 1 to 16 (`import.threads` of
+`defaults.json`, 8; `Parallel download` off sends 1). A site with one file per archive gets as
+many archives downloaded at once, ahead of the import. The import takes them one by one in the
+order of the list, by symbol and then by date, so a database is written in date order. An
+archive keeps its thread until its import is over, so no more than that many archives lie on the
+disk. A site that builds an archive from many files (`download.PartsSource`, Dukascopy) gets all
+threads for the files of one archive. The status of the job lists the archives that are
+downloaded now (`active`: archive, bytes, size, speed) in the order of the import, and the
+average speed over the time when anything was downloaded.
+
 Rules of an update:
 
-- An archive that was downloaded after its period was over and imported without errors leaves a
-  mark in `downloads.toml` in the folder of its database: source, archive, period, time of the
-  download and the number of records. A marked archive is not downloaded again while the
-  database has records of its period. The series files and their format version stay as they
-  are.
+- An archive that the site made a day (`CompleteDelay`) after its period was over, and that was
+  imported without errors, leaves a mark in `downloads.toml` in the folder of its database:
+  source, archive, period, time of the download, the time the site made it (`made`, the newest
+  time of its files) and the number of records. A marked archive is not downloaded again while
+  the database has records of its period. Exness updates the running month every day, so a copy
+  made earlier may lack the last hours and is downloaded again. The series files and their
+  format version stay as they are.
 - An unmarked archive is skipped when the database has a record of its period and does not end
   inside it. The archive the database ends in and a period that is not over are taken again.
   Records are keyed by time, so nothing is doubled.
@@ -440,8 +452,8 @@ Rules of an update:
   by a crash is deleted when the next job starts. A kept file that fails the check is deleted
   and downloaded again.
 - Archives go to `~/.cache/metabox/downloads/<provider>`. They are deleted after the import
-  unless `Keep downloaded archives` is ticked. A kept archive is used again only when it was
-  downloaded after its period was over.
+  unless `Keep downloaded archives` is ticked. A kept archive is used again only when the site
+  made it a day after its period was over.
 - Periods the site has no archive for are listed in `missing.txt` of that folder and are not
   asked for again; delete the file to ask again.
 - Three failed archives in a row stop the job.

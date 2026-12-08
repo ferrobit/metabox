@@ -379,7 +379,7 @@ const WEB = { folder: '/home/user/.cache/metabox/downloads', sources: [{ id: 'hi
   website: 'https://www.histdata.com', providerId: 'histdata', data: ['ticks', 'candles'], timeframe: 'm1',
   about: 'Free FX, metals and index quotes since 2000: ticks in monthly archives, one-minute bars in yearly ones.' },
 { id: 'dukascopy', title: 'Dukascopy', website: 'https://www.dukascopy.com', providerId: 'dukascopy',
-  data: ['ticks', 'candles'], timeframe: 'm1', about: 'Free feed of the Swiss bank: FX, metals, indices, stocks ' +
+  data: ['ticks', 'candles'], timeframe: 'm1', parts: true, about: 'Free feed of the Swiss bank: FX, metals, indices, stocks ' +
   'and crypto with years of ticks. The site keeps one file per hour of ticks and per day of bars; a month of them is ' +
   'packed into one archive.' },
 { id: 'exness', title: 'Exness', website: 'https://www.exness.com/tick-history/', providerId: 'exness',
@@ -394,9 +394,16 @@ const WEB_SYMBOLS = [['AUDCAD', '2007/July'], ['AUDJPY', '2002/August'], ['AUDUS
   ['XAUUSD', '2009/March']].map(([name, since, last]) => ({ name, title: `${name.slice(0, 3)}/${name.slice(3)}`,
   since, local: last !== undefined, last: last || 0 }));
 
+// NOTE: The archives that the threads download at once, in the order of the import: the last one
+// has not told its size yet.
+const WEB_FILES = [[202608, 3145728, 8190605, 1153433], [202609, 6291456, 7340032, 1398101],
+  [202610, 1048576, 9437184, 699050], [202611, 262144, 0, 262144]].map(([month, loaded, size, speed]) =>
+  ({ symbol: 'EURUSD', archive: `HISTDATA_COM_ASCII_EURUSD_T_${month}.zip`, loaded, size, speed }));
+
 // NOTE: A download job is an import job with the counters of the archives.
 function webStatus(state, stage) {
   const running = state === 'running';
+  const active = running && stage !== 'listing' ? WEB_FILES : [];
   const status = jobStatus(state);
   return Object.assign(status, { provider: 'histdata', files: running ? 7 : 24, done: running ? 7 : 24, skipped: 0,
     failed: running ? 0 : 1, bytes: running ? 412345678 : 1423456789, ticks: running ? 6412345 : 22123456,
@@ -413,7 +420,7 @@ function webStatus(state, stage) {
       "'HISTDATA_COM_ASCII_ETXEUR_T_201203.zip': site sent no zip archive"],
     replaced: [], ignored: [],
     download: { source: 'histdata', folder: '/home/user/.cache/metabox/downloads/histdata', keep: true,
-      stage: running ? stage : '', symbol: running ? 'EURUSD' : '',
+      threads: 8, active, speed: stage === 'listing' ? 0 : running ? 3407872 : 2936012, stage: running ? stage : '', symbol: running ? 'EURUSD' : '',
       archive: running && stage !== 'listing' ? 'HISTDATA_COM_ASCII_EURUSD_T_202608.zip' : '',
       archives: stage === 'listing' ? 0 : 25, finished: running ? (stage === 'listing' ? 0 : 7) : 25,
       fetched: running ? 7 : 20, reused: running ? 0 : 2, present: stage === 'listing' ? 0 : 296,

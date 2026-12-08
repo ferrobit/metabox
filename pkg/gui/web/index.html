@@ -128,6 +128,11 @@
           <div class="dictionary-table-wrap web-symbols-wrap"><table id="web-symbols" class="dictionary-table web-symbols"></table></div>
           <label class="check"><input id="web-keep" type="checkbox"><span>Keep downloaded archives</span></label>
           <p id="web-folder" class="hint"></p>
+          <div class="web-parallel">
+            <label class="check"><input id="web-parallel" type="checkbox"><span>Parallel download</span></label>
+            <label class="web-threads"><input id="web-threads" type="number" min="1" max="16" step="1" aria-label="Threads"><span>threads</span></label>
+          </div>
+          <p id="web-threads-hint" class="hint"></p>
         </div>
       </section>
       <section id="disk-plan" class="disk-step group" hidden><header class="group-head"><span class="codicon codicon-checklist"></span><span class="group-title">Preview</span><span class="group-line"></span><span class="group-note">what will be imported</span></header>
@@ -135,13 +140,14 @@
         <div class="dictionary-table-wrap"><table id="disk-groups" class="dictionary-table disk-groups"></table></div>
         <details id="disk-skipped" class="disk-skipped"><summary></summary><ul></ul></details>
       </section>
-      <section id="disk-progress" class="disk-step group" hidden><header class="group-head"><span class="codicon codicon-sync"></span><span class="group-title">Import</span><span class="group-line"></span></header>
+      <section id="disk-progress" class="disk-step group" hidden><header class="group-head"><span class="codicon codicon-sync"></span><span class="group-title">Import</span><span class="group-line"></span><span id="disk-state" class="group-note"></span></header>
         <progress id="disk-bar" max="1" value="0"></progress>
-        <p id="disk-status"></p>
+        <div id="disk-status" class="disk-stats"></div>
+        <p id="disk-current" class="hint disk-current"></p>
+        <div id="web-files-wrap" class="dictionary-table-wrap web-files-wrap" hidden><table id="web-files" class="dictionary-table web-files"></table></div>
         <div id="disk-entries-wrap" class="dictionary-table-wrap disk-entries-wrap" hidden><table id="disk-entries" class="dictionary-table disk-entries"></table></div>
         <p id="disk-entries-more" class="hint" hidden></p>
-        <p id="disk-current" class="hint"></p>
-        <ul id="disk-errors" class="disk-errors"></ul>
+        <ul id="disk-errors" class="disk-errors" hidden></ul>
       </section>
     </div>
     <p id="disk-error" class="error"></p>

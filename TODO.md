@@ -33,6 +33,32 @@ pane), and stand out: thicker, dashed or dotted, whatever reads best.
       user saved before 2026-12-03 still draws its restored price in the pane (the old sample
       linked the Curve to the Pane).
 
+### Now: parallel download in Import from Web (2026-12-08)
+
+Asked (2026-12-08 05:35-05:53 UTC): a checkbox `Parallel download` with the number of threads
+(on, 8, 1 to 16); ticks and candles only when there are any; the counters as tiles, not one long
+line; the list of symbols never squeezed by texts or errors; the database written in date order;
+a table of the downloads as in pacman; the average speed. 06:56: this goes before the memory.
+
+- [x] Server: `DownloadRequest.Threads` (1 to 16): archives are downloaded ahead of the import
+      and imported in the order of the list (symbol, then date). A site that builds an archive
+      from many files (Dukascopy, `download.PartsSource`) gets all threads for one archive.
+      Status: `threads`, `active` (archive, bytes, size, speed) in the order of the import,
+      `speed` (average over the time when something was downloaded).
+- [x] Exness against HistData: an archive is complete only when the site made it (the newest
+      time of its files) a day (`CompleteDelay`) after its period; Exness updates the running
+      month every day, so an earlier copy is downloaded again.
+- [x] Dialog: `Parallel download` and threads (`import.parallel`, `import.threads` in
+      `defaults.json`), a hint for Dukascopy; tiles instead of the line (Archives, Downloaded,
+      Speed, Ticks, Candles, Failed, No archive; the import from disk: Files, Read, Ticks,
+      Candles, Skipped, Failed, Symbols); the state in the head of the group; the pacman table;
+      the list of symbols at least 240 px high; no empty error list; the log line without zero
+      counts.
+- [x] Tests: `TestStartDownload_Threads` (the order of `active` was the order of the start, so
+      the test failed now and then); stand scenes `dialog-web-serial`, `dialog-web-threads`,
+      `dialog-web-parts`; 26 scenes of the dialog, 0 problems.
+- [ ] Not checked: a real download on the computer of the user.
+
 ### Now: memory that the program does not give back (2026-12-08)
 
 Asked (2026-12-08 05:52 UTC): after an import of several files MetaBox holds 18.5 GB and keeps
@@ -51,8 +77,13 @@ it; 10 GB right after the start with many databases, 98 MB without them; it can 
 - [x] go-series: the pools of free and packed buffers stay within the cache and the read-ahead
       (one database after 20 parallel readers: 145 MB of Go heap before, 85 MB after).
 - [ ] One pool of memory for all databases in go-series, its size in `defaults.json` (agreed
-      with the user 2026-12-08 06:40 UTC).
-- [ ] Not checked: the real program on the computer of the user.
+      with the user 2026-12-08 06:40 UTC, 1 GB for now). Started, not committed.
+- [ ] User 06:50-06:54: no `mallopt`, no `malloc_trim` ("do not interfere with the memory
+      manager of the system"): remove the C code of `pkg/app`.
+- [ ] 2.7 GB of Go heap after a start with many databases (06:53): the peak that Go keeps, or
+      live data? Add `/debug/pprof` (local requests only) to see it.
+- [ ] Not checked: the real program on the computer of the user. Postponed by the user 06:56:
+      the parallel download first.
 
 ### Now: an error under the pointer of a chart (2026-12-07)
 

@@ -376,7 +376,9 @@ func TestImportSymbol_Candles(t *testing.T) {
 	require.ErrorIs(t, err, ErrInvalidName)
 }
 
-// NOTE: A period is 'yyyymm', month 00 is an archive of the whole year.
+// NOTE: A period is 'yyyymm', month 00 is an archive of the whole year. The site makes an archive
+// two days after its period, a `partial` one in the middle of it with the first record only.
+// `delays` hold downloads back, `peak` counts the downloads that ran at once.
 type stubSource struct {
 	*histdata.Source
 	mutex   sync.Mutex
@@ -384,6 +386,12 @@ type stubSource struct {
 	fetched []string
 	absent  []string
 	damaged []string
+	partial []string
+	garbled []string
+	failing []string
+	delays  map[string]time.Duration
+	active  int
+	peak    int
 	broken  bool
 }
 
@@ -417,38 +425,69 @@ func (self *stubSource) Archives(ctx context.Context, data quote.Data, symbol st
 
 func (self *stubSource) Fetch(ctx context.Context, archive download.Archive, target io.Writer,
 	progress download.ProgressFunc) error {
+	data, delay, err := self.begin(archive)
+	defer self.end()
+	if err != nil {
+		return err
+	}
+	select {
+	case <-time.After(delay):
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	count, err := target.Write(data)
+	progress(int64(count), int64(len(data)))
+	return err
+}
+
+func (self *stubSource) begin(archive download.Archive) ([]byte, time.Duration, error) {
 	self.mutex.Lock()
 	defer self.mutex.Unlock()
-	if self.fetched = append(self.fetched, archive.Name); self.broken {
-		return errors.New("site is down")
+	self.active++
+	self.peak = max(self.peak, self.active)
+	if self.fetched = append(self.fetched, archive.Name); self.broken ||
+		slices.Contains(self.failing, archive.Name) {
+		return nil, 0, errors.New("site is down")
 	} else if slices.Contains(self.absent, archive.Name) {
-		return fmt.Errorf("stub failed for '%v': %w", archive.Name, download.ErrNoArchive)
+		return nil, 0, fmt.Errorf("stub failed for '%v': %w", archive.Name, download.ErrNoArchive)
 	}
 	day := fmt.Sprintf("%04d%02d02", archive.Year, max(archive.Month, 1))
 	name, text := "T", day+" 000001000,1.1,1.2,0\n"+day+" 000002500,1.1,1.3,0\n"
 	if archive.Data == quote.DataCandles {
 		name, text = "M1", day+" 170000;1.1;1.2;1.0;1.1;0\n"+day+" 170100;1.1;1.2;1.0;1.1;0\n"
 	}
+	made := archive.To.Add(2 * CompleteDelay)
+	if slices.Contains(self.partial, archive.Name) {
+		made, text = archive.From.Add(15*24*time.Hour), text[:strings.IndexByte(text, '\n')+1]
+	}
+	if slices.Contains(self.garbled, archive.Name) {
+		text = "garbage\n"
+	}
 	name = fmt.Sprintf("DAT_ASCII_%v_%v_%v", archive.Symbol, name, day[:6])
 	var buffer bytes.Buffer
 	writer := zip.NewWriter(&buffer)
 	for _, entry := range [][2]string{{name + ".csv", text}, {name + ".txt", "report"}} {
-		if file, err := writer.Create(entry[0]); err != nil {
-			return err
+		if file, err := writer.CreateHeader(&zip.FileHeader{Name: entry[0],
+			Method: zip.Deflate, Modified: made}); err != nil {
+			return nil, 0, err
 		} else if _, err = file.Write([]byte(entry[1])); err != nil {
-			return err
+			return nil, 0, err
 		}
 	}
 	if err := writer.Close(); err != nil {
-		return err
+		return nil, 0, err
 	}
 	data := buffer.Bytes()
 	if slices.Contains(self.damaged, archive.Name) {
 		data = data[:len(data)/2]
 	}
-	count, err := target.Write(data)
-	progress(int64(count), int64(len(data)))
-	return err
+	return data, self.delays[archive.Name], nil
+}
+
+func (self *stubSource) end() {
+	self.mutex.Lock()
+	defer self.mutex.Unlock()
+	self.active--
 }
 
 func (self *stubSource) reset(symbol string, periods ...int) {
@@ -1646,6 +1685,13 @@ func TestStartDownload_Errors(t *testing.T) {
 		bad.From = 12
 		_, err = catalog.StartDownload(bad, source, factory, dictionary)
 		require.ErrorContains(t, err, "unexpected first year (12)")
+		bad = request
+		bad.Threads = MaxDownloadThreads + 1
+		_, err = catalog.StartDownload(bad, source, factory, dictionary)
+		require.ErrorContains(t, err, "unexpected number of threads (17)")
+		bad.Threads = -1
+		_, err = catalog.StartDownload(bad, source, factory, dictionary)
+		require.ErrorContains(t, err, "unexpected number of threads (-1)")
 	}
 	{
 		source.reset("EURUSD", 201201)
@@ -1681,6 +1727,150 @@ func TestStartDownload_Errors(t *testing.T) {
 		status := runDownload(t, catalog, source, bad)
 		require.Equal(t, JobFailed, status.State)
 		require.Contains(t, status.Error, "failed to create folder")
+	}
+}
+
+func TestStartDownload_Partial(t *testing.T) {
+	root, folder := t.TempDir(), t.TempDir()
+	catalog := NewCatalog(root)
+	defer catalog.Free()
+	source := makeStubSource()
+	request := DownloadRequest{Kind: KindTest, Data: quote.DataTicks,
+		Symbols: []string{"EURUSD"}, Folder: folder, Keep: true}
+	names := []string{"STUB_EURUSD_ticks_201201.zip", "STUB_EURUSD_ticks_201202.zip",
+		"STUB_EURUSD_ticks_201203.zip"}
+	count := func() int64 {
+		info, err := catalog.SymbolInfo(KindTest, "histdata", "EURUSD")
+		require.NoError(t, err)
+		return info.Count
+	}
+	{
+		source.reset("EURUSD", 201201, 201202)
+		source.partial = names[1:2]
+		status := runDownload(t, catalog, source, request)
+		require.Equal(t, JobDone, status.State)
+		require.Equal(t, names[:2], source.fetched)
+		require.Equal(t, int64(3), count())
+		marks := readMarks(filepath.Join(root, KindTest, "histdata", "eurusd"))
+		require.Len(t, marks.Archives, 2)
+		require.Equal(t, time.Date(2012, 2, 16, 5, 0, 0, 0, time.UTC), marks.Archives[1].Made)
+		require.True(t, marks.Archives[1].Downloaded.After(marks.Archives[1].To))
+	}
+	{
+		source.reset("EURUSD", 201201, 201202)
+		status := runDownload(t, catalog, source, request)
+		require.Equal(t, JobDone, status.State)
+		require.Equal(t, names[1:2], source.fetched)
+		require.Equal(t, 1, status.Download.Present)
+		require.Equal(t, 1, status.Download.Fetched)
+		require.Zero(t, status.Download.Reused)
+		require.Equal(t, int64(3), count())
+	}
+	{
+		source.reset("EURUSD", 201201, 201202, 201203)
+		source.partial = nil
+		status := runDownload(t, catalog, source, request)
+		require.Equal(t, JobDone, status.State)
+		require.Equal(t, names[1:], source.fetched)
+		require.Equal(t, int64(6), count())
+	}
+	{
+		source.reset("EURUSD", 201201, 201202, 201203)
+		status := runDownload(t, catalog, source, request)
+		require.Equal(t, JobDone, status.State)
+		require.Empty(t, source.fetched)
+		require.Equal(t, 3, status.Download.Present)
+		require.Equal(t, names, listArchives(t, folder))
+		require.NoError(t, os.WriteFile(filepath.Join(root, KindTest, "histdata", "eurusd",
+			DownloadsName), []byte("archives = []"), 0o644))
+		status = runDownload(t, catalog, source, request)
+		require.Empty(t, source.fetched)
+		require.Equal(t, 1, status.Download.Reused)
+		require.Zero(t, status.Download.Fetched)
+	}
+}
+
+func TestStartDownload_Threads(t *testing.T) {
+	root, folder := t.TempDir(), t.TempDir()
+	catalog := NewCatalog(root)
+	defer catalog.Free()
+	source := makeStubSource()
+	request := DownloadRequest{Kind: KindTest, Data: quote.DataTicks,
+		Symbols: []string{"GBPUSD", "EURUSD"}, Folder: folder, Threads: 4}
+	name := func(symbol string, period int) string {
+		return fmt.Sprintf("STUB_%v_ticks_%v.zip", symbol, period)
+	}
+	count := func(symbol string) int64 {
+		info, err := catalog.SymbolInfo(KindTest, "histdata", symbol)
+		require.NoError(t, err)
+		return info.Count
+	}
+	{
+		source.reset("EURUSD", 201203, 201201, 201202)
+		source.reset("GBPUSD", 201201, 201202)
+		source.delays = map[string]time.Duration{name("GBPUSD", 201201): 300 * time.Millisecond,
+			name("GBPUSD", 201202): 200 * time.Millisecond}
+		dictionary, err := symbols.Defaults()
+		require.NoError(t, err)
+		status, err := catalog.StartDownload(request, source, providers.NewFactory(), dictionary)
+		require.NoError(t, err)
+		require.Eventually(t, func() bool {
+			status, err := catalog.JobStatus(status.ID)
+			require.NoError(t, err)
+			return len(status.Download.Active) >= 2
+		}, 10*time.Second, time.Millisecond)
+		status, err = catalog.JobStatus(status.ID)
+		require.NoError(t, err)
+		require.Equal(t, "GBPUSD", status.Download.Active[0].Symbol)
+		require.Equal(t, name("GBPUSD", 201201), status.Download.Active[0].Archive)
+		status = waitJob(t, catalog, status.ID)
+		require.Equal(t, JobDone, status.State)
+		require.Zero(t, status.Failed)
+		require.Equal(t, int64(10), status.Ticks)
+		require.Equal(t, 5, status.Download.Fetched)
+		require.Equal(t, 4, status.Download.Threads)
+		require.Empty(t, status.Download.Active)
+		require.Positive(t, status.Download.Received)
+		require.Positive(t, status.Download.Speed)
+		require.Greater(t, source.peak, 1)
+		require.LessOrEqual(t, source.peak, 4)
+		require.Equal(t, int64(6), count("EURUSD"))
+		require.Equal(t, int64(4), count("GBPUSD"))
+		require.Empty(t, listArchives(t, folder))
+		marks := readMarks(filepath.Join(root, KindTest, "histdata", "eurusd"))
+		require.Len(t, marks.Archives, 3)
+	}
+	{
+		source.reset("EURUSD", 201303, 201301, 201302)
+		source.reset("GBPUSD", 201301, 201302)
+		source.garbled = []string{name("EURUSD", 201301), name("EURUSD", 201302),
+			name("EURUSD", 201303), name("GBPUSD", 201301), name("GBPUSD", 201302)}
+		source.delays = map[string]time.Duration{name("GBPUSD", 201301): 150 * time.Millisecond,
+			name("EURUSD", 201301): 100 * time.Millisecond}
+		status := runDownload(t, catalog, source, request)
+		require.Equal(t, JobDone, status.State)
+		require.Len(t, status.Ignored, 5)
+		for index, period := range []string{"GBPUSD_T_201301", "GBPUSD_T_201302",
+			"EURUSD_T_201301", "EURUSD_T_201302", "EURUSD_T_201303"} {
+			require.Contains(t, status.Ignored[index], period)
+		}
+		source.garbled = nil
+	}
+	{
+		source.reset("EURUSD", 201401, 201402, 201403, 201404, 201405, 201406)
+		source.failing = []string{name("EURUSD", 201401), name("EURUSD", 201402),
+			name("EURUSD", 201403)}
+		source.delays = map[string]time.Duration{name("EURUSD", 201401): 100 * time.Millisecond,
+			name("EURUSD", 201402): 100 * time.Millisecond, name("EURUSD", 201403): 100 *
+				time.Millisecond}
+		request.Symbols = []string{"EURUSD"}
+		status := runDownload(t, catalog, source, request)
+		require.Equal(t, JobFailed, status.State)
+		require.Equal(t, 3, status.Failed)
+		require.Contains(t, status.Error, "download stopped after (3) failures in a row")
+		require.Empty(t, status.Download.Active)
+		require.Empty(t, listArchives(t, folder))
+		require.Equal(t, int64(6), count("EURUSD"))
 	}
 }
 

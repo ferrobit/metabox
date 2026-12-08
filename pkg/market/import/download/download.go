@@ -63,9 +63,18 @@ type Source interface {
 	Fetch(ctx context.Context, archive Archive, target io.Writer, progress ProgressFunc) error
 }
 
+// NOTE: A source that puts an archive together from many files of the site fetches up to
+// `workers` of them at once. A download job gives such a source all of its threads for one
+// archive; an archive that is one file of the site takes one thread.
+type PartsSource interface {
+	FetchParts(ctx context.Context, archive Archive, target io.Writer, progress ProgressFunc,
+		workers int) error
+}
+
 const (
-	Agent    = "Mozilla/5.0 (compatible; metabox)"
-	ZipMagic = "PK\x03\x04"
+	Agent      = "Mozilla/5.0 (compatible; metabox)"
+	ZipMagic   = "PK\x03\x04"
+	MinZipYear = 1980
 )
 
 // NOTE: A source answers ErrNoArchive for a period the site lists but has no archive of.
@@ -93,6 +102,23 @@ func CheckZip(path string) error {
 		}
 	}
 	return nil
+}
+
+// NOTE: The newest time of the files of a zip archive tells when the site made it. An archive
+// without times gives zero.
+func Made(path string) (time.Time, error) {
+	reader, err := zip.OpenReader(path)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("failed to open zip archive '%v': %w", path, err)
+	}
+	defer func() { _ = reader.Close() }()
+	result := time.Time{}
+	for _, file := range reader.File {
+		if modified := file.Modified; modified.Year() > MinZipYear && modified.After(result) {
+			result = modified
+		}
+	}
+	return result.UTC(), nil
 }
 
 func checkZipFile(file *zip.File) error {
