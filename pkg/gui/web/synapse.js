@@ -63,7 +63,6 @@ const SCHEME_DETOUR = { padding: 14, startDirections: ["right"], endDirections: 
 const SCHEME_LOCKED = { nodeMovable: false, magnetConnectable: false, edgeMovable: false, edgeLabelMovable: false,
   arrowheadMovable: false, vertexMovable: false, vertexAddable: false, vertexDeletable: false };
 const SCHEME_NAME = /^(?![. ])[A-Za-z0-9 ._-]{0,63}[A-Za-z0-9._-]$/;
-const SCHEME_PERIOD = /^(\d+(\.\d+)?(ns|us|µs|ms|s|m|h))+$/;
 const SCHEME_INTEGER = /^(int|int8|int16|int32|int64|uint|uint8|uint16|uint32|uint64|uintptr)$/;
 const SCHEME_AUTO = { "synapse.AutoCount": "count", "synapse.AutoPeriod": "period" };
 const SCHEME_BLOCK_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,31}$/;
@@ -971,9 +970,10 @@ function standardMenu(name) {
   ];
 }
 
-// NOTE: A value of the configuration is checked here like the server checks it: integers, numbers in their
-// limits, periods of Go ("1m30s"), one of the choices. A count or a period that may be auto (SCHEME_AUTO) takes
-// "auto": the block takes it from its input then.
+// NOTE: A value of the configuration is checked here like the server checks it: integers, numbers and periods in
+// their limits, one of the choices. A period ("1m30s", "2d", "1w 3d", see parsePeriod) is written back as the
+// server writes it ("1w3d"). A count or a period that may be auto (SCHEME_AUTO) takes "auto": the block takes it
+// from its input then.
 function confValue(item, text) {
   const value = text.trim();
   const auto = SCHEME_AUTO[item.type];
@@ -984,11 +984,12 @@ function confValue(item, text) {
     return value;
   } else if (auto && value === "auto") {
     return value;
-  } else if (auto === "period" || item.type === "quote.Period") {
-    if (!SCHEME_PERIOD.test(value)) {
-      throw new Error(`${item.name}: a period like 30s, 10m or 1h30m${auto ? ", or auto" : ""}.`);
+  } else if (confPeriod(item)) {
+    const result = checkPeriod(value, confPeriod(item));
+    if (result.problem !== "") {
+      throw new Error(`${item.name}: ${result.problem}.`);
     }
-    return value;
+    return result.text;
   } else if (typeof item.factory === "string" && !auto) {
     return value;
   } else if (item.kind === "bool") {
@@ -1004,6 +1005,12 @@ function confValue(item, text) {
     throw new Error(`${item.name}: at most ${item.max}.`);
   }
   return number;
+}
+
+// NOTE: The options of checkPeriod for a value of the configuration that is a period, null for other values.
+function confPeriod(item) {
+  const auto = SCHEME_AUTO[item.type] === "period";
+  return auto || item.type === "quote.Period" ? { auto, min: item.min, max: item.max } : null;
 }
 
 function confHint(item) {
@@ -1035,8 +1042,9 @@ function openConfDialog(view, node) {
         for (const item of variant.conf) {
           const value = values[item.name] !== undefined ? values[item.name] : item.default;
           const control = item.choices ? selectOf(item.choices, value) : item.kind === "bool" ?
-            selectOf(["false", "true"], String(value)) : inputOf("text", String(value),
-              { inputMode: typeof item.factory === "number" ? "decimal" : "text" });
+            selectOf(["false", "true"], String(value)) : confPeriod(item) ?
+              periodInput(String(value), confPeriod(item)) : inputOf("text", String(value),
+                { inputMode: typeof item.factory === "number" ? "decimal" : "text" });
           control.disabled = !editable;
           controls.set(item.name, control);
         }
@@ -1066,6 +1074,7 @@ function openConfDialog(view, node) {
       const replace = (values) => {
         for (const item of variant.conf) {
           controls.get(item.name).value = String(values[item.name]);
+          controls.get(item.name).dispatchEvent(new Event("input"));
         }
       };
       const factory = actionButton("Factory Values", "discard", () => {
@@ -1473,19 +1482,6 @@ function chartSchemeRobots(view) {
     String(item.symbol).toLowerCase() === symbol && INSPECTOR_SCHEME.test(item.robot));
 }
 
-// NOTE: A stretch of time in a few letters: 10m, 9m 59s, 1h 5m, 0.3s.
-function inspectorSpan(milliseconds) {
-  const seconds = Math.abs(milliseconds) / 1000;
-  if (seconds >= 3600) {
-    const minutes = Math.round(seconds / 60);
-    return minutes % 60 ? `${Math.floor(minutes / 60)}h ${minutes % 60}m` : `${minutes / 60}h`;
-  } else if (seconds >= 60) {
-    const whole = Math.round(seconds);
-    return whole % 60 ? `${Math.floor(whole / 60)}m ${whole % 60}s` : `${whole / 60}m`;
-  }
-  return `${Number(seconds.toPrecision(3))}s`;
-}
-
 function inspectorClock(milliseconds) {
   return new Date(milliseconds).toISOString().slice(11, 23);
 }
@@ -1501,10 +1497,11 @@ function inspectorValue(value) {
   }
   const text = schemeValue(value);
   if (typeof value.first.Time === "number" && typeof value.last.Time === "number") {
-    return `${text} · ${inspectorSpan(value.last.Time - value.first.Time)}`;
+    return `${text} · ${formatPeriodShort((value.last.Time - value.first.Time) * 1000)}`;
   } else if (typeof value.first.Period === "number" && typeof value.last.Period === "number") {
     const periods = [value.first.Period, value.last.Period].sort((first, second) => first - second);
-    return `[${value.length}] waves ${inspectorSpan(periods[0] * 1000)}…${inspectorSpan(periods[1] * 1000)}`;
+    const [shortest, longest] = periods.map((period) => formatPeriodShort(period * 1000000));
+    return `[${value.length}] waves ${shortest}…${longest}`;
   }
   return text;
 }

@@ -201,6 +201,32 @@ func TestAutoPeriod_Values(t *testing.T) {
 		block.Conf.Period = NewAutoPeriod(500000)
 		require.ErrorContains(t, CheckBlock(block), "is less than 1s")
 	}
+	{
+		var conf struct {
+			Short AutoPeriod
+			Long  AutoPeriod
+		}
+		require.NoError(t, json.Unmarshal([]byte(`{"Short":"1d 12h","Long":"336h"}`), &conf))
+		require.Equal(t, uint64(129600000000), conf.Short.Microsecond())
+		require.Equal(t, uint64(1209600000000), conf.Long.Microsecond())
+		data, err := json.Marshal(conf)
+		require.NoError(t, err)
+		require.Equal(t, `{"Short":"1d12h","Long":"2w"}`, string(data))
+		require.ErrorContains(t, json.Unmarshal([]byte(`{"Long":"1mo"}`), &conf),
+			"unknown unit 'mo'")
+	}
+	{
+		block := &testConf[struct {
+			Period AutoPeriod `default:"1w" min:"1d" max:"2w"`
+		}]{}
+		require.NoError(t, ResetConf(block))
+		require.Equal(t, uint64(604800000000), block.Conf.Period.Microsecond())
+		require.NoError(t, CheckBlock(block))
+		block.Conf.Period = NewAutoPeriod(3 * 604800000000)
+		require.ErrorContains(t, CheckBlock(block), "is more than 2w")
+		block.Conf.Period = NewAutoPeriod(3600000000)
+		require.ErrorContains(t, CheckBlock(block), "is less than 1d")
+	}
 }
 
 func TestBlockName_Generic(t *testing.T) {

@@ -3367,9 +3367,42 @@ const scenes = [
     run: steps(minimax, schemeBlock('wavelet1', 'double'), async (page) => {
       await page.locator('dialog[open] input').nth(2).fill('soon');
       await page.locator('dialog[open] button.primary').click();
-      await page.locator('dialog[open]', { hasText: 'PeriodMax: a period like 30s, 10m or 1h30m, or auto.' })
+      await page.locator('dialog[open]', { hasText: 'PeriodMax: a period like 30s, 10m, 1h30m, 2d or 1w, or auto.' })
         .waitFor({ timeout: 2000 });
     }) },
+  { group: 'Scheme', name: 'scheme-conf-days',
+    title: 'Configure Block: periods in days and weeks, History 1w 2d and Wavelet 36h written back as 1w2d and 1d12h',
+    run: steps(minimax, async (page) => {
+      const wrong = await page.evaluate(() => [['1d', 86400e6, '1d'], ['1w 2d', 777600e6, '1w2d'],
+        ['36h', 129600e6, '1d12h'], ['0.5w', 302400e6, '3d12h'], ['1h0m5s', 3605e6, '1h5s'], ['1500us', 1500, '1.5ms'],
+        ['1mo', NaN, ''], ['-1d', NaN, ''], ['15251w', NaN, ''], ['auto', NaN, '']]
+        .filter(([text, micro, back]) => !Object.is(parsePeriod(text), micro) ||
+          (back !== '' && formatPeriodText(micro) !== back)).map(([text]) => text));
+      if (wrong.length !== 0) {
+        throw new Error(`parsePeriod and formatPeriodText must read and write these as Go does: ${wrong.join(', ')}`);
+      }
+    }, schemeBlock('history1', 'double'), async (page) => {
+      await page.locator('dialog[open] input').nth(0).fill('1w 2d');
+      await page.locator('dialog[open] button.primary').click();
+    }, schemeBlock('wavelet1', 'double'), async (page) => {
+      const field = page.locator('dialog[open] input').nth(2);
+      await field.fill('1mo');
+      await field.press('Tab');
+      if (await field.getAttribute('aria-invalid') !== 'true') {
+        throw new Error('a field of a period must turn red on 1mo (no months)');
+      }
+      await field.fill('36h');
+      await field.press('Tab');
+      if (await field.inputValue() !== '1d12h' || await field.getAttribute('aria-invalid') !== 'false') {
+        throw new Error(`a field of a period must write 36h back as 1d12h: '${await field.inputValue()}'`);
+      }
+      await page.locator('dialog[open] button.primary').click();
+      await page.waitForFunction(() => {
+        const conf = (id) => views.get('scheme:Minimax').graph.getNodes().find((node) => node.getData().id === id)
+          .getData().conf;
+        return conf('history1').Span === '1w2d' && conf('wavelet1').PeriodMax === '1d12h';
+      });
+    }, schemeBlock('history1', 'double')) },
   { group: 'Scheme', name: 'scheme-conf-none', title: 'Configure Block: Bid has no configuration',
     run: steps(minimax, schemeBlock('bid1'), (page) => page.locator('.scheme-view .icon-button[title^="Configure"]')
       .click()) },

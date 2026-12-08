@@ -13,6 +13,12 @@ const CANDLE_FIELDS = ["time", "index", "open", "close", "low", "high"];
 const TICK_STRIDE = TICK_FIELDS.length;
 const CANDLE_STRIDE = CANDLE_FIELDS.length;
 const EMPTY_SERIES = new Float64Array(0);
+const PERIOD_UNITS = new Map([["ns", 1n], ["us", 1000n], ["µs", 1000n], ["μs", 1000n], ["ms", 1000000n],
+  ["s", 1000000000n], ["m", 60000000000n], ["h", 3600000000000n], ["d", 86400000000000n], ["w", 604800000000000n]]);
+const PERIOD_STEPS = [["w", 604800000000], ["d", 86400000000], ["h", 3600000000], ["m", 60000000], ["s", 1000000]];
+const PERIOD_LIMIT = 9223372036854775807n;
+const PERIOD_FRACTION = 18;
+const PERIOD_PART = /^(\d*)(?:\.(\d*))?[ \t]*(\p{L}*)/u;
 const CANDLE_STYLE_KEY = "metabox.candles.style";
 const DEFAULT_CANDLE_STYLE = DEFAULTS.charts.candleStyle;
 const CANDLE_STYLES = [
@@ -207,6 +213,102 @@ function formatSeconds(seconds, timeframe) {
     return text.slice(0, 10);
   }
   return timeframe && timeframe.startsWith("s") ? text.slice(0, 19) : text.slice(0, 16);
+}
+
+// NOTE: A period typed by the user in microseconds, NaN when the text is not one: "1w2d", "1h30m", "1.5d", "90s",
+// "250ms", spaces between the parts ("1d 12h"). Units: ns, us (µs), ms, s, m, h, d (24 hours), w (7 days); no
+// months, their days differ. It reads a text to the nanosecond as ParsePeriod of pkg/market/quote does in Go: every
+// field of a period (a scheme, a setting) reads its text here and writes it back by formatPeriodText.
+function parsePeriod(text) {
+  let rest = String(text ?? "").trim();
+  const negative = rest.startsWith("-");
+  if (negative || rest.startsWith("+")) {
+    rest = rest.slice(1);
+  }
+  if (rest === "0") {
+    return 0;
+  } else if (rest === "") {
+    return NaN;
+  }
+  let total = 0n;
+  while (rest !== "") {
+    const [token, whole, fraction = "", name] = PERIOD_PART.exec(rest);
+    const unit = PERIOD_UNITS.get(name);
+    if ((whole === "" && fraction === "") || !unit) {
+      return NaN;
+    }
+    const digits = fraction.slice(0, PERIOD_FRACTION);
+    total += BigInt(whole || "0") * unit + (digits ? BigInt(digits) * unit / 10n ** BigInt(digits.length) : 0n);
+    if (total > PERIOD_LIMIT) {
+      return NaN;
+    }
+    rest = rest.slice(token.length).replace(/^[ \t]+/, "");
+  }
+  return negative && total > 0n ? NaN : Number(total / 1000n);
+}
+
+// NOTE: A period in microseconds as a configuration writes it, the largest units first and no unit that is zero:
+// 1w2d, 1h30m, 1h5s, 1m0.5s; below a second 250ms, 1.5ms, 7µs. MarshalText of Period in Go writes the same.
+function formatPeriodText(micro) {
+  let rest = Math.max(0, Math.floor(micro));
+  if (rest === 0) {
+    return "0s";
+  } else if (rest < 1000) {
+    return `${rest}µs`;
+  } else if (rest < 1000000) {
+    return `${(rest / 1000).toFixed(3).replace(/\.?0+$/, "")}ms`;
+  }
+  let result = "";
+  for (const [name, size] of PERIOD_STEPS.slice(0, -1)) {
+    if (rest >= size) {
+      result += `${Math.floor(rest / size)}${name}`;
+      rest %= size;
+    }
+  }
+  if (rest > 0) {
+    const fraction = String(rest % 1000000).padStart(6, "0").replace(/0+$/, "");
+    result += `${Math.floor(rest / 1000000)}${fraction ? `.${fraction}` : ""}s`;
+  }
+  return result;
+}
+
+// NOTE: The check of a period typed by the user, as the server checks it: `period` in microseconds (null for auto,
+// NaN when the text is not a period), `text` to keep ("1w3d" for "1w 3d") and `problem` ("" when none). Options:
+// auto (the word "auto" is a value too), min and max (periods as text, as the catalog of blocks gives them).
+function checkPeriod(text, options) {
+  const settings = options || {};
+  const value = String(text ?? "").trim();
+  const period = settings.auto && value === "auto" ? null : parsePeriod(value);
+  if (period === null) {
+    return { period, text: value, problem: "" };
+  } else if (Number.isNaN(period)) {
+    return { period, text: value, problem: `a period like 30s, 10m, 1h30m, 2d or 1w${settings.auto ? ", or auto" : ""}` };
+  } else if (typeof settings.min === "string" && period < parsePeriod(settings.min)) {
+    return { period, text: value, problem: `at least ${settings.min}` };
+  } else if (typeof settings.max === "string" && period > parsePeriod(settings.max)) {
+    return { period, text: value, problem: `at most ${settings.max}` };
+  }
+  return { period, text: formatPeriodText(period), problem: "" };
+}
+
+// NOTE: A period in microseconds for a person, rounded to its two largest units: 2w 3d, 1d 5h, 1h 5m, 9m 59s, 0.3s.
+// A value that rounds up to the next unit takes it: 59m 59.6s is 1h.
+function formatPeriodShort(micro) {
+  const value = Math.abs(micro);
+  const seconds = Number((value / 1000000).toPrecision(3));
+  if (seconds < 60) {
+    return `${seconds}s`;
+  }
+  for (let index = PERIOD_STEPS.length - 2; index >= 0; index--) {
+    const [name, size] = PERIOD_STEPS[index];
+    const [small, step] = PERIOD_STEPS[index + 1];
+    const count = Math.round(value / step);
+    const ratio = size / step;
+    if (index === 0 || count * step < PERIOD_STEPS[index - 1][1]) {
+      return count % ratio ? `${Math.floor(count / ratio)}${name} ${count % ratio}${small}` : `${count / ratio}${name}`;
+    }
+  }
+  return "";
 }
 
 // NOTE: A record of a series of candles or of ticks, as the stride of its mode lays it out.

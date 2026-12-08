@@ -1261,6 +1261,12 @@ dialog textarea {
   opacity: 0.8;
 }
 
+/* A field whose text is not a value (periodInput): a red frame, the reason in its title. */
+
+:is(.input, input)[aria-invalid="true"] {
+  border-color: var(--error-color);
+}
+
 /* WebKitGTK draws selects and number fields with the GTK theme: switch that off everywhere. */
 
 :is(.input, .select, input, select, textarea):not([type="radio"], [type="checkbox"], [type="range"],

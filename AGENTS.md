@@ -45,6 +45,8 @@ Rules for agents. How things work: `docs/`.
 - Panel to the front: `showSide`, `showBottom`, `openPage`, `openSymbol` (they run the wave),
   never `setActive`.
 - Files and folders: system dialog only (`metaboxGui.chooseFile`, `chooseFolder`).
+- A period (span of time) typed by the user: `periodInput` (`dialogs.js`), read by `checkPeriod`;
+  Go: `quote.Period` (`ParsePeriod`). Units up to `d` and `w`, no months; never own parsing.
 - Panel DOM: `element.ownerDocument`, not `document`.
 - Before reporting: `make shots`. New screen, dialog or state: a scene in
   `scripts/stands/uishots/scenes.js`; new endpoint: a mock in `scripts/stands/uishots/mock.js`.

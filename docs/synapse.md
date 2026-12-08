@@ -129,6 +129,23 @@ after it that its data covers 20 minutes (`ArrayInfo.Span`) and how many points 
 An auto period without a span (a `History` with `Span` 0) stops `Init` with "auto PeriodMax
 needs the span of the input": set the period then. Saved schemes keep their own values.
 
+## Periods
+
+A period of the configuration (`quote.Period`, `synapse.AutoPeriod`) is text in JSON, in the
+`default`, `min` and `max` tags and in the fields of the editor: numbers with units, "30s",
+"10m", "1h30m", "1.5d", "2d", "1w 3d". Units: `ns`, `us` (`µs`), `ms`, `s`, `m`, `h`, `d` (24
+hours), `w` (7 days). There are no months: their days differ. Spaces may stand between the
+parts; the largest period is about 292 years (`time.Duration`).
+
+- Go reads a period by `quote.ParsePeriod` (`Period.UnmarshalText`) and writes it by
+  `Period.MarshalText`: the largest units first, no unit that is zero ("1w2d", "1h5s",
+  "1m0.5s"; below a second "250ms", "7µs"). `time.ParseDuration` is not used: it has no days.
+- The web reads and writes periods by `parsePeriod`, `formatPeriodText` and `checkPeriod` of
+  `app.js`, to the nanosecond as Go does; a field of a period is `periodInput` of `dialogs.js`
+  (red with the reason in its title on a wrong text, writes a good one back as the server does:
+  "36h" becomes "1d12h"). The inspector shows spans by `formatPeriodShort` ("1w 2d", "9m 59s").
+- The stand scene `scheme-conf-days` checks the web against the same examples as the Go tests.
+
 ## Registry
 
 Go cannot instantiate a generic type at run time, so every generic block is instantiated

@@ -784,6 +784,34 @@ function inputOf(type, value, attributes) {
   return input;
 }
 
+// NOTE: The field of a period, a span of time: a text field that takes "30s", "1h30m", "2d", "1w 3d" (checkPeriod of
+// app.js with `options`: auto, min, max). A text that is not a period turns the field red with the reason in its
+// title when the field is left; a good one is written back the way the server keeps it ("90m" becomes "1h30m").
+// The value stays text: read it with checkPeriod. Every field where the user types a period is one of these.
+function periodInput(value, options) {
+  const auto = options && options.auto;
+  const input = inputOf("text", value, { placeholder: auto ? "auto, 10m, 2d, 1w" : "10m, 2d, 1w" });
+  const mark = (result) => {
+    input.setAttribute("aria-invalid", String(result.problem !== ""));
+    input.title = result.problem ? `Wanted ${result.problem}.` :
+      `A period: s, m, h, d (24 hours), w (7 days), as 1h30m or 1w 2d${auto ? "; auto takes it from the input" : ""}.`;
+  };
+  input.addEventListener("input", () => {
+    if (input.getAttribute("aria-invalid") === "true") {
+      mark(checkPeriod(input.value, options));
+    }
+  });
+  input.addEventListener("change", () => {
+    const result = checkPeriod(input.value, options);
+    if (result.problem === "") {
+      input.value = result.text;
+    }
+    mark(result);
+  });
+  mark(checkPeriod(input.value, options));
+  return input;
+}
+
 function inputWithIcon(name, input) {
   const box = element("span", "input-icon");
   box.append(icon(name), input);

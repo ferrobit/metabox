@@ -6,6 +6,25 @@ The running plan of the current work: every request and every remark found
 on the way goes here first. Done items stay until the next commit, then
 move to the sections below.
 
+### Now: days and weeks in the fields of time (2026-12-08)
+
+Asked (2026-12-08 12:28 UTC): the fields of time of schemes (`Span` of History and the others)
+take days and weeks besides s, m and h; no months (their days differ). 12:41 UTC: a control or
+a class of its own for time.
+
+- [x] Go: `quote.ParsePeriod` (own parser: ns, us, ms, s, m, h, d, w; spaces between parts)
+      and `Period.MarshalText` (largest units first: `1w2d`, `1h5s`) instead of
+      `time.ParseDuration`; configurations, `.msh` files, defaults and limits go through it.
+- [x] Web: `parsePeriod`, `formatPeriodText`, `checkPeriod`, `formatPeriodShort` in `app.js`,
+      the same results as Go (60 texts compared); the control `periodInput` in `dialogs.js`
+      (red with the reason, writes the text back as the server keeps it); Configure Block and
+      the edit in place use them; the inspector shows spans in days and weeks.
+- [x] Tests `TestParsePeriod_*`, `TestPeriod_MarshalText`, `TestAutoPeriod_Values`,
+      `TestHistory_Run`; scene `scheme-conf-days`; stand 531 scenes clean.
+- [ ] `make test` on the computer of the user.
+- Remark: `parseDuration` of `chart.js` (window `Custom` of the spectrum) stays its own lenient
+  parser: it takes timeframe names and months (the window `MN1`).
+
 ### Now: an error in the card of a scheme on a chart (2026-12-08)
 
 Asked (2026-12-08 12:40 UTC): "Window error: TypeError: Cannot read properties of undefined

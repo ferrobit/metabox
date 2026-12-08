@@ -210,6 +210,9 @@ What the builders give:
   `{ collapsed }` instead of the note makes it foldable
 - `field(label, control, hint?)`, `fieldRow(...fields)`: a labeled control; two or three of them in
   a row
+- `periodInput(value, { auto, min, max })`: the field of a period (a span of time: "10m", "2d",
+  "1w 3d"); every field where a period is typed is one. It reads by `checkPeriod` of `app.js`
+  (`parsePeriod`, `formatPeriodText`, the same rules as `quote.Period` in Go, see `synapse.md`).
 - `inputOf(type, value, attributes)`, `selectOf(options, value)`, `inputWithIcon(icon, input)`:
   controls with the shared classes
 - `optionCards(options, value, onChange)`: a choice of cards; `.value`, `.select(key)`,

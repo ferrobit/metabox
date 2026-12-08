@@ -586,6 +586,12 @@ func TestHistory_Run(t *testing.T) {
 		require.Empty(t, chart.plots)
 		require.NoError(t, history.Run())
 		require.Len(t, chart.values, 1001)
+		history.Conf.Span = quote.NewPeriod(9 * 86400 * quote.MaxMicrosecond)
+		chart.plots = nil
+		require.NoError(t, history.Init(&synapse.Init{Name: "history1",
+			Settings: robot.Settings{Chart: chart}}))
+		require.Equal(t, []robot.Plot{{Key: "history1", Title: "history1 · 1w2d",
+			Kind: robot.KindMark}}, chart.plots)
 	}
 	{
 		history, point := &series.History[synapse.Point]{}, synapse.Point{}
