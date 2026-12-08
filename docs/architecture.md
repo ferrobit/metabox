@@ -443,6 +443,8 @@ into temporary files next to the archive (`bybit-*.part`, removed by the next jo
 and the days are unpacked into one zip archive in their order. Its entries carry the time of the
 fetch, or the end of the month while its last day is missing, so such a month is taken again.
 The spot folder (`spot/`) has files of another CSV layout, which the importer does not read.
+The client of the source speaks only HTTP/1.1: with HTTP/2 all workers share one connection,
+and through a proxy that was 4 to 7 times slower.
 
 Parallel download: the request names the number of threads, 1 to 16 (`import.threads` of
 `defaults.json`, 8; `Parallel download` off sends 1). A site with one file per archive gets as

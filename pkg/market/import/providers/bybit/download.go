@@ -49,6 +49,7 @@ const (
 	URL         = "https://public.bybit.com"
 	Trading     = "https://public.bybit.com/trading"
 	Workers     = 8
+	Connections = 16
 	Timeout     = time.Hour
 	DayLayout   = "2006-01-02"
 	FileSuffix  = ".csv.gz"
@@ -65,6 +66,16 @@ var linkPattern = regexp.MustCompile(`href="([^"]+)"`)
 
 // NOTE: The title of a symbol splits off the first of these quote currencies its name ends with.
 var currencies = []string{"USDT", "USDC", "USD"}
+
+// NOTE: HTTP/2 puts all workers on one connection, and through a proxy one connection is slow:
+// with HTTP/1.1 every worker gets a connection of its own.
+func NewClient() *http.Client {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	protocols := new(http.Protocols)
+	protocols.SetHTTP1(true)
+	transport.Protocols, transport.MaxIdleConnsPerHost = protocols, Connections
+	return &http.Client{Timeout: Timeout, Transport: transport}
+}
 
 func NewSource(client *http.Client, base string, workers int) *Source {
 	return &Source{client: client, base: strings.TrimRight(base, "/"), workers: max(workers, 1)}

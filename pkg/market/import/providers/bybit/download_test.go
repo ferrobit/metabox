@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/tls"
 	"fmt"
 	"io"
 	"net/http"
@@ -121,6 +122,32 @@ func readZip(t *testing.T, data []byte) map[string]string {
 		result[file.Name+" "+file.Modified.UTC().Format(time.DateTime)] = string(text)
 	}
 	return result
+}
+
+func TestNewClient(t *testing.T) {
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(writer http.ResponseWriter,
+		request *http.Request) {
+		_, _ = fmt.Fprint(writer, request.Proto)
+	}))
+	server.EnableHTTP2 = true
+	server.StartTLS()
+	t.Cleanup(server.Close)
+	client := NewClient()
+	require.Equal(t, Timeout, client.Timeout)
+	transport := client.Transport.(*http.Transport)
+	transport.TLSClientConfig = &tls.Config{
+		RootCAs: server.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs}
+	for _, item := range []struct {
+		client *http.Client
+		proto  string
+	}{{server.Client(), "HTTP/2.0"}, {client, "HTTP/1.1"}} {
+		response, err := item.client.Get(server.URL)
+		require.NoError(t, err)
+		data, err := io.ReadAll(response.Body)
+		require.NoError(t, err)
+		require.NoError(t, response.Body.Close())
+		require.Equal(t, item.proto, string(data))
+	}
 }
 
 func TestSource_Archives(t *testing.T) {
