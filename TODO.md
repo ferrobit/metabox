@@ -46,8 +46,11 @@ them rank first, save the list, build the import from the site of the first one.
       unpacked into one zip archive. Tests `TestSource_*` (coverage 95%).
 - [x] Live: 1315 symbols; POLYXUSDT 2026-11 packed (30 days, 4.4 MB, 16 s); MCDUSDT of 2026
       imported (5 archives, 362 165 ticks, 0 errors, 35 s); commit 155d520.
-- [x] Through the proxy of the user HTTP/2 put all 8 workers on one connection (4 to 7 times
-      slower): `bybit.NewClient` speaks HTTP/1.1, a connection a worker. Test `TestNewClient`.
+- [x] Through the proxy of the user HTTP/2 put all 8 workers on one connection (about twice as slow
+      for big files): `bybit.NewClient` speaks HTTP/1.1, a connection a worker. Test
+      `TestNewClient`.
+- [x] 4444a55 broke the client (the clone of the default transport still offered h2 in TLS):
+      fixed in ecdc4fb, `TestNewClient` keeps the TLS settings of the client.
 - [ ] Next: OKX; days of a Binance month in parallel (now about 2 s a day, one after another).
 
 ### Now: symbols in alphabetical order everywhere (2026-12-08)
