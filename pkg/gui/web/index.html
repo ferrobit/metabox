@@ -131,6 +131,8 @@
           <div class="web-parallel">
             <label class="check"><input id="web-parallel" type="checkbox"><span>Parallel download</span></label>
             <label class="web-threads"><input id="web-threads" type="number" min="1" max="16" step="1" aria-label="Threads"><span>threads</span></label>
+            <label class="web-threads" title="How many times an archive that failed is downloaded again"><input id="web-retries" type="number" min="0" max="10" step="1" aria-label="Retries"><span>retries</span></label>
+            <label class="check"><input id="web-stop" type="checkbox"><span>Stop the import on a download error</span></label>
           </div>
           <p id="web-threads-hint" class="hint"></p>
         </div>

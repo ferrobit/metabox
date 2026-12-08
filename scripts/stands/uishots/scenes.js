@@ -2554,6 +2554,14 @@ const scenes = [
       await page.locator('#web-parallel').uncheck();
       await page.waitForFunction(() => document.getElementById('web-threads').disabled);
     }) },
+  { group: 'Dialogs', name: 'dialog-web-retries', title: 'Import from web: no retries, stop on a download error',
+    run: steps(webImport(), async (page) => {
+      await page.locator('#web-retries').fill('0');
+      await page.locator('#web-retries').blur();
+      await page.locator('#web-stop').check();
+      await page.waitForFunction(() => /not downloaded again; then the import stops/.test(
+        document.getElementById('web-threads-hint').textContent));
+    }) },
   { group: 'Dialogs', name: 'dialog-web-threads', title: 'Import from web: too many threads are cut to 16',
     run: steps(webImport(), async (page) => {
       await page.locator('#web-threads').fill('40');

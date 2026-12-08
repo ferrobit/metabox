@@ -196,7 +196,9 @@ const DEFAULTS = {
     "data": "ticks",
     "keep": false,
     "parallel": true,
-    "threads": 8
+    "threads": 8,
+    "retries": 3,
+    "stopOnError": true
   },
   "robots": {
     "timeframe": 60,

@@ -98,6 +98,10 @@ a table of the downloads as in pacman; the average speed. 06:56: this goes befor
       twice as many archives as threads (no setting of its own; `downloadQueue` 64 removed).
 - [ ] Not checked: a real download on the computer of the user.
 - [ ] Offer: import of different symbols at once (each symbol has its own database).
+- [x] 08:17 UTC: `retries` next to the threads (default 3, 0 to 10) and the checkbox `Stop the
+      import on a download error` (on, user 08:22): `DownloadRequest.Retries`, `StopOnError`;
+      the rule "3 failures in a row stop the job" is gone. The table shows `retry N of M`. Every
+      tile of the dialog is there from the start and the tiles fill the width (`auto-fit`).
 
 ### Now: memory that the program does not give back (2026-12-08)
 

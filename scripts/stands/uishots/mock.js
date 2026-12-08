@@ -395,17 +395,18 @@ const WEB_SYMBOLS = [['AUDCAD', '2007/July'], ['AUDJPY', '2002/August'], ['AUDUS
   since, local: last !== undefined, last: last || 0 }));
 
 // NOTE: The rows of the table of downloads, in the order of the import: one archive has not told
-// its size yet. While the import runs, three of the eight rows are free.
+// its size yet and is downloaded again. While the import runs, three of the eight rows are free.
 const WEB_FILES = {
   downloading: [[202608, 'loading', 3145728, 8190605, 1153433], [202609, 'queued', 7340032, 7340032, 1398101],
     [202610, 'loading', 1048576, 9437184, 699050], [202611, 'queued', 6815744, 6815744, 1310720],
     [202612, 'loading', 5242880, 8388608, 1048576], [202701, 'loading', 2097152, 8912896, 873813],
-    [202702, 'loading', 262144, 0, 262144], [202703, 'loading', 131072, 9437184, 131072]],
+    [202702, 'loading', 262144, 0, 262144, 1], [202703, 'loading', 131072, 9437184, 131072]],
   importing: [[202606, 'imported', 7864320, 7864320, 1572864], [202607, 'importing', 8126464, 8126464, 1354752],
     [202608, 'queued', 8190605, 8190605, 1170086], [202609, 'loading', 4194304, 7340032, 1048576],
     [202610, 'loading', 524288, 0, 524288]] };
-const webFiles = (stage) => (WEB_FILES[stage] || []).map(([month, state, loaded, size, speed]) =>
-  ({ symbol: 'EURUSD', archive: `HISTDATA_COM_ASCII_EURUSD_T_${month}.zip`, state, loaded, size, speed }));
+const webFiles = (stage) => (WEB_FILES[stage] || []).map(([month, state, loaded, size, speed, attempt]) =>
+  ({ symbol: 'EURUSD', archive: `HISTDATA_COM_ASCII_EURUSD_T_${month}.zip`, state, attempt: attempt || 0, loaded,
+    size, speed }));
 
 // NOTE: A download job is an import job with the counters of the archives.
 function webStatus(state, stage) {
@@ -427,7 +428,7 @@ function webStatus(state, stage) {
       "'HISTDATA_COM_ASCII_ETXEUR_T_201203.zip': site sent no zip archive"],
     replaced: [], ignored: [],
     download: { source: 'histdata', folder: '/home/user/.cache/metabox/downloads/histdata', keep: true,
-      threads: 8, slots: 8, active, queued: { downloading: 2, importing: 1 }[running && stage] || 0, speed: stage === 'listing' ? 0 : running ? 3407872 : 2936012, stage: running ? stage : '', symbol: running ? 'EURUSD' : '',
+      data: 'ticks', threads: 8, retries: 3, slots: 8, active, queued: { downloading: 2, importing: 1 }[running && stage] || 0, speed: stage === 'listing' ? 0 : running ? 3407872 : 2936012, stage: running ? stage : '', symbol: running ? 'EURUSD' : '',
       archive: running && stage !== 'listing' ? 'HISTDATA_COM_ASCII_EURUSD_T_202608.zip' : '',
       archives: stage === 'listing' ? 0 : 25, finished: running ? (stage === 'listing' ? 0 : 7) : 25,
       fetched: running ? 7 : 20, reused: running ? 0 : 2, present: stage === 'listing' ? 0 : 296,

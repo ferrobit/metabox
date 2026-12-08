@@ -24,15 +24,18 @@ import (
 
 // NOTE: `From` is the first year to download, 0 takes the whole history of the source. `Folder`
 // receives the archives; they stay there only when `Keep` is set. `Threads` is the number of
-// connections to the site at once, 0 is one.
+// connections to the site at once, 0 is one. An archive that fails is downloaded again up to
+// `Retries` times; then it counts as failed, and the job stops only with `StopOnError`.
 type DownloadRequest struct {
-	Kind    string     `json:"kind"`
-	Data    quote.Data `json:"data"`
-	Symbols []string   `json:"symbols"`
-	From    int        `json:"from"`
-	Keep    bool       `json:"keep"`
-	Threads int        `json:"threads"`
-	Folder  string     `json:"-"`
+	Kind        string     `json:"kind"`
+	Data        quote.Data `json:"data"`
+	Symbols     []string   `json:"symbols"`
+	From        int        `json:"from"`
+	Keep        bool       `json:"keep"`
+	Threads     int        `json:"threads"`
+	Retries     int        `json:"retries"`
+	StopOnError bool       `json:"stopOnError"`
+	Folder      string     `json:"-"`
 }
 
 // NOTE: `Archives` counts the archives the job has to import, `Present` those that are in the
@@ -44,7 +47,9 @@ type DownloadStatus struct {
 	Source   string         `json:"source"`
 	Folder   string         `json:"folder"`
 	Keep     bool           `json:"keep"`
+	Data     quote.Data     `json:"data"`
 	Threads  int            `json:"threads"`
+	Retries  int            `json:"retries"`
 	Slots    int            `json:"slots"`
 	Active   []DownloadFile `json:"active"`
 	Queued   int            `json:"queued"`
@@ -67,10 +72,12 @@ type DownloadStatus struct {
 
 // NOTE: One archive of the table of downloads; `Size` is 0 while the site has not told it. `State`
 // is one of the `File*` names: a downloaded archive keeps its row until another one needs it.
+// `Attempt` counts the retries of the download.
 type DownloadFile struct {
 	Symbol  string `json:"symbol"`
 	Archive string `json:"archive"`
 	State   string `json:"state"`
+	Attempt int    `json:"attempt"`
 	Loaded  int64  `json:"loaded"`
 	Size    int64  `json:"size"`
 	Speed   int64  `json:"speed"`
@@ -146,7 +153,8 @@ const (
 	MissingName        = "missing.txt"
 	DownloadsName      = "downloads.toml"
 	MissingAge         = 45 * 24 * time.Hour
-	MaxDownloadFails   = 3
+	MaxDownloadRetries = 10
+	DownloadRetryDelay = 500 * time.Millisecond
 	MinDownloadYear    = 1970
 	MaxDownloadYear    = 9999
 	MinDownloadThreads = 1
@@ -217,6 +225,10 @@ func (self *Catalog) internalStartDownload(request DownloadRequest, source downl
 		return JobStatus{}, fmt.Errorf("%w: unexpected number of threads (%v)", ErrInvalidName,
 			request.Threads)
 	}
+	if request.Retries < 0 || request.Retries > MaxDownloadRetries {
+		return JobStatus{}, fmt.Errorf("%w: unexpected number of retries (%v)", ErrInvalidName,
+			request.Retries)
+	}
 	request.Threads = max(request.Threads, MinDownloadThreads)
 	request.Symbols = slices.Clone(request.Symbols)
 	for index, symbol := range request.Symbols {
@@ -243,7 +255,8 @@ func (self *Catalog) internalStartDownload(request DownloadRequest, source downl
 		Kind: request.Kind, Provider: provider, Providers: []string{}, Symbols: []string{},
 		Errors: []string{}, Ignored: []string{}, Replaced: []string{}, Entries: []JobEntry{},
 		Download: &DownloadStatus{Source: info.ID, Folder: folder, Keep: request.Keep,
-			Threads: request.Threads, Active: []DownloadFile{}},
+			Data: request.Data, Threads: request.Threads, Retries: request.Retries,
+			Active: []DownloadFile{}},
 		Started: time.Now().UTC()}}
 	self.jobs[job.status.ID] = job
 	run := &downloadRun{source: source, request: request, folder: folder, started: time.Now(),
@@ -440,6 +453,17 @@ func (self *Job) dropFetch(archive download.Archive, err error) {
 	}
 }
 
+func (self *Job) retryFetch(archive download.Archive, attempt int) {
+	now := time.Now()
+	self.mutex.Lock()
+	defer self.mutex.Unlock()
+	for index := range self.status.Download.Active {
+		if item := &self.status.Download.Active[index]; item.Archive == archive.Name {
+			item.Attempt, item.Loaded, item.Size, item.started = attempt, 0, 0, now
+		}
+	}
+}
+
 func (self *Job) fileState(archive download.Archive, state string) {
 	self.mutex.Lock()
 	defer self.mutex.Unlock()
@@ -579,7 +603,6 @@ func (self *downloadRun) process(ctx context.Context, items []download.Archive) 
 			}
 		})
 	}
-	fails := 0
 	for index, archive := range items {
 		if index != 0 {
 			<-places
@@ -597,13 +620,11 @@ func (self *downloadRun) process(ctx context.Context, items []download.Archive) 
 		} else if result.err != nil {
 			self.run.job.fail(archive.Name, result.err)
 			self.run.job.archived(0, 0)
-			if fails++; fails >= MaxDownloadFails {
-				return fmt.Errorf("download stopped after (%v) failures in a row: %w", fails,
-					result.err)
+			if self.request.StopOnError {
+				return fmt.Errorf("download stopped on error: %w", result.err)
 			}
 			continue
 		}
-		fails = 0
 		if err = self.take(ctx, archive, result); err != nil {
 			return err
 		}
@@ -868,10 +889,33 @@ func (self *downloadRun) obtain(ctx context.Context, archive download.Archive,
 	}
 	self.run.job.addFetch(archive, order)
 	err := self.save(ctx, archive, path, part)
+	for attempt := 1; attempt <= self.request.Retries && retryable(err); attempt++ {
+		if err = self.pause(ctx, archive, attempt); err == nil {
+			err = self.save(ctx, archive, path, part)
+		}
+	}
 	if self.run.job.dropFetch(archive, err); err != nil {
 		return "", false, err
 	}
 	return path, true, nil
+}
+
+// NOTE: Every retry waits a little longer than the one before it.
+func (self *downloadRun) pause(ctx context.Context, archive download.Archive,
+	attempt int) error {
+	self.run.job.retryFetch(archive, attempt)
+	select {
+	case <-time.After(time.Duration(attempt) * DownloadRetryDelay):
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// NOTE: A period without an archive and a stopped job are no reason to download again.
+func retryable(err error) bool {
+	return err != nil && !errors.Is(err, download.ErrNoArchive) &&
+		!errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded)
 }
 
 func (self *downloadRun) save(ctx context.Context, archive download.Archive, path,

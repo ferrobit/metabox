@@ -3513,6 +3513,8 @@ const WEB_DATA_KEY = "metabox.web.data";
 const WEB_FROM_KEY = "metabox.web.from";
 const WEB_PARALLEL_KEY = "metabox.web.parallel";
 const WEB_THREADS_KEY = "metabox.web.threads";
+const WEB_RETRIES_KEY = "metabox.web.retries";
+const WEB_STOP_KEY = "metabox.web.stop";
 const WEB_STAGES = { listing: "Reading the list of archives of", downloading: "Waiting for", importing: "Importing" };
 const WEB_FILE_COLUMNS = ["", "", "web-file-number web-file-size", "web-file-number web-file-speed", "", ""];
 const WEB_FILE_STATES = { idle: "free", loading: "downloading", queued: "waits for import", importing: "importing",
@@ -3645,6 +3647,11 @@ async function loadWebSources() {
         DEFAULTS.import.parallel;
       byId("web-threads").value = String(storageGet(WEB_THREADS_KEY) || DEFAULTS.import.threads);
       byId("web-threads").value = String(webThreads());
+      const retries = storageGet(WEB_RETRIES_KEY);
+      byId("web-retries").value = String(retries === null || retries === "" ? DEFAULTS.import.retries : retries);
+      byId("web-retries").value = String(webRetries());
+      const stop = storageGet(WEB_STOP_KEY);
+      byId("web-stop").checked = stop === "true" || stop === "false" ? stop === "true" : DEFAULTS.import.stopOnError;
     }
     renderWebSource();
     await loadWebSymbols();
@@ -3675,16 +3682,28 @@ function webThreads() {
   return Math.min(Math.max(value, Number(field.min)), Number(field.max));
 }
 
+// NOTE: 0 is a valid number of retries, so an empty field is the only one that takes the default.
+function webRetries() {
+  const field = byId("web-retries");
+  const value = field.value === "" ? DEFAULTS.import.retries : Math.round(Number(field.value) || 0);
+  return Math.min(Math.max(value, Number(field.min)), Number(field.max));
+}
+
 function renderWebThreads() {
   const source = webSource();
   const parallel = byId("web-parallel").checked;
   const threads = parallel ? webThreads() : 1;
+  const retries = webRetries();
   byId("web-threads").disabled = !parallel;
-  byId("web-threads-hint").textContent = !source ? "" : threads === 1 ? "One archive at a time." :
+  const speed = !source ? "" : threads === 1 ? "One archive at a time." :
     source.parts ? `${source.title} gives an archive in many files: ${threads} of them are downloaded ` +
       "at once, the archives one after another." :
       `Up to ${threads} archives are downloaded at once, ahead of the import. The database takes them ` +
       "one by one in date order.";
+  const failure = !source ? "" : `${retries === 0 ? "An archive that fails is not downloaded again" :
+    `An archive that fails is downloaded again up to ${retries} ${retries === 1 ? "time" : "times"}`}; ` +
+    (byId("web-stop").checked ? "then the import stops." : "then it counts as failed and the import goes on.");
+  byId("web-threads-hint").textContent = [speed, failure].filter(Boolean).join(" ");
 }
 
 function renderWebFolder() {
@@ -3795,10 +3814,12 @@ async function startWebDownload() {
   const parallel = byId("web-parallel").checked;
   storageSet(WEB_PARALLEL_KEY, String(parallel));
   storageSet(WEB_THREADS_KEY, String(webThreads()));
+  storageSet(WEB_RETRIES_KEY, String(webRetries()));
+  storageSet(WEB_STOP_KEY, String(byId("web-stop").checked));
   try {
     const status = await api("POST", `/api/import/web/${source.id}`, JSON.stringify({ kind: state.kind,
       data: byId("web-data").value, symbols, from, keep: byId("web-keep").checked,
-      threads: parallel ? webThreads() : 1 }));
+      threads: parallel ? webThreads() : 1, retries: webRetries(), stopOnError: byId("web-stop").checked }));
     disk.job = status.id;
     disk.auto = true;
     byId("disk-errors").replaceChildren();
@@ -4169,10 +4190,10 @@ function renderDiskJob(status) {
     byId("disk-status").replaceChildren(
       tile("Files", disk.auto ? status.done.toLocaleString() : `${status.done} of ${status.files}`),
       tile("Read", formatBytes(status.bytes)),
-      ...recordTiles(status),
-      ...(status.skipped ? [tile("Skipped", status.skipped.toLocaleString(), "files")] : []),
-      ...(status.failed ? [tile("Failed", status.failed.toLocaleString(), "files", "failed")] : []),
-      ...(symbols.length ? [tile("Symbols", symbols.length.toLocaleString(), symbols.join(", "))] : []));
+      ...recordTiles(status, ""),
+      tile("Skipped", status.skipped.toLocaleString(), "files"),
+      tile("Failed", status.failed.toLocaleString(), "files", status.failed ? "failed" : ""),
+      tile("Symbols", symbols.length.toLocaleString(), symbols.join(", ")));
     byId("disk-current").textContent = status.current || (status.error ? status.error : "");
     byId("web-files-wrap").hidden = true;
   }
@@ -4184,10 +4205,11 @@ function renderDiskJob(status) {
   byId("disk-stop").hidden = status.state !== "running";
 }
 
-// NOTE: Ticks and candles are shown only when the job has written some.
-function recordTiles(status) {
-  return [...(status.ticks ? [tile("Ticks", status.ticks.toLocaleString())] : []),
-    ...(status.candles ? [tile("Candles", status.candles.toLocaleString())] : [])];
+// NOTE: Every tile is there from the start, so no tile moves while the job runs; a download shows
+// the records of its kind only.
+function recordTiles(status, data) {
+  return [...(data !== "candles" ? [tile("Ticks", (status.ticks || 0).toLocaleString())] : []),
+    ...(data !== "ticks" ? [tile("Candles", (status.candles || 0).toLocaleString())] : [])];
 }
 
 // NOTE: A download counts archives, not files: the bar waits until the site has listed them.
@@ -4207,20 +4229,20 @@ function renderWebJob(status) {
     tile("Archives", `${info.finished} of ${info.archives}`, kept),
     tile("Downloaded", formatBytes(info.received), info.threads > 1 ? `${info.threads} threads` : "one thread"),
     tile("Speed", info.speed > 0 ? `${formatBytes(info.speed)}/s` : "—", "average"),
-    ...(running ? [tile("Queue", (info.queued || 0).toLocaleString(), "archives wait for import")] : []),
-    ...recordTiles(status),
-    ...(status.failed ? [tile("Failed", status.failed.toLocaleString(), "archives", "failed")] : []),
-    ...(info.missing ? [tile("No archive", info.missing.toLocaleString(), "periods the site lists")] : []));
+    tile("Queue", (info.queued || 0).toLocaleString(), "archives wait for import"),
+    ...recordTiles(status, info.data || ""),
+    tile("Failed", status.failed.toLocaleString(), "archives", status.failed ? "failed" : ""),
+    tile("No archive", (info.missing || 0).toLocaleString(), "periods the site lists"));
   const stage = WEB_STAGES[info.stage];
   byId("disk-current").textContent = stage ? `${stage} ${info.archive || info.symbol}` :
     status.error || (running ? "" : info.keep ? `The archives are in ${info.folder}.` : "");
-  renderWebFiles(running ? info.active || [] : [], running ? info.slots || info.threads || 1 : 0);
+  renderWebFiles(running ? info.active || [] : [], running ? info.slots || info.threads || 1 : 0, info.retries || 0);
 }
 
 // NOTE: As in pacman, but the table does not shrink: a row for every archive that is downloaded at
 // once, in the order of the import. A downloaded archive keeps its row until the next archive
 // needs it: then the rows below move up and the new archive comes at the bottom.
-function renderWebFiles(files, slots) {
+function renderWebFiles(files, slots, retries) {
   byId("web-files-wrap").hidden = slots === 0;
   const head = element("tr");
   ["Archive", "State", "Size", "Speed", "", ""].forEach((title, index) =>
@@ -4228,18 +4250,19 @@ function renderWebFiles(files, slots) {
   const top = element("thead");
   const body = element("tbody");
   for (const file of files) {
-    body.append(webFileRow(file));
+    body.append(webFileRow(file, retries));
   }
   for (let index = files.length; index < slots; index++) {
-    body.append(webFileRow(null));
+    body.append(webFileRow(null, retries));
   }
   top.append(head);
   byId("web-files").replaceChildren(top, body);
 }
 
-function webFileRow(file) {
+function webFileRow(file, retries) {
   const state = file ? file.state || "loading" : "idle";
   const loading = state === "loading";
+  const retrying = loading && file.attempt > 0;
   const done = state === "queued" || state === "importing" || state === "imported";
   const percent = done ? 100 : loading ? (file.size > 0 ? Math.min(100, Math.floor(file.loaded * 100 / file.size)) :
     -1) : 0;
@@ -4256,7 +4279,8 @@ function webFileRow(file) {
     file.loaded > 0 ? formatBytes(file.loaded) : "";
   const row = element("tr", `web-file-${state}`);
   row.append(element("td", "column-symbol web-file-name", file ? file.archive : "—"),
-    element("td", "web-file-state", WEB_FILE_STATES[state] || state),
+    element("td", retrying ? "web-file-state retry" : "web-file-state", retrying ?
+      `retry ${file.attempt} of ${retries}` : WEB_FILE_STATES[state] || state),
     element("td", WEB_FILE_COLUMNS[2], size),
     element("td", WEB_FILE_COLUMNS[3], file && file.speed > 0 ? `${formatBytes(file.speed)}/s` : ""), cell,
     element("td", "web-file-number web-file-percent", file && percent >= 0 && (loading || done) ? `${percent}%` : ""));
@@ -4894,6 +4918,12 @@ function start() {
     byId("web-threads").value = String(webThreads());
     renderWebThreads();
   });
+  byId("web-retries").addEventListener("input", renderWebThreads);
+  byId("web-retries").addEventListener("change", () => {
+    byId("web-retries").value = String(webRetries());
+    renderWebThreads();
+  });
+  byId("web-stop").addEventListener("change", renderWebThreads);
   byId("web-filter").addEventListener("input", renderWebSymbols);
   byId("web-pick-local").addEventListener("click", () => pickWebSymbols((item) => item.local));
   byId("web-pick-all").addEventListener("click", () => pickWebSymbols(() => true));

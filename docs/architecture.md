@@ -469,7 +469,11 @@ Rules of an update:
   made it a day after its period was over.
 - Periods the site has no archive for are listed in `missing.txt` of that folder and are not
   asked for again; delete the file to ask again.
-- Three failed archives in a row stop the job.
+- An archive that fails is downloaded again up to `retries` times (`import.retries` of
+  `defaults.json`, 3; 0 to 10), each retry waits 0.5 s longer than the one before. Then it counts
+  as failed; with `stopOnError` (`Stop the import on a download error`, on by default) the first
+  such archive stops the job, without it the job goes on. A period without an archive is not
+  retried.
 
 A new site is one more type that implements `download.Source`, added to the list in
 `server.NewHandler`.

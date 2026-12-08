@@ -395,7 +395,8 @@ func TestImportSymbol_Candles(t *testing.T) {
 
 // NOTE: A period is 'yyyymm', month 00 is an archive of the whole year. The site makes an archive
 // two days after its period, a `partial` one in the middle of it with the first record only.
-// `delays` hold downloads back, `peak` counts the downloads that ran at once.
+// `delays` hold downloads back, `peak` counts the downloads that ran at once, `flaky` counts the
+// downloads of an archive that fail before one succeeds.
 type stubSource struct {
 	*histdata.Source
 	mutex   sync.Mutex
@@ -406,6 +407,7 @@ type stubSource struct {
 	partial []string
 	garbled []string
 	failing []string
+	flaky   map[string]int
 	delays  map[string]time.Duration
 	active  int
 	peak    int
@@ -465,6 +467,9 @@ func (self *stubSource) begin(archive download.Archive) ([]byte, time.Duration, 
 	if self.fetched = append(self.fetched, archive.Name); self.broken ||
 		slices.Contains(self.failing, archive.Name) {
 		return nil, 0, errors.New("site is down")
+	} else if self.flaky[archive.Name] > 0 {
+		self.flaky[archive.Name]--
+		return nil, 0, errors.New("site is busy")
 	} else if slices.Contains(self.absent, archive.Name) {
 		return nil, 0, fmt.Errorf("stub failed for '%v': %w", archive.Name, download.ErrNoArchive)
 	}
@@ -1711,6 +1716,13 @@ func TestStartDownload_Errors(t *testing.T) {
 		bad.Threads = -1
 		_, err = catalog.StartDownload(bad, source, factory, dictionary)
 		require.ErrorContains(t, err, "unexpected number of threads (-1)")
+		bad = request
+		bad.Retries = MaxDownloadRetries + 1
+		_, err = catalog.StartDownload(bad, source, factory, dictionary)
+		require.ErrorContains(t, err, "unexpected number of retries (11)")
+		bad.Retries = -1
+		_, err = catalog.StartDownload(bad, source, factory, dictionary)
+		require.ErrorContains(t, err, "unexpected number of retries (-1)")
 	}
 	{
 		source.reset("EURUSD", 201201)
@@ -1729,13 +1741,17 @@ func TestStartDownload_Errors(t *testing.T) {
 		bad := request
 		bad.Symbols = []string{"GBPUSD"}
 		status := runDownload(t, catalog, source, bad)
-		require.Equal(t, JobFailed, status.State)
-		require.Equal(t, 3, status.Failed)
-		require.Equal(t, 3, status.Download.Finished)
-		require.Contains(t, status.Error, "download stopped after (3) failures in a row")
-		require.Contains(t, status.Error, "site is down")
+		require.Equal(t, JobDone, status.State)
+		require.Equal(t, 4, status.Failed)
+		require.Equal(t, 4, status.Download.Finished)
 		require.Contains(t, status.Errors[0], "STUB_GBPUSD_ticks_201201.zip")
 		require.Contains(t, status.Errors[0], "site is down")
+		bad.StopOnError = true
+		status = runDownload(t, catalog, source, bad)
+		require.Equal(t, JobFailed, status.State)
+		require.Equal(t, 1, status.Failed)
+		require.Contains(t, status.Error, "download stopped on error")
+		require.Contains(t, status.Error, "site is down")
 		require.Empty(t, listArchives(t, folder))
 	}
 	{
@@ -1922,14 +1938,16 @@ func TestStartDownload_Threads(t *testing.T) {
 		source.delays = map[string]time.Duration{name("EURUSD", 201401): 100 * time.Millisecond,
 			name("EURUSD", 201402): 100 * time.Millisecond, name("EURUSD", 201403): 100 *
 				time.Millisecond}
-		request.Symbols = []string{"EURUSD"}
+		source.flaky = map[string]int{name("EURUSD", 201404): 2}
+		request.Symbols, request.Retries = []string{"EURUSD"}, 2
 		status := runDownload(t, catalog, source, request)
-		require.Equal(t, JobFailed, status.State)
+		require.Equal(t, JobDone, status.State)
 		require.Equal(t, 3, status.Failed)
-		require.Contains(t, status.Error, "download stopped after (3) failures in a row")
+		require.Equal(t, 2, status.Download.Retries)
+		require.Len(t, source.fetched, 3*3+3+2)
 		require.Empty(t, status.Download.Active)
 		require.Empty(t, listArchives(t, folder))
-		require.Equal(t, int64(6), count("EURUSD"))
+		require.Equal(t, int64(12), count("EURUSD"))
 	}
 }
 
