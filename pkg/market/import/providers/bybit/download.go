@@ -68,12 +68,14 @@ var linkPattern = regexp.MustCompile(`href="([^"]+)"`)
 var currencies = []string{"USDT", "USDC", "USD"}
 
 // NOTE: HTTP/2 puts all workers on one connection, and through a proxy one connection is slow:
-// with HTTP/1.1 every worker gets a connection of its own.
+// with HTTP/1.1 every worker gets a connection of its own. A clone of the default transport
+// offers HTTP/2 in its TLS settings, and the site would answer in it, so they start anew.
 func NewClient() *http.Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	protocols := new(http.Protocols)
 	protocols.SetHTTP1(true)
 	transport.Protocols, transport.MaxIdleConnsPerHost = protocols, Connections
+	transport.TLSClientConfig, transport.TLSNextProto = nil, nil
 	return &http.Client{Timeout: Timeout, Transport: transport}
 }
 

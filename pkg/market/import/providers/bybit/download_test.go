@@ -135,8 +135,14 @@ func TestNewClient(t *testing.T) {
 	client := NewClient()
 	require.Equal(t, Timeout, client.Timeout)
 	transport := client.Transport.(*http.Transport)
-	transport.TLSClientConfig = &tls.Config{
-		RootCAs: server.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs}
+	// NOTE: The client keeps its own TLS settings, its offer of protocols too; only the
+	// certificate of the server is added.
+	config := &tls.Config{}
+	if transport.TLSClientConfig != nil {
+		config = transport.TLSClientConfig.Clone()
+	}
+	config.RootCAs = server.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs
+	transport.TLSClientConfig = config
 	for _, item := range []struct {
 		client *http.Client
 		proto  string
