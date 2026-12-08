@@ -6,6 +6,21 @@ The running plan of the current work: every request and every remark found
 on the way goes here first. Done items stay until the next commit, then
 move to the sections below.
 
+### Now: an error in the card of a scheme on a chart (2026-12-08)
+
+Asked (2026-12-08 12:40 UTC): "Window error: TypeError: Cannot read properties of undefined
+(reading 'length') at TimeGaps.below ... at robotCurve ... at openIndicatorPopover" when the chip
+of a scheme robot is clicked on its chart.
+
+- [x] Cause: the card computes the indicator on an empty source to learn whether a line is
+      colored by its direction; that source had no `time`, and `robotCurve` (a restored price
+      over the prices) reads the times before it looks at the count.
+- [x] `emptySource()` in `chart.js` has every field of the source of a chart; the card uses it.
+- [x] Scene `chart-test-wavelet-overlay-card`: clicks the chip `wavelet-filter` and checks that
+      every indicator and robot computes on an empty source; a page error before the fix, none
+      after.
+- [ ] Not checked: the real program on the computer of the user.
+
 ### Now: `make up` stops, makes and starts MetaBox (2026-12-08)
 
 Asked (2026-12-08 12:33 UTC): `make up` stops the running MetaBox, does what `make` does (build,

@@ -385,6 +385,14 @@ function emptySeries(count) {
   return new Float64Array(count).fill(NaN);
 }
 
+// NOTE: A source without records has every field of the source of a chart (see ChartStudy.prepare): an indicator
+// may read any of them, a robot reads the times even when there are none.
+function emptySource() {
+  return { count: 0, candles: false, data: EMPTY_SERIES, digits: 0, timeframe: "", point: 1, interval: 0,
+    time: EMPTY_SERIES, x: EMPTY_SERIES, open: EMPTY_SERIES, high: EMPTY_SERIES, low: EMPTY_SERIES,
+    close: EMPTY_SERIES, top: EMPTY_SERIES, bottom: EMPTY_SERIES };
+}
+
 function firstValid(values) {
   let index = 0;
   while (index < values.length && Number.isNaN(values[index])) {
@@ -3921,9 +3929,7 @@ function openIndicatorPopover(study, id, anchor) {
     return;
   }
   const indicator = indicatorOf(item.key);
-  const colored = indicator.compute({ count: 0, close: EMPTY_SERIES, open: EMPTY_SERIES, high: EMPTY_SERIES,
-    low: EMPTY_SERIES, top: EMPTY_SERIES, bottom: EMPTY_SERIES, point: 1 }, item.inputs).parts
-    .some((part) => part.colored);
+  const colored = indicator.compute(emptySource(), item.inputs).parts.some((part) => part.colored);
   popover.open({ anchor, className: "study-popover", icon: "pulse", title: indicator.title, subtitle: indicator.about,
     build: (body) => {
       if (indicator.inputs.length) {

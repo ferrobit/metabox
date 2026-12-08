@@ -499,6 +499,29 @@ const paneOrder = (wanted) => async (page) => {
   }
 };
 
+// NOTE: A click on the name of a chip opens the card of its indicator or of its robot.
+const chipCard = (text) => async (page) => {
+  await page.locator('.chart-chip-name', { hasText: text }).last().click();
+  await page.locator('.popover.study-popover').waitFor();
+  await page.waitForTimeout(LAYOUT_PAUSE);
+};
+
+// NOTE: Every indicator and every robot of the chart must compute on a source without records: the card of a chip
+// does so to learn whether a line is colored by its direction.
+const emptyComputed = async (page) => {
+  const failed = await page.evaluate(() => [...INDICATORS, ...ROBOT_INDICATORS.values()].flatMap((indicator) => {
+    try {
+      indicator.compute(emptySource(), Object.fromEntries(indicator.inputs.map(([name, , value]) => [name, value])));
+      return [];
+    } catch (error) {
+      return [`${indicator.key}: ${error.message}`];
+    }
+  }));
+  if (failed.length > 0) {
+    throw new Error(`these must compute on a source without records: ${failed.join('; ')}`);
+  }
+};
+
 // NOTE: Presses a button of the chip of a pane: its buttons show up under the pointer.
 const chipButton = (text, title) => async (page) => {
   const chip = page.locator('.chart-chip', { has: page.locator('.chart-chip-name', { hasText: text }) }).last();
@@ -1871,6 +1894,10 @@ const scenes = [
   { group: 'Chart', name: 'chart-test-wavelet-overlay-linked', title: 'Test data: the pointer on the lane of the ' +
     'pane Waves frames the 10 min the restored price lies over', mock: WAVELET, size: TALL, storage: QUIET,
   run: steps(emulated, chart(EURUSD), replayed(16, 4), robotLines(3), restStretch('Waves · 10 min', true)) },
+  { group: 'Chart', name: 'chart-test-wavelet-overlay-card', title: 'Test data: a click on the chip of a scheme ' +
+    'whose restored price lies over the prices opens its card without a window error', mock: WAVELET, size: TALL,
+  run: steps(emulated, chart(EURUSD), replayed(16, 4), robotLines(3), curveOverLane('Filtered price',
+    'Waves · 10 min'), emptyComputed, chipCard(/^\s*wavelet-filter\s*$/)) },
   { group: 'Chart', name: 'chart-stretch-lanes',
     title: 'Stretches: the History of a scheme and its pane Spectrum are lanes at the foot of the prices, each as ' +
       'long as the prices it is made from; the pane has the stripe of its lane along its top',
