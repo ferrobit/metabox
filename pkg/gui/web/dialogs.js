@@ -178,7 +178,8 @@ const dialogs = (() => {
   }
 
   // NOTE: A modal dialog starts in its first field, or on its main button when it has no fields:
-  // the browser default (first focusable element) lands on tabs, links and the close button.
+  // the browser default (first focusable element) lands on tabs, links and the close button. A field
+  // that got its last value back (fields.js) has it selected: typing replaces it.
   function focus(dialog) {
     const scope = dialog.querySelector(".database-pane:not([hidden])") || dialog;
     const target = dialog.querySelector("[autofocus]") ||
@@ -188,12 +189,16 @@ const dialogs = (() => {
       dialog.querySelector("form > menu button:not([hidden], :disabled)");
     if (target) {
       target.focus({ preventScroll: true });
+      if (target.select && fields.restored(dialog, target)) {
+        target.select();
+      }
     }
   }
 
   const showModal = HTMLDialogElement.prototype.showModal;
   HTMLDialogElement.prototype.showModal = function showModalWindow() {
     decorate(this);
+    fields.restore(this);
     if (separateWindows()) {
       openWindow(this);
       return;
@@ -404,6 +409,7 @@ const dialogs = (() => {
       }
     });
     menus.watch(child);
+    fields.watch(child);
     const dialog = portal.dialog;
     dialog.classList.remove("dialog-pending");
     dialog.removeAttribute("open");
@@ -785,12 +791,18 @@ function inputWithIcon(name, input) {
 }
 
 // NOTE: The one way to build a dialog in code. Options: title, icon, className, lead { icon, title,
-// text, tone, aside }, submit, submitIcon, danger, cancel, build(context), onSubmit(context).
+// text, tone, aside }, submit, submitIcon, danger, cancel, build(context), onSubmit(context),
+// remember (false: the dialog edits something and opens with its values, not with the last ones;
+// fields.js), memory (the name its values are kept under, the title by default).
 // The context gives: dialog, form, lead, body, error, menu, side (left part of the footer),
 // submit, cancel, onClose(callback), close(), fail(reason).
 function formDialog(options) {
   const dialog = element("dialog", options.className || "");
   dialog.dataset.icon = options.icon || DIALOG_DEFAULT_ICON;
+  dialog.dataset.memory = options.memory || options.title;
+  if (options.remember === false) {
+    dialog.dataset.remember = "off";
+  }
   const form = element("form");
   form.method = "dialog";
   const body = element("div", "dialog-body");

@@ -183,6 +183,10 @@ exception.
   button has a `title` and an `aria-label`. No emoji and no letters instead of icons.
 - Disabled controls keep their place and get `--disabled-opacity`. Tell why in a hint or a title.
 - Every interactive element is reachable by Tab and shows the focus ring.
+- **Every text field remembers what was typed in it** (`pkg/gui/web/fields.js`): a click lists
+  the last values under the field like the suggestions of VS Code, typing narrows the list and
+  marks the typed text, Enter or a click takes a value. Nothing to build for it. A field with a
+  list of its own (the palette, the indicator picker) has none; `data-history="off"` takes it away.
 
 ## 4. Dialogs
 
@@ -228,6 +232,10 @@ footer      notes and secondary buttons on the left · Cancel · primary button
   starts on Cancel.
 - The first field or the primary button gets the focus. Escape closes. An error is shown in the
   band above the footer, keeps the dialog open and goes away with the next input.
+- **A dialog opens as it was closed**: its fields, lists, check boxes and option cards get back
+  the values they had, the field with the focus is selected. What the dialog is opened for wins
+  (the symbol of a chart, the terminal of a robot); a dialog that edits something (Settings, a
+  terminal, a provider, the inputs of a robot, a block) shows what it edits.
 - Tone is told by the icon and the color together: `tone-warning`, `tone-error`,
   `tone-success` on the dialog, the lead, a group or an option card.
 - Build dialogs with `formDialog`, `confirmDialog`, `group`, `field`, `fieldRow`, `optionCards`,

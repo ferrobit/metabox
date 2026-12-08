@@ -104,6 +104,10 @@ function openOrderDialog(preset) {
       const stop = inputOf("text", "", { inputMode: "decimal", placeholder: "none" });
       const take = inputOf("text", "", { inputMode: "decimal", placeholder: "none" });
       const comment = inputOf("text", "", { placeholder: "manual", maxLength: 31 });
+      // NOTE: Prices belong to the market of the moment: they keep a history, never come back by themselves.
+      for (const control of [price, stop, take]) {
+        control.dataset.remember = "off";
+      }
       const sell = element("button", "order-side sell");
       const buy = element("button", "order-side buy");
       const sides = element("div", "order-sides");
@@ -236,6 +240,7 @@ function spectrumInputs() {
 
 function inputsGrid(program, values) {
   const box = element("div", "inputs-box");
+  box.dataset.historyScope = `robot ${program.id}`;
   const controls = {};
   const choices = INPUT_CHOICES[program.id] || {};
   const when = INPUT_WHEN[program.id] || {};
@@ -334,7 +339,7 @@ function openInputsDialog(id) {
   const replayed = !!owner && !!owner.remote;
   const aside = {};
   formDialog({ title: "Robot Inputs", icon: "symbol-parameter", className: "wide", submit: "Apply",
-    submitIcon: "check", lead: { icon: "robot", aside: robotAside(aside) }, build: (context) => {
+    submitIcon: "check", remember: false, lead: { icon: "robot", aside: robotAside(aside) }, build: (context) => {
       Object.assign(context, aside);
       context.lead.set({ title: desk.instanceTitle(worker), text: program.description });
       context.style.textContent = program.style;
@@ -621,9 +626,10 @@ function openTerminalDialog(id, preset) {
     link: (preset && preset.link) || (desk.demo ? "direct" : EMULATOR_LINK), address: "", server: "", account: "",
     mode: "demo" };
   formDialog({ title: existing ? "Edit Terminal" : "Add Terminal", icon: "plug", className: "wide",
-    submit: existing ? "Save" : "Add Terminal", submitIcon: existing ? "save" : "add",
+    submit: existing ? "Save" : "Add Terminal", submitIcon: existing ? "save" : "add", remember: !existing,
     lead: { icon: "plug" }, build: (context) => {
       const name = inputOf("text", record.name, { required: true, placeholder: "MT5 Main", maxLength: 40 });
+      name.dataset.remember = "off";
       // NOTE: A connection to a real terminal or to an API is a part of the demo: without the demo only an
       // emulator can be added, and an emulator needs a provider with a terminal bridge.
       const provider = selectOf(desk.model.catalog.filter((item) => item.kind !== "vendor" &&
@@ -785,7 +791,7 @@ function openProviderEditor(id, options = {}) {
   const blank = { id: "", name: "", website: "", kind: "broker", markets: [], description: "" };
   const record = existing || blank;
   formDialog({ title: existing ? "Edit Provider" : options.data ? "New Data Provider" : "Add Provider",
-    icon: "organization", className: "wide",
+    icon: "organization", className: "wide", remember: false,
     submit: existing ? "Save" : "Add Provider", submitIcon: existing ? "save" : "add",
     lead: { icon: "organization", title: existing ? existing.name : "A new provider of the catalog",
       text: "A provider is a broker, an exchange, a trading platform or a data vendor. Test data and terminals " +

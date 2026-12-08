@@ -6,6 +6,26 @@ The running plan of the current work: every request and every remark found
 on the way goes here first. Done items stay until the next commit, then
 move to the sections below.
 
+### Now: history and autocomplete of every field (2026-12-08)
+
+Asked (2026-12-08 08:20 UTC): every dialog keeps the state of its controls; a plain field keeps a
+history of its last values (5 by default, a setting), a click lists them, typing completes from
+them. 08:23 UTC: not only dialogs, every control where something is typed (settings, schemes).
+
+- [x] `fields.js`: the history of every text field of every window (dialogs, Settings, views,
+      schemes, popovers): the list under the field, narrowed while typing, keys, a datalist
+      shown under the history.
+- [x] Dialogs open with the values they were closed with (`fields.restore`, `fields.keep`); a
+      value taken from what the dialog is opened for stays; `remember: false` for Settings and
+      the dialogs that edit a terminal, a provider, the inputs of a robot, a block.
+- [x] Settings → Interface → Fields: Field History (Off to 20, 5), Remember Dialog Values,
+      Clear History; defaults `interface.fieldHistory`, `interface.dialogMemory`.
+- [x] Scenes `fields-*`, `settings-interface-fields`; all 530 scenes of uishots pass.
+- [ ] Not checked: the list in the windows of dialogs of Electron and in WebKitGTK.
+- [ ] Controls built after a dialog opened (the inputs of another robot picked by hand) get no
+      value back the next time.
+- [ ] A `textarea` has no list of values (its values have many lines).
+
 ### Now: Binance and Bybit in Import from Web (2026-12-08)
 
 Asked (2026-12-08 07:53 UTC): which providers publish free tick data on their sites, which of

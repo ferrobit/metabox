@@ -46,7 +46,9 @@ const DEFAULTS = {
   "interface": {
     "waveActivation": true,
     "waveNavigation": true,
-    "waveStill": true
+    "waveStill": true,
+    "fieldHistory": 5,
+    "dialogMemory": true
   },
   "charts": {
     "candleStyle": "gradient",

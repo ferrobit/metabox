@@ -705,6 +705,7 @@ function openNewSchemeDialog(block) {
       text: "Blocks are dragged in from the Blocks view and linked output to input." },
     build: (context) => {
       const name = inputOf("text", nextSchemeName());
+      Object.assign(name.dataset, { history: "scheme name", remember: "off" });
       context.body.append(field("Name", name, "Letters, digits, spaces, dots, dashes and underscores."));
       context.read = () => checkSchemeName(name.value.trim());
       requestAnimationFrame(() => name.select());
@@ -754,6 +755,7 @@ function openCopySchemeDialog(name) {
       text: "The copy is your own scheme: its blocks are moved, linked and configured, and it runs as a robot." },
     build: (context) => {
       const input = inputOf("text", copySchemeName(name));
+      Object.assign(input.dataset, { history: "scheme name", remember: "off" });
       context.body.append(field("Name", input, "Letters, digits, spaces, dots, dashes and underscores."));
       context.read = () => checkSchemeName(input.value.trim());
       requestAnimationFrame(() => input.select());
@@ -1022,12 +1024,13 @@ function openConfDialog(view, node) {
   const editable = variant.conf.length !== 0 && !view.readOnly;
   formDialog({
     title: editable ? "Configure Block" : "Block", icon: "settings", className: "wide scheme-conf-dialog",
-    submit: editable ? "Apply" : "", cancel: editable ? "Cancel" : "Close",
+    submit: editable ? "Apply" : "", cancel: editable ? "Cancel" : "Close", remember: false,
     lead: { icon: family.icon, title: `${record.id} · ${synapseTitle(block, record.type)}`,
       text: [element("div", "scheme-conf-about", block.description || ""),
         element("div", "scheme-conf-ports", synapsePorts(variant, !record.type) || family.title)] },
     build: (context) => {
       const controls = new Map();
+      context.body.dataset.historyScope = `block ${record.block}`;
       const fill = (values) => {
         for (const item of variant.conf) {
           const value = values[item.name] !== undefined ? values[item.name] : item.default;
@@ -1250,6 +1253,7 @@ class SchemesSide {
     input.type = "text";
     input.value = old;
     input.spellcheck = false;
+    input.dataset.history = "scheme name";
     input.setAttribute("aria-label", `New name of the scheme ${old}`);
     let done = false;
     const finish = async (take) => {
@@ -3757,6 +3761,9 @@ class SchemeView {
     const box = element("div", "scheme-edit");
     const control = options.choices ? selectOf(options.choices, options.text) : inputOf("text", options.text);
     const error = element("div", "scheme-edit-error");
+    if (options.history) {
+      control.dataset.history = options.history;
+    }
     const width = Math.max(Math.round(options.rect.width) + 32, options.choices ? 112 : 96);
     control.classList.add("compact");
     control.setAttribute("aria-label", options.label);
@@ -3853,7 +3860,7 @@ class SchemeView {
     }
     this.edit({
       rect: chip.getBoundingClientRect(), text: String(value), choices: item.choices || null,
-      label: `${item.name} of ${record.id}`,
+      label: `${item.name} of ${record.id}`, history: `block ${record.block} / ${item.name}`,
       apply: (text) => {
         const next = confValue(item, text);
         if (next !== value) {
@@ -3880,7 +3887,8 @@ class SchemeView {
       return;
     }
     this.edit({ rect: name.getBoundingClientRect(), text: node.getData().id, choices: null,
-      label: `Name of the block ${node.getData().id}`, apply: (text) => this.rename(node, text.trim()) });
+      label: `Name of the block ${node.getData().id}`, history: "scheme block name",
+      apply: (text) => this.rename(node, text.trim()) });
   }
 
   renameSelected() {

@@ -466,6 +466,7 @@ const popouts = (() => {
         }
       });
       menus.watch(child);
+      fields.watch(child);
       panelWave.watch(child);
       if (frameless() && child.metaboxGui) {
         watchGrab(child);

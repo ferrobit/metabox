@@ -1502,6 +1502,40 @@ const keysSpy = (page) => page.evaluate(() => {
 const keysFilter = (label) => (page) => page.locator('.keys-toolbar .segment', { hasText: label }).click();
 const keysSearch = (text) => (page) => page.locator('.keys-toolbar input').fill(text);
 
+// NOTE: The history of fields and the values of dialogs (pkg/gui/web/fields.js). `suggestRows` tells the rows of
+// the open list of a field: '|' between them, '*' after the row of the value of the field, '<' after the row the
+// arrows picked; '' is no list.
+const HISTORY_KEY = 'metabox.field.history';
+const VOLUME_HISTORY = 'New Order / Order / Volume, lots';
+const orderDialog = call('openOrderDialog', { terminal: 'mt5-main', symbol: 'EURUSD' });
+const runDialog = call('openRunDialog', { robot: 'ma-cross', provider: 'dukascopy', symbol: 'EURUSD' });
+const dialogField = (page, label) => page.locator('dialog[open] label.field', { hasText: label }).locator('input')
+  .first();
+const suggestRows = (expected) => async (page) => {
+  const rows = await page.evaluate(() => [...document.querySelectorAll('.suggest .suggest-item')].map((row) =>
+    `${row.querySelector('.suggest-text').textContent}${row.classList.contains('current') ? '*' : ''}` +
+    `${row.classList.contains('active') ? '<' : ''}`).join('|'));
+  if (rows !== expected) {
+    throw new Error(`the list is "${rows}", expected "${expected}"`);
+  }
+};
+const typeInto = (label, text) => async (page) => {
+  await dialogField(page, label).click();
+  await type(text)(page);
+  await page.keyboard.press('Tab');
+};
+const closeDialog = (label) => (page) => page.locator('dialog[open] menu button', { hasText: label }).first().click();
+// NOTE: The list must stand on top in the element given (a dialog, the page) and the field must keep the focus.
+const suggestOn = (host, field) => keysExpect(([host, field]) => {
+  const list = document.querySelector('.suggest');
+  const rect = list ? list.getBoundingClientRect() : null;
+  return !!list && list.parentElement === document.querySelector(host) && list.contains(document.elementFromPoint(
+    rect.left + rect.width / 2, rect.top + rect.height / 2)) && document.activeElement.matches(field);
+}, 'the list must stand on top in its place and the field must keep the focus', [host, field]);
+const historyOf = (key, expected) => keysExpect(([key, expected]) =>
+  JSON.stringify(JSON.parse(localStorage.getItem('metabox.field.history') || '{}')[key]) === expected,
+'the history is not as expected', [key, JSON.stringify(expected)]);
+
 const scenes = [
   { group: 'Workbench', name: 'main-home', title: 'First start: home page of the trading desk' },
   { group: 'Workbench', name: 'main-home-tall', title: 'Home page, tall window', size: TALL },
@@ -2674,11 +2708,12 @@ const scenes = [
       await page.locator('.theme-card', { hasText: 'Night Owl' }).hover();
       await page.locator('.theme-card', { hasText: 'Night Owl' }).locator('.icon-button').click();
     }) },
-  { group: 'Settings', name: 'settings-interface', title: 'Settings: interface, the three switches of the wave are on',
+  { group: 'Settings', name: 'settings-interface', title: 'Settings: interface, the three switches of the wave and ' +
+    'the one of dialog values are on',
     run: steps(settings('interface'), keysExpect(() => [...document.querySelectorAll(
       'dialog.settings-dialog[open] button.switch[data-option]')].map((control) =>
       `${control.dataset.option} ${control.getAttribute('aria-checked')}`).join() ===
-      'waveActivation true,waveNavigation true,waveStill true', 'three switches, all on')) },
+      'waveActivation true,waveNavigation true,waveStill true,dialogMemory true', 'four switches, all on')) },
   { group: 'Settings', name: 'settings-interface-play', title: 'Settings: interface, the button of a row plays its ' +
     'wave in the small window', run: steps(settings('interface'), waveHold,
     click('.settings-row:has([data-option="waveNavigation"]) .icon-button'),
@@ -2687,7 +2722,8 @@ const scenes = [
     'off shows nothing, on again plays its wave, light theme', theme: 'themeModernLight',
   run: steps(settings('interface'), waveHold, click('[data-option="waveActivation"]'), waveNone('a switch off'),
     keysExpect(() => localStorage.getItem('metabox.interface.options') ===
-      '{"waveActivation":false,"waveNavigation":true,"waveStill":true}' && !interfaceOptions.waveActivation,
+      '{"waveActivation":false,"waveNavigation":true,"waveStill":true,"fieldHistory":5,"dialogMemory":true}' &&
+      !interfaceOptions.waveActivation,
     'the switch must be stored'),
     click('[data-option="waveActivation"]'), waveOver('theme-window-panel', 'top'),
     keysExpect(() => interfaceOptions.waveActivation, 'the switch must be on again')) },
@@ -3529,6 +3565,76 @@ const scenes = [
     (page) => page.waitForTimeout(LAYOUT_PAUSE)) },
   { group: 'Scheme', name: 'scheme-standard-robot', title: 'Attach Robot: the standard scheme is a robot too',
     run: steps(side('blocks'), (page) => page.evaluate(() => openAttachDialog({ robot: 'standard:ma-cross' }))) },
+
+  { group: 'Fields', name: 'fields-history-order', title: 'New Order: the volume comes back with the dialog, a ' +
+    'click lists the values typed before, typing keeps the ones that hold the text',
+    run: steps(orderDialog, typeInto('Volume, lots', '0.25'), typeInto('Volume, lots', '0.5'),
+      typeInto('Volume, lots', '1.00'), historyOf(VOLUME_HISTORY, ['1.00', '0.5', '0.25']), closeDialog('Close'),
+      orderDialog, keysExpect(() => {
+        const field = document.activeElement;
+        return field.value === '1.00' && field.selectionStart === 0 && field.selectionEnd === 4 &&
+          !document.querySelector('.suggest');
+      }, 'the volume must come back selected, with no list'),
+      (page) => dialogField(page, 'Volume, lots').click(), suggestRows('1.00*|0.5|0.25'),
+      suggestOn('dialog[open]', 'dialog[open] input'), type('0.'), suggestRows('0.5|0.25'),
+      keysExpect(() => [...document.querySelectorAll('.suggest .suggest-match')].every((part) =>
+        part.textContent === '0.'), 'the typed text must be marked')) },
+  { group: 'Fields', name: 'fields-history-keys', title: 'Keys of the list: Alt+Down opens it, arrows pick, ' +
+    'Shift+Delete forgets a value, Enter takes one, Escape closes only the list',
+    storage: { [HISTORY_KEY]: JSON.stringify({ [VOLUME_HISTORY]: ['1.00', '0.5', '0.25'] }) },
+    run: steps(orderDialog, suggestRows(''), press('Alt+ArrowDown'), suggestRows('1.00|0.5|0.25'),
+      press('ArrowDown', 'ArrowDown'), suggestRows('1.00|0.5<|0.25'), press('Shift+Delete'),
+      suggestRows('1.00|0.25'), historyOf(VOLUME_HISTORY, ['1.00', '0.25']), press('ArrowUp', 'Enter'),
+      suggestRows(''), keysExpect(() => document.activeElement.value === '0.25' &&
+        document.querySelectorAll('dialog[open]').length === 1, 'Enter must take 0.25 and keep the dialog'),
+      press('Alt+ArrowDown', 'Escape'), suggestRows(''), keysExpect(() =>
+        document.querySelectorAll('dialog[open]').length === 1, 'Escape must close only the list'),
+      press('Alt+ArrowDown', 'ArrowDown'), suggestRows('0.25*<|1.00')) },
+  { group: 'Fields', name: 'fields-dialog-memory', title: 'New Test Run opens with the values it was closed with: ' +
+    'timeframe H1, deposit 25000, price model, fast period 20',
+    run: steps(runDialog, (page) => page.locator('dialog[open] label.field', { hasText: 'Timeframe' })
+      .locator('select').selectOption('H1'), typeInto('Deposit, USD', '25000'), typeInto('Fast period', '20'),
+    click('dialog[open] .option-card', 'Every tick'), closeDialog('Cancel'), runDialog,
+    keysExpect(() => {
+      const value = (label) => [...document.querySelectorAll('dialog[open] label.field')].find((box) =>
+        box.querySelector('.field-label').textContent === label).querySelector('input, select').value;
+      return value('Timeframe') === 'H1' && value('Deposit, USD') === '25000' && value('Fast period') === '20' &&
+        document.querySelector('dialog[open] .option-card.active').dataset.key === 'Every tick';
+    }, 'the values of the last time must come back')) },
+  { group: 'Fields', name: 'fields-dialog-memory-off', title: 'Remember Dialog Values off: New Test Run opens ' +
+    'with its own values', storage: { 'metabox.interface.options': '{"dialogMemory":false}' },
+  run: steps(runDialog, typeInto('Deposit, USD', '25000'), closeDialog('Cancel'), runDialog,
+    keysExpect(() => [...document.querySelectorAll('dialog[open] label.field')].find((box) =>
+      box.textContent.includes('Deposit')).querySelector('input').value === '10000', 'the deposit must be 10000'),
+    keysExpect(() => !localStorage.getItem('metabox.dialog.memory'), 'nothing must be kept')) },
+  { group: 'Fields', name: 'fields-history-settings', title: 'Settings: a field of Settings keeps its history too',
+    run: steps(settings('providers'), click('input[aria-label="Filter providers"]'), type('dukas'), press('Tab'),
+      click('input[aria-label="Filter providers"]'), type(''), press('Backspace'), suggestRows('dukas'),
+      suggestOn('dialog[open]', 'input[aria-label="Filter providers"]')) },
+  { group: 'Fields', name: 'fields-history-side', title: 'A field of a side view: its list is a child of the page',
+    run: steps(side('data'), click('input[placeholder="Filter symbols and providers"]'), type('EURUSD'),
+      press('Tab'), click('input[placeholder="Filter symbols and providers"]'), type('USD'),
+      suggestRows('EURUSD'), suggestOn('body', 'input[placeholder="Filter symbols and providers"]')) },
+  { group: 'Fields', name: 'fields-history-scheme', title: 'A value of a block changed in place keeps its history: ' +
+    'the Configure Block dialog shares it, Escape closes only the list',
+    run: steps(minimax, clickPart('fourier1', '[data-conf="Waves"]'), type('128'), press('Enter'),
+      clickPart('fourier1', '[data-conf="Waves"]'), type('96'), press('Enter'),
+      historyOf('block transform.Fourier / Waves', ['96', '128']), clickPart('fourier1', '[data-conf="Waves"]'),
+      press('Alt+ArrowDown'), suggestRows('96*|128'), press('Escape'), suggestRows(''),
+      editExpect((field) => field && field.value === '96', 'Escape must keep the field open'), type('1'),
+      suggestRows('128')) },
+  { group: 'Fields', name: 'settings-interface-fields', title: 'Settings: interface, Fields: history of 5 values, ' +
+    'dialog values on, Clear forgets them', storage: { [HISTORY_KEY]: JSON.stringify({ [VOLUME_HISTORY]: ['1.00'],
+    'scheme name': ['Night'] }), 'metabox.dialog.memory': JSON.stringify({ 'New Order': {} }) },
+  run: steps(settings('interface'), (page) => page.locator('.settings-row', { hasText: 'Clear History' })
+    .scrollIntoViewIfNeeded(), keysExpect(() => document.querySelector('[data-option="dialogMemory"]')
+    .getAttribute('aria-checked') === 'true' && [...document.querySelectorAll('.settings-row')].find((row) =>
+    row.textContent.includes('Field History')).querySelector('input').value === '5', 'the defaults must be shown'),
+  keysExpect(() => [...document.querySelectorAll('.settings-row')].find((row) => row.textContent
+    .includes('Clear History')).textContent.includes('2 fields, 1 dialog'), 'the kept values must be counted'),
+  click('.settings-row button', 'Clear'), keysExpect(() => !localStorage.getItem('metabox.field.history') &&
+    !localStorage.getItem('metabox.dialog.memory') && [...document.querySelectorAll('.settings-row')].find((row) =>
+    row.textContent.includes('Clear History')).querySelector('button').disabled, 'Clear must forget everything')) },
 
   { group: 'Sizes', name: 'size-small-workbench', title: '1000×640: workbench', size: [1000, 640], run: workspace },
   { group: 'Sizes', name: 'size-small-home', title: '1000×640: home page', size: [1000, 640] },

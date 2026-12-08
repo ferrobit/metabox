@@ -29,7 +29,7 @@ const interfaceOptions = (() => {
   try {
     const stored = JSON.parse(localStorage.getItem(INTERFACE_OPTIONS_KEY) || "{}");
     for (const name of Object.keys(values)) {
-      values[name] = typeof stored[name] === "boolean" ? stored[name] : values[name];
+      values[name] = typeof stored[name] === typeof values[name] ? stored[name] : values[name];
     }
   } catch (error) {
     console.warn("metabox: interface options ignored", error);

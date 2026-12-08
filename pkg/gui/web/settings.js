@@ -58,6 +58,7 @@ function createSettingsDialog() {
   const dialog = element("dialog", "settings-dialog resizable");
   dialog.id = "settings-dialog";
   dialog.dataset.icon = "settings-gear";
+  dialog.dataset.remember = "off";
   const form = element("form", "settings-form");
   form.method = "dialog";
   const nav = element("nav", "side-nav settings-nav");
@@ -401,7 +402,7 @@ function buildAppearanceSettings(page) {
 
 // NOTE: The switches of the wave over a panel (INTERFACE_SWITCHES of workbench.js) are kept in this browser like
 // the options of the charts. The small window shows the wave of a row: with the button of the row and when its
-// switch goes on.
+// switch goes on. Fields: the history of every field and the values of dialogs (fields.js).
 function buildInterfaceSettings(page) {
   const stage = themeWindow();
   stage.classList.add("wave-stage");
@@ -421,11 +422,39 @@ function buildInterfaceSettings(page) {
     return settingsRow(label, about, box);
   };
   page.append(element("p", "settings-description", "The wave shows where to look when a command or a link brings " +
-    "a panel up. A page that is opened anew and a panel under the pointer get none. A change applies at once."),
+    "a panel up. A page that is opened anew and a panel under the pointer get none. Fields remember what is " +
+    "typed in them. A change applies at once."),
   settingsCaption("layout-sidebar-left", "Panels"), ...INTERFACE_SWITCHES.map(row),
-  settingsCaption("eye", "Preview"), stage);
+  settingsCaption("eye", "Preview"), stage, settingsCaption("history", "Fields"), ...fieldSettings());
   settings.watch.push(onTheme(name));
   name();
+}
+
+function fieldSettings() {
+  const memory = settingsSwitch(interfaceOptions.dialogMemory, (value) => setInterfaceOption("dialogMemory", value));
+  memory.dataset.option = "dialogMemory";
+  memory.setAttribute("aria-label", "Remember Dialog Values");
+  const clear = settingsButton("Clear", () => {
+    fields.clear();
+    paint();
+  });
+  const about = element("div", "settings-description");
+  const paint = () => {
+    const kept = fields.count();
+    about.textContent = `Forgets every value typed in a field and every value of a dialog. Kept now: ${kept.fields} ` +
+      `${kept.fields === 1 ? "field" : "fields"}, ${kept.dialogs} ${kept.dialogs === 1 ? "dialog" : "dialogs"}.`;
+    clear.disabled = kept.fields === 0 && kept.dialogs === 0;
+  };
+  const row = settingsRow("Clear History", "", clear);
+  row.querySelector(".settings-text").append(about);
+  paint();
+  return [settingsRow("Field History", "Every field keeps this many of the values typed in it: a click in the field " +
+    "lists them, typing narrows the list, Enter or a click takes one. Off: fields keep nothing.",
+  settingsSlider(fields.limit(), 0, FIELD_HISTORY_MOST, 1, (value) => value === 0 ? "Off" : String(value),
+    (value) => setInterfaceOption("fieldHistory", value))),
+  settingsRow("Remember Dialog Values", "A dialog opens with the values its fields, lists and switches had when it " +
+    "was closed. A value the dialog takes from what it is opened for stays; Settings and the dialogs that edit a " +
+    "terminal, a provider, a robot or a block show what they edit.", memory), row];
 }
 
 function buildChartSettings(page) {

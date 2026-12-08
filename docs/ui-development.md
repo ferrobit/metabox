@@ -47,6 +47,8 @@ Scripts, in this order:
   server) and its events
 - `deskviews.js`: helpers (`icon`, `pill`, `money`, `listRow`, `emptyState`), side views, bottom
   tables, pages
+- `fields.js`: `fields`: the history of every text field and its list of values, the values a
+  dialog opens with
 - `dialogs.js`: the dialog kit: `dialogs`, `formDialog`, `confirmDialog`, `group`, `field`,
   `optionCards`, …
 - `deskdialogs.js`: dialogs of the desk: order, robot, test run, terminal, provider
@@ -139,6 +141,29 @@ space are a chord: `"Ctrl+K Ctrl+S"`. Keys are matched by the place of the key o
   side) and `scripts/stands/textmenucheck.js`: the Electron window, the window of a dialog, the
   window of a dock group, the clipboard of the system.
 
+### The history of fields
+
+`fields.js` gives every text field its history by itself; a view writes nothing for it.
+
+- A field of a text type (`text`, `search`, `number`, `url`, `email`, `tel`) of any window keeps
+  the values committed in it (`change`, Enter, Tab, the focus leaving a changed field), the last
+  first, as many as Settings → Interface → Field History (`DEFAULTS.interface.fieldHistory`).
+- A click in the field lists them, typing keeps the values that hold the typed text (those that
+  start with it first), Alt+Down opens the list from the keys, arrows pick, Enter, Tab or a click
+  takes a value, Escape closes only the list, Shift+Delete or the cross forgets a value. A field
+  with a `datalist` shows that list under its history (the list of the browser is not used).
+- The history of a field is named by where it stands: the dialog (its id or title), the page of
+  Settings, the group, the popover, then the label of the field (its id in `index.html`).
+  `data-history="name"` names it outright: fields that mean the same share one history (the name
+  of a scheme, a value of a block in place and in Configure Block). `data-history-scope` names the
+  history of the fields inside an element (the inputs of a robot in every dialog).
+  `data-history="off"` keeps none; the palette and the indicator picker have lists of their own.
+- The list of a field of a modal dialog is a child of that dialog. A new window of the program
+  is given to `fields.watch(window)` once, as to `menus.watch`.
+- Stored in `localStorage`: `metabox.field.history` (field → values) and `metabox.dialog.memory`
+  (dialog → control → the value built and the value left). Settings → Interface → Clear History
+  forgets both.
+
 ## 4. A dialog
 
 A dialog is a small window (guidelines, section 4). Build it with `formDialog`. The example is
@@ -176,7 +201,8 @@ What the builders give:
 - `formDialog(options)`: the window: title bar, lead, body, error band, footer. `onSubmit` may
   throw: the text of the error is shown in the band and the dialog stays open. It may return a
   promise (a request to the server): the dialog waits with a disabled button, closes when the
-  promise resolves and shows the reason when it rejects
+  promise resolves and shows the reason when it rejects. `remember: false`: the dialog edits
+  something and opens with its values; `memory`: the name its values are kept under (the title)
 - `confirmDialog({ title, icon, tone, question, text, label, danger, action })`: one question with
   an icon tile
 - `dialogLead({ icon, title, text, tone, aside })`: the lead; `lead.set({...})` changes it later
@@ -206,6 +232,14 @@ Rules of the code:
 - Validation: read the fields in `context.read`, throw `new Error("Field: what to enter.")`.
 - A dialog that opens another dialog closes itself first (`context.dialog.close("cancel")`).
 - A dialog that listens to the desk unsubscribes in `context.onClose(desk.on(...))`.
+- A dialog opens with the values its controls had when it was closed (`fields.restore` in
+  `showModal`, `fields.keep` on close): a control gets its last value back only when the dialog
+  built the same value as the last time, so a value taken from what the dialog is opened for (a
+  terminal, a symbol, a robot of a chart) stays. Controls in a table, passwords, files and
+  searches are left alone. A value put back fires `input` and `change`. Mark with
+  `data-remember="off"` a control whose value must not come back by itself (a price of an order, a
+  name that must be new, a symbol found in a file); a dialog that edits something gets
+  `remember: false` (Settings has `data-remember="off"`). The field put back is selected.
 
 ## 5. A side view, a page, a bottom tab
 

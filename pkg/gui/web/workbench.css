@@ -1786,6 +1786,99 @@ progress::-moz-progress-bar {
   cursor: default;
 }
 
+/* The list of the values a field remembers (fields.js): under its field, like the suggestions of VS Code.
+   It is a child of the modal dialog of its field, so it stands above the dialog. */
+
+.suggest {
+  --suggest-height: calc(10 * var(--row-height) + 2 * var(--space-4) + 2px);
+  position: fixed;
+  z-index: 10003;
+  box-sizing: border-box;
+  max-height: var(--suggest-height);
+  overflow-y: auto;
+  padding: var(--space-4);
+  border: 1px solid var(--mb-popup-border);
+  border-radius: var(--radius-inner);
+  background: var(--mb-menu);
+  color: var(--text);
+  box-shadow: var(--menu-shadow);
+  font-size: var(--font-size);
+  user-select: none;
+}
+
+.suggest-item {
+  display: grid;
+  grid-template-columns: var(--icon-size) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-6);
+  height: var(--row-height);
+  padding: 0 var(--space-2) 0 var(--space-6);
+  border-radius: var(--radius-control);
+  white-space: nowrap;
+  cursor: default;
+}
+
+.suggest-item > .codicon {
+  color: var(--muted);
+}
+
+.suggest-item:hover:not(.active) {
+  background: var(--row-hover);
+}
+
+.suggest-item.active {
+  background: var(--mb-menu-selected);
+  color: var(--mb-menu-selected-text);
+}
+
+.suggest-item.active > .codicon,
+.suggest-item.active .suggest-hint,
+.suggest-item.active .suggest-match {
+  color: inherit;
+}
+
+.suggest-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.suggest-item.current .suggest-text,
+.suggest-match {
+  font-weight: 600;
+}
+
+.suggest-match {
+  color: var(--link);
+}
+
+.suggest-hint {
+  padding: 0 var(--space-4) 0 var(--space-12);
+  color: var(--muted);
+  font-size: var(--font-size-small);
+}
+
+.suggest-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--icon-button-size);
+  height: calc(var(--row-height) - var(--space-4));
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  visibility: hidden;
+}
+
+.suggest-item:hover .suggest-remove,
+.suggest-item.active .suggest-remove {
+  visibility: visible;
+}
+
+.suggest-remove:hover {
+  background: var(--hover);
+}
+
 /* Scrollbars: always visible, thin, rounded. */
 
 ::-webkit-scrollbar {

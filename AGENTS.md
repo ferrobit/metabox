@@ -37,6 +37,8 @@ Rules for agents. How things work: `docs/`.
 
 - Follow `docs/ui-guidelines.md`; read `docs/ui-development.md` first.
 - Dialogs: only the builders of `dialogs.js`, no own styles.
+- Text fields get history and values by themselves (`fields.js`): a dialog that edits something
+  gets `remember: false`; a control whose value must not come back, `data-remember="off"`.
 - Every action is a command (`commands` of `app.js`); menus, palette, keys and buttons only run
   commands. Key names come from `keybindings`, never typed.
 - Desk model only through `desk.*` and its events; charts through `ChartStudy`.

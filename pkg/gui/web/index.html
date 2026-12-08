@@ -61,7 +61,7 @@
         <p class="hint">The symbol is added to the provider that is recognized from the format of the file.</p>
         <div class="form-grid">
           <label class="field"><span class="field-label">Provider</span><span class="input-row"><select id="import-provider" required></select><button type="button" id="import-provider-new" class="button" title="Fill in the form of a new provider"><span class="codicon codicon-add"></span>New…</button></span></label>
-          <label class="field"><span class="field-label">Symbol</span><input id="import-name" required pattern="[A-Za-z0-9][A-Za-z0-9._\-]{0,63}" placeholder="EURUSD"></label>
+          <label class="field"><span class="field-label">Symbol</span><input id="import-name" data-remember="off" required pattern="[A-Za-z0-9][A-Za-z0-9._\-]{0,63}" placeholder="EURUSD"></label>
         </div>
         <label class="check"><input id="import-separate" type="checkbox"><span>Do not merge symbols</span></label>
         <p class="hint">If the imported symbol exists, a new database is created for it and marked with the import date. Without the mark the data is added to the existing symbol.</p>
@@ -189,6 +189,7 @@
 <script src="themes.js"></script>
 <script src="desk.js"></script>
 <script src="deskviews.js"></script>
+<script src="fields.js"></script>
 <script src="dialogs.js"></script>
 <script src="deskdialogs.js"></script>
 <script src="about.js"></script>
