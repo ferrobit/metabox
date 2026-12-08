@@ -275,6 +275,13 @@ footer      notes and secondary buttons on the left · Cancel · primary button
   scroll bars that move the content by a few pixels are a defect.
 - Tables use `.grid-table` / `.quotes-table`: sticky head, 24 px rows, numbers to the right,
   symbols in the strong color, no zebra. Totals live in a footer row under the table.
+- Every list of symbols is in alphabetical order, whatever the case of the letters: the tree of
+  test data, Market Watch, the lists of the dialogs, the symbols of a site, the import plan. The
+  browser sorts with `compareSymbols` / `sortSymbols` (`app.js`), the server with
+  `catalog.CompareSymbols`, in the same order. The databases of one symbol stay together: the
+  default one, then the separate ones by the date of the import; ticks first, then candles by the
+  length of the timeframe. The order of the symbols inside a terminal is kept: its first symbol
+  is the symbol of its test run.
 - A page (`.page`) is at most 1180 px wide: a header with an icon, title, subtitle and actions;
   a row of tiles with the key numbers; then cards. A card has a title and at most one link.
 - A text never lies on the line it names. The type of a link of a scheme is a pill beside the

@@ -67,6 +67,23 @@ func micro(text string) uint64 {
 	return uint64(stamp.UnixMicro())
 }
 
+func TestCompareSymbols_Order(t *testing.T) {
+	{
+		result := []string{"usdjpy", "EURUSD@20261127.m5", "EURUSD.m15", "EURUSD.h1",
+			"EURUSD@20261127-2", "EURUSD.m5", "eurgbp", "EURUSD@20261127", "AUDUSD", "EURUSD",
+			"EURUSD@20261127-10", "EURUSD@20261126"}
+		slices.SortFunc(result, CompareSymbols)
+		require.Equal(t, []string{"AUDUSD", "eurgbp", "EURUSD", "EURUSD.m5", "EURUSD.m15",
+			"EURUSD.h1", "EURUSD@20261126", "EURUSD@20261127", "EURUSD@20261127.m5",
+			"EURUSD@20261127-2", "EURUSD@20261127-10", "usdjpy"}, result)
+	}
+	{
+		require.Zero(t, CompareSymbols("EURUSD", "EURUSD"))
+		require.Negative(t, CompareSymbols("EURUSD", "eurusd"))
+		require.Positive(t, CompareSymbols("gbpusd", "EURUSD"))
+	}
+}
+
 func TestCreateProvider_Names(t *testing.T) {
 	catalog := NewCatalog(t.TempDir())
 	defer catalog.Free()
@@ -718,8 +735,8 @@ func TestImportSymbolWith_Separate(t *testing.T) {
 		require.Equal(t, "m5", info.Timeframe)
 		providers, err := catalog.Providers(KindTest)
 		require.NoError(t, err)
-		require.Equal(t, []string{"EURUSD", "EURUSD.m5", "EURUSD@" + stamp, "EURUSD@" + stamp + "-2",
-			"EURUSD@" + stamp + ".m5"}, providers[0].Symbols)
+		require.Equal(t, []string{"EURUSD", "EURUSD.m5", "EURUSD@" + stamp, "EURUSD@" + stamp + ".m5",
+			"EURUSD@" + stamp + "-2"}, providers[0].Symbols)
 	}
 }
 
@@ -1471,8 +1488,10 @@ func TestScan_Databases(t *testing.T) {
 		require.Equal(t, []string{"base/gbpusd", "readme.txt"}, slices.Sorted(maps.Keys(skipped(plan))))
 		require.Len(t, plan.Groups, 5)
 		require.Equal(t, []string{"mt5/EURUSD ticks true base/copy,base/eurusd",
-			"mt5/EURUSD.m5 candles false base/eurusd.m5"}, targets(Plan{Groups: plan.Groups[:2]}))
-		require.Equal(t, quote.FormatHistData, plan.Groups[2].Format)
+			"mt5/EURUSD.m5 candles false base/eurusd.m5"}, targets(Plan{Groups: []PlanGroup{
+			plan.Groups[1], plan.Groups[3]}}))
+		require.Equal(t, quote.FormatHistData, plan.Groups[0].Format)
+		require.Equal(t, quote.FormatMetaTrader5, plan.Groups[2].Format)
 	}
 	{
 		ctx, cancel := context.WithCancel(context.Background())
@@ -1846,8 +1865,8 @@ func TestStartDownload_Threads(t *testing.T) {
 	{
 		source.reset("EURUSD", 201203, 201201, 201202)
 		source.reset("GBPUSD", 201201, 201202)
-		source.delays = map[string]time.Duration{name("GBPUSD", 201201): 300 * time.Millisecond,
-			name("GBPUSD", 201202): 200 * time.Millisecond}
+		source.delays = map[string]time.Duration{name("EURUSD", 201201): 300 * time.Millisecond,
+			name("EURUSD", 201202): 200 * time.Millisecond}
 		dictionary, err := symbols.Defaults()
 		require.NoError(t, err)
 		status, err := catalog.StartDownload(request, source, providers.NewFactory(), dictionary)
@@ -1859,8 +1878,8 @@ func TestStartDownload_Threads(t *testing.T) {
 		}, 10*time.Second, time.Millisecond)
 		status, err = catalog.JobStatus(status.ID)
 		require.NoError(t, err)
-		require.Equal(t, "GBPUSD", status.Download.Active[0].Symbol)
-		require.Equal(t, name("GBPUSD", 201201), status.Download.Active[0].Archive)
+		require.Equal(t, "EURUSD", status.Download.Active[0].Symbol)
+		require.Equal(t, name("EURUSD", 201201), status.Download.Active[0].Archive)
 		require.Equal(t, FileLoading, status.Download.Active[0].State)
 		require.Equal(t, 4, status.Download.Slots)
 		status = waitJob(t, catalog, status.ID)
@@ -1890,8 +1909,8 @@ func TestStartDownload_Threads(t *testing.T) {
 		status := runDownload(t, catalog, source, request)
 		require.Equal(t, JobDone, status.State)
 		require.Len(t, status.Ignored, 5)
-		for index, period := range []string{"GBPUSD_T_201301", "GBPUSD_T_201302",
-			"EURUSD_T_201301", "EURUSD_T_201302", "EURUSD_T_201303"} {
+		for index, period := range []string{"EURUSD_T_201301", "EURUSD_T_201302",
+			"EURUSD_T_201303", "GBPUSD_T_201301", "GBPUSD_T_201302"} {
 			require.Contains(t, status.Ignored[index], period)
 		}
 		source.garbled = nil

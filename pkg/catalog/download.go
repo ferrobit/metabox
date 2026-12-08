@@ -177,6 +177,9 @@ func (self *Catalog) DownloadSymbols(ctx context.Context, kind string, source do
 			result[index].Local, result[index].Last = true, int64(state.last/state.unit)
 		}
 	}
+	slices.SortFunc(result, func(left, right DownloadSymbol) int {
+		return CompareSymbols(left.Name, right.Name)
+	})
 	return result, nil
 }
 
@@ -222,6 +225,7 @@ func (self *Catalog) internalStartDownload(request DownloadRequest, source downl
 		}
 		request.Symbols[index] = strings.ToUpper(symbol)
 	}
+	slices.SortFunc(request.Symbols, CompareSymbols)
 	folder := filepath.Join(filepath.Clean(request.Folder), provider)
 	self.mutex.Lock()
 	defer self.mutex.Unlock()

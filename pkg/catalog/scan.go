@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -86,6 +87,7 @@ func (self *Catalog) Scan(ctx context.Context, kind, provider, root string,
 	if err != nil {
 		return Plan{}, fmt.Errorf("catalog.Scan failed: %w", err)
 	}
+	slices.SortStableFunc(result.Groups, comparePlanGroups)
 	return result, nil
 }
 
@@ -123,6 +125,18 @@ func (self *Catalog) internalScan(ctx context.Context, kind, provider, root stri
 		return Plan{}, fmt.Errorf("failed to scan '%v': %w", result.Root, err)
 	}
 	return result, nil
+}
+
+// NOTE: Groups go in the order of their symbols, groups without a symbol go last.
+func comparePlanGroups(left, right PlanGroup) int {
+	if left.Symbol != "" && right.Symbol == "" {
+		return -1
+	} else if left.Symbol == "" && right.Symbol != "" {
+		return 1
+	} else if result := CompareSymbols(left.Symbol, right.Symbol); result != 0 {
+		return result
+	}
+	return cmp.Compare(timeframeLength(left.Timeframe), timeframeLength(right.Timeframe))
 }
 
 func guessSymbol(dictionary *symbols.Database, decoded, filePath string) symbolGuess {

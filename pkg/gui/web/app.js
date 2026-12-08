@@ -336,7 +336,8 @@ function isSymbolPanel(panel) {
 
 async function loadProviders() {
   try {
-    state.providers = await api("GET", `/api/${state.kind}/providers`);
+    state.providers = (await api("GET", `/api/${state.kind}/providers`)).map((provider) =>
+      ({ ...provider, symbols: sortSymbols(provider.symbols) }));
   } catch (error) {
     state.providers = [];
     log(error.message, "error");
@@ -384,6 +385,27 @@ function symbolTimeframe(symbol) {
 
 function symbolLabel(symbol) {
   return symbolData(symbol) === "candles" ? `${symbolBase(symbol)} ${symbolTimeframe(symbol)}` : symbolBase(symbol);
+}
+
+// NOTE: Symbols are listed in alphabetical order without regard to case, as catalog.CompareSymbols lists
+// them on the server. The databases of one symbol go together: the default one first, then the separate
+// ones by the date of the import; ticks go before candles, candles by the length of the timeframe.
+function compareSymbols(left, right) {
+  const one = symbolParts(left);
+  const two = symbolParts(right);
+  const length = (parts) => parts.timeframe ? timeframeSeconds(parts.timeframe) : 0;
+  return compareText(one.name, two.name) || compareText(one.date, two.date) || one.number - two.number ||
+    length(one) - length(two) || (left < right ? -1 : left > right ? 1 : 0);
+}
+
+function compareText(left, right) {
+  const one = String(left || "").toUpperCase();
+  const two = String(right || "").toUpperCase();
+  return one < two ? -1 : one > two ? 1 : 0;
+}
+
+function sortSymbols(symbols) {
+  return [...(symbols || [])].sort(compareSymbols);
 }
 
 function shortPath(path) {
@@ -3273,7 +3295,8 @@ async function showDictionaryTab(tab) {
   if (!dictionary.entries[tab]) {
     page.replaceChildren(element("p", "hint", "Loading…"));
     try {
-      dictionary.entries[tab] = await api("GET", `/api/dictionary/symbols/${tab}`);
+      dictionary.entries[tab] = (await api("GET", `/api/dictionary/symbols/${tab}`))
+        .sort((left, right) => compareText(left.symbol, right.symbol));
     } catch (error) {
       page.replaceChildren(alertBox("error", error.message));
       return;
@@ -3686,7 +3709,7 @@ async function loadWebSymbols() {
     if (token !== web.token) {
       return;
     }
-    web.symbols = symbols;
+    web.symbols = [...symbols].sort((left, right) => compareSymbols(left.name, right.name));
     web.picked = new Set(symbols.filter((item) => item.local).map((item) => item.name));
   } catch (error) {
     if (token !== web.token) {
@@ -4063,7 +4086,7 @@ async function pollDiskJob() {
       status.candles ? `${status.candles.toLocaleString()} candles` : ""].filter(Boolean).join(", ") || "no records";
     const text = `Import ${status.state}: ${loaded}${status.done - status.skipped} files, ${status.skipped} skipped, ` +
       `${status.failed} failed, ${records} into ` +
-      `${status.symbols.map(symbolLabel).join(", ") || "no symbols"}` +
+      `${sortSymbols(status.symbols).map(symbolLabel).join(", ") || "no symbols"}` +
       `${(status.providers || []).length ? ` of ${status.providers.map(desk.providerName).join(", ")}` : ""}.`;
     (status.replaced || []).forEach((line) => log(`Replaced ${line}`));
     log(text, status.state === "done" && status.failed === 0 ? undefined : "error");
@@ -4142,7 +4165,7 @@ function renderDiskJob(status) {
   if (status.download) {
     renderWebJob(status);
   } else {
-    const symbols = status.symbols.map(symbolLabel);
+    const symbols = sortSymbols(status.symbols).map(symbolLabel);
     byId("disk-status").replaceChildren(
       tile("Files", disk.auto ? status.done.toLocaleString() : `${status.done} of ${status.files}`),
       tile("Read", formatBytes(status.bytes)),

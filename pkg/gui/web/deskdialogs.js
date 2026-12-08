@@ -165,7 +165,7 @@ function openOrderDialog(preset) {
       }
       const fillSymbols = () => {
         const item = desk.terminal(owner.value);
-        symbol.replaceChildren(...item.symbols.map((value) => new Option(value)));
+        symbol.replaceChildren(...sortSymbols(item.symbols).map((value) => new Option(value)));
         if (start.symbol && item.symbols.includes(start.symbol)) {
           symbol.value = start.symbol;
         }
@@ -390,7 +390,7 @@ function openAttachDialog(preset) {
       check.append(run, element("span", "", "Start the robot right away"));
       const fillSymbols = () => {
         const item = desk.terminal(owner.value);
-        symbol.replaceChildren(...item.symbols.map((value) => new Option(value)));
+        symbol.replaceChildren(...sortSymbols(item.symbols).map((value) => new Option(value)));
         if (start.symbol && item.symbols.includes(start.symbol)) {
           symbol.value = start.symbol;
         }

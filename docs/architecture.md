@@ -390,8 +390,8 @@ the curve of the closed profit. The web interface asks for the snapshots once a 
 - `pkg/market/import/providers`: `NewFactory` lists the importers of all providers, `NewSources` the
   sites of the web import.
 - `pkg/market/import/providers/<id>`: One folder per provider (`histdata`, `dukascopy`, `exness`,
-  `metatrader5`, `generic`, …): `ticks.go` imports ticks, `bars.go` imports bars, `download.go` is
-  the `download.Source` of the provider's site.
+  `binance`, `metatrader5`, `generic`, …): `ticks.go` imports ticks, `bars.go` imports bars,
+  `download.go` is the `download.Source` of the provider's site.
 - `pkg/market/import/decode`: Shared code of the importers: `Decoder` (fields, symbol, time zone),
   `HeaderDecoder` (columns by header), parsing of prices, times and file names.
 - `pkg/market/import/download`: `Source`: the symbols of a site, the archives of a symbol, the fetch
@@ -424,6 +424,16 @@ Exness keeps one zip file per symbol and month at
 2015; the running month is updated every day. The CSV holds bid and ask with UTC times. The page
 that lists the symbols does not answer programs, so the source knows the 28 major and cross FX
 pairs itself; a month without a file (status 404) is a period without an archive.
+
+Binance keeps the trades and the one-minute klines of every spot symbol at `data.binance.vision`:
+`data/spot/monthly/trades/<SYMBOL>/<SYMBOL>-trades-<yyyy-mm>.zip` and
+`data/spot/monthly/klines/<SYMBOL>/1m/<SYMBOL>-1m-<yyyy-mm>.zip`, since 2017. Until the file of a
+month is made, the days of the month lie in `data/spot/daily/…` with `-<yyyy-mm-dd>.zip`. The
+S3 bucket `s3-ap-northeast-1.amazonaws.com/data.binance.vision` lists the files (`prefix`,
+`delimiter=/`, `marker`; XML, a thousand names a page): the folders of a kind of data give the
+symbols, the folder of a symbol its months. A month without a file of its own is packed from
+the files of its days, entries copied as they are; the page of such an archive is the folder of
+the days. Spot times are milliseconds, since 2025 microseconds; a trade has one price.
 
 Parallel download: the request names the number of threads, 1 to 16 (`import.threads` of
 `defaults.json`, 8; `Parallel download` off sends 1). A site with one file per archive gets as

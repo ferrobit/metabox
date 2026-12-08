@@ -1,12 +1,14 @@
 package catalog
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -181,6 +183,59 @@ func splitSymbol(name string) (string, string, string) {
 	return name, "", timeframe
 }
 
+// NOTE: Symbols are listed in alphabetical order without regard to case. The databases of one
+// symbol go together: the default one first, then the separate ones by the date of the import;
+// ticks go before candles, candles by the length of the timeframe.
+func CompareSymbols(left, right string) int {
+	leftBase, leftVariant, leftTimeframe := splitSymbol(left)
+	rightBase, rightVariant, rightTimeframe := splitSymbol(right)
+	leftDate, leftNumber := splitVariant(leftVariant)
+	rightDate, rightNumber := splitVariant(rightVariant)
+	if result := compareText(leftBase, rightBase); result != 0 {
+		return result
+	} else if result = compareText(leftDate, rightDate); result != 0 {
+		return result
+	} else if result = cmp.Compare(leftNumber, rightNumber); result != 0 {
+		return result
+	} else if result = cmp.Compare(timeframeLength(leftTimeframe),
+		timeframeLength(rightTimeframe)); result != 0 {
+		return result
+	}
+	return strings.Compare(left, right)
+}
+
+func splitVariant(variant string) (string, int) {
+	if index := strings.LastIndexByte(variant, '-'); index > 0 {
+		if number, err := strconv.Atoi(variant[index+1:]); err == nil {
+			return variant[:index], number
+		}
+	}
+	return variant, 1
+}
+
+func timeframeLength(timeframe string) int64 {
+	if result, err := bars.Parse(strings.ToLower(strings.TrimPrefix(timeframe, "."))); err == nil {
+		return result
+	}
+	return 0
+}
+
+func compareText(left, right string) int {
+	for index := range min(len(left), len(right)) {
+		if result := cmp.Compare(upperByte(left[index]), upperByte(right[index])); result != 0 {
+			return result
+		}
+	}
+	return cmp.Compare(len(left), len(right))
+}
+
+func upperByte(value byte) byte {
+	if value >= 'a' && value <= 'z' {
+		return value - 'a' + 'A'
+	}
+	return value
+}
+
 func makeDatabaseInfo(config series.Config, status series.Status) DatabaseInfo {
 	return DatabaseInfo{Path: status.Path, UUID: config.UUID, Version: config.Version,
 		Type: config.Type, Filter: config.Filter, Compression: config.Compression,
@@ -301,6 +356,7 @@ func (self *Catalog) symbolNames(path string) ([]string, error) {
 	for index, name := range result {
 		result[index] = self.SymbolName(name)
 	}
+	slices.SortFunc(result, CompareSymbols)
 	return result, nil
 }
 

@@ -196,7 +196,7 @@ class MarketSide {
     this.rows.clear();
     this.list.replaceChildren();
     for (const item of desk.model.terminals) {
-      const symbols = item.symbols.filter((symbol) => !filter || symbol.toLowerCase().includes(filter) ||
+      const symbols = sortSymbols(item.symbols).filter((symbol) => !filter || symbol.toLowerCase().includes(filter) ||
         desk.spec(symbol, item.id).description.toLowerCase().includes(filter));
       if (filter && symbols.length === 0) {
         continue;

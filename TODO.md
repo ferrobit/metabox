@@ -6,6 +6,37 @@ The running plan of the current work: every request and every remark found
 on the way goes here first. Done items stay until the next commit, then
 move to the sections below.
 
+### Now: Binance in Import from Web (2026-12-08)
+
+Asked (2026-12-08 07:53 UTC): which providers publish free tick data on their sites, which of
+them rank first, save the list, build the import from the site of the first one. 08:03 UTC:
+"build the first".
+
+- [x] Ranking in `docs/data-sources.md`: Binance first (free, no account, the largest crypto
+      exchange), then Bybit, OKX, Kraken, Tardis, Axiory, FXCM; TrueFX needs a free account.
+- [x] `binance.Source` (`providers/binance/download.go`): trades and one-minute klines of the
+      spot symbols of `data.binance.vision`; symbols and months from the listing of its S3
+      bucket; a month without a file of its own is packed from the files of its days. Tests
+      `TestSource_Archives`, `_Fetch`, `_Info`, `_Symbols` (coverage 95%).
+- [ ] Not checked: a real download on the computer of the user (the cloud proxy blocks the site).
+- [ ] Next: Bybit (a `csv.gz` a day, packed into a zip a month), then OKX.
+
+### Now: symbols in alphabetical order everywhere (2026-12-08)
+
+Asked (2026-12-08 07:58 UTC): every list of symbols in alphabetical order (import, catalog,
+ticks, everywhere); Import from Web imports the symbols in alphabetical order too.
+
+- [x] Server: `catalog.CompareSymbols` (case does not matter; the databases of one symbol stay
+      together: the default one, the separate ones by date; ticks, then candles by the length
+      of the timeframe). Sorted: the symbols of providers, the symbols of a site, the symbols
+      of an Import from Web request (the import goes in this order), the groups of the import
+      plan (groups without a symbol last). Test `TestCompareSymbols_Order`.
+- [x] Browser: `compareSymbols` / `sortSymbols` in `app.js`, the same order: the test data
+      tree, Market Watch, the symbols of the order and robot dialogs, test run and emulator
+      sources, the symbols of a site, the symbols of import results, the symbol dictionary.
+- [ ] Not changed: the order of the symbols inside a terminal (its first symbol is the symbol
+      of a test run), the order of an import without a plan (files in the order of the folder).
+
 ### Now: the price restored from wavelets over the window of the wavelet (2026-12-08)
 
 Asked (2026-12-08 06:05 UTC): the restored price of the scheme wavelet, filter, inverse

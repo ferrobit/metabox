@@ -65,5 +65,6 @@ func NewSources() []download.Source {
 		dukascopy.NewSource(&http.Client{Timeout: dukascopy.Timeout}, dukascopy.Feed, dukascopy.List,
 			dukascopy.Workers, dukascopy.Retry),
 		exness.NewSource(&http.Client{Timeout: exness.Timeout}, exness.Ticks),
+		binance.NewSource(&http.Client{Timeout: binance.Timeout}, binance.Files, binance.Bucket),
 	}
 }
