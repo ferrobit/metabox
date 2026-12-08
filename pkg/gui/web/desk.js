@@ -105,6 +105,8 @@ const desk = (() => {
       "Crypto exchange. Public archive of spot and futures trades and klines."],
     ["bybit", "Bybit", "https://www.bybit.com", "exchange", ["Crypto"], "",
       "Crypto derivatives exchange. Public trading history in daily files."],
+    ["okx", "OKX", "https://www.okx.com", "exchange", ["Crypto"], "",
+      "Crypto exchange. Trades and one-minute candles of spot and swaps in monthly archives."],
     ["kraken", "Kraken", "https://www.kraken.com", "exchange", ["Crypto"], "",
       "Crypto exchange. Downloadable time and sales, one file per currency pair."],
     ["tardis", "Tardis.dev", "https://tardis.dev", "vendor", ["Crypto"], "",

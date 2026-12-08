@@ -26,7 +26,7 @@ them. 08:23 UTC: not only dialogs, every control where something is typed (setti
       value back the next time.
 - [ ] A `textarea` has no list of values (its values have many lines).
 
-### Now: Binance and Bybit in Import from Web (2026-12-08)
+### Now: Binance, Bybit and OKX in Import from Web (2026-12-08)
 
 Asked (2026-12-08 07:53 UTC): which providers publish free tick data on their sites, which of
 them rank first, save the list, build the import from the site of the first one. 08:03 UTC:
@@ -51,7 +51,10 @@ them rank first, save the list, build the import from the site of the first one.
       `TestNewClient`.
 - [x] 4444a55 broke the client (the clone of the default transport still offered h2 in TLS):
       fixed in ecdc4fb, `TestNewClient` keeps the TLS settings of the client.
-- [ ] Next: OKX; days of a Binance month in parallel (now about 2 s a day, one after another).
+- [x] OKX: trades and 1m candles of spot and swaps; monthly archives, the last months packed
+      from days (UTC+8).
+- [ ] Next: Kraken; days of a Binance month in parallel (now about 2 s a day, one after
+      another).
 
 ### Now: symbols in alphabetical order everywhere (2026-12-08)
 

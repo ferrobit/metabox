@@ -35,6 +35,7 @@ const (
 const (
 	FormatBinance       Format = "binance"
 	FormatBybit         Format = "bybit"
+	FormatOKX           Format = "okx"
 	FormatKraken        Format = "kraken"
 	FormatTardisTrades  Format = "tardis-trades"
 	FormatDatabento     Format = "databento"
@@ -56,6 +57,7 @@ const (
 	FormatFinamBars       Format = "finam-bars"
 	FormatDukascopyBars   Format = "dukascopy-bars"
 	FormatBinanceKlines   Format = "binance-klines"
+	FormatOKXCandles      Format = "okx-candles"
 	FormatKibotBars       Format = "kibot-bars"
 	FormatOHLC            Format = "ohlc-csv"
 )

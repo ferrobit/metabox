@@ -390,8 +390,8 @@ the curve of the closed profit. The web interface asks for the snapshots once a 
 - `pkg/market/import/providers`: `NewFactory` lists the importers of all providers, `NewSources` the
   sites of the web import.
 - `pkg/market/import/providers/<id>`: One folder per provider (`histdata`, `dukascopy`, `exness`,
-  `binance`, `bybit`, `metatrader5`, `generic`, …): `ticks.go` imports ticks, `bars.go` imports
-  bars, `download.go` is the `download.Source` of the provider's site.
+  `binance`, `bybit`, `okx`, `metatrader5`, `generic`, …): `ticks.go` imports ticks, `bars.go`
+  imports bars, `download.go` is the `download.Source` of the provider's site.
 - `pkg/market/import/decode`: Shared code of the importers: `Decoder` (fields, symbol, time zone),
   `HeaderDecoder` (columns by header), parsing of prices, times and file names.
 - `pkg/market/import/download`: `Source`: the symbols of a site, the archives of a symbol, the fetch
@@ -445,6 +445,20 @@ fetch, or the end of the month while its last day is missing, so such a month is
 The spot folder (`spot/`) has files of another CSV layout, which the importer does not read.
 The client of the source speaks only HTTP/1.1: with HTTP/2 all workers share one connection, and
 through a proxy that was about twice as slow for big files.
+
+OKX keeps the trades and the one-minute candles of every spot and swap instrument at
+`static.okx.com/cdn/okex/traderecords/`: `trades/monthly/<yyyymm>/<ID>-trades-<yyyy-mm>.zip`
+and, until the file of a month is made, `trades/daily/<yyyymmdd>/<ID>-trades-<yyyy-mm-dd>.zip`
+(`candlesticks` for the candles), since 2021-09. Days and months begin at midnight of UTC+8.
+The API `www.okx.com/api/v5/public/market-data-history` (`module` 1 trades, 2 candles;
+`instType` `SPOT` with `instIdList`, `SWAP` with `instFamilyList`; `dateAggrType`, `begin`,
+`end`) lists the files with their links and sizes, at most ten months or ten days a request,
+both ends included; `instruments` gives the symbols. The source lists the months back from the
+running one; the last three months without a file of their own are packed from the files of
+their days, entries copied as they are. The CSV files have a header and CRLF line ends; a size
+may be written as `1e-05`, and the size of a swap trade is in contracts. The API allows a few
+requests a second: the requests keep a pause of 0.4 s, and an answer of the rate limit is
+repeated after a longer pause.
 
 Parallel download: the request names the number of threads, 1 to 16 (`import.threads` of
 `defaults.json`, 8; `Parallel download` off sends 1). A site with one file per archive gets as

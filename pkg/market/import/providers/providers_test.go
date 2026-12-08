@@ -104,6 +104,7 @@ func TestFactory_Detect(t *testing.T) {
 		{quote.FormatFinam, "SBER", 6}, {quote.FormatFinam, "", 6},
 		{quote.FormatLean, "spy", 6}, {quote.FormatMoexOrderLog, "LSRG", 1},
 		{quote.FormatExness, "EURUSD", 8}, {quote.FormatMetaTrader5TKC, "EURUSD", 10},
+		{quote.FormatOKX, "BTC-USDT", 8},
 	}
 	for index, item := range expected {
 		name, data := readSample(t, fmt.Sprintf("%02d", index+1))
@@ -144,6 +145,7 @@ func TestFactory_DetectCandles(t *testing.T) {
 		{quote.FormatOHLC, "", "d1", 4, 1704153600, 472.16, 0, 123623700},
 		{quote.FormatMetaTrader5HCC, "EURUSD", "m1", 8, 1704153600, 1.10427, 52, 0},
 		{quote.FormatMetaTrader5HCS, "EURUSD", "m1", 8, 1704153600, 1.10427, 52, 0},
+		{quote.FormatOKXCandles, "BTC-USDT", "m1", 4, 1764518400, 91440, 0, 1},
 	}
 	for index, item := range expected {
 		name, data := readCandleSample(t, fmt.Sprintf("%02d", index+1))

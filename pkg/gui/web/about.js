@@ -100,8 +100,8 @@ const ABOUT_ART = [
 
 const ABOUT_NOTICES = [
   "MetaTrader is a trademark of MetaQuotes Ltd. Names of brokers, exchanges and data vendors (Binance, Bybit, " +
-    "Dukascopy, Finam, HistData.com, Kraken, MOEX and others) are trademarks of their owners and are used only " +
-    `to name the formats and sources ${APP_NAME} can read.`,
+    "Dukascopy, Finam, HistData.com, Kraken, MOEX, OKX and others) are trademarks of their owners and are " +
+    `used only to name the formats and sources ${APP_NAME} can read.`,
   `Market data downloaded or imported by ${APP_NAME} belongs to its providers and is subject to their terms of use.`,
   "Open source licenses of the libraries are kept next to their files: web/vendor/*.license.md, " +
     "web/themes/*.license.md and the LICENSE files of the Go modules.",

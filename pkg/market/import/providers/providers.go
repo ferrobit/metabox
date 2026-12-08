@@ -20,6 +20,7 @@ import (
 	"orion.io/tools/metabox/pkg/market/import/providers/metatrader5"
 	"orion.io/tools/metabox/pkg/market/import/providers/moex"
 	"orion.io/tools/metabox/pkg/market/import/providers/ninjatrader"
+	"orion.io/tools/metabox/pkg/market/import/providers/okx"
 	"orion.io/tools/metabox/pkg/market/import/providers/polygon"
 	"orion.io/tools/metabox/pkg/market/import/providers/tardis"
 	"orion.io/tools/metabox/pkg/market/import/providers/truefx"
@@ -41,6 +42,7 @@ func NewFactory() *imports.Factory {
 		databento.Importer{},
 		binance.Importer{},
 		bybit.Importer{},
+		okx.Importer{},
 		kraken.Importer{},
 		tardis.TradesImporter{},
 		tardis.QuotesImporter{},
@@ -54,6 +56,7 @@ func NewFactory() *imports.Factory {
 		finam.BarsImporter{},
 		dukascopy.BarsImporter{},
 		binance.KlinesImporter{},
+		okx.CandlesImporter{},
 		kibot.BarsImporter{},
 		generic.Importer{},
 	})
@@ -67,5 +70,6 @@ func NewSources() []download.Source {
 		exness.NewSource(&http.Client{Timeout: exness.Timeout}, exness.Ticks),
 		binance.NewSource(&http.Client{Timeout: binance.Timeout}, binance.Files, binance.Bucket),
 		bybit.NewSource(bybit.NewClient(), bybit.Trading, bybit.Workers),
+		okx.NewSource(&http.Client{Timeout: okx.Timeout}, okx.API, okx.Pause),
 	}
 }
