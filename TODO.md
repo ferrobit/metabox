@@ -35,7 +35,13 @@ ticks, everywhere); Import from Web imports the symbols in alphabetical order to
       tree, Market Watch, the symbols of the order and robot dialogs, test run and emulator
       sources, the symbols of a site, the symbols of import results, the symbol dictionary.
 - [ ] Not changed: the order of the symbols inside a terminal (its first symbol is the symbol
-      of a test run), the order of an import without a plan (files in the order of the folder).
+      of a test run).
+- [x] Asked (08:18 UTC): the import from disk in the same order, with or without a plan. The
+      files of a folder are listed first (`walker.WalkOrdered`), then imported by symbol, the
+      files of one symbol by name; an archive keeps its own order and stands at its first symbol
+      of the plan (automatic import: the symbol of its name); our own databases go by symbol
+      too. Tests `TestWalkOrdered_Names`, `TestStartImport_Order`.
+- [x] `TestNewHandler_Web` knows the source `binance`.
 
 ### Now: the price restored from wavelets over the window of the wavelet (2026-12-08)
 

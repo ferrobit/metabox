@@ -204,6 +204,16 @@ func CompareSymbols(left, right string) int {
 	return strings.Compare(left, right)
 }
 
+// NOTE: A file, a group or a database without a symbol goes after all symbols.
+func compareSymbolOrder(left, right string) int {
+	if left != "" && right == "" {
+		return -1
+	} else if left == "" && right != "" {
+		return 1
+	}
+	return CompareSymbols(left, right)
+}
+
 func splitVariant(variant string) (string, int) {
 	if index := strings.LastIndexByte(variant, '-'); index > 0 {
 		if number, err := strconv.Atoi(variant[index+1:]); err == nil {

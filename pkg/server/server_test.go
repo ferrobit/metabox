@@ -1395,8 +1395,8 @@ func TestNewHandler_Web(t *testing.T) {
 		for _, source := range record.Sources {
 			parts[source.ID] = source.Parts
 		}
-		require.Equal(t, map[string]bool{"histdata": false, "dukascopy": true, "exness": false},
-			parts)
+		require.Equal(t, map[string]bool{"histdata": false, "dukascopy": true, "exness": false,
+			"binance": false}, parts)
 	}
 }
 

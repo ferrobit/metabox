@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -271,6 +272,9 @@ func (self *importRun) copyDatabases(ctx context.Context, root string) error {
 	if err != nil {
 		return fmt.Errorf("failed to find databases: %w", err)
 	}
+	slices.SortStableFunc(sources, func(left, right sourceDatabase) int {
+		return compareSymbolOrder(self.databaseSymbol(left), self.databaseSymbol(right))
+	})
 	for _, source := range sources {
 		task, ok := self.tasks[source.name]
 		if err := ctx.Err(); err != nil {
@@ -301,6 +305,21 @@ func (self *importRun) copyDatabases(ctx context.Context, root string) error {
 		self.job.finish(source.name, task.provider, symbol, source.data, count, err)
 	}
 	return nil
+}
+
+// NOTE: Databases are imported in the order of their symbols, like files; a database that cannot
+// be read stands at the name of its folder.
+func (self *importRun) databaseSymbol(source sourceDatabase) string {
+	result := source.symbol
+	if task, ok := self.tasks[source.name]; ok {
+		result = task.symbol
+	} else if result == "" {
+		return filepath.Base(source.path)
+	}
+	if source.timeframe == "" {
+		return result
+	}
+	return result + "." + source.timeframe
 }
 
 // NOTE: The symbol a database is written for stays, unless the user has typed another one.

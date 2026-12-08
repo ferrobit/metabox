@@ -453,7 +453,7 @@ func (self *importRun) run(ctx context.Context, root string) {
 // NOTE: The files of a database are read through the database library, never as files.
 func (self *importRun) walk(ctx context.Context, root string) error {
 	base := sourceBase(root)
-	return walker.WalkSkipping(root, func(file *walker.File) error {
+	return walker.WalkOrdered(root, func(file *walker.File) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		} else if self.acceptFunc != nil && !self.acceptFunc(file.Path) {
@@ -484,7 +484,75 @@ func (self *importRun) walk(ctx context.Context, root string) error {
 		self.job.finish(file.Path, task.provider, symbol, imports.DataOf(task.importer), count,
 			err)
 		return nil
-	}, IsDatabase)
+	}, IsDatabase, self.order(ctx, base))
+}
+
+// NOTE: The files of a folder are imported in the order of their symbols, the files of one symbol
+// in the order of their names. An archive is read in its own order: it stands at the first symbol
+// the plan has in it, in an automatic import at the symbol of its name.
+func (self *importRun) order(ctx context.Context, base string) walker.OrderFunc {
+	return func(names []string) []string {
+		keys := self.planSymbols(names)
+		if self.auto {
+			head := make([]byte, max(imports.HeadSize, walker.MagicSize))
+			for _, name := range names {
+				if ctx.Err() != nil {
+					break
+				}
+				keys[name] = self.guess(name, sourcePath(base, name), head)
+			}
+		}
+		slices.SortStableFunc(names, func(left, right string) int {
+			return compareSymbolOrder(keys[left], keys[right])
+		})
+		return names
+	}
+}
+
+func (self *importRun) planSymbols(names []string) map[string]string {
+	result, known := make(map[string]string, len(names)), make(map[string]bool, len(names))
+	for _, name := range names {
+		known[name] = true
+	}
+	for path, task := range self.tasks {
+		for offset := len(path); offset > 0; offset = strings.LastIndexByte(path[:offset], '/') {
+			if name := path[:offset]; known[name] {
+				if symbol, ok := result[name]; !ok || CompareSymbols(task.symbol, symbol) < 0 {
+					result[name] = task.symbol
+				}
+				break
+			}
+		}
+	}
+	return result
+}
+
+func (self *importRun) guess(name, source string, buffer []byte) string {
+	if self.symbol != "" {
+		return self.symbol
+	} else if head, err := readHead(source, buffer); err != nil {
+		return ""
+	} else if walker.Detect(head) != walker.KindFile {
+		return guessSymbol(self.dictionary, "", name).symbol
+	} else if matches := self.factory.Detect(source, head); len(matches) == 0 {
+		return ""
+	} else {
+		return guessSymbol(self.dictionary, matches[0].Symbol, name).symbol
+	}
+}
+
+func readHead(path string, buffer []byte) ([]byte, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("failed to open '%v': %w", path, err)
+	}
+	defer func() { _ = file.Close() }()
+	if count, err := io.ReadFull(file, buffer); err == nil || errors.Is(err, io.EOF) ||
+		errors.Is(err, io.ErrUnexpectedEOF) {
+		return buffer[:count], nil
+	} else {
+		return nil, fmt.Errorf("failed to read '%v': %w", path, err)
+	}
 }
 
 func (self *importRun) detect(file *walker.File, source string) (importTask, bool) {

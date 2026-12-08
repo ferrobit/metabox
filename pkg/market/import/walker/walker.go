@@ -23,6 +23,10 @@ type VisitFunc func(file *File) error
 // NOTE: A folder the function accepts is not read, with all it holds.
 type SkipFunc func(directory string) bool
 
+// NOTE: The files of a folder are listed first and visited in the order the function gives them;
+// the files of an archive are visited in the order of the archive.
+type OrderFunc func(names []string) []string
+
 type FreeFunc func() // NOTE: Always call returned FreeFunc with defer.
 
 type Kind int
@@ -36,6 +40,7 @@ type signature struct {
 type walker struct {
 	visitFunc VisitFunc
 	skipFunc  SkipFunc
+	orderFunc OrderFunc
 }
 
 const (
@@ -85,21 +90,29 @@ func NilFreeFunc() {
 }
 
 func Walk(root string, visitFunc VisitFunc) error {
-	if err := internalWalk(root, visitFunc, nil); err != nil {
+	if err := internalWalk(root, visitFunc, nil, nil); err != nil {
 		return fmt.Errorf("walker.Walk failed: %w", err)
 	}
 	return nil
 }
 
 func WalkSkipping(root string, visitFunc VisitFunc, skipFunc SkipFunc) error {
-	if err := internalWalk(root, visitFunc, skipFunc); err != nil {
+	if err := internalWalk(root, visitFunc, skipFunc, nil); err != nil {
 		return fmt.Errorf("walker.WalkSkipping failed: %w", err)
 	}
 	return nil
 }
 
-func internalWalk(root string, visitFunc VisitFunc, skipFunc SkipFunc) error {
-	state := &walker{visitFunc: visitFunc, skipFunc: skipFunc}
+func WalkOrdered(root string, visitFunc VisitFunc, skipFunc SkipFunc, orderFunc OrderFunc) error {
+	if err := internalWalk(root, visitFunc, skipFunc, orderFunc); err != nil {
+		return fmt.Errorf("walker.WalkOrdered failed: %w", err)
+	}
+	return nil
+}
+
+func internalWalk(root string, visitFunc VisitFunc, skipFunc SkipFunc,
+	orderFunc OrderFunc) error {
+	state := &walker{visitFunc: visitFunc, skipFunc: skipFunc, orderFunc: orderFunc}
 	if info, err := os.Stat(root); err != nil {
 		return fmt.Errorf("failed to stat '%v': %w", root, err)
 	} else if info.IsDir() {
@@ -149,6 +162,25 @@ func hidden(name string) bool {
 }
 
 func (self *walker) walkDirectory(root string) error {
+	if self.orderFunc == nil {
+		return self.eachFile(root, self.walkPath)
+	}
+	names := []string{}
+	if err := self.eachFile(root, func(source, name string) error {
+		names = append(names, name)
+		return nil
+	}); err != nil {
+		return err
+	}
+	for _, name := range self.orderFunc(names) {
+		if err := self.walkPath(filepath.Join(root, filepath.FromSlash(name)), name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (self *walker) eachFile(root string, fileFunc func(source, name string) error) error {
 	return filepath.WalkDir(root, func(current string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return fmt.Errorf("failed to read '%v': %w", current, err)
@@ -164,7 +196,7 @@ func (self *walker) walkDirectory(root string) error {
 		} else if relative, err := filepath.Rel(root, current); err != nil {
 			return fmt.Errorf("failed to resolve '%v': %w", current, err)
 		} else {
-			return self.walkPath(current, filepath.ToSlash(relative))
+			return fileFunc(current, filepath.ToSlash(relative))
 		}
 	})
 }

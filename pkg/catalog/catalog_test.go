@@ -2331,7 +2331,7 @@ func TestStartImport_Databases(t *testing.T) {
 		require.Equal(t, 3, status.Files)
 		require.Zero(t, status.Failed)
 		require.Equal(t, []string{"kibot", "mt5"}, status.Providers)
-		require.Equal(t, []string{"GBPUSD", "AUDUSD.m5", "EURUSD"}, status.Symbols)
+		require.Equal(t, []string{"AUDUSD.m5", "EURUSD", "GBPUSD"}, status.Symbols)
 		count, err := catalog.ReadQuotes(KindTest, "mt5", "EURUSD", 0, make([]quote.Tick, 20))
 		require.NoError(t, err)
 		require.Equal(t, 8, count)
@@ -2509,7 +2509,7 @@ func TestStartImport_MetaTrader5(t *testing.T) {
 		require.Zero(t, status.Failed)
 		require.Equal(t, 1, status.Skipped)
 		require.Equal(t, []string{"metatrader5"}, status.Providers)
-		require.Equal(t, []string{"XAUUSD.m1", "GBPUSD", "USDJPY"}, status.Symbols)
+		require.Equal(t, []string{"GBPUSD", "USDJPY", "XAUUSD.m1"}, status.Symbols)
 		require.Equal(t, int64(8), status.Candles)
 		require.Equal(t, int64(20), status.Ticks)
 		result := make([]quote.Tick, 20)
@@ -2609,6 +2609,50 @@ func TestStartImport_Obsolete(t *testing.T) {
 		require.Empty(t, moved)
 		_, err = catalog.retire(KindTest, "metatrader5", "bad/name")
 		require.ErrorIs(t, err, ErrInvalidName)
+	}
+}
+
+func TestStartImport_Order(t *testing.T) {
+	root := t.TempDir()
+	histdata := func(day string) []byte {
+		return []byte(day + " 000001000,80.120,80.150,0\n" + day + " 000002500,80.121,80.152,0\n")
+	}
+	for name, day := range map[string]string{"a/DAT_ASCII_USDJPY_T_200209.csv": "20020902",
+		"a/DAT_ASCII_USDJPY_T_200208.csv": "20020801",
+		"b/DAT_ASCII_AUDJPY_T_200208.csv": "20020801"} {
+		path := filepath.Join(root, filepath.FromSlash(name))
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		require.NoError(t, os.WriteFile(path, histdata(day), 0o644))
+	}
+	factory := providers.NewFactory()
+	dictionary, err := symbols.Defaults()
+	require.NoError(t, err)
+	run := func(request ImportRequest) JobStatus {
+		catalog := NewCatalog(t.TempDir())
+		defer catalog.Free()
+		catalog.SetDictionary(dictionary)
+		request.Kind, request.Root = KindTest, root
+		status, err := catalog.StartImport(request, factory, dictionary)
+		require.NoError(t, err)
+		return waitJob(t, catalog, status.ID)
+	}
+	{
+		status := run(ImportRequest{Auto: true})
+		require.Equal(t, JobDone, status.State)
+		require.Zero(t, status.Failed)
+		require.Equal(t, []string{"AUDJPY", "USDJPY"}, status.Symbols)
+		require.Equal(t, int64(6), status.Ticks)
+	}
+	{
+		status := run(ImportRequest{Groups: []ImportGroup{{Symbol: "USDJPY",
+			Format: quote.FormatHistData, Version: quote.VersionV1,
+			Files: []string{"a/DAT_ASCII_USDJPY_T_200208.csv", "a/DAT_ASCII_USDJPY_T_200209.csv"}},
+			{Symbol: "AUDJPY", Format: quote.FormatHistData, Version: quote.VersionV1,
+				Files: []string{"b/DAT_ASCII_AUDJPY_T_200208.csv"}}}})
+		require.Equal(t, JobDone, status.State)
+		require.Zero(t, status.Failed)
+		require.Equal(t, []string{"AUDJPY", "USDJPY"}, status.Symbols)
+		require.Equal(t, int64(6), status.Ticks)
 	}
 }
 

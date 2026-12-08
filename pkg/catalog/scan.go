@@ -127,13 +127,8 @@ func (self *Catalog) internalScan(ctx context.Context, kind, provider, root stri
 	return result, nil
 }
 
-// NOTE: Groups go in the order of their symbols, groups without a symbol go last.
 func comparePlanGroups(left, right PlanGroup) int {
-	if left.Symbol != "" && right.Symbol == "" {
-		return -1
-	} else if left.Symbol == "" && right.Symbol != "" {
-		return 1
-	} else if result := CompareSymbols(left.Symbol, right.Symbol); result != 0 {
+	if result := compareSymbolOrder(left.Symbol, right.Symbol); result != 0 {
 		return result
 	}
 	return cmp.Compare(timeframeLength(left.Timeframe), timeframeLength(right.Timeframe))

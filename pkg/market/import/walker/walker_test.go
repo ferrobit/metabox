@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/klauspost/compress/zstd"
@@ -92,6 +93,46 @@ func collect(t *testing.T, root string) map[string]string {
 		return nil
 	}))
 	return result
+}
+
+func TestWalkOrdered_Names(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"b/two.csv", "a/one.csv", "a/three.csv", "base/series.toml"} {
+		require.NoError(t, os.MkdirAll(filepath.Join(root, filepath.Dir(name)), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(root, name), []byte(name), 0o644))
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(root, "pairs.zip"), makeZip(t,
+		map[string]string{"z.csv": "z", "y.csv": "y"}, []string{"z.csv", "y.csv"}), 0o644))
+	skipFunc := func(directory string) bool {
+		return filepath.Base(directory) == "base"
+	}
+	{
+		listed, files := []string{}, []string{}
+		require.NoError(t, WalkOrdered(root, func(file *File) error {
+			files = append(files, file.Path)
+			return nil
+		}, skipFunc, func(names []string) []string {
+			listed = slices.Clone(names)
+			slices.Reverse(names)
+			return names
+		}))
+		require.Equal(t, []string{"a/one.csv", "a/three.csv", "b/two.csv", "pairs.zip"}, listed)
+		require.Equal(t, []string{"pairs.zip/z.csv", "pairs.zip/y.csv", "b/two.csv", "a/three.csv",
+			"a/one.csv"}, files)
+	}
+	{
+		files := []string{}
+		require.NoError(t, WalkOrdered(filepath.Join(root, "pairs.zip"), func(file *File) error {
+			files = append(files, file.Path)
+			return nil
+		}, skipFunc, func(names []string) []string {
+			return nil
+		}))
+		require.Equal(t, []string{"pairs.zip/z.csv", "pairs.zip/y.csv"}, files)
+		require.ErrorContains(t, WalkOrdered(filepath.Join(root, "missing"), func(file *File) error {
+			return nil
+		}, skipFunc, nil), "walker.WalkOrdered failed")
+	}
 }
 
 func TestWalkSkipping_Folders(t *testing.T) {

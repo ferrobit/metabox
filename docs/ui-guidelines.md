@@ -281,7 +281,8 @@ footer      notes and secondary buttons on the left · Cancel · primary button
   `catalog.CompareSymbols`, in the same order. The databases of one symbol stay together: the
   default one, then the separate ones by the date of the import; ticks first, then candles by the
   length of the timeframe. The order of the symbols inside a terminal is kept: its first symbol
-  is the symbol of its test run.
+  is the symbol of its test run. Imports go in the same order: Import from Web by symbol, the
+  import from disk by symbol and the files of one symbol by name; an archive keeps its own order.
 - A page (`.page`) is at most 1180 px wide: a header with an icon, title, subtitle and actions;
   a row of tiles with the key numbers; then cards. A card has a title and at most one link.
 - A text never lies on the line it names. The type of a link of a scheme is a pill beside the
