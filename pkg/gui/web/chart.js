@@ -3494,6 +3494,12 @@ class ChartStudy {
       this.fresh = this.fresh || reset;
       return;
     }
+    // NOTE: A view that reloads (another timeframe or mode) has no records until its new page comes and
+    // keeps the old picture: a redraw before that (a resize, a theme) would draw the empty data.
+    if (view.reloading && this.chart) {
+      this.fresh = this.fresh || reset;
+      return;
+    }
     reset = reset || !!this.fresh || !this.chart;
     this.waiting = false;
     this.fresh = false;

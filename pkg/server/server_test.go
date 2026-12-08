@@ -781,7 +781,8 @@ func TestNewHandler_Import(t *testing.T) {
 		var formats []imports.Info
 		require.NoError(t, json.Unmarshal([]byte(body), &formats))
 		require.Len(t, formats, 31)
-		require.Equal(t, quote.VersionV1, formats[0].Version)
+		require.True(t, slices.IsSortedFunc(formats, compareFormats))
+		require.Equal(t, "binance", formats[0].ProviderID)
 		require.Contains(t, body, `"providerId":"dukascopy"`)
 	}
 	{
@@ -1397,6 +1398,9 @@ func TestNewHandler_Web(t *testing.T) {
 		}
 		require.Equal(t, map[string]bool{"histdata": false, "dukascopy": true, "exness": false,
 			"binance": false, "bybit": true, "okx": false}, parts)
+		require.True(t, slices.IsSortedFunc(record.Sources, func(left, right webSource) int {
+			return compareText(left.Title, right.Title)
+		}))
 	}
 }
 

@@ -607,3 +607,8 @@ node scripts/stands/uiaudit.js             heights, paddings, radii, font sizes 
   properties of undefined (reading 'toFixed')`. Whatever the pointer, the tooltip or a label of
   the time axis reads comes from `study.source` (`study.record`, `study.formatKey`,
   `study.timeLabel`). Scene `chart-hover-reload`.
+- A redraw of a chart while its view read its records again (the chart changed size, a theme)
+  drew the emptied records: the legend under the pointer went blank until the answer of the
+  server. A view that reloads keeps its old picture: `ChartStudy.draw` waits while
+  `view.reloading` (set by `reload`, cleared by `render`). Scene `chart-hover-reload` redraws the
+  chart while the request is held.

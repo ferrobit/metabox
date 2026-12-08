@@ -258,6 +258,10 @@ when the pointer moves over a chart.
 - [x] Scene `chart-hover-reload`: holds the request of the H1 candles, moves the pointer over the
       M15 chart, then over the H1 chart; 10 page errors before the fix, none after. Rule:
       `docs/ui-development.md`, section 11.
+- [x] 2026-12-08: the scene failed about 1 run in 9 with an empty legend: a redraw while the view
+      reloads (the chart changes size, a theme) drew the emptied records. A view that reloads
+      keeps its old picture (`SymbolView.reloading`, `ChartStudy.draw`); the scene redraws the
+      chart while the H1 candles are held, 20 runs of 20 pass.
 - [ ] Not checked: the real program on the computer of the user.
 
 ### Now: a wave over the panel a link leads to (2026-12-07)

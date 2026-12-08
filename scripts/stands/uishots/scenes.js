@@ -872,6 +872,10 @@ const hoverWhileLoading = (timeframe) => async (page, id) => {
   await page.route(match, handler);
   await page.evaluate(([id, timeframe]) => views.get(id).setTimeframe(timeframe), [id, timeframe]);
   await page.waitForFunction((id) => views.get(id).loading && views.get(id).count === 0, id);
+  await page.evaluate((id) => {
+    views.get(id).study.resize();
+    views.get(id).draw(false);
+  }, id);
   const box = await page.locator('.chart-canvas').first().boundingBox();
   for (const share of [0.3, 0.5, 0.7]) {
     await page.mouse.move(box.x + box.width * share, box.y + box.height * 0.4, { steps: 4 });

@@ -82,12 +82,14 @@ type Input struct {
 	Group string  `json:"group,omitempty"`
 }
 
+// NOTE: Group is the section of the list of robots the program stands in (robots.Group*).
 type Program struct {
 	ID          string  `json:"id"`
 	Name        string  `json:"name"`
 	Version     string  `json:"version"`
 	Style       string  `json:"style"`
 	Description string  `json:"description"`
+	Group       string  `json:"group"`
 	Inputs      []Input `json:"inputs"`
 }
 

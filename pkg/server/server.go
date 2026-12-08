@@ -2,6 +2,7 @@ package server
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -12,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -226,7 +228,17 @@ func (self *apiHandler) listFormats(writer http.ResponseWriter, request *http.Re
 		result[index] = importer.Info()
 		result[index].Data = imports.DataOf(importer)
 	}
+	slices.SortStableFunc(result, compareFormats)
 	writeJSON(writer, http.StatusOK, result)
+}
+
+func compareFormats(left, right imports.Info) int {
+	return cmp.Or(compareText(left.ProviderID, right.ProviderID), compareText(left.Title, right.Title))
+}
+
+func compareText(left, right string) int {
+	return cmp.Or(strings.Compare(strings.ToUpper(left), strings.ToUpper(right)),
+		strings.Compare(left, right))
 }
 
 func (self *apiHandler) detectFormat(writer http.ResponseWriter, request *http.Request) {

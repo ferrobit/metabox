@@ -257,6 +257,10 @@ func TestCatalog_Programs(t *testing.T) {
 	require.Equal(t, StandardPrefix+minimax.ID, programs[3].ID)
 	require.Equal(t, "Minimax Scheme", programs[3].Name)
 	require.Equal(t, "MA Cross", programs[0].Name)
+	require.Equal(t, GroupRobot, programs[0].Group)
+	require.Equal(t, GroupStandard, programs[3].Group)
+	require.Equal(t, GroupTest, programs[len(programs)-1].Group)
+	require.True(t, slices.IsSortedFunc(programs, comparePrograms))
 	require.Len(t, programs[0].Inputs, 6)
 	programs[0].Inputs[0].Value = 99
 	program, ok := Find(MaCrossID)
@@ -285,17 +289,17 @@ func TestCatalog_Schemes(t *testing.T) {
 	programs := Catalog()
 	require.Len(t, programs, 3+len(list))
 	require.Equal(t, Program{ID: "standard:ma-cross", Name: "MA Cross Scheme",
-		Version: SchemeVersion, Style: SchemeStyle, Description: programs[2].Description,
-		Inputs: []Input{}}, programs[2])
+		Version: SchemeVersion, Style: SchemeStyle, Description: programs[3].Description,
+		Group: GroupStandard, Inputs: []Input{}}, programs[3])
 	require.Equal(t, Program{ID: "scheme:My Cross", Name: "My Cross", Version: SchemeVersion,
 		Style: SchemeStyle, Description: "Scheme of 10 blocks; the blocks are set in the scheme " +
-			"editor.", Inputs: []Input{}}, programs[2+len(list)])
+			"editor.", Group: GroupScheme, Inputs: []Input{}}, programs[2])
 	program, ok := Find("scheme:My Cross")
 	require.True(t, ok)
-	require.Equal(t, programs[2+len(list)], program)
+	require.Equal(t, programs[2], program)
 	program, ok = Find("standard:ma-cross")
 	require.True(t, ok)
-	require.Equal(t, programs[2], program)
+	require.Equal(t, programs[3], program)
 	for _, id := range []string{"scheme:Missing", "standard:missing", "scheme:../x", "other:x"} {
 		_, ok = Find(id)
 		require.False(t, ok, id)

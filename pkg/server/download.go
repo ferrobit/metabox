@@ -46,6 +46,9 @@ func (self *apiHandler) listWeb(writer http.ResponseWriter, request *http.Reques
 		_, parts := source.(download.PartsSource)
 		result.Sources[index] = webSource{Info: source.Info(), Parts: parts}
 	}
+	slices.SortStableFunc(result.Sources, func(left, right webSource) int {
+		return compareText(left.Title, right.Title)
+	})
 	writeJSON(writer, http.StatusOK, result)
 }
 

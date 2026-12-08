@@ -1,6 +1,7 @@
 package robots
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -28,6 +29,15 @@ const (
 	SchemeVersion  = "1.0.0"
 )
 
+// NOTE: The groups of the list of robots, in its order: robots written in Go, the schemes of the
+// user, the standard schemes and the test schemes. Names are in alphabetical order in a group.
+const (
+	GroupRobot    = "robot"
+	GroupScheme   = "scheme"
+	GroupStandard = standard.GroupStandard
+	GroupTest     = standard.GroupTest
+)
+
 var registry = []entry{{program: maCrossProgram, factory: makeMaCross},
 	{program: minimax.Program, factory: minimax.New}}
 
@@ -46,9 +56,7 @@ func SetSchemeFolder(folder string) {
 func Catalog() []Program {
 	result := make([]Program, 0, len(registry))
 	for _, item := range registry {
-		program := item.program
-		program.Inputs = slices.Clone(program.Inputs)
-		result = append(result, program)
+		result = append(result, robotProgram(item.program))
 	}
 	if list, err := standard.List(); err == nil {
 		for _, info := range list {
@@ -62,6 +70,7 @@ func Catalog() []Program {
 			}
 		}
 	}
+	slices.SortStableFunc(result, comparePrograms)
 	return result
 }
 
@@ -78,9 +87,7 @@ func DefaultTimeframe() int64 {
 func Find(id string) (Program, bool) {
 	for _, item := range registry {
 		if item.program.ID == id {
-			program := item.program
-			program.Inputs = slices.Clone(program.Inputs)
-			return program, true
+			return robotProgram(item.program), true
 		}
 	}
 	if program, _, err := findScheme(id); err == nil {
@@ -187,13 +194,27 @@ func findScheme(id string) (Program, synapse.Scheme, error) {
 	}
 }
 
+func robotProgram(program Program) Program {
+	program.Inputs = slices.Clone(program.Inputs)
+	program.Group = GroupRobot
+	return program
+}
+
 func standardProgram(info standard.Info) Program {
 	return Program{ID: StandardPrefix + info.Key, Name: info.Name + " Scheme",
-		Version: SchemeVersion, Style: SchemeStyle, Description: info.Description, Inputs: []Input{}}
+		Version: SchemeVersion, Style: SchemeStyle, Description: info.Description,
+		Group: info.Group, Inputs: []Input{}}
 }
 
 func schemeProgram(name string, blocks int) Program {
 	return Program{ID: SchemePrefix + name, Name: name, Version: SchemeVersion, Style: SchemeStyle,
 		Description: fmt.Sprintf("Scheme of %v blocks; the blocks are set in the scheme editor.",
-			blocks), Inputs: []Input{}}
+			blocks), Group: GroupScheme, Inputs: []Input{}}
+}
+
+func comparePrograms(left, right Program) int {
+	order := []string{GroupRobot, GroupScheme, GroupStandard, GroupTest}
+	return cmp.Or(cmp.Compare(slices.Index(order, left.Group), slices.Index(order, right.Group)),
+		strings.Compare(strings.ToUpper(left.Name), strings.ToUpper(right.Name)),
+		strings.Compare(left.Name, right.Name))
 }

@@ -1064,6 +1064,7 @@ class SymbolView {
     this.digits = 5;
     this.done = false;
     this.loading = false;
+    this.reloading = false;
     this.chart = null;
     this.pending = [];
     this.detail = null;
@@ -1512,6 +1513,7 @@ class SymbolView {
   reload() {
     this.pending.length = 0;
     this.data = EMPTY_SERIES;
+    this.reloading = true;
     if (this.detail) {
       this.detail.close();
     }
@@ -1707,6 +1709,7 @@ class SymbolView {
   }
 
   render(reset) {
+    this.reloading = false;
     this.updateControls();
     if (this.name === "chart") {
       this.draw(reset);
