@@ -8,6 +8,10 @@ How `make` builds, checks, commits and pushes the project. The rules for agents 
 - `make` (`all`) builds everything, so one run shows whether the whole project builds: `prepare`,
   `mql5` (generators and `format`), `mql5dll`, `samples`, `metabox`, `metabox.exe`, `mt5expert`,
   `ex5`, `textwidth`, `commit`, `prune`. A new generator or build target goes into `all` too.
+- `make up` stops the running metabox (`stop`), runs `make` (everything of `all`: build, commit,
+  push, `prune`) and starts metabox again like `make run` (`start`: in the background, so make
+  returns; the output goes to `../metabox-build/metabox.out`). When a step of `make` fails,
+  metabox stays stopped.
 - `mql5dll` builds `metabox_udp.dll` from `pkg/ports/mql5/dll/udp.c` into
   `pkg/ports/mql5/experts/metabox`: metabox embeds it, so it lies in the tree and is committed,
   like the generated MQL5 files. It has no timestamp: the same compiler builds the same bytes.
@@ -29,10 +33,10 @@ How `make` builds, checks, commits and pushes the project. The rules for agents 
 
 - Everything the build downloads or produces lives in `../metabox-build` (`BUILD_DIR` in
   `scripts/makefile.mk`), next to the project folder, never inside it: the binaries `metabox`,
-  `metabox.exe`, `metabox.dll` (with `metabox.h`), `metabox.out` of `make run` and `make serve`,
-  the Windows resources `windows/metabox.syso` (linked by the external linker because Go takes a
-  `.syso` only from the package folder). The make rules create the folder. Generated sources
-  (`mql5`, `samples`) stay in the project.
+  `metabox.exe`, `metabox.dll` (with `metabox.h`), `metabox.out` of `make run`, `make up` and
+  `make serve`, the Windows resources `windows/metabox.syso` (linked by the external linker
+  because Go takes a `.syso` only from the package folder). The make rules create the folder.
+  Generated sources (`mql5`, `samples`) stay in the project.
 
 ## MetaEditor (`make ex5`)
 

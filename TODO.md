@@ -6,6 +6,18 @@ The running plan of the current work: every request and every remark found
 on the way goes here first. Done items stay until the next commit, then
 move to the sections below.
 
+### Now: `make up` stops, makes and starts MetaBox (2026-12-08)
+
+Asked (2026-12-08 12:33 UTC): `make up` stops the running MetaBox, does what `make` does (build,
+commit, push) and then starts MetaBox like `make run`; documented where the targets are.
+
+- [x] Target `up` in `scripts/makefile.mk`: `stop`, `make all`, `start` like `run`; a failed step
+      of `make` leaves MetaBox stopped.
+- [x] `docs/build.md` (Targets, Build folder) and `README.md` (Build).
+- [x] Checked on a copy of the rules with a fake `all` and a fake metabox: start, restart over a
+      running one, failed `make`.
+- [ ] Not checked: `make up` on the computer of the user with the real MetaBox.
+
 ### Now: downloads start while the list of archives is read (2026-12-08)
 
 Asked (2026-12-08 11:32 UTC): in Import from Web the list of files is prepared by a thread of

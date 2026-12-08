@@ -21,6 +21,7 @@ market data, runs robots over history and on real terminals, and shows it all as
 make prerequisites  # install or update the programs the build needs (Manjaro, Arch)
 make                # build everything into ../metabox-build
 make run            # build and open the desktop window
+make up             # stop MetaBox, make (build, commit, push), start MetaBox again
 make serve          # only the web server, http://localhost:8800/
 make test           # Go tests
 ```

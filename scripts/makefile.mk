@@ -137,6 +137,13 @@ run:
 	@$(MAKE) --no-print-directory metabox
 	@$(SAY) start "Start metabox ($(ENGINE))" $(URL) $(METABOX_OUT) $(METABOX) --engine $(ENGINE)
 
+# NOTE: `make up` stops the running metabox, runs `make` (build, commit, push) and starts metabox
+# again like `make run`; when a step of `make` fails, metabox stays stopped.
+up:
+	@$(SAY) stop
+	@$(MAKE) --no-print-directory all
+	@$(SAY) start "Start metabox ($(ENGINE))" $(URL) $(METABOX_OUT) $(METABOX) --engine $(ENGINE)
+
 serve:
 	@$(SAY) stop
 	@$(MAKE) --no-print-directory metabox
@@ -342,6 +349,6 @@ vendor:
 	@$(SAY) run "Vendor the modules" $(GO) mod vendor
 
 .PHONY: all prepare metabox metabox.exe commit push run serve mql5 format ex5 mt5expert mt5run mt5 \
-	mql5dll prune dist lint \
+	mql5dll prune dist lint up \
 	test shots deskcheck udpcheck dbfilter importmem lzbench codecs samples defaults textwidth \
 	stress profile clean prerequisites sysconfig tidy vendor
