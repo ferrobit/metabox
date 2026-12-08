@@ -246,7 +246,7 @@ func TestFactory_Find(t *testing.T) {
 		require.False(t, formats[info.Format])
 		formats[info.Format] = true
 	}
-	require.Len(t, formats, 29)
+	require.Len(t, formats, 31)
 }
 
 func TestOpen_Candles(t *testing.T) {
