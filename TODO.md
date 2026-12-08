@@ -6,6 +6,28 @@ The running plan of the current work: every request and every remark found
 on the way goes here first. Done items stay until the next commit, then
 move to the sections below.
 
+### Now: stand of the filters of short waves (2026-12-08)
+
+Asked (2026-12-08 17:00-17:03 UTC): how to cut the high frequencies so that the low ones left do
+not lag; charts of the difference on real data; a stand with data on the computer of the user.
+
+- [x] Stand `scripts/stands/filters` (`make filters`): Fourier window of 24 hours with a smooth
+      and a sharp cut, error at the right edge by the distance from "now", EMA, Butterworth 2
+      and the line of Brown of the past only, 5 checks, report with 5 charts in
+      `../metabox-build/filters/report.html`. Options `-day`, `-at`, `-period`, `-samples`,
+      `-moments`; `docs/stands.md`.
+- [x] In the cloud on EURUSD 202612.tkc (4 days, 874 000 ticks): 5 checks ok in 8 s; the last
+      point is 0.92 of the noise taken away, 0.16 a quarter of the period back, 0.01 a period
+      back; EMA 0.96, Butterworth 1.46 (late by 71 s), Brown 1.05.
+- [ ] `make filters` on the computer of the user.
+- Remark: Wavelet `Waves` "auto" (pi * Cycles * ln of the ratio of the periods) is too sparse
+  for Restore: a wave comes back 0.80-1.55 of itself near the shortest period, rms 28% (1-3
+  shortest periods), 14% (3-10), 5% above. Twice the waves: 7%, 3%, 0.9%. Waits for the user.
+- Remark: `chart.Curve` `Points` "auto" is 1024 (the capacity of History): a step of 0.59 s
+  for 10 minutes, 1.17 s for 20; waves shorter than two steps are not drawn.
+- Remark: a block of an FFT low-pass over a long History (a day) does not exist: the Fourier
+  block has at most 1024 waves. Waits for the user.
+
 ### Now: days and weeks in the fields of time (2026-12-08)
 
 Asked (2026-12-08 12:28 UTC): the fields of time of schemes (`Span` of History and the others)

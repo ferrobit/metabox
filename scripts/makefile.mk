@@ -221,6 +221,15 @@ codecs: lzbench
 	@$(SAY) stream "Measure the codecs" \
 		$(GO) run ./scripts/stands/codecs -lzbench $(LZBENCH) $(CODECBENCH)
 
+# NOTE: Short waves taken out of ticks by a Fourier transform of a window of 24 hours and by
+# filters of the past only (scripts/stands/filters): the error at the right edge, the lag, a
+# report with charts in ../metabox-build/filters. FILTERS holds the options and the tick file:
+# the newest EURUSD file of ../metabox-build/inspect by default, synthetic ticks without one.
+FILTERS ?= $(lastword $(sort $(wildcard $(BUILD_DIR)/inspect/EURUSD/*.tkc)))
+filters:
+	@$(SAY) stream "Measure the filters of short waves" \
+		$(GO) run ./scripts/stands/filters -work $(BUILD_DIR)/filters $(FILTERS)
+
 mt5expert: prepare mql5
 	@mkdir -p $(BUILD_DIR)
 	@$(SAY) run --file $(METABOX_DLL) "Build metabox.dll for MetaTrader 5" \
@@ -350,5 +359,6 @@ vendor:
 
 .PHONY: all prepare metabox metabox.exe commit push run serve mql5 format ex5 mt5expert mt5run mt5 \
 	mql5dll prune dist lint up \
-	test shots deskcheck udpcheck dbfilter importmem lzbench codecs samples defaults textwidth \
+	test shots deskcheck udpcheck dbfilter importmem lzbench codecs filters samples defaults \
+	textwidth \
 	stress profile clean prerequisites sysconfig tidy vendor

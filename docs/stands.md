@@ -60,6 +60,21 @@ are in `AGENTS.md` ("Stands").
   table per file, sorted by decompression speed: ratio, compression and decompression speed, read
   speed with the filter, `*` on the front (no row packs smaller and unpacks faster). Every page
   is unpacked and compared (`ok` / `FAIL`). Report: `/tmp/metabox-codecs/report.md`.
+- `scripts/stands/filters`: short waves taken out of the price, `make filters`. It reads the
+  ticks of a file (any import format; `FILTERS` holds the options and the file, by default the
+  newest `../metabox-build/inspect/EURUSD/*.tkc`; no file: a synthetic random walk, `-ticks`),
+  lays the bid on an even grid (`-samples` points in 24 hours) and takes the waves shorter than
+  `-period` (5m) out by a Fourier transform of a window of 24 hours: a gain that shifts no
+  phase, smooth (Butterworth of order 2 forth and back) or sharp (harmonics dropped). The line
+  of the window that ends at a moment of "now" (`-moments` of them on `-day`) is compared with
+  the line known afterwards, 0 to 3 periods back from the moment, and so are filters of the past
+  only (EMA, Butterworth 2, the line of Brown): error in parts of the noise taken away, lag in
+  seconds. It checks that the inverse transform gives the grid back, that the line has no lag
+  inside the window, that the last point is no better than the price (no future leaks into
+  it), that the smooth cut has settled a period back and that Butterworth is late as theory
+  says (`ok` / `FAIL`). Report with charts (hover for values): `report.html` in
+  `../metabox-build/filters`; the charts lie around the strongest move of the day or around the
+  time `-at` (15:04).
 - The Go tests and benchmarks: `make test`, `make stress`, `make profile`.
 - `make textwidth`: no line of a Markdown file is longer than 100 characters.
 
