@@ -33,6 +33,13 @@ not lag; charts of the difference on real data; a stand with data on the compute
       0.82, lag 18 s, 0.67 of the short waves left. The last price held past the edge: 0.69
       (theory for a random walk 0.71, the least a filter of the past can have), 18 s, 0.60.
       EMA 0.96, 43 s, 0.42; Butterworth 2: 1.46, 71 s, 0.33.
+- [x] Asked (18:00 UTC): how the Fourier line behaves when more is cut (a lower cut
+      frequency), on the chart and in numbers. Done: option `-cuts` (default 3 and 12 cut
+      periods), table, one chart with all the cut periods and a chart for each, 8 checks. EURUSD
+      4 December, the last price held: 5 min 0.69 of the noise (4.7 points), late by 18 s; 15
+      min 0.73 (8.1 points), 57 s; 1 h 0.72 (18.0 points), 237 s. The lag is 6-7% of the cut
+      period, the error stays 0.7 of the noise taken away, the noise grows as the square root
+      of the cut period.
 - Remark: Wavelet `Waves` "auto" (pi * Cycles * ln of the ratio of the periods) is too sparse
   for Restore: a wave comes back 0.80-1.55 of itself near the shortest period, rms 28% (1-3
   shortest periods), 14% (3-10), 5% above. Twice the waves: 7%, 3%, 0.9%. Waits for the user.

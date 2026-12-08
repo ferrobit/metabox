@@ -79,8 +79,13 @@ are in `AGENTS.md` ("Stands").
   SMA, WMA, Gauss, Butterworth 2 and 4, the line of Brown, TEMA, Hull, the end of a fitted
   line). For each: error now, lag, the short waves left in the line, and a chart of the price,
   the line known afterwards and the last points. It checks that the last price held gives the
-  best last point (0.71 of the noise for a random walk). Report with charts (hover for
-  values): `report.html` in
+  best last point (0.71 of the noise for a random walk). The part after it cuts more: the last
+  point of the window (smooth cut, and with the last price held) at longer cut periods
+  (`-cuts`, by default 3 and 12 cut periods: 15m and 1h), each against its own line known
+  afterwards: noise taken away, error now in parts of it and in points, lag in seconds and in
+  percent of the cut period, short waves left; one chart with all the cut periods and a chart
+  for each. It checks that a longer cut period makes the last point later. Report with charts
+  (hover for values): `report.html` in
   `../metabox-build/filters`, printed as a `file://` link that a terminal opens by a click; the
   charts lie around the strongest move of the day or around the time `-at` (15:04).
 - The Go tests and benchmarks: `make test`, `make stress`, `make profile`.

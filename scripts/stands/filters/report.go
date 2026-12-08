@@ -59,6 +59,8 @@ type report struct {
 	Figures []figure
 	Lasts   []row
 	Compare []figure
+	Cuts    []row
+	Longer  []figure
 }
 
 type reportCheck struct {
@@ -117,8 +119,18 @@ func (self *stand) page() []byte {
 		result.Lasts = append(result.Lasts, row{Name: filter.name + ": " + filter.note,
 			Cells: append([]string{filter.kind}, append(cells, fmt.Sprintf("%.2f", filter.left))...)})
 	}
+	point := math.Pow(10, -float64(self.digits()))
+	for _, item := range self.cuts {
+		for _, filter := range item.filters {
+			result.Cuts = append(result.Cuts, row{Name: span(item.period), Cells: []string{
+				filter.name, fmt.Sprintf("%.2f", item.noise/point), fmt.Sprintf("%.2f", filter.miss),
+				fmt.Sprintf("%.2f", filter.miss*item.noise/point), fmt.Sprintf("%.0f s", filter.lag+0),
+				fmt.Sprintf("%.1f%%", 100*filter.lag/item.period+0), fmt.Sprintf("%.2f", filter.left)}})
+		}
+	}
 	from, to := self.stretch()
 	result.Figures, result.Compare = figures(self.charts(from, to)), figures(self.compare(from, to))
+	result.Longer = figures(self.longer((from + to) / 2))
 	var buffer bytes.Buffer
 	if err := pageTemplate.Execute(&buffer, result); err != nil {
 		return []byte(err.Error())
@@ -243,6 +255,45 @@ func (self *stand) compare(from, to int) []chart {
 				strings.ToUpper(filter.note[:1])+filter.note[1:], filter.miss, filter.lag+0, filter.left),
 			Lines: []chartLine{price, known, self.line(filter.name+": what a robot gets", "two",
 				filter.curve, from, to, ChartBrief)}, Clock: true, Digits: self.digits() - 1})
+	}
+	return result
+}
+
+// NOTE: longer are the pictures of the longer cut periods: the last points of the window at
+// every cut period on one chart, then a chart for every cut period, 8 cut periods wide.
+func (self *stand) longer(center int) []chart {
+	around := func(period float64) (int, int) {
+		half := min(int(4*period/self.step), (self.last-self.first)/2)
+		from := min(max(center-half, self.first), self.last-2*half)
+		return from, from + 2*half
+	}
+	from, to := around(self.cuts[min(1, len(self.cuts)-1)].period)
+	all := chart{Title: "The longer the cut period, the later and the smoother the last point",
+		Note:  "Last point of the window of 24 hours (smooth cut) at every cut period.",
+		Lines: []chartLine{self.line("Price (bid)", "price", self.values, from, to, ChartBrief)}}
+	result := []chart{all}
+	for index, item := range self.cuts {
+		class := []string{"one", "two", "three"}[index%3]
+		result[0].Lines = append(result[0].Lines, self.line("Last point, cut "+span(item.period),
+			class, item.filters[0].curve, from, to, ChartBrief))
+		from, to := around(item.period)
+		plain, held := item.filters[0], item.filters[1]
+		point := math.Pow(10, -float64(self.digits()))
+		result = append(result, chart{Title: "Cut period " + span(item.period),
+			Note: fmt.Sprintf("Noise taken away %.2f points. Window: error now %.2f (%.2f points), "+
+				"lag %.0f s, short waves left %.2f. Last price held: error now %.2f (%.2f points), "+
+				"lag %.0f s, short waves left %.2f.", item.noise/point, plain.miss,
+				plain.miss*item.noise/point, plain.lag+0, plain.left, held.miss,
+				held.miss*item.noise/point, held.lag+0, held.left),
+			Lines: []chartLine{self.line("Price (bid)", "price", self.values, from, to, ChartBrief),
+				self.line("Line known afterwards (not there in real time)", "one", item.smooth, from,
+					to, ChartBrief),
+				self.line("Last point of the window", "two", plain.curve, from, to, ChartBrief),
+				self.line("Last point, the last price held", "three", held.curve, from, to,
+					ChartBrief)}})
+	}
+	for index := range result {
+		result[index].Clock, result[index].Digits = true, self.digits()-1
 	}
 	return result
 }
@@ -430,7 +481,19 @@ little.</p>
 <table><tr><th>Filter</th><th>Kind</th><th>Error now</th><th>Lag</th><th>Short waves left</th>
 </tr>{{range .Lasts}}<tr><td>{{.Name}}</td>{{range .Cells}}<td>{{.}}</td>{{end}}</tr>{{end}}
 </table>
-{{range .Compare}}{{template "figure" .}}{{end}}<script>
+{{range .Compare}}{{template "figure" .}}{{end}}
+<h1 class="part">The Fourier window when more is cut</h1>
+<p>The same last point at longer cut periods: more waves are taken away. Every cut period has
+its own line known afterwards and its own noise taken away. Error now is in parts of that noise
+and in points of the price; the lag is in seconds and in percent of the cut period. A random
+walk looks the same at every scale, so the picture only stretches: the error stays the same
+part of the noise, the noise grows as the square root of the cut period, the lag grows in step
+with it.</p>
+<table><tr><th>Cut period</th><th>Last point of</th><th>Noise taken away, points</th>
+<th>Error now</th><th>Error now, points</th><th>Lag</th><th>Lag, % of the period</th>
+<th>Short waves left</th></tr>{{range .Cuts}}<tr><td>{{.Name}}</td>{{range .Cells}}
+<td>{{.}}</td>{{end}}</tr>{{end}}</table>
+{{range .Longer}}{{template "figure" .}}{{end}}<script>
 for (const figure of document.querySelectorAll("figure")) {
   const data = JSON.parse(figure.querySelector("script").textContent);
   const image = figure.querySelector("svg"), tip = figure.querySelector(".tip");
