@@ -38,14 +38,16 @@ are in `AGENTS.md` ("Stands").
   `FAIL`). Work folder `/tmp/metabox-dbfilter`, emptied after each run unless `-keep`; `-page`
   sets the page size.
 - `scripts/stands/importmem`: the memory of an import, `make importmem`. It writes `-files`
-  synthetic HistData tick files (`-ticks` each), imports them `-rounds` times into a catalog with
-  the default database settings (`-compression`, `-level` change the codec), then `-readers`
-  goroutines read the whole database `-reads` times, as open charts do. It prints the memory of
-  the process at every step (peak, end, after `-idle`, after a garbage collection, after Go and
-  malloc give memory back, after the databases are closed): threads, RSS, anonymous and file
-  pages, what Go holds and uses, what malloc holds and uses. Set `GOMAXPROCS` to the cores of the
-  computer to check (`IMPORTMEM="..."` passes options). `-heap FILE` writes the heap profile
-  after the reads (`go tool pprof -top FILE`). Work folder `/tmp/metabox-importmem`.
+  synthetic HistData tick files (`-ticks` each) for `-symbols` symbols (1 to 28), imports them
+  `-rounds` times into a catalog with the default database settings (`-compression`, `-level`
+  change the codec), then `-readers` goroutines read the databases `-reads` times, as open charts
+  do. `-memory` sets the limit of the shared pool of the databases in MB (0: `databaseMemory`).
+  It prints the memory of the process at every step (peak, end, after `-idle`, after a garbage
+  collection, after Go gives memory back, after the databases are closed): threads, RSS,
+  anonymous and file pages, what Go holds and uses, what malloc holds, and what the pool holds.
+  Set `GOMAXPROCS` to the cores of the computer to check (`IMPORTMEM="..."` passes options).
+  `-heap FILE` writes the heap profile after the reads (`go tool pprof -top FILE`). Work folder
+  `/tmp/metabox-importmem`.
 - `scripts/stands/codecs`: codecs for the pages of the database, `make codecs`. It cuts every
   file of `CODECBENCH` (ticks or candles of any import format; no file: synthetic ticks) into
   pages of the database (`-page`), takes `-limit` MB of them spread over the file, applies every

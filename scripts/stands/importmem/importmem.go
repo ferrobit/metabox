@@ -10,10 +10,6 @@ static void read_malloc(size_t* held, size_t* used) {
 	*held = info.arena + info.hblkhd;
 	*used = info.uordblks + info.hblkhd;
 }
-
-static void trim_malloc(void) {
-	malloc_trim(0);
-}
 */
 import "C"
 
@@ -32,6 +28,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ferrobit/go-series"
 	"orion.io/tools/metabox/pkg/catalog"
 	"orion.io/tools/metabox/pkg/config"
 	imports "orion.io/tools/metabox/pkg/market/import"
@@ -44,6 +41,7 @@ import (
 type options struct {
 	work        string
 	files       int
+	symbols     int
 	ticks       int
 	rounds      int
 	idle        time.Duration
@@ -52,6 +50,7 @@ type options struct {
 	readers     int
 	reads       int
 	heap        string
+	memory      int64
 	keep        bool
 }
 
@@ -78,9 +77,14 @@ type sampler struct {
 const (
 	Megabyte = 1 << 20
 	Provider = "histdata"
-	Symbol   = "EURUSD"
 	Interval = 100 * time.Millisecond
 )
+
+// NOTE: The FX pairs of HistData.com that the symbol dictionary knows, one database each.
+var symbolNames = []string{"EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCHF", "USDCAD", "NZDUSD",
+	"EURGBP", "EURJPY", "GBPJPY", "EURCHF", "AUDJPY", "EURAUD", "EURCAD", "GBPCHF", "CADJPY",
+	"AUDCAD", "AUDNZD", "CHFJPY", "NZDJPY", "GBPAUD", "EURNZD", "GBPCAD", "AUDCHF", "CADCHF",
+	"GBPNZD", "NZDCAD", "NZDCHF"}
 
 var goMetrics = []metrics.Sample{{Name: "/memory/classes/total:bytes"},
 	{Name: "/memory/classes/heap/released:bytes"}, {Name: "/memory/classes/heap/objects:bytes"}}
@@ -99,7 +103,10 @@ func parseOptions() options {
 	result := options{}
 	flag.StringVar(&result.work, "work", filepath.Join(os.TempDir(), "metabox-importmem"),
 		"work folder for the files and the catalog")
-	flag.IntVar(&result.files, "files", 4, "synthetic HistData tick files, one month each")
+	flag.IntVar(&result.files, "files", 4, "synthetic HistData tick files of a symbol, one month "+
+		"each")
+	flag.IntVar(&result.symbols, "symbols", 1, fmt.Sprintf("symbols, one database each, "+
+		"read at once (1 to %v)", len(symbolNames)))
 	flag.IntVar(&result.ticks, "ticks", 3000000, "ticks per file")
 	flag.IntVar(&result.rounds, "rounds", 2, "imports of the same files one after another")
 	flag.DurationVar(&result.idle, "idle", 10*time.Second, "pause after every import")
@@ -110,14 +117,16 @@ func parseOptions() options {
 		"database at once after the imports, as charts do")
 	flag.IntVar(&result.reads, "reads", 2, "passes of every reader over the whole database")
 	flag.StringVar(&result.heap, "heap", "", "write the heap profile after the reads to this file")
+	flag.Int64Var(&result.memory, "memory", 0, "memory limit of all open databases in MB, "+
+		"default from defaults.json")
 	flag.BoolVar(&result.keep, "keep", false, "keep the work folder")
 	flag.Usage = func() {
 		fmt.Fprintf(flag.CommandLine.Output(), "usage: importmem [options]\n"+
 			"Imports synthetic tick files into a catalog with the default database settings, as\n"+
 			"File, Import from Disk does, and prints the memory of the process: the peak of the\n"+
 			"import, after the pause, after a garbage collection, after the free memory is given\n"+
-			"back by Go and by C, and after the databases are closed. Set GOMAXPROCS to the cores\n"+
-			"of the computer to check.\n")
+			"back by Go, and after the databases are closed, with what the memory pool of the\n"+
+			"databases holds. Set GOMAXPROCS to the cores of the computer to check.\n")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -126,12 +135,16 @@ func parseOptions() options {
 
 func run(options options) error {
 	files, data := filepath.Join(options.work, "files"), filepath.Join(options.work, "data")
+	if options.symbols < 1 || options.symbols > len(symbolNames) {
+		return fmt.Errorf("unexpected number of symbols (%v)", options.symbols)
+	}
+	names := symbolNames[:options.symbols]
 	if !options.keep {
 		defer func() { _ = os.RemoveAll(options.work) }()
 	}
 	if err := os.RemoveAll(options.work); err != nil {
 		return fmt.Errorf("failed to clean work folder '%v': %w", options.work, err)
-	} else if err = writeFiles(files, options.files, options.ticks); err != nil {
+	} else if err = writeFiles(files, names, options.files, options.ticks); err != nil {
 		return fmt.Errorf("failed to write files: %w", err)
 	} else if err = os.MkdirAll(data, 0o755); err != nil {
 		return fmt.Errorf("failed to create data folder '%v': %w", data, err)
@@ -144,13 +157,17 @@ func run(options options) error {
 	if options.compression != "" {
 		settings.Compression, settings.CompressionLevel = options.compression, options.level
 	}
-	fmt.Printf("GOMAXPROCS %v, %v files x %v ticks, database %v %v, page %v MB, cache %v\n",
-		runtime.GOMAXPROCS(0), options.files, options.ticks, settings.Compression,
-		settings.CompressionLevel, settings.PageSize/Megabyte, settings.CachePages)
+	fmt.Printf("GOMAXPROCS %v, %v symbols x %v files x %v ticks, database %v %v, page %v MB, "+
+		"cache %v\n", runtime.GOMAXPROCS(0), len(names), options.files, options.ticks,
+		settings.Compression, settings.CompressionLevel, settings.PageSize/Megabyte,
+		settings.CachePages)
 	fmt.Printf("%-24v %8v %8v %8v %8v %8v %8v %8v %8v\n", "MB", "threads", "rss", "anon", "file",
 		"go held", "go live", "c held", "c used")
 	report("start", measure())
 	target := catalog.NewCatalog(data)
+	if options.memory > 0 {
+		series.SetMemoryLimit(options.memory * Megabyte)
+	}
 	target.SetDictionary(dictionary)
 	if err = target.SetDatabase("", settings); err != nil {
 		return fmt.Errorf("failed to set database settings: %w", err)
@@ -172,16 +189,21 @@ func run(options options) error {
 		time.Sleep(options.idle)
 		report(fmt.Sprintf("%v: after %v", round+1, options.idle), measure())
 	}
-	if info, err := target.SymbolInfo(catalog.KindTest, Provider, Symbol); err != nil {
-		return fmt.Errorf("failed to read symbol: %w", err)
-	} else {
-		fmt.Printf("database: %v records\n", info.Count)
+	records := int64(0)
+	for _, name := range names {
+		if info, err := target.SymbolInfo(catalog.KindTest, Provider, name); err != nil {
+			return fmt.Errorf("failed to read symbol '%v': %w", name, err)
+		} else {
+			records += info.Count
+		}
 	}
-	if err = readFiles(target, options.readers, options.reads); err != nil {
+	fmt.Printf("databases: %v, %v records\n", len(names), records)
+	if err = readFiles(target, names, options.readers, options.reads); err != nil {
 		return err
 	}
 	time.Sleep(options.idle)
 	report(fmt.Sprintf("read: after %v", options.idle), measure())
+	reportPool("read: pool")
 	runtime.GC()
 	report("gc", measure())
 	if options.heap != "" {
@@ -191,14 +213,12 @@ func run(options options) error {
 	}
 	debug.FreeOSMemory()
 	report("go gives back", measure())
-	C.trim_malloc()
-	report("c gives back", measure())
 	target.Free()
 	freed = true
 	runtime.GC()
 	debug.FreeOSMemory()
-	C.trim_malloc()
 	report("databases closed", measure())
+	reportPool("closed: pool")
 	return nil
 }
 
@@ -231,9 +251,10 @@ func importFiles(target *catalog.Catalog, factory *imports.Factory,
 	return nil
 }
 
-// NOTE: Every reader goes through the whole database from its first record, so the pages are
-// unpacked again and again by many threads, as when many charts are open.
-func readFiles(target *catalog.Catalog, readers, reads int) error {
+// NOTE: Every reader goes through a whole database from its first record, so the pages are
+// unpacked again and again by many threads, as when many charts are open; the readers share the
+// symbols in turn.
+func readFiles(target *catalog.Catalog, names []string, readers, reads int) error {
 	sampler := startSampler()
 	began := time.Now()
 	counts, failures := make([]int64, readers), make([]error, readers)
@@ -244,8 +265,8 @@ func readFiles(target *catalog.Catalog, readers, reads int) error {
 			for range reads {
 				from := uint64(0)
 				for {
-					count, err := target.ReadQuotes(catalog.KindTest, Provider, Symbol, from,
-						buffer)
+					count, err := target.ReadQuotes(catalog.KindTest, Provider,
+						names[index%len(names)], from, buffer)
 					if err != nil {
 						failures[index] = fmt.Errorf("failed to read from %v: %w", from, err)
 						return
@@ -272,6 +293,7 @@ func readFiles(target *catalog.Catalog, readers, reads int) error {
 		readers, reads, total, elapsed, float64(total*int64(catalog.TickSize))/elapsed/Megabyte)
 	report("read: peak", peak)
 	report("read: end", measure())
+	reportPool("read: end pool")
 	return nil
 }
 
@@ -286,7 +308,7 @@ func writeHeap(path string) error {
 	return file.Close()
 }
 
-func writeFiles(folder string, count, ticks int) error {
+func writeFiles(folder string, names []string, count, ticks int) error {
 	if err := os.MkdirAll(folder, 0o755); err != nil {
 		return fmt.Errorf("failed to create '%v': %w", folder, err)
 	}
@@ -296,12 +318,14 @@ func writeFiles(folder string, count, ticks int) error {
 		return fmt.Errorf("failed to make generator: %w", err)
 	}
 	zone := time.FixedZone("EST", -5*60*60)
-	for index := range count {
-		month := options.Start.AddDate(0, index, 0)
-		path := filepath.Join(folder, fmt.Sprintf("DAT_ASCII_%v_T_%v.csv", Symbol,
-			month.Format("200601")))
-		if err = writeFile(path, generator, ticks, zone); err != nil {
-			return fmt.Errorf("failed to write '%v': %w", path, err)
+	for _, name := range names {
+		for index := range count {
+			month := options.Start.AddDate(0, index, 0)
+			path := filepath.Join(folder, fmt.Sprintf("DAT_ASCII_%v_T_%v.csv", name,
+				month.Format("200601")))
+			if err = writeFile(path, generator, ticks, zone); err != nil {
+				return fmt.Errorf("failed to write '%v': %w", path, err)
+			}
 		}
 	}
 	return nil
@@ -404,6 +428,14 @@ func measure() sample {
 	C.read_malloc(&held, &used)
 	result.cHeld, result.cUsed = int64(held), int64(used)
 	return result
+}
+
+func reportPool(title string) {
+	status := series.Memory()
+	fmt.Printf("%-24v limit %v, need %v, cached %v, free %v MB; scratch %v, slots %v, "+
+		"databases %v\n", title, status.Limit/Megabyte, status.Need/Megabyte,
+		status.Cached/Megabyte, status.Free/Megabyte, status.Scratch, status.Slots,
+		status.Databases)
 }
 
 func report(title string, value sample) {

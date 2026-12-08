@@ -77,6 +77,8 @@ it; 10 GB right after the start with many databases, 98 MB without them; it can 
       files and buffers. (First guess, glibc arenas, was wrong for this number.)
 - [x] `pkg/app/malloc_linux.go`: 4 arenas, mmap threshold 32 MiB, trim threshold 16 MiB, set by a
       C constructor; `app.ReleaseMemory` when an import, a download or a benchmark ends.
+      Removed again (user 06:50-06:54: no `mallopt`, no `malloc_trim`, "do not interfere with
+      the memory manager of the system"): `app.ReleaseMemory` is Go `FreeOSMemory` only.
 - [x] Stand `scripts/stands/importmem`, `make importmem`: 2 imports of 6 million ticks and 100
       readers, 20 threads: 504 MB anonymous after the imports before, 16 MB after; 433 MB after
       the databases are closed before, 17 MB after; reading speed the same.
@@ -84,12 +86,13 @@ it; 10 GB right after the start with many databases, 98 MB without them; it can 
       after `databaseIdleSeconds` (60) without reads; a writer waits for the readers.
 - [x] go-series: the pools of free and packed buffers stay within the cache and the read-ahead
       (one database after 20 parallel readers: 145 MB of Go heap before, 85 MB after).
-- [ ] One pool of memory for all databases in go-series, its size in `defaults.json` (agreed
-      with the user 2026-12-08 06:40 UTC, 1 GB for now). Started, not committed.
-- [ ] User 06:50-06:54: no `mallopt`, no `malloc_trim` ("do not interfere with the memory
-      manager of the system"): remove the C code of `pkg/app`.
-- [ ] 2.7 GB of Go heap after a start with many databases (06:53): the peak that Go keeps, or
-      live data? Add `/debug/pprof` (local requests only) to see it.
+- [x] One pool of memory for all databases in go-series (agreed 06:40, again 07:07: "else we eat
+      the memory when we work with several databases at once"): `series.SetMemoryLimit`,
+      `series.Memory`, `databaseMemory` in `defaults.json` (1 GiB). A database keeps its share
+      of the limit, at least two files; free and packed buffers and the packing slots are
+      shared. Stand: `make importmem IMPORTMEM="-symbols 8 -memory 128"`.
+- [x] 2.7 GB of Go heap after a start with many databases (06:53): the peak that Go keeps; the
+      user saw it fall to about 100 MB after a while (07:07). No `/debug/pprof` for now.
 - [ ] Not checked: the real program on the computer of the user. Postponed by the user 06:56:
       the parallel download first.
 

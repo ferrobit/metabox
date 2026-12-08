@@ -544,21 +544,19 @@ and buffers (tens of MB each, more after parallel reads), and the catalog never 
   for a chart (quotes, candles, range, gaps, reduced ticks) stays open and is closed when nobody
   has read it for `databaseIdleSeconds` (60, `pkg/defaults/defaults.json`). A writer that opens a
   database waits until its readers end: the reader holds the lock of the database.
-- go-series keeps no more free buffers than its cache and no more packed buffers than its
-  read-ahead; what parallel reads took beyond that goes to the garbage collector.
-- Next: one pool of memory for all databases (go-series), see `TODO.md`.
-
-misa77 (C++, cgo) takes its working memory from malloc on every call: a few MB to unpack a page,
-tens of MB to pack one, and frees it. glibc may keep freed chunks in its arenas (one per thread
-that met another in malloc, up to 8 per core); the stand showed a few hundred MB after an import.
-
-- `pkg/app/malloc_linux.go` sets malloc before the program starts (a C constructor): at most 4
-  arenas, a fixed mmap threshold of 32 MiB and a trim threshold of 16 MiB. The buffer of an
-  unpacking stays in its arena and is used again; a bigger free goes back to the system.
-- `app.ReleaseMemory` (Go `FreeOSMemory` and `malloc_trim`) runs when an import, a download or a
-  benchmark ends: the pages packed at once leave free chunks between used ones.
-- Windows has no glibc: only the Go part of `ReleaseMemory` runs there.
-- `make importmem` (`docs/stands.md`) prints the memory of an import and of parallel reads.
+- All open databases share one pool of memory in go-series (`series.SetMemoryLimit`,
+  `databaseMemory` of `defaults.json`, 1 GiB). Every database needs `FileSize x CacheFiles`; when
+  the sum is over the limit, a database keeps its share of the limit (at least two files) and
+  gives back the rest in the background. Free buffers, the buffers of packed data and the slots
+  of the parallel packing (one per core) are shared too; the pool is empty when the last
+  database is closed. `series.Memory()` tells what the pool holds.
+- The Go heap keeps its peak until the next garbage collection (forced every 2 minutes): 2.7 GB
+  after a start with many databases fell to about 100 MB after a while (checked by the user).
+- MetaBox does not tune malloc (no `mallopt`, no `malloc_trim`): the system allocator works as it
+  is. `app.ReleaseMemory` (Go `FreeOSMemory`) runs when an import, a download or a benchmark
+  ends.
+- `make importmem` (`docs/stands.md`) prints the memory of an import, of parallel reads and of
+  the pool.
 
 ## Import of MetaBox databases
 

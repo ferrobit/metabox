@@ -20,14 +20,15 @@ import (
 // NOTE: one of its codec unless it names its own. Empty paths of MetaTrader are the search paths
 // NOTE: of the system.
 type Defaults struct {
-	DataPath      string            `json:"dataPath"`
-	Database      Database          `json:"database"`
-	Levels        map[string]string `json:"compressionLevels"`
-	BenchmarkSize int64             `json:"benchmarkSize"`
-	DatabaseIdle  int               `json:"databaseIdleSeconds"`
-	DownloadQueue int               `json:"downloadQueue"`
-	LogFile       LogFile           `json:"logFile"`
-	MetaTrader    MetaTrader        `json:"metatrader"`
+	DataPath       string            `json:"dataPath"`
+	Database       Database          `json:"database"`
+	Levels         map[string]string `json:"compressionLevels"`
+	BenchmarkSize  int64             `json:"benchmarkSize"`
+	DatabaseIdle   int               `json:"databaseIdleSeconds"`
+	DatabaseMemory int64             `json:"databaseMemory"`
+	DownloadQueue  int               `json:"downloadQueue"`
+	LogFile        LogFile           `json:"logFile"`
+	MetaTrader     MetaTrader        `json:"metatrader"`
 }
 
 var loadDefaults = sync.OnceValues(func() (Defaults, error) {
@@ -53,6 +54,12 @@ func DefaultBenchmarkSize() int64 {
 // NOTE: A database read for a chart is closed when nobody has read it for this time.
 func DefaultDatabaseIdle() time.Duration {
 	return time.Duration(max(getDefaults().DatabaseIdle, 1)) * time.Second
+}
+
+// NOTE: The unpacked pages of all open databases together stay within this many bytes, see
+// series.SetMemoryLimit.
+func DefaultDatabaseMemory() int64 {
+	return getDefaults().DatabaseMemory
 }
 
 // NOTE: A download from the web keeps at most this many downloaded archives that wait for the
@@ -82,6 +89,7 @@ func parseDefaults(data []byte) (Defaults, error) {
 	} else if err = defaults.DecodeFrom(data, &result.DatabaseIdle,
 		"databaseIdleSeconds"); err != nil {
 		return Defaults{}, err
+	} else if err = defaults.DecodeFrom(data, &result.DatabaseMemory, "databaseMemory"); err != nil {
 	} else if err = defaults.DecodeFrom(data, &result.DownloadQueue, "downloadQueue"); err != nil {
 		return Defaults{}, err
 	} else if err = defaults.DecodeFrom(data, &result.LogFile, "logFile"); err != nil {
@@ -133,6 +141,8 @@ func (self *Defaults) check() error {
 		return fmt.Errorf("benchmark size (%v) is out of range", self.BenchmarkSize)
 	} else if self.DatabaseIdle <= 0 {
 		return fmt.Errorf("database idle time (%v) is out of range", self.DatabaseIdle)
+	} else if self.DatabaseMemory <= 0 {
+		return fmt.Errorf("database memory (%v) is out of range", self.DatabaseMemory)
 	} else if self.DownloadQueue <= 0 {
 		return fmt.Errorf("download queue (%v) is out of range", self.DownloadQueue)
 	} else if self.LogFile, err = self.LogFile.Normalize(); err != nil {

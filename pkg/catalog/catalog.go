@@ -103,7 +103,10 @@ var namePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 var storedPattern = regexp.MustCompile(`^` + symbolExpression + `$`)
 var symbolPattern = regexp.MustCompile(`(?i)^` + symbolExpression + `$`)
 
+// NOTE: The memory limit of go-series is one for the whole process: the catalog sets it, since it
+// opens the databases.
 func NewCatalog(root string) *Catalog {
+	series.SetMemoryLimit(config.DefaultDatabaseMemory())
 	return &Catalog{root: root, log: log.NilLogger{}, settings: config.DefaultDatabase(),
 		databases: make(map[string]*openDatabase), idle: config.DefaultDatabaseIdle(),
 		jobs: make(map[int]*Job)}
