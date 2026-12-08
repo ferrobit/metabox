@@ -5,7 +5,8 @@
 // terminal emulator through a request to the server (the action then returns a promise).
 
 const TIMEFRAME_LABELS = ["M1", "M5", "M15", "M30", "H1", "H4", "D1"];
-const ROBOT_GROUPS = { server: "Robots of the server", demo: "Demo: sample robots" };
+const ROBOT_GROUPS = [["robot", "Robots"], ["scheme", "My Schemes"], ["standard", "Standard Schemes"],
+  ["test", "Test Schemes"], ["", "Demo: sample robots"]];
 const RUN_MODELS = [
   { key: "Real ticks", icon: "pulse", title: "Real ticks", text: "Stored ticks, exactly as they came." },
   { key: "Every tick", icon: "graph-scatter", title: "Every tick", text: "Ticks are built from M1 candles." },
@@ -283,18 +284,25 @@ function inputsGrid(program, values) {
   return box;
 }
 
-// NOTE: With the demo on, the list has two groups: the robots of the server, real ones, and the sample
-// robots of the demo.
+// NOTE: Robots stand in groups: robots of the server, schemes of the user, standard and test schemes, and with
+// the demo on the sample robots of the demo. Names are in alphabetical order in a group.
+function robotGroups() {
+  const key = (item) => !item.server ? "" : ROBOT_GROUPS.some(([group]) => group !== "" && group === item.group) ?
+    item.group : "robot";
+  return ROBOT_GROUPS.map(([group, label]) => [label, sortByName(desk.robots.filter((item) => key(item) === group))])
+    .filter(([, items]) => items.length !== 0);
+}
+
 function robotOptions(select, selected) {
   const option = (item) => new Option(`${item.name} · ${item.style}`, item.id);
-  const groups = [[ROBOT_GROUPS.server, desk.robots.filter((item) => item.server)],
-    [ROBOT_GROUPS.demo, desk.robots.filter((item) => !item.server)]].filter(([, items]) => items.length !== 0);
-  select.replaceChildren(...(groups.length < 2 ? desk.robots.map(option) : groups.map(([label, items]) => {
-    const group = document.createElement("optgroup");
-    group.label = label;
-    group.append(...items.map(option));
-    return group;
-  })));
+  const groups = robotGroups();
+  select.replaceChildren(...(groups.length < 2 ? groups.flatMap(([, items]) => items.map(option)) :
+    groups.map(([label, items]) => {
+      const group = document.createElement("optgroup");
+      group.label = label;
+      group.append(...items.map(option));
+      return group;
+    })));
   if (selected !== undefined && [...select.options].some((item) => item.value === String(selected))) {
     select.value = selected;
   }
@@ -461,7 +469,8 @@ function openRunDialog(preset) {
       model.classList.add("two");
       const fillSymbols = () => {
         const item = providers.find((entry) => entry.name === provider.value);
-        symbol.replaceChildren(...(item ? item.symbols : []).map((value) => new Option(symbolLabel(value), value)));
+        symbol.replaceChildren(...sortSymbols(item ? item.symbols : []).map((value) =>
+          new Option(symbolLabel(value), value)));
         if (start.symbol && item && item.symbols.includes(start.symbol)) {
           symbol.value = start.symbol;
         }

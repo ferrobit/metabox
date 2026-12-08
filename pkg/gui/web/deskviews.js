@@ -195,7 +195,7 @@ class MarketSide {
     const filter = this.filter.value.trim().toLowerCase();
     this.rows.clear();
     this.list.replaceChildren();
-    for (const item of desk.model.terminals) {
+    for (const item of sortByName(desk.model.terminals)) {
       const symbols = sortSymbols(item.symbols).filter((symbol) => !filter || symbol.toLowerCase().includes(filter) ||
         desk.spec(symbol, item.id).description.toLowerCase().includes(filter));
       if (filter && symbols.length === 0) {
@@ -359,7 +359,9 @@ class RobotsSide {
 
   render() {
     const running = element("div", "list");
-    for (const worker of desk.model.instances) {
+    const workers = [...desk.model.instances].sort((left, right) => compareNames(desk.robot(left.robot).name,
+      desk.robot(right.robot).name) || compareSymbols(left.symbol, right.symbol));
+    for (const worker of workers) {
       const [kind, title] = ROBOT_STATUS[worker.status];
       const owner = desk.terminal(worker.terminal);
       const active = worker.status === "running";
@@ -385,7 +387,7 @@ class RobotsSide {
       library.append(emptyState("The server offers no robots. The demo mode shows a library of sample robots.",
         [["Settings…", () => openSettings("misc")]]));
     }
-    for (const program of desk.robots) {
+    for (const program of robotGroups().flatMap(([, items]) => items)) {
       library.append(listRow({
         mark: icon("robot"), title: program.name, pills: [pill(program.style)], value: "",
         sub: program.description, note: `v${program.version}`,
@@ -502,7 +504,7 @@ class TerminalsSide {
 
   render() {
     const terminals = element("div", "list");
-    for (const item of desk.model.terminals) {
+    for (const item of sortByName(desk.model.terminals)) {
       const [kind, title] = TERMINAL_STATUS[item.status];
       const connected = item.status === "connected";
       const active = item.status !== "disconnected";

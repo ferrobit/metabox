@@ -438,8 +438,8 @@ function isSymbolPanel(panel) {
 
 async function loadProviders() {
   try {
-    state.providers = (await api("GET", `/api/${state.kind}/providers`)).map((provider) =>
-      ({ ...provider, symbols: sortSymbols(provider.symbols) }));
+    state.providers = sortByName((await api("GET", `/api/${state.kind}/providers`)).map((provider) =>
+      ({ ...provider, symbols: sortSymbols(provider.symbols) })), (provider) => desk.providerName(provider.name));
   } catch (error) {
     state.providers = [];
     log(error.message, "error");
@@ -508,6 +508,15 @@ function compareText(left, right) {
 
 function sortSymbols(symbols) {
   return [...(symbols || [])].sort(compareSymbols);
+}
+
+function compareNames(left, right) {
+  return compareText(left, right) || (left < right ? -1 : left > right ? 1 : 0);
+}
+
+// NOTE: Every list of names is in alphabetical order; the sections of a panel keep their own order.
+function sortByName(items, nameOf = (item) => item.name) {
+  return [...(items || [])].sort((left, right) => compareNames(nameOf(left), nameOf(right)));
 }
 
 function shortPath(path) {
@@ -2904,7 +2913,7 @@ function candleStyleItems() {
 function themeItems() {
   const item = (entry) => ({ label: entry.label, checked: state.themeChoice === entry.key,
     action: () => applyTheme(entry.key) });
-  const list = themes.list();
+  const list = sortByName(themes.list(), (entry) => entry.label);
   const added = list.filter((entry) => entry.origin === "user");
   return [{ label: "System Default", checked: state.themeChoice === SYSTEM_THEME,
     action: () => applyTheme(SYSTEM_THEME) }, "-", ...list.filter((entry) => entry.origin !== "user").map(item), ...(added.length ? ["-"] : []),
@@ -3217,7 +3226,11 @@ async function detectImportFormat() {
 }
 
 // NOTE: The formats are a list on the left and one format in detail on the right.
-function renderFormats(formats) {
+// NOTE: The formats of one provider stand together under its name, providers and formats in alphabetical order.
+function renderFormats(list) {
+  const caption = (info) => desk.provider(info.providerId) ? desk.providerName(info.providerId) : info.provider;
+  const formats = [...list].sort((left, right) => compareNames(caption(left), caption(right)) ||
+    compareNames(left.title, right.title));
   const nav = element("nav", "side-nav");
   nav.setAttribute("role", "tablist");
   nav.setAttribute("aria-orientation", "vertical");
@@ -3234,8 +3247,8 @@ function renderFormats(formats) {
   };
   let provider = "";
   for (const [index, info] of formats.entries()) {
-    if (info.provider !== provider) {
-      provider = info.provider;
+    if (caption(info) !== provider) {
+      provider = caption(info);
       nav.append(element("div", "side-nav-caption", provider));
     }
     const button = sideNavItem(info.data === "candles" ? "graph" : "pulse", info.title);

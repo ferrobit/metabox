@@ -350,7 +350,7 @@ function buildAppearanceSettings(page) {
     const list = themes.list();
     const current = themes.find(state.theme) || list[0];
     const system = { key: SYSTEM_THEME, label: "System", origin: "system", theme: current };
-    grid.replaceChildren(card(system), ...list.map(card));
+    grid.replaceChildren(card(system), ...sortByName(list, (entry) => entry.label).map(card));
     const active = grid.querySelector(".theme-card.active");
     if (active && grid.scrollHeight > grid.clientHeight) {
       grid.scrollTop = Math.max(0, active.offsetTop - grid.offsetTop - active.offsetHeight);
@@ -2235,7 +2235,7 @@ function buildTerminalSettings(page) {
     const terminals = desk.model.terminals;
     const online = terminals.filter((item) => item.status === "connected").length;
     count.textContent = `${online} of ${terminals.length} connected`;
-    list.replaceChildren(...terminals.map(terminalCard));
+    list.replaceChildren(...sortByName(terminals).map(terminalCard));
     if (terminals.length === 0) {
       list.append(element("p", "hint", "No terminals yet. Add the first one to see live quotes and to trade."));
     }

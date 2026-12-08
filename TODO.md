@@ -124,6 +124,26 @@ them rank first, save the list, build the import from the site of the first one.
 - [ ] Next: Kraken; days of a Binance month in parallel (now about 2 s a day, one after
       another).
 
+### Now: every list in alphabetical order (2026-12-08)
+
+Asked (2026-12-08 16:50 UTC): providers and file formats in alphabetical order, every other list
+too; Supported Import Formats with the formats of one provider together; a copy of a scheme is
+"Copy of <name>"; the robots of the Add Robot dialog by name, in groups. 16:56 UTC: the sections
+of toolbars and panels keep their order.
+
+- [x] Browser: `sortByName` / `compareNames` (`app.js`); providers of the test data tree and of
+      the dialogs by the name people read, the provider catalog (`desk.js`), Market Watch and
+      Terminals, terminals of Settings, attached robots, the robot library, My Schemes,
+      Standard and Test schemes, the blocks of a group of the palette, themes.
+- [x] Supported Import Formats: a caption per provider (its name of the catalog), the formats of
+      a provider together, by title.
+- [x] Add Robot (and the robot library): groups Robots, My Schemes, Standard Schemes, Test
+      Schemes, Demo; names in alphabetical order. Server: `Program.Group`, `robots.Catalog`
+      sorted by group and name. Tests `TestCatalog_Programs`, `TestCatalog_Schemes`.
+- [x] Server: `/api/import/formats` by provider and title, `/api/import/web` sources by title.
+- [x] Copy of a scheme: "Copy of <name>", then "Copy 2 of <name>".
+- [x] The symbols of the test run dialog in alphabetical order (missed before).
+
 ### Now: symbols in alphabetical order everywhere (2026-12-08)
 
 Asked (2026-12-08 07:58 UTC): every list of symbols in alphabetical order (import, catalog,

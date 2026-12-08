@@ -291,6 +291,13 @@ footer      notes and secondary buttons on the left · Cancel · primary button
   length of the timeframe. The order of the symbols inside a terminal is kept: its first symbol
   is the symbol of its test run. Imports go in the same order: Import from Web by symbol, the
   import from disk by symbol and the files of one symbol by name; an archive keeps its own order.
+- Every other list of names is in alphabetical order too (`sortByName` / `compareNames` of
+  `app.js`): providers (by the name people read), the formats of Supported Import Formats (the
+  formats of one provider under its name), robots, schemes, terminals, the blocks of a group of
+  the palette, themes, the sources of Import from Web. The sections of panels, toolbars and menus
+  keep their own order. The robot lists are split into groups: Robots, My Schemes, Standard
+  Schemes, Test Schemes, Demo (`robots.Catalog` gives them in this order). A copy of a scheme is
+  "Copy of <name>" ("Copy 2 of <name>" and so on).
 - A page (`.page`) is at most 1180 px wide: a header with an icon, title, subtitle and actions;
   a row of tiles with the key numbers; then cards. A card has a title and at most one link.
 - A text never lies on the line it names. The type of a link of a scheme is a pill beside the

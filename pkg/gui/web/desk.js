@@ -834,6 +834,13 @@ const desk = (() => {
     } catch (error) {
       console.warn("metabox: custom providers ignored", error);
     }
+    sortCatalog();
+  }
+
+  // NOTE: The catalog is read before app.js is: its names are compared here as compareText of app.js does.
+  function sortCatalog() {
+    const name = (item) => String(item.name || "").toUpperCase();
+    model.catalog.sort((left, right) => name(left) < name(right) ? -1 : name(left) > name(right) ? 1 : 0);
   }
 
   function saveCatalog() {
@@ -863,6 +870,7 @@ const desk = (() => {
     } else {
       model.catalog.push(record);
     }
+    sortCatalog();
     saveCatalog();
     return record;
   }
@@ -1841,7 +1849,7 @@ const desk = (() => {
       let place = 0;
       for (const program of programs) {
         const record = { id: program.id, name: program.name, version: program.version, style: program.style,
-          description: program.description, server: true,
+          description: program.description, group: program.group || "", server: true,
           inputs: program.inputs.map((input) => [input.key, input.title, input.value, input.group || ""]) };
         const index = ROBOTS.findIndex((item) => item.id === program.id);
         if (index < 0) {

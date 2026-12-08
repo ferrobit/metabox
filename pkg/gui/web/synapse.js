@@ -738,9 +738,10 @@ function nextSchemeName() {
   }
 }
 
+// NOTE: A copy is named "Copy of <name>": in the alphabetical list the copies stand together, apart from the rest.
 function copySchemeName(name) {
   for (let index = 1; ; index++) {
-    const result = index === 1 ? `${name} copy` : `${name} copy ${index}`;
+    const result = index === 1 ? `Copy of ${name}` : `Copy ${index} of ${name}`;
     if (!synapse.schemes.some((scheme) => scheme.name === result)) {
       return result;
     }
@@ -1161,7 +1162,8 @@ class SchemesSide {
     const filter = this.filter.value.trim().toLowerCase();
     const parts = [];
     const schemes = element("div", "list");
-    const shown = synapse.schemes.filter((scheme) => !filter || scheme.name.toLowerCase().includes(filter));
+    const shown = sortByName(synapse.schemes).filter((scheme) => !filter ||
+      scheme.name.toLowerCase().includes(filter));
     for (const scheme of shown) {
       schemes.append(this.row(scheme));
     }
@@ -1175,7 +1177,8 @@ class SchemesSide {
     }
     const standard = element("div", "list");
     const tests = element("div", "list");
-    const known = synapse.standard.filter((scheme) => !filter || scheme.name.toLowerCase().includes(filter));
+    const known = sortByName(synapse.standard).filter((scheme) => !filter ||
+      scheme.name.toLowerCase().includes(filter));
     for (const scheme of known) {
       (scheme.group === "test" ? tests : standard).append(this.builtinRow(scheme));
     }
@@ -1381,7 +1384,7 @@ class BlocksSide {
     for (const [name, blocks] of groups) {
       const group = synapseGroup(name);
       const list = element("div", this.mode === "tiles" ? "block-tiles" : "list");
-      for (const block of blocks) {
+      for (const block of sortByName(blocks)) {
         list.append(this.mode === "tiles" ? this.tile(block) : this.row(block, group));
       }
       const head = sideSection(group.title, blocks.length, `blocks.group.${name}`, list);
