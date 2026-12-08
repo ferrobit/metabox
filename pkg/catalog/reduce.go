@@ -42,7 +42,8 @@ const (
 
 // NOTE: The keys of the first and the last record: microseconds for ticks, seconds for candles.
 func (self *Catalog) QuoteRange(kind, provider, symbol string) (QuoteRange, error) {
-	database, err := self.open(kind, provider, symbol)
+	database, freeFunc, err := self.open(kind, provider, symbol, true)
+	defer freeFunc()
 	if err != nil {
 		return QuoteRange{}, fmt.Errorf("catalog.QuoteRange failed: %w", err)
 	}
@@ -66,7 +67,8 @@ func (self *Catalog) QuoteRange(kind, provider, symbol string) (QuoteRange, erro
 // number of ticks that were read.
 func (self *Catalog) ReduceQuotes(ctx context.Context, kind, provider, symbol string, from, to,
 	step uint64, target []quote.Tick) ([]quote.Tick, int64, error) {
-	database, err := self.open(kind, provider, symbol)
+	database, freeFunc, err := self.open(kind, provider, symbol, true)
+	defer freeFunc()
 	if err != nil {
 		return target, 0, fmt.Errorf("catalog.ReduceQuotes failed: %w", err)
 	} else if size := database.Config().RecordSize; size != TickSize {

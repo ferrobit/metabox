@@ -63,8 +63,7 @@ func (self *Catalog) remove(path string, keep bool) (string, error) {
 func (self *Catalog) release(path string) {
 	for opened, database := range self.databases {
 		if opened == path || strings.HasPrefix(opened, path+string(filepath.Separator)) {
-			database.freeFunc()
-			delete(self.databases, opened)
+			self.dropDatabase(opened, database)
 		}
 	}
 }

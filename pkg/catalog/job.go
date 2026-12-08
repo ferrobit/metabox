@@ -240,12 +240,16 @@ func (self *Catalog) openWriter(kind, provider, symbol, instrument string, recor
 	if err != nil {
 		return nil, series.NilFreeFunc, fmt.Errorf("failed to resolve symbol path: %w", err)
 	}
+	// NOTE: A reader holds the lock of the database: the writer waits until its read ends.
 	self.mutex.Lock()
-	if opened, ok := self.databases[path]; ok {
-		opened.freeFunc()
-		delete(self.databases, path)
+	opened, ok := self.databases[path]
+	if ok {
+		self.dropDatabase(path, opened)
 	}
 	self.mutex.Unlock()
+	if ok {
+		<-opened.closed
+	}
 	mode, settings := series.ModeReadWrite, database.Open()
 	if _, err = os.Stat(path); errors.Is(err, os.ErrNotExist) {
 		data, _ := recordData(recordSize)

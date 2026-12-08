@@ -27,7 +27,9 @@ type Catalog struct {
 	log            log.Logger
 	settings       config.Database
 	dictionary     *symbols.Database
-	databases      map[string]openDatabase
+	databases      map[string]*openDatabase
+	idle           time.Duration
+	sweeper        *time.Timer
 	jobs           map[int]*Job
 	jobIndex       int
 	benchmark      *benchmarkJob
@@ -69,9 +71,17 @@ type DatabaseInfo struct {
 	Modified         time.Time `json:"modified"`
 }
 
+// NOTE: `users` counts the reads that run now; `keep` tells that a chart reads the database, so it
+// stays open until nobody has read it for `idle`. A dropped database is closed by its last user;
+// `closed` tells a writer that waits for its lock.
 type openDatabase struct {
 	database series.Database
 	freeFunc series.FreeFunc
+	closed   chan struct{}
+	users    int
+	keep     bool
+	dropped  bool
+	used     time.Time
 }
 
 const (
@@ -95,7 +105,8 @@ var symbolPattern = regexp.MustCompile(`(?i)^` + symbolExpression + `$`)
 
 func NewCatalog(root string) *Catalog {
 	return &Catalog{root: root, log: log.NilLogger{}, settings: config.DefaultDatabase(),
-		databases: make(map[string]openDatabase), jobs: make(map[int]*Job)}
+		databases: make(map[string]*openDatabase), idle: config.DefaultDatabaseIdle(),
+		jobs: make(map[int]*Job)}
 }
 
 func NormalizeName(name string) (string, error) {
@@ -204,9 +215,12 @@ func (self *Catalog) Free() {
 	self.cancelJobs()
 	self.mutex.Lock()
 	defer self.mutex.Unlock()
-	for path, database := range self.databases {
-		database.freeFunc()
-		delete(self.databases, path)
+	if self.sweeper != nil {
+		self.sweeper.Stop()
+		self.sweeper = nil
+	}
+	for path, opened := range self.databases {
+		self.dropDatabase(path, opened)
 	}
 }
 
@@ -255,9 +269,8 @@ func (self *Catalog) internalSaveRoot(root string) error {
 			return fmt.Errorf("failed to save data path: %w", err)
 		}
 	}
-	for path, database := range self.databases {
-		database.freeFunc()
-		delete(self.databases, path)
+	for path, opened := range self.databases {
+		self.dropDatabase(path, opened)
 	}
 	self.root = root
 	return nil
@@ -361,7 +374,8 @@ func (self *Catalog) CreateProvider(kind, name string) (string, error) {
 
 func (self *Catalog) ReadQuotes(kind, provider, symbol string, from uint64,
 	target []quote.Tick) (int, error) {
-	database, err := self.open(kind, provider, symbol)
+	database, freeFunc, err := self.open(kind, provider, symbol, true)
+	defer freeFunc()
 	if err != nil {
 		return 0, fmt.Errorf("catalog.ReadQuotes failed: %w", err)
 	}
@@ -374,7 +388,8 @@ func (self *Catalog) ReadQuotes(kind, provider, symbol string, from uint64,
 
 func (self *Catalog) ReadRates(kind, provider, symbol string, from uint64,
 	target []quote.MqlRate) (int, error) {
-	database, err := self.open(kind, provider, symbol)
+	database, freeFunc, err := self.open(kind, provider, symbol, true)
+	defer freeFunc()
 	if err != nil {
 		return 0, fmt.Errorf("catalog.ReadRates failed: %w", err)
 	}
@@ -386,7 +401,8 @@ func (self *Catalog) ReadRates(kind, provider, symbol string, from uint64,
 }
 
 func (self *Catalog) SymbolInfo(kind, provider, symbol string) (SymbolInfo, error) {
-	database, err := self.open(kind, provider, symbol)
+	database, freeFunc, err := self.open(kind, provider, symbol, false)
+	defer freeFunc()
 	if err != nil {
 		return SymbolInfo{}, fmt.Errorf("catalog.SymbolInfo failed: %w", err)
 	}
@@ -415,30 +431,88 @@ func (self *Catalog) SymbolFolder(kind, provider, symbol string) (string, error)
 	}
 }
 
-func (self *Catalog) open(kind, provider, symbol string) (series.Database, error) {
+// NOTE: The returned FreeFunc ends the read. A database read for a chart (`keep`) stays open
+// for the next reads and is closed when nobody has read it for `idle`; any other database is
+// closed by its last reader at once.
+func (self *Catalog) open(kind, provider, symbol string, keep bool) (series.Database,
+	series.FreeFunc, error) {
 	path, _, err := self.symbolPath(kind, provider, symbol)
 	if err != nil {
-		return nil, fmt.Errorf("failed to resolve symbol path: %w", err)
+		return nil, series.NilFreeFunc, fmt.Errorf("failed to resolve symbol path: %w", err)
 	}
 	self.mutex.Lock()
 	defer self.mutex.Unlock()
-	if opened, ok := self.databases[path]; ok {
-		return opened.database, nil
-	} else if version, old := obsolete(path); old {
-		return nil, fmt.Errorf("symbol '%v': %w (%v), import its files again", symbol,
-			ErrObsolete, version)
+	opened, ok := self.databases[path]
+	if !ok {
+		if version, old := obsolete(path); old {
+			return nil, series.NilFreeFunc, fmt.Errorf("symbol '%v': %w (%v), import its files again",
+				symbol, ErrObsolete, version)
+		}
+		database, freeFunc, err := openSeries(path, series.ModeReadOnly,
+			self.describe(self.settings.Open(), provider, symbol))
+		if err != nil {
+			freeFunc()
+			return nil, series.NilFreeFunc, fmt.Errorf("failed to open symbol '%v': %w", path, err)
+		} else if _, err = configData(database.Config()); err != nil {
+			freeFunc()
+			return nil, series.NilFreeFunc, fmt.Errorf("failed to check symbol '%v': %w", path, err)
+		}
+		opened = &openDatabase{database: database, freeFunc: freeFunc,
+			closed: make(chan struct{})}
+		self.databases[path] = opened
 	}
-	database, freeFunc, err := openSeries(path, series.ModeReadOnly,
-		self.describe(self.settings.Open(), provider, symbol))
-	if err != nil {
-		freeFunc()
-		return nil, fmt.Errorf("failed to open symbol '%v': %w", path, err)
-	} else if _, err = configData(database.Config()); err != nil {
-		freeFunc()
-		return nil, fmt.Errorf("failed to check symbol '%v': %w", path, err)
+	opened.users++
+	opened.keep = opened.keep || keep
+	return opened.database, func() { self.leaveDatabase(path, opened) }, nil
+}
+
+func (self *Catalog) leaveDatabase(path string, opened *openDatabase) {
+	self.mutex.Lock()
+	defer self.mutex.Unlock()
+	if opened.users--; opened.users > 0 {
+		return
+	} else if opened.used = time.Now(); opened.dropped {
+		opened.close()
+	} else if !opened.keep {
+		self.dropDatabase(path, opened)
+	} else {
+		self.planSweep()
 	}
-	self.databases[path] = openDatabase{database: database, freeFunc: freeFunc}
-	return database, nil
+}
+
+// NOTE: The mutex is held. A database that is read now is closed by its last reader.
+func (self *Catalog) dropDatabase(path string, opened *openDatabase) {
+	if self.databases[path] == opened {
+		delete(self.databases, path)
+	}
+	if opened.dropped = true; opened.users == 0 {
+		opened.close()
+	}
+}
+
+// NOTE: The mutex is held.
+func (self *Catalog) planSweep() {
+	if self.sweeper == nil && len(self.databases) != 0 {
+		self.sweeper = time.AfterFunc(self.idle, self.sweepDatabases)
+	}
+}
+
+func (self *Catalog) sweepDatabases() {
+	self.mutex.Lock()
+	defer self.mutex.Unlock()
+	self.sweeper = nil
+	now := time.Now()
+	for path, opened := range self.databases {
+		if opened.users == 0 && now.Sub(opened.used) >= self.idle {
+			self.dropDatabase(path, opened)
+		}
+	}
+	self.planSweep()
+}
+
+func (self *openDatabase) close() {
+	self.freeFunc()
+	close(self.closed)
 }
 
 func (self *Catalog) describe(settings series.Config, provider, symbol string) series.Config {

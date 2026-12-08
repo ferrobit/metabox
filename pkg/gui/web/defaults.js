@@ -24,6 +24,7 @@ const DEFAULTS = {
     "misa77ec": "fastest"
   },
   "benchmarkSize": 2147483648,
+  "databaseIdleSeconds": 60,
   "logFile": {
     "enabled": true
   },

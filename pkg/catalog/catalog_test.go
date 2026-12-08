@@ -107,8 +107,10 @@ func TestDownloadSymbols_Local(t *testing.T) {
 		status := runDownload(t, catalog, source, DownloadRequest{Kind: KindTest,
 			Data: quote.DataTicks, Symbols: []string{"EURUSD"}, Folder: folder})
 		require.Equal(t, JobDone, status.State)
+		require.Empty(t, catalog.databases)
 		listed, err := catalog.DownloadSymbols(ctx, KindTest, source, quote.DataTicks)
 		require.NoError(t, err)
+		require.Empty(t, catalog.databases)
 		require.True(t, listed[0].Local)
 		require.Equal(t, time.Date(2012, 2, 2, 5, 0, 2, 0, time.UTC).Unix(), listed[0].Last)
 		require.False(t, listed[1].Local)
@@ -961,6 +963,80 @@ func reducedOffsets(source []quote.Tick, first uint64) []int {
 		result[index] = int((QuoteKey(&source[index]) - first) / (20 * MicrosecondUnit))
 	}
 	return result
+}
+
+func TestReadQuotes_Idle(t *testing.T) {
+	catalog := NewCatalog(t.TempDir())
+	defer catalog.Free()
+	catalog.idle = 50 * time.Millisecond
+	_, err := catalog.CreateProvider(KindTest, "mt5")
+	require.NoError(t, err)
+	importText(t, catalog, "EURUSD", quote.FormatMetaTrader5, reduceTicksText(10))
+	importText(t, catalog, "GBPUSD", quote.FormatMetaTrader5, reduceTicksText(10))
+	opened := func() []string {
+		catalog.mutex.Lock()
+		defer catalog.mutex.Unlock()
+		return slices.Sorted(maps.Keys(catalog.databases))
+	}
+	ticks := make([]quote.Tick, 4)
+	{
+		info, err := catalog.SymbolInfo(KindTest, "mt5", "eurusd")
+		require.NoError(t, err)
+		require.Equal(t, int64(10), info.Count)
+		require.Empty(t, opened())
+	}
+	{
+		count, err := catalog.ReadQuotes(KindTest, "mt5", "eurusd", 0, ticks)
+		require.NoError(t, err)
+		require.Equal(t, 4, count)
+		require.Len(t, opened(), 1)
+		_, err = catalog.SymbolInfo(KindTest, "mt5", "eurusd")
+		require.NoError(t, err)
+		require.Len(t, opened(), 1)
+		require.Eventually(t, func() bool { return len(opened()) == 0 }, 5*time.Second,
+			10*time.Millisecond)
+	}
+	{
+		database, freeFunc, err := catalog.open(KindTest, "mt5", "gbpusd", true)
+		require.NoError(t, err)
+		count, err := database.Read(0, series.MakeSlice(ticks))
+		require.NoError(t, err)
+		require.Equal(t, 4, count)
+		path := opened()[0]
+		catalog.mutex.Lock()
+		entry, freed := catalog.databases[path], 0
+		closeFunc := entry.freeFunc
+		entry.freeFunc = func() {
+			freed++
+			closeFunc()
+		}
+		catalog.mutex.Unlock()
+		importer, err := providers.NewFactory().Find(quote.FormatMetaTrader5, "")
+		require.NoError(t, err)
+		done, failure := make(chan struct{}), error(nil)
+		go func() {
+			defer close(done)
+			_, _, failure = catalog.ImportSymbol(KindTest, "mt5", "GBPUSD", "data.csv", importer,
+				strings.NewReader(reduceTicksText(12)))
+		}()
+		require.Eventually(t, func() bool { return len(opened()) == 0 }, 5*time.Second,
+			time.Millisecond)
+		time.Sleep(50 * time.Millisecond)
+		select {
+		case <-done:
+			require.Fail(t, "import did not wait for the reader")
+		default:
+		}
+		require.Zero(t, freed)
+		freeFunc()
+		<-done
+		require.NoError(t, failure)
+		require.Equal(t, 1, freed)
+		info, err := catalog.SymbolInfo(KindTest, "mt5", "gbpusd")
+		require.NoError(t, err)
+		require.Equal(t, int64(12), info.Count)
+		require.Empty(t, opened())
+	}
 }
 
 func TestReduceQuotes_Buckets(t *testing.T) {

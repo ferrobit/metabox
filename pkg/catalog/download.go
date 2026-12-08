@@ -90,6 +90,7 @@ type downloadRun struct {
 // in a second.
 type coverage struct {
 	database series.Database
+	freeFunc series.FreeFunc
 	unit     uint64
 	last     uint64
 }
@@ -126,6 +127,7 @@ func (self *Catalog) DownloadSymbols(ctx context.Context, kind string, source do
 			continue
 		} else if _, err = os.Stat(path); err == nil {
 			state := self.coverage(kind, info.ProviderID, name)
+			state.freeFunc()
 			result[index].Local, result[index].Last = true, int64(state.last/state.unit)
 		}
 	}
@@ -216,7 +218,7 @@ func acceptQuotes(path string) bool {
 
 func makeCoverage[T any](database series.Database, keyFunc func(record *T) uint64,
 	unit uint64) coverage {
-	result := coverage{unit: unit}
+	result := coverage{freeFunc: series.NilFreeFunc, unit: unit}
 	if state, err := readRange(database, keyFunc); err == nil && state.Last != 0 {
 		result.database, result.last = database, state.Last
 	}
@@ -233,20 +235,25 @@ func readKey[T any](database series.Database, keyFunc func(record *T) uint64,
 }
 
 // NOTE: A database that is missing, empty or unreadable covers nothing: its archives are
-// downloaded again.
+// downloaded again. The returned coverage keeps the database open until its FreeFunc.
 func (self *Catalog) coverage(kind, provider, name string) coverage {
 	if path, _, err := self.symbolPath(kind, provider, name); err != nil {
-		return coverage{unit: 1}
+		return coverage{freeFunc: series.NilFreeFunc, unit: 1}
 	} else if _, err = os.Stat(path); err != nil {
-		return coverage{unit: 1}
+		return coverage{freeFunc: series.NilFreeFunc, unit: 1}
 	}
-	database, err := self.open(kind, provider, name)
+	database, freeFunc, err := self.open(kind, provider, name, false)
+	result := coverage{freeFunc: series.NilFreeFunc, unit: 1}
 	if err != nil {
-		return coverage{unit: 1}
+		freeFunc()
+		return result
 	} else if database.Config().RecordSize == RateSize {
-		return makeCoverage(database, imports.RateKey, 1)
+		result = makeCoverage(database, imports.RateKey, 1)
+	} else {
+		result = makeCoverage(database, QuoteKey, MicrosecondUnit)
 	}
-	return makeCoverage(database, QuoteKey, MicrosecondUnit)
+	result.freeFunc = freeFunc
+	return result
 }
 
 func (self coverage) key(moment time.Time) uint64 {
@@ -513,6 +520,7 @@ func (self *downloadRun) plan(ctx context.Context, symbol string) ([]download.Ar
 		return nil, 0, 0, err
 	}
 	state := self.run.catalog.coverage(self.run.kind, self.run.provider, name)
+	defer state.freeFunc()
 	complete := map[string]bool{}
 	if path, err := self.databasePath(symbol); err == nil {
 		complete = completeMarks(readMarks(path), info.ID)

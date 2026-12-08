@@ -38,16 +38,20 @@ pane), and stand out: thicker, dashed or dotted, whatever reads best.
 Asked (2026-12-08 05:52 UTC): after an import of several files MetaBox holds 18.5 GB and keeps
 it; 10 GB right after the start with many databases, 98 MB without them; it can kill the system.
 
-- [x] Cause: `RssAnon` 10.3 GB, `RssFile` 22 MB (not the mapped files). misa77 takes its working
-      memory from malloc on every call and frees it; glibc keeps up to 64 MiB in each of up to
-      8 arenas per core (160 with 20 cores) once its trim threshold has grown to 64 MiB.
+- [x] Cause: `RssAnon` 11.3 GB, `RssFile` 26 MB; smaps: 11055 MB `[anon: Go: heap]`, 10 MB of
+      malloc. The catalog never closed a database it had opened, and each keeps its unpacked
+      files and buffers. (First guess, glibc arenas, was wrong for this number.)
 - [x] `pkg/app/malloc_linux.go`: 4 arenas, mmap threshold 32 MiB, trim threshold 16 MiB, set by a
       C constructor; `app.ReleaseMemory` when an import, a download or a benchmark ends.
 - [x] Stand `scripts/stands/importmem`, `make importmem`: 2 imports of 6 million ticks and 100
       readers, 20 threads: 504 MB anonymous after the imports before, 16 MB after; 433 MB after
       the databases are closed before, 17 MB after; reading speed the same.
-- [ ] The catalog keeps every database opened for reading until the program ends, about 60 MB
-      of pages of Go each after a full read: close the idle ones (needs a count of readers).
+- [x] Catalog: readers are counted; a look at a database closes it at once, a chart's database
+      after `databaseIdleSeconds` (60) without reads; a writer waits for the readers.
+- [x] go-series: the pools of free and packed buffers stay within the cache and the read-ahead
+      (one database after 20 parallel readers: 145 MB of Go heap before, 85 MB after).
+- [ ] One pool of memory for all databases in go-series, its size in `defaults.json` (agreed
+      with the user 2026-12-08 06:40 UTC).
 - [ ] Not checked: the real program on the computer of the user.
 
 ### Now: an error under the pointer of a chart (2026-12-07)

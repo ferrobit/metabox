@@ -18,7 +18,8 @@ const (
 
 func (self *Catalog) ReadCandles(kind, provider, symbol, timeframe string, from uint64,
 	target []quote.MqlRate) (int, error) {
-	database, err := self.open(kind, provider, symbol)
+	database, freeFunc, err := self.open(kind, provider, symbol, true)
+	defer freeFunc()
 	if err != nil {
 		return 0, fmt.Errorf("catalog.ReadCandles failed: %w", err)
 	}

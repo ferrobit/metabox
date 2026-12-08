@@ -44,7 +44,8 @@ are in `AGENTS.md` ("Stands").
   the process at every step (peak, end, after `-idle`, after a garbage collection, after Go and
   malloc give memory back, after the databases are closed): threads, RSS, anonymous and file
   pages, what Go holds and uses, what malloc holds and uses. Set `GOMAXPROCS` to the cores of the
-  computer to check (`IMPORTMEM="..."` passes options). Work folder `/tmp/metabox-importmem`.
+  computer to check (`IMPORTMEM="..."` passes options). `-heap FILE` writes the heap profile
+  after the reads (`go tool pprof -top FILE`). Work folder `/tmp/metabox-importmem`.
 - `scripts/stands/codecs`: codecs for the pages of the database, `make codecs`. It cuts every
   file of `CODECBENCH` (ticks or candles of any import format; no file: synthetic ticks) into
   pages of the database (`-page`), takes `-limit` MB of them spread over the file, applies every

@@ -26,7 +26,8 @@ const (
 // `least` of the answer.
 func (self *Catalog) QuoteGaps(ctx context.Context, kind, provider, symbol string, least uint64,
 	target []QuoteGap) ([]QuoteGap, uint64, error) {
-	database, err := self.open(kind, provider, symbol)
+	database, freeFunc, err := self.open(kind, provider, symbol, true)
+	defer freeFunc()
 	if err != nil {
 		return target, least, fmt.Errorf("catalog.QuoteGaps failed: %w", err)
 	} else if size := database.Config().RecordSize; size != TickSize {

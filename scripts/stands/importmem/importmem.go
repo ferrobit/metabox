@@ -26,6 +26,7 @@ import (
 	"runtime"
 	"runtime/debug"
 	"runtime/metrics"
+	"runtime/pprof"
 	"strconv"
 	"strings"
 	"sync"
@@ -50,6 +51,7 @@ type options struct {
 	level       string
 	readers     int
 	reads       int
+	heap        string
 	keep        bool
 }
 
@@ -107,6 +109,7 @@ func parseOptions() options {
 	flag.IntVar(&result.readers, "readers", runtime.GOMAXPROCS(0), "goroutines that read the "+
 		"database at once after the imports, as charts do")
 	flag.IntVar(&result.reads, "reads", 2, "passes of every reader over the whole database")
+	flag.StringVar(&result.heap, "heap", "", "write the heap profile after the reads to this file")
 	flag.BoolVar(&result.keep, "keep", false, "keep the work folder")
 	flag.Usage = func() {
 		fmt.Fprintf(flag.CommandLine.Output(), "usage: importmem [options]\n"+
@@ -181,6 +184,11 @@ func run(options options) error {
 	report(fmt.Sprintf("read: after %v", options.idle), measure())
 	runtime.GC()
 	report("gc", measure())
+	if options.heap != "" {
+		if err = writeHeap(options.heap); err != nil {
+			return err
+		}
+	}
 	debug.FreeOSMemory()
 	report("go gives back", measure())
 	C.trim_malloc()
@@ -267,6 +275,17 @@ func readFiles(target *catalog.Catalog, readers, reads int) error {
 	return nil
 }
 
+func writeHeap(path string) error {
+	file, err := os.Create(path)
+	if err != nil {
+		return fmt.Errorf("failed to create heap profile '%v': %w", path, err)
+	} else if err = pprof.WriteHeapProfile(file); err != nil {
+		_ = file.Close()
+		return fmt.Errorf("failed to write heap profile '%v': %w", path, err)
+	}
+	return file.Close()
+}
+
 func writeFiles(folder string, count, ticks int) error {
 	if err := os.MkdirAll(folder, 0o755); err != nil {
 		return fmt.Errorf("failed to create '%v': %w", folder, err)
@@ -349,8 +368,9 @@ func (self *sampler) finish() sample {
 }
 
 func (self sample) max(other sample) sample {
-	return sample{threads: max(self.threads, other.threads), rss: max(self.rss, other.rss), anon: max(self.anon, other.anon),
-		file: max(self.file, other.file), goHeld: max(self.goHeld, other.goHeld),
+	return sample{threads: max(self.threads, other.threads), rss: max(self.rss, other.rss),
+		anon: max(self.anon, other.anon), file: max(self.file, other.file),
+		goHeld: max(self.goHeld, other.goHeld),
 		goLive: max(self.goLive, other.goLive), cHeld: max(self.cHeld, other.cHeld),
 		cUsed: max(self.cUsed, other.cUsed)}
 }
@@ -387,7 +407,7 @@ func measure() sample {
 }
 
 func report(title string, value sample) {
-	fmt.Printf("%-24v %8v %8v %8v %8v %8v %8v %8v %8v\n", title, value.threads, value.rss/Megabyte,
-		value.anon/Megabyte, value.file/Megabyte, value.goHeld/Megabyte, value.goLive/Megabyte,
-		value.cHeld/Megabyte, value.cUsed/Megabyte)
+	fmt.Printf("%-24v %8v %8v %8v %8v %8v %8v %8v %8v\n", title, value.threads,
+		value.rss/Megabyte, value.anon/Megabyte, value.file/Megabyte, value.goHeld/Megabyte,
+		value.goLive/Megabyte, value.cHeld/Megabyte, value.cUsed/Megabyte)
 }

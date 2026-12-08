@@ -518,13 +518,24 @@ unpacking speed of every level on real ticks and candles: `lib/go-series/README.
 Unpacking hardly depends on the level, packing does. The default codec and the default level of
 every codec: `pkg/defaults/defaults.json` (see "Defaults").
 
-### Memory of the C codecs
+### Memory of the databases
+
+After the start with many databases MetaBox held 11 GB, all of it Go heap (`[anon: Go: heap]` in
+`/proc/<pid>/smaps`): every database the catalog had opened stayed open with its unpacked files
+and buffers (tens of MB each, more after parallel reads), and the catalog never closed one.
+
+- The catalog counts the readers of every open database (`Catalog.open` gives a FreeFunc). A
+  look at a database (`SymbolInfo`, the coverage of a download) closes it at once; a database read
+  for a chart (quotes, candles, range, gaps, reduced ticks) stays open and is closed when nobody
+  has read it for `databaseIdleSeconds` (60, `pkg/defaults/defaults.json`). A writer that opens a
+  database waits until its readers end: the reader holds the lock of the database.
+- go-series keeps no more free buffers than its cache and no more packed buffers than its
+  read-ahead; what parallel reads took beyond that goes to the garbage collector.
+- Next: one pool of memory for all databases (go-series), see `TODO.md`.
 
 misa77 (C++, cgo) takes its working memory from malloc on every call: a few MB to unpack a page,
-tens of MB to pack one. It frees all of it, but glibc gives every thread its own arena (up to 8
-per core) and, after the first big free, raises its trim threshold to 64 MiB, the size of an
-arena heap: each arena then keeps up to 64 MiB for good. With 20 cores that was about 10 GiB of
-anonymous memory (`RssAnon`) after the charts had read their databases.
+tens of MB to pack one, and frees it. glibc may keep freed chunks in its arenas (one per thread
+that met another in malloc, up to 8 per core); the stand showed a few hundred MB after an import.
 
 - `pkg/app/malloc_linux.go` sets malloc before the program starts (a C constructor): at most 4
   arenas, a fixed mmap threshold of 32 MiB and a trim threshold of 16 MiB. The buffer of an
